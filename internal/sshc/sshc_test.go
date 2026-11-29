@@ -93,7 +93,13 @@ func TestAuthAndHostKeyErrors(t *testing.T) {
 	go func() {
 		c, err := ln.Accept()
 		if err == nil {
+			// read the client greeting first: closing a socket with unread
+			// data makes Windows reset the connection and drop our reply
+			buf := make([]byte, 64)
+			c.SetReadDeadline(time.Now().Add(2 * time.Second))
+			c.Read(buf)
 			c.Write([]byte("HTTP/1.1 400 Bad Request\r\n\r\n"))
+			time.Sleep(200 * time.Millisecond)
 			c.Close()
 		}
 	}()
