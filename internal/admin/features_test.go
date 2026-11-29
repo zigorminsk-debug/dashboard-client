@@ -1,0 +1,684 @@
+package admin
+
+import (
+	"bytes"
+	"context"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+)
+
+func newTestApp(t *testing.T) *App {
+	t.Helper()
+	dir, err := os.MkdirTemp("", "nmtest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() {
+		time.Sleep(100 * time.Millisecond) // background event writes
+		os.RemoveAll(dir)
+	})
+	a, err := New(Options{DataDir: dir, Dev: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return a
+}
+
+// ---------------------------------------------------------------- schedule
+
+func TestMaintWindow(t *testing.T) {
+	loc := time.Local
+	mon := time.Date(2026, 11, 30, 2, 30, 0, 0, loc) // Monday
+	w := MaintWindow{Days: []int{1}, From: "02:00", To: "04:00"}
+	if !w.Active(mon) {
+		t.Fatal("window must be active on Monday 02:30")
+	}
+	if w.Active(mon.Add(2 * time.Hour)) {
+		t.Fatal("window must end at 04:00")
+	}
+	if w.Active(mon.AddDate(0, 0, 1)) {
+		t.Fatal("window must not be active on Tuesday")
+	}
+	// over midnight: Sunday 23:00 – 01:00 belongs to Sunday
+	night := MaintWindow{Days: []int{7}, From: "23:00", To: "01:00"}
+	sun := time.Date(2026, 11, 29, 23, 30, 0, 0, loc)
+	if !night.Active(sun) || !night.Active(sun.Add(time.Hour)) {
+		t.Fatal("overnight window must cover Sunday 23:30 and Monday 00:30")
+	}
+	if night.Active(sun.Add(2 * time.Hour)) {
+		t.Fatal("overnight window must end at 01:00")
+	}
+	if got := night.End(sun); got.Hour() != 1 || got.Day() != 30 {
+		t.Fatalf("End = %v", got)
+	}
+	c := &Client{Maintenance: []MaintWindow{w}}
+	if !c.IsPaused(mon) {
+		t.Fatal("client must be paused during maintenance")
+	}
+	if ok, desc := inWindows(c.Maintenance, mon); !ok || !strings.Contains(desc, "04:00") {
+		t.Fatalf("inWindows = %v %q", ok, desc)
+	}
+	if got := cleanWindows([]MaintWindow{{From: "25:00", To: "01:00"}, {Days: []int{0, 3, 9}, From: "1:00", To: "2:00"}}); len(got) != 1 || len(got[0].Days) != 1 {
+		t.Fatalf("cleanWindows = %+v", got)
+	}
+}
+
+func TestQuietHours(t *testing.T) {
+	s := defaultSettings()
+	s.QuietEnabled = true
+	night := time.Date(2026, 11, 29, 3, 0, 0, 0, time.Local)
+	day := time.Date(2026, 11, 29, 12, 0, 0, 0, time.Local)
+	if !quietNow(s, night) || quietNow(s, day) {
+		t.Fatal("quiet hours 23:00–08:00 broken")
+	}
+	s.QuietEnabled = false
+	if quietNow(s, night) {
+		t.Fatal("disabled quiet hours must not be active")
+	}
+}
+
+func TestParseDur(t *testing.T) {
+	for in, want := range map[string]int{"30": 30, "30м": 30, "2ч": 120, "1д": 1440, "3h": 180, "15min": 15} {
+		if got, ok := parseDurMin(in); !ok || got != want {
+			t.Errorf("parseDurMin(%q) = %d %v, want %d", in, got, ok, want)
+		}
+	}
+	if _, ok := parseDurMin("abc"); ok {
+		t.Error("abc must not parse")
+	}
+}
+
+// ---------------------------------------------------------------- dependencies
+
+func TestParentDependency(t *testing.T) {
+	a := newTestApp(t)
+	router := &Host{ID: "r", Name: "Роутер", Kind: "router", Enabled: true}
+	srv := &Host{ID: "s", Name: "Сервер", Kind: "server", Enabled: true, ParentID: "r"}
+	nas := &Host{ID: "n", Name: "NAS", Kind: "nas", Enabled: true, ParentID: "s"}
+	c := &Client{ID: "c", Name: "Офис", Hosts: []*Host{router, srv, nas}}
+	a.data.Clients = []*Client{c}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.status["r"] = &HostStatus{State: "down", LastError: "нет ответа"}
+	a.status["s"] = &HostStatus{State: "down"}
+	a.status["n"] = &HostStatus{State: "down"}
+	a.raiseLocked(alertSpec{Key: "host:r", ClientID: "c", HostID: "r", Severity: "critical", Title: "Офис: Роутер не отвечает", Message: "x"})
+	a.raiseLocked(alertSpec{Key: "host:s", ClientID: "c", HostID: "s", Severity: "critical", Title: "Офис: Сервер не отвечает", Message: "x"})
+	if p, _ := a.parentStatusLocked(c, nas.ParentID); p == nil || p.ID != "s" {
+		t.Fatalf("parent of NAS = %v", p)
+	}
+	if d := descendants(c, "r"); len(d) != 2 {
+		t.Fatalf("descendants = %d", len(d))
+	}
+	a.mergeChildrenLocked(c, "r", time.Now())
+	a.refreshParentAlertLocked(c, "r")
+	active := 0
+	var title, msg string
+	for _, al := range a.alerts {
+		if al.Active {
+			active++
+			title, msg = al.Title, al.Message
+		}
+	}
+	if active != 1 {
+		t.Fatalf("expected one combined alert, got %d", active)
+	}
+	if !strings.Contains(title, "офис недоступен") || !strings.Contains(msg, "Сервер") || !strings.Contains(msg, "NAS") {
+		t.Fatalf("combined alert: %q / %q", title, msg)
+	}
+	// a merged child's incident is closed silently
+	for _, in := range a.incidents {
+		if in.HostID == "s" && in.Closed != "silent" {
+			t.Fatal("child incident must be closed silently")
+		}
+	}
+	validateParents(&Client{Hosts: []*Host{{ID: "a", ParentID: "b"}, {ID: "b", ParentID: "a"}, {ID: "x", ParentID: "zz"}}})
+}
+
+func TestValidateParentsCycle(t *testing.T) {
+	c := &Client{Hosts: []*Host{{ID: "a", ParentID: "b"}, {ID: "b", ParentID: "a"}, {ID: "x", ParentID: "missing"}, {ID: "y", ParentID: "y"}}}
+	validateParents(c)
+	if c.Hosts[0].ParentID != "" && c.Hosts[1].ParentID != "" {
+		t.Fatal("cycle not broken")
+	}
+	if c.Hosts[2].ParentID != "" || c.Hosts[3].ParentID != "" {
+		t.Fatal("invalid parents not cleared")
+	}
+}
+
+func TestPrivateHost(t *testing.T) {
+	for addr, want := range map[string]bool{"192.168.1.1": true, "10.0.0.5:3389": true, "26.12.1.4": true, "100.70.1.1": true,
+		"8.8.8.8": false, "example.com": false, "93.84.1.1": false} {
+		if got := isPrivateHost(addr); got != want {
+			t.Errorf("isPrivateHost(%q) = %v", addr, got)
+		}
+	}
+}
+
+// ---------------------------------------------------------------- incidents
+
+func TestIncidentLifecycle(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c", Name: "Клиент"}}
+	a.mu.Lock()
+	a.raiseLocked(alertSpec{Key: "host:1", ClientID: "c", HostID: "1", Severity: "critical", Title: "Клиент: сервер не отвечает", Message: "ping"})
+	if len(a.incidents) != 1 || a.incidents[0].End != nil {
+		a.mu.Unlock()
+		t.Fatal("incident not opened")
+	}
+	id := a.incidents[0].ID
+	a.mu.Unlock()
+	if !a.AddComment(id, "Перезагрузили роутер", "ui") {
+		t.Fatal("comment not added")
+	}
+	a.Ack("")
+	a.mu.Lock()
+	a.resolveLocked("host:1", "восстановлен", false)
+	in := a.incidents[0]
+	a.mu.Unlock()
+	if in.End == nil || in.AckedAt == nil || len(in.Comments) != 1 || in.Closed != "" {
+		t.Fatalf("incident state: %+v", in)
+	}
+	// persistence
+	a.saveIncidents()
+	b := &App{dir: a.dir}
+	b.loadIncidents()
+	if len(b.incidents) != 1 || b.incidents[0].Comments[0].Text != "Перезагрузили роутер" {
+		t.Fatal("incidents not persisted")
+	}
+	// one-shot alerts do not create incidents
+	a.mu.Lock()
+	a.raiseLocked(alertSpec{Key: "x:1", Severity: "warning", Title: "t", OneShot: true})
+	n := len(a.incidents)
+	a.mu.Unlock()
+	if n != 1 {
+		t.Fatal("one-shot alert created an incident")
+	}
+}
+
+func TestTelegramCommands(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c1", Name: "Аптека Центр"}, {ID: "c2", Name: "Аптека Север"}, {ID: "c3", Name: "Склад"}}
+	if out := a.tgCommand("/status"); !strings.Contains(out, "Всё работает") {
+		t.Fatalf("/status: %s", out)
+	}
+	if out := a.tgCommand("/pause аптека 2ч"); !strings.Contains(out, "несколько") {
+		t.Fatalf("ambiguous pause: %s", out)
+	}
+	if out := a.tgCommand("/pause склад 2ч"); !strings.Contains(out, "обслуживание") {
+		t.Fatalf("pause: %s", out)
+	}
+	if c := a.findClient("c3"); !c.Paused || time.Until(c.PausedUntil) < 119*time.Minute {
+		t.Fatalf("client not paused for 2h: %+v", c)
+	}
+	a.tgCommand("/resume склад")
+	if a.findClient("c3").Paused {
+		t.Fatal("resume failed")
+	}
+	if out := a.tgCommand("/ack 5"); !strings.Contains(out, "номер") {
+		t.Fatalf("/ack: %s", out)
+	}
+	if !tgAllowed(Settings{TelegramChat: "123, -100555"}, -100555) || tgAllowed(Settings{TelegramChat: "123"}, 999) {
+		t.Fatal("tgAllowed")
+	}
+}
+
+// ---------------------------------------------------------------- history
+
+func TestHistoryAndForecast(t *testing.T) {
+	h := newHistory()
+	start := time.Now().Add(-10 * 24 * time.Hour)
+	// disk grows by 2 GB/day from 100 GB
+	for i := 0; i < 10*24; i++ {
+		ts := start.Add(time.Duration(i) * time.Hour)
+		h.Add("d", ts, 100+2*float64(i)/24)
+		h.Add("up", ts, map[bool]float64{true: 1, false: 0}[i%10 != 0])
+	}
+	pts := h.QueryRes("d", start, time.Now(), 1)
+	if len(pts) < 200 {
+		t.Fatalf("hourly points = %d", len(pts))
+	}
+	eta, slope := Forecast(pts, 120, 200, time.Now())
+	if slope < 1.9 || slope > 2.1 {
+		t.Fatalf("slope = %v", slope)
+	}
+	if d := eta.Hours() / 24; d < 39 || d > 41 {
+		t.Fatalf("eta = %v days", d)
+	}
+	if v, n := h.Ratio("up", start, time.Now()); n == 0 || v < 0.89 || v > 0.91 {
+		t.Fatalf("uptime ratio = %v (%d)", v, n)
+	}
+	// persistence
+	path := t.TempDir() + "/h.bin"
+	if err := h.Save(path); err != nil {
+		t.Fatal(err)
+	}
+	h2 := loadHistory(path)
+	if len(h2.QueryRes("d", start, time.Now(), 1)) != len(pts) {
+		t.Fatal("history not persisted")
+	}
+	h2.Delete("d")
+	if len(h2.Keys("")) != 1 {
+		t.Fatal("delete failed")
+	}
+	if eta, _ := Forecast(pts[:3], 1, 2, time.Now()); eta != -1 {
+		t.Fatal("too few points must give no forecast")
+	}
+}
+
+// ---------------------------------------------------------------- backups
+
+func TestPBKDF2Vector(t *testing.T) {
+	// RFC 7914, section 11
+	got := hex.EncodeToString(pbkdf2SHA256([]byte("passwd"), []byte("salt"), 1, 64))
+	want := "55ac046e56e3089fec1691c22544b605f94185216dde0465e68b9d57c20dacbc49ca9cccf179b645991664b39d77ef317c71b845b1e30bd509112041d3a19783"
+	if got != want {
+		t.Fatalf("pbkdf2 = %s", got)
+	}
+}
+
+func TestBackupSealOpen(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c", Name: "Клиент", Hosts: []*Host{{ID: "h", Name: "srv", Password: "secret"}}}}
+	a.data.Settings.DataBackupPassword = "pa$$"
+	a.data.Settings.DataBackupDir = t.TempDir()
+	path, err := a.CreateBackup("test")
+	if err != nil {
+		t.Fatal(err)
+	}
+	files := listBackups(a.data.Settings.DataBackupDir)
+	if len(files) != 1 || files[0].Encrypted != "password" || files[0].Path != path {
+		t.Fatalf("listBackups = %+v", files)
+	}
+	b := readFile(t, path)
+	if bytes.Contains(b, []byte("secret")) || bytes.Contains(b, []byte("Клиент")) {
+		t.Fatal("backup is not encrypted")
+	}
+	if _, err := openBackup(b, "wrong"); err != errBackupPassword {
+		t.Fatalf("wrong password: %v", err)
+	}
+	p, err := openBackup(b, "pa$$")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(p.Data.Clients) != 1 || p.Data.Clients[0].Hosts[0].Password != "secret" {
+		t.Fatal("backup content mismatch")
+	}
+	a.data.Clients = nil
+	a.restorePayload(p)
+	if len(a.data.Clients) != 1 || a.data.Clients[0].Name != "Клиент" {
+		t.Fatal("restore failed")
+	}
+	// retention
+	for i := 0; i < 5; i++ {
+		writeTestFile(t, a.data.Settings.DataBackupDir+"/NetMonitor-2020-01-0"+string(rune('1'+i))+"_00-00.nmbak", "x")
+	}
+	pruneBackups(a.data.Settings.DataBackupDir, 3)
+	if n := len(listBackups(a.data.Settings.DataBackupDir)); n != 3 {
+		t.Fatalf("after prune: %d files", n)
+	}
+}
+
+// ---------------------------------------------------------------- certificates & domains
+
+func TestCertCheck(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
+	defer srv.Close()
+	st := checkCert(context.Background(), strings.TrimPrefix(srv.URL, "https://"))
+	if st.Error != "" {
+		t.Fatal(st.Error)
+	}
+	if st.Expires.IsZero() || st.DaysLeft < 1 || st.Warning == "" {
+		t.Fatalf("cert status: %+v", st)
+	}
+	_ = tls.VersionTLS12
+}
+
+func TestCertStagesAndAlerts(t *testing.T) {
+	s := defaultSettings()
+	s.CertWarnDays, s.CertCritDays = 30, 3
+	if got := certStages(s); len(got) != 3 || got[0] != 30 || got[1] != 14 || got[2] != 3 {
+		t.Fatalf("stages = %v", got)
+	}
+	a := newTestApp(t)
+	a.data.Settings = s
+	c := &Client{ID: "c", Name: "Клиент"}
+	a.data.Clients = []*Client{c}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := ExpiryStatus{Kind: "cert", Target: "mail.example.by", DaysLeft: 20, Expires: time.Now().AddDate(0, 0, 20)}
+	a.expiryAlertLocked(c, st)
+	st.DaysLeft = 10
+	a.expiryAlertLocked(c, st)
+	st.DaysLeft = 2
+	a.expiryAlertLocked(c, st)
+	var active []*Alert
+	for _, al := range a.alerts {
+		if al.Active {
+			active = append(active, al)
+		}
+	}
+	if len(active) != 1 || active[0].Severity != "critical" || !strings.Contains(active[0].Title, "2 дня") {
+		t.Fatalf("alerts: %+v", active)
+	}
+	st.DaysLeft = 80
+	a.expiryAlertLocked(c, st)
+	for _, al := range a.alerts {
+		if al.Active {
+			t.Fatal("renewed certificate must resolve the alert")
+		}
+	}
+}
+
+func TestParseWhoisAndRDAP(t *testing.T) {
+	by := "Domain Name: example.by\nRegistrar: Hoster.by\nCreation Date: 2015-03-12\nExpiration Date: 2027-03-12\n"
+	exp, reg, err := parseWhois(by)
+	if err != nil || exp.Format("2006-01-02") != "2027-03-12" || reg != "Hoster.by" {
+		t.Fatalf("by: %v %v %v", exp, reg, err)
+	}
+	ru := "domain:        EXAMPLE.RU\nregistrar:     RU-CENTER-RU\npaid-till:     2027-05-01T21:00:00Z\n"
+	if exp, _, err := parseWhois(ru); err != nil || exp.Year() != 2027 || exp.Month() != 5 {
+		t.Fatalf("ru: %v %v", exp, err)
+	}
+	com := "   Registry Expiry Date: 2028-08-13T04:00:00Z\n   Registrar: Example Registrar, Inc.\n"
+	if exp, _, err := parseWhois(com); err != nil || exp.Year() != 2028 {
+		t.Fatalf("com: %v %v", exp, err)
+	}
+	if _, _, err := parseWhois("No match for domain"); err == nil || !strings.Contains(err.Error(), "не найден") {
+		t.Fatalf("not found: %v", err)
+	}
+	rdap := `{"events":[{"eventAction":"registration","eventDate":"2000-01-01T00:00:00Z"},{"eventAction":"expiration","eventDate":"2029-02-03T10:00:00Z"}],
+	"entities":[{"roles":["registrar"],"vcardArray":["vcard",[["version",{},"text","4.0"],["fn",{},"text","Good Registrar"]]]}]}`
+	exp, reg, err = parseRDAP([]byte(rdap))
+	if err != nil || exp.Year() != 2029 || reg != "Good Registrar" {
+		t.Fatalf("rdap: %v %v %v", exp, reg, err)
+	}
+	if got := splitList("https://mail.example.by/owa, vpn.example.by:8443\nexample.by;  example.by"); len(got) != 3 || got[0] != "mail.example.by" {
+		t.Fatalf("splitList = %v", got)
+	}
+	if pluralDays(1) != "1 день" || pluralDays(3) != "3 дня" || pluralDays(11) != "11 дней" || pluralDays(22) != "22 дня" {
+		t.Fatal("pluralDays")
+	}
+}
+
+// ---------------------------------------------------------------- SNMP
+
+// fakeSNMP answers GET/GETNEXT from a static MIB.
+var fakeMu sync.Mutex
+
+func fakeSNMP(t *testing.T, community string, mib map[string]SNMPValue) string {
+	t.Helper()
+	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { pc.Close() })
+	keys := sortedOIDs(mib)
+	go func() {
+		buf := make([]byte, 65535)
+		for {
+			n, addr, err := pc.ReadFrom(buf)
+			if err != nil {
+				return
+			}
+			comm, pdu, reqID, oids, err := parseRequest(buf[:n])
+			if err != nil || comm != community {
+				continue
+			}
+			var vals []SNMPValue
+			fakeMu.Lock()
+			for _, o := range oids {
+				if pdu == pduGetNext {
+					v := SNMPValue{OID: o, Type: berEndOfMib}
+					for _, k := range keys {
+						if oidLess(o, k) {
+							v = mib[k]
+							v.OID = k
+							break
+						}
+					}
+					vals = append(vals, v)
+				} else if v, ok := mib[o]; ok {
+					v.OID = o
+					vals = append(vals, v)
+				} else {
+					vals = append(vals, SNMPValue{OID: o, Type: berNoSuchInst})
+				}
+			}
+			fakeMu.Unlock()
+			pc.WriteTo(buildResponse(comm, reqID, vals), addr)
+		}
+	}()
+	return pc.LocalAddr().String()
+}
+
+func TestSNMPPoll(t *testing.T) {
+	str := func(s string) SNMPValue { return SNMPValue{Type: berOctetString, Bytes: []byte(s)} }
+	i := func(v int64) SNMPValue { return SNMPValue{Type: berInteger, Int: v} }
+	c64 := func(v uint64) SNMPValue { return SNMPValue{Type: berCounter64, Uint: v} }
+	mib := map[string]SNMPValue{
+		oidSysName:           str("office-gw"),
+		oidSysDescr:          str("RouterOS RB4011"),
+		oidSysUpTime:         {Type: berTimeTicks, Uint: 360000},
+		oidIfName + ".1":     str("ether1-isp1"),
+		oidIfName + ".2":     str("ether2-isp2"),
+		oidIfOper + ".1":     i(1),
+		oidIfOper + ".2":     i(2),
+		oidIfIn64 + ".1":     c64(1000000),
+		oidIfOut64 + ".1":    c64(500000),
+		oidIfIn64 + ".2":     c64(0),
+		oidIfOut64 + ".2":    c64(0),
+		oidIfAlias + ".2":    str("Резерв"),
+		"1.3.6.1.2.1.99.1.0": i(7),
+	}
+	addr := fakeSNMP(t, "secret", mib)
+	host, port, _ := net.SplitHostPort(addr)
+	p := 0
+	for _, ch := range port {
+		p = p*10 + int(ch-'0')
+	}
+	h := &Host{ID: "r", Address: host, SNMP: true, SNMPCommunity: "secret", SNMPPort: p, SNMPIfs: "ether2-isp2"}
+	st := pollSNMP(context.Background(), h, nil)
+	if st.Error != "" {
+		t.Fatal(st.Error)
+	}
+	if st.SysName != "office-gw" || st.UptimeSec != 3600 || len(st.Ifs) != 2 {
+		t.Fatalf("status: %+v", st)
+	}
+	if !st.Ifs[0].Up || st.Ifs[1].Up || !st.Ifs[1].Watched || st.Ifs[1].Alias != "Резерв" {
+		t.Fatalf("ifs: %+v", st.Ifs)
+	}
+	// rate on the second poll
+	fakeMu.Lock()
+	mib[oidIfIn64+".1"] = c64(1000000 + 125000*10)
+	fakeMu.Unlock()
+	prev := *st
+	prev.At = time.Now().Add(-10 * time.Second)
+	st2 := pollSNMP(context.Background(), h, &prev)
+	if r := st2.Ifs[0].InBps; r < 0.9e6 || r > 1.1e6 {
+		t.Fatalf("rate = %v bps, want ~1 Mbps", r)
+	}
+	// wrong community -> timeout error
+	h.SNMPCommunity = "bad"
+	c := &SNMPClient{Addr: addr, Community: "bad", Timeout: 200 * time.Millisecond}
+	if _, err := c.Get(context.Background(), oidSysName); err == nil {
+		t.Fatal("wrong community must fail")
+	}
+	if counterRate(0xfffffff0, 0x10, false, 1) != 0x20*8 {
+		t.Fatal("32-bit wrap")
+	}
+}
+
+func TestOIDCodec(t *testing.T) {
+	for _, o := range []string{"1.3.6.1.2.1.1.3.0", "1.3.6.1.4.1.14988.1.1.1.3.1.4.200", "1.3.6.1.2.1.31.1.1.1.6.4294967295"} {
+		b, err := encodeOID(o)
+		if err != nil {
+			t.Fatal(err)
+		}
+		_, val, _, _ := berRead(b)
+		if got := decodeOID(val); got != o {
+			t.Fatalf("oid %s -> %s", o, got)
+		}
+	}
+	for _, v := range []int64{0, 1, 127, 128, 255, 256, -1, -129, 1 << 30} {
+		_, val, _, _ := berRead(berInt(v))
+		if got := berSigned(val); got != v {
+			t.Fatalf("int %d -> %d", v, got)
+		}
+	}
+}
+
+// ---------------------------------------------------------------- monthly report
+
+func TestMonthlyReport(t *testing.T) {
+	a := newTestApp(t)
+	h := &Host{ID: "h1", Name: "Сервер 1С", Kind: "server", Address: "10.0.0.2", Enabled: true}
+	a.data.Clients = []*Client{{ID: "c", Name: "Клиент <A>", Hosts: []*Host{h}}}
+	now := time.Now()
+	for i := 0; i < 100; i++ {
+		a.history.Add("host:h1:up", now.Add(-time.Duration(i)*time.Minute), map[bool]float64{true: 1, false: 0}[i != 5])
+	}
+	a.mu.Lock()
+	a.raiseLocked(alertSpec{Key: "host:h1", ClientID: "c", HostID: "h1", Severity: "critical", Title: "Клиент: Сервер 1С не отвечает", Message: "ping"})
+	a.mu.Unlock()
+	a.AddComment(a.incidents[0].ID, "Перезапустили службу", "ui")
+	rec := httptest.NewRecorder()
+	a.apiMonthlyReport(rec, httptest.NewRequest("GET", "/api/report?client=c&month="+now.Format("2006-01"), nil))
+	body := rec.Body.String()
+	for _, want := range []string{"Клиент &lt;A&gt;", "Сервер 1С", "99.00%", "Перезапустили службу", "продолжается"} {
+		if !strings.Contains(body, want) {
+			t.Errorf("report misses %q", want)
+		}
+	}
+	rec = httptest.NewRecorder()
+	a.apiMonthlyReport(rec, httptest.NewRequest("GET", "/api/report?client=all", nil))
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "Сервер 1С") {
+		t.Fatal("summary report failed")
+	}
+	from, to := monthRange("2026-02", now)
+	if from.Day() != 1 || to.Month() != 3 {
+		t.Fatal("monthRange")
+	}
+}
+
+// ---------------------------------------------------------------- agents
+
+func TestBackupAndDBAnalysis(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c", Name: "Клиент", Backups: []BackupRule{{Name: "1С", Path: `D:\Backup`, Mask: "*.zip", MaxAgeHours: 26}, {Path: `E:\x`, Agent: "OTHER"}}}}
+	tasks := backupTasksFor(a.data.Clients[0], "srv1")
+	if len(tasks) != 1 || tasks[0].Mask != "*.zip" {
+		t.Fatalf("tasks = %+v", tasks)
+	}
+	rep := sampleReport()
+	reply, err := a.handleReport(a.data.Clients[0].AgentKey+"x", "1.2.3.4", rep)
+	if err == nil {
+		t.Fatal("wrong key accepted")
+	}
+	a.data.Clients[0].AgentKey = "k"
+	reply, err = a.handleReport("k", "1.2.3.4", rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !reply.TasksSet || len(reply.BackupTasks) != 1 {
+		t.Fatalf("reply: %+v", reply)
+	}
+	got := map[string]string{}
+	for _, al := range a.alerts {
+		if al.Active {
+			got[al.Key[strings.LastIndex(al.Key, ":")+1:]] = al.Severity
+			if strings.Contains(al.Key, ":backup:") || strings.Contains(al.Key, ":app:") || strings.Contains(al.Key, ":sqlbackup") || strings.Contains(al.Key, ":db:") {
+				got[strings.SplitN(al.Key, ":", 3)[2]] = al.Severity
+			}
+		}
+	}
+	for _, k := range []string{"backup:1С", "backup:Windows Server Backup", "app:MSSQLSERVER", "sqlbackup", "db:./Old"} {
+		if got[k] == "" {
+			t.Errorf("missing alert %s (have %v)", k, got)
+		}
+	}
+	if got["services"] != "" {
+		t.Error("a stopped SQL service must not be reported twice")
+	}
+	// commands: queued, delivered with the next reply, results stored
+	var aid string
+	for id := range a.agents {
+		aid = id
+	}
+	a.mu.Lock()
+	cl, err := a.queueCommandLocked(aid, "service-restart", "MSSQLSERVER")
+	if err != nil {
+		a.mu.Unlock()
+		t.Fatal(err)
+	}
+	if _, err := a.queueCommandLocked(aid, "format-c", ""); err == nil {
+		t.Error("unknown command accepted")
+	}
+	if _, err := a.queueCommandLocked(aid, "service-stop", "x & del"); err == nil {
+		t.Error("bad service name accepted")
+	}
+	a.mu.Unlock()
+	reply, _ = a.handleReport("k", "1.2.3.4", rep)
+	if len(reply.Commands) != 1 || reply.Commands[0].ID != cl.ID {
+		t.Fatalf("commands not delivered: %+v", reply.Commands)
+	}
+	rep2 := sampleReport()
+	rep2.CommandResults = append(rep2.CommandResults, reportResult(cl.ID))
+	a.handleReport("k", "1.2.3.4", rep2)
+	if cl.Status != "done" || !cl.OK {
+		t.Fatalf("command log: %+v", cl)
+	}
+}
+
+// An incident open at shutdown continues after a restart if the problem is
+// still there, and is closed at the last known moment otherwise.
+func TestIncidentResumeAfterRestart(t *testing.T) {
+	dir, err := os.MkdirTemp("", "nmtest")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { time.Sleep(100 * time.Millisecond); os.RemoveAll(dir) })
+	start := time.Now().Add(-time.Hour)
+	list := []*Incident{
+		{ID: "i1", Key: "host:a", Severity: "critical", Title: "A", Start: start, Comments: []Comment{{Time: start, Text: "звонил"}}},
+		{ID: "i2", Key: "host:b", Severity: "critical", Title: "B", Start: start},
+	}
+	b, _ := json.Marshal(list)
+	if err := os.WriteFile(filepath.Join(dir, "incidents.json"), b, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	a, err := New(Options{DataDir: dir, Dev: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	a.raiseLocked(alertSpec{Key: "host:a", Severity: "critical", Title: "A снова", Message: "x"})
+	var al *Alert
+	for _, x := range a.alerts {
+		if x.Key == "host:a" && x.Active {
+			al = x
+		}
+	}
+	in1, in2 := a.findIncident("i1"), a.findIncident("i2")
+	n := len(a.incidents)
+	a.mu.Unlock()
+	if al == nil || al.IncidentID != "i1" || !al.Since.Equal(in1.Start) || len(al.Comments) != 1 {
+		t.Fatalf("alert must continue incident i1: %+v", al)
+	}
+	if in1.End != nil || n != 2 {
+		t.Fatalf("i1 must be open again and no new incident created (n=%d)", n)
+	}
+	if in2.End == nil || in2.Closed != "" {
+		t.Fatalf("i2 must stay closed as a normal incident: %+v", in2)
+	}
+}

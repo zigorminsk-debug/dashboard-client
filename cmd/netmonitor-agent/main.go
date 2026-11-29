@@ -26,6 +26,7 @@ const usage = `NetMonitor Agent %s
   NetMonitorAgent.exe install   --server АДРЕС --key КЛЮЧ [--fp ОТПЕЧАТОК] [--name ИМЯ] [--interval 60]
                                 установить службу и запустить её
   NetMonitorAgent.exe config    [--server ...] [--key ...] [--fp ...] [--name ...] [--interval N] [--autoupdate=true|false]
+                                [--commands=true|false]
                                 изменить настройки и перезапустить службу
   NetMonitorAgent.exe uninstall удалить службу
   NetMonitorAgent.exe status    состояние службы и настройки
@@ -153,6 +154,7 @@ func applyFlags(cmd string, cfg *agent.Config, args []string) {
 	name := fs.String("name", "", "отображаемое имя сервера")
 	interval := fs.Int("interval", 0, "интервал отчётов, секунд")
 	autoUpd := fs.String("autoupdate", "", "true/false")
+	cmds := fs.String("commands", "", "разрешить удалённые команды администратора: true/false")
 	fs.Parse(args)
 	if *server != "" {
 		newSrv := agent.NormalizeServer(*server)
@@ -175,6 +177,9 @@ func applyFlags(cmd string, cfg *agent.Config, args []string) {
 	}
 	if *autoUpd != "" {
 		cfg.AutoUpdate = *autoUpd == "true" || *autoUpd == "1"
+	}
+	if *cmds != "" {
+		cfg.AllowCommands = *cmds == "true" || *cmds == "1"
 	}
 }
 
@@ -205,6 +210,7 @@ func printStatus() {
 		}
 		fmt.Println("Ключ:     ", orDash(k))
 		fmt.Println("Интервал: ", cfg.Interval, "с")
+		fmt.Println("Команды:  ", map[bool]string{true: "разрешены", false: "запрещены"}[cfg.CommandsAllowed()])
 		fmt.Println("Данные:   ", agent.Dir())
 	}
 }

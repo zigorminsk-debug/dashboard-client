@@ -164,7 +164,7 @@ jobs:
             echo "## NetMonitor $VERSION — сборка №$NUMBER"
             echo
             echo "### Что изменилось"
-            git log --no-merges --reverse --pretty=format:'- **%s** (%h)%n%w(0,2,2)%b' $range | sed '/^[[:space:]]*$/d'
+            git log --no-merges --reverse --pretty=format:'- **%s** (%h)%n%w(0,2,2)%b' $range | grep -viE '^[[:space:]]*(co-authored-by|signed-off-by):' | sed '/^[[:space:]]*$/d'
             echo
             echo
             if [ -n "$prev" ]; then

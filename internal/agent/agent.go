@@ -83,6 +83,12 @@ func (c *Config) httpClient() *http.Client {
 	return &http.Client{Transport: tr, Timeout: 60 * time.Second}
 }
 
+// CommandsAllowed reports whether remote commands may be executed: enabled
+// in the config and the server is authenticated by a pinned TLS certificate.
+func (c *Config) CommandsAllowed() bool {
+	return c.AllowCommands && strings.HasPrefix(NormalizeServer(c.Server), "https://")
+}
+
 // Send posts a report to the administrator.
 func (c *Config) Send(r *report.Report) (*report.Reply, error) {
 	if c.Server == "" || c.Key == "" {
@@ -135,6 +141,9 @@ func Run(stop <-chan struct{}) error {
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
 	failures := 0
+	var pending []report.CommandResult // command results not yet delivered
+	var firstFail time.Time
+	var lastErr string
 	timer := time.NewTimer(5 * time.Second) // first report shortly after start
 	defer timer.Stop()
 	for {
@@ -149,8 +158,18 @@ func Run(stop <-chan struct{}) error {
 			cfg = c2
 		}
 		rep := col.Collect(time.Duration(cfg.HeavyMin)*time.Minute, cfg.Name)
+		rep.CommandsEnabled = cfg.CommandsAllowed()
+		rep.CommandResults = pending
+		if failures > 0 {
+			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
+		}
 		reply, err := cfg.Send(rep)
+		quick := false
 		if err != nil {
+			if failures == 0 {
+				firstFail = time.Now().UTC()
+			}
+			lastErr = err.Error()
 			failures++
 			if failures == 1 || failures%10 == 0 {
 				log.Printf("Ошибка отправки отчёта (%d): %v", failures, err)
@@ -160,8 +179,27 @@ func Run(stop <-chan struct{}) error {
 				log.Printf("Связь с сервером восстановлена")
 			}
 			failures = 0
-			if reply.Interval >= 10 {
+			pending = nil
+			if reply.Interval >= 5 {
 				interval = time.Duration(reply.Interval) * time.Second
+			}
+			if reply.TasksSet {
+				SetBackupTasks(reply.BackupTasks)
+			}
+			for _, c := range reply.Commands {
+				var res report.CommandResult
+				if !cfg.CommandsAllowed() {
+					res = report.CommandResult{ID: c.ID, Action: c.Action, Time: time.Now().UTC(),
+						Output: "Удалённые команды отключены на этом сервере (allowCommands=false или нет TLS)"}
+				} else {
+					log.Printf("Команда администратора: %s %s", c.Action, c.Arg)
+					res = Execute(c, col)
+					log.Printf("Результат: ok=%v %s", res.OK, res.Output)
+				}
+				pending = append(pending, res)
+			}
+			if len(pending) > 0 {
+				quick = true // deliver the results right away
 			}
 		}
 		if cfg.AutoUpdate && time.Now().After(nextUpdate) {
@@ -173,7 +211,9 @@ func Run(stop <-chan struct{}) error {
 			}
 		}
 		wait := interval
-		if failures > 0 && interval > 30*time.Second {
+		if quick {
+			wait = 2 * time.Second
+		} else if failures > 0 && interval > 30*time.Second {
 			wait = 30 * time.Second // retry sooner while the server is unreachable
 		}
 		timer.Reset(wait)

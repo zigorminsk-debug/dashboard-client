@@ -64,6 +64,64 @@ if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) {
 foreach ($t in @(Get-WmiObject -Namespace root\wmi -Class MSAcpi_ThermalZoneTemperature)) { if ($t) { O 'TEMP' @{c=[math]::Round($t.CurrentTemperature / 10 - 273.15, 1)} } }
 
 Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 8 | ForEach-Object { O 'PROC' @{name=$_.ProcessName; mem=[math]::Round($_.WorkingSet64 / 1MB, 1)} }
+# ---- backups: Windows Server Backup
+if (-not (Get-Command Get-WBSummary -ErrorAction SilentlyContinue)) { try { Add-PSSnapin Windows.ServerBackup -ErrorAction Stop } catch {} }
+if (Get-Command Get-WBSummary -ErrorAction SilentlyContinue) {
+  try {
+    $wb = Get-WBSummary
+    if ($wb -and $wb.LastBackupTime -and $wb.LastBackupTime.Year -gt 2000) {
+      $ls = ''; if ($wb.LastSuccessfulBackupTime -and $wb.LastSuccessfulBackupTime.Year -gt 2000) { $ls = $wb.LastSuccessfulBackupTime.ToUniversalTime().ToString('o') }
+      O 'WSB' @{last=$ls; lastrun=$wb.LastBackupTime.ToUniversalTime().ToString('o'); hr=$wb.LastBackupResultHR; detail=$wb.DetailedMessage; versions=$wb.NumberOfVersions}
+    }
+  } catch {}
+}
+# ---- backups: Veeam Agent / Veeam Backup & Replication (event 190 = job finished)
+foreach ($ln in @('Veeam Agent', 'Veeam Backup')) {
+  $evs = @()
+  try { $evs = @(Get-WinEvent -FilterHashtable @{LogName=$ln; Id=190} -MaxEvents 300 -ErrorAction Stop) } catch { $evs = @() }
+  $jobs = @{}
+  foreach ($e in $evs) {
+    $m = [string]$e.Message; $job = $ln
+    if ($m -match "'([^']+)'") { $job = $matches[1] }
+    if (-not $jobs.ContainsKey($job)) { $jobs[$job] = @{run=$e; ok=$null} }
+    if ($e.Level -eq 4 -and -not $jobs[$job].ok) { $jobs[$job].ok = $e }
+  }
+  foreach ($job in $jobs.Keys) {
+    $r = $jobs[$job].run; $okt = ''
+    if ($jobs[$job].ok) { $okt = $jobs[$job].ok.TimeCreated.ToUniversalTime().ToString('o') }
+    $m = [string]$r.Message; if ($m.Length -gt 300) { $m = $m.Substring(0,300) }
+    O 'VEEAM' @{job=$job; lastrun=$r.TimeCreated.ToUniversalTime().ToString('o'); level=$r.Level; last=$okt; msg=$m}
+  }
+}
+# ---- 1C:Enterprise, MS SQL Server, PostgreSQL
+$apps = @(Get-WmiObject Win32_Service | Where-Object { ($_.Name -like 'MSSQL*' -and $_.Name -notlike 'MSSQLFDLauncher*' -and $_.Name -notlike 'MSSQLLaunchpad*') -or $_.Name -like 'SQLAgent*' -or $_.Name -eq 'SQLSERVERAGENT' -or $_.Name -like 'postgresql*' -or $_.Name -like '1C:Enterprise*' -or $_.PathName -like '*ragent.exe*' })
+foreach ($s in $apps) {
+  $mem = 0
+  if ($s.ProcessId) { try { $mem = [math]::Round((Get-Process -Id $s.ProcessId -ErrorAction Stop).WorkingSet64 / 1MB, 0) } catch {} }
+  O 'APP' @{name=$s.Name; display=$s.DisplayName; state=$s.State; mode=$s.StartMode; path=$s.PathName; mem=$mem}
+}
+$rp = @(Get-Process rphost -ErrorAction SilentlyContinue)
+if ($rp.Count -gt 0) { $sum = 0; foreach ($p in $rp) { $sum += $p.WorkingSet64 }; O 'RPHOST' @{count=$rp.Count; mem=[math]::Round($sum / 1MB, 0)} }
+function SD($v) { if ($v -is [DateTime]) { return $v.ToUniversalTime().ToString('o') }; return '' }
+foreach ($s in $apps) {
+  if ($s.State -ne 'Running') { continue }
+  $inst = $null
+  if ($s.Name -eq 'MSSQLSERVER') { $inst = '.' } elseif ($s.Name -like 'MSSQL$*') { $inst = '.\' + $s.Name.Substring(6) }
+  if (-not $inst) { continue }
+  try {
+    $cn = New-Object System.Data.SqlClient.SqlConnection("Server=$inst;Integrated Security=SSPI;Connect Timeout=5;Application Name=NetMonitorAgent")
+    $cn.Open()
+    $cmd = $cn.CreateCommand(); $cmd.CommandTimeout = 30
+    $cmd.CommandText = "SELECT ISNULL(HAS_PERMS_BY_NAME('msdb.dbo.backupset','OBJECT','SELECT'),0)"
+    $bk = [int]$cmd.ExecuteScalar()
+    $bsql = 'NULL, NULL'
+    if ($bk -eq 1) { $bsql = "(SELECT MAX(b.backup_finish_date) FROM msdb.dbo.backupset b WHERE b.database_name=d.name AND b.type='D'), (SELECT MAX(b.backup_finish_date) FROM msdb.dbo.backupset b WHERE b.database_name=d.name AND b.type='L')" }
+    $cmd.CommandText = "SELECT d.name, d.state_desc, d.recovery_model_desc, (SELECT SUM(CAST(f.size AS bigint))*8/1024.0 FROM sys.master_files f WHERE f.database_id=d.database_id AND f.type=0), (SELECT SUM(CAST(f.size AS bigint))*8/1024.0 FROM sys.master_files f WHERE f.database_id=d.database_id AND f.type=1), $bsql FROM sys.databases d WHERE d.database_id<>2"
+    $rd = $cmd.ExecuteReader()
+    while ($rd.Read()) { O 'DB' @{inst=$inst; name=$rd[0]; state=$rd[1]; rec=$rd[2]; data=$rd[3]; log=$rd[4]; full=(SD $rd[5]); lg=(SD $rd[6]); bk=$bk} }
+    $rd.Close(); $cn.Close()
+  } catch { O 'DBERR' @{inst=$inst; msg=$_.Exception.Message} }
+}
 O 'END' @{ok=1}
 `
 
@@ -165,6 +223,41 @@ func collectHeavy() *heavyData {
 			if v := num(kv["c"]); v > 0 && v < 150 {
 				h.Temps = append(h.Temps, v)
 			}
+		case "WSB":
+			b := report.Backup{Name: "Windows Server Backup", Kind: "wsb", Last: ptime(kv["last"]), LastRun: ptime(kv["lastrun"]), Result: "Success"}
+			if hr := strings.TrimSpace(kv["hr"]); hr != "" && hr != "0" {
+				b.Result = "Failed"
+			}
+			b.Message = strings.TrimSpace(kv["detail"])
+			if v := kv["versions"]; v != "" {
+				b.Message = strings.TrimSpace(b.Message + " Копий: " + v)
+			}
+			h.Backups = append(h.Backups, b)
+		case "VEEAM":
+			b := report.Backup{Name: "Veeam: " + kv["job"], Kind: "veeam", Last: ptime(kv["last"]), LastRun: ptime(kv["lastrun"]), Message: kv["msg"]}
+			switch kv["level"] {
+			case "4", "0":
+				b.Result = "Success"
+			case "3":
+				b.Result = "Warning"
+			default:
+				b.Result = "Failed"
+			}
+			h.Backups = append(h.Backups, b)
+		case "APP":
+			h.Apps = append(h.Apps, report.AppService{Kind: appKind(kv["name"]), Name: kv["name"], Display: kv["display"], State: kv["state"],
+				StartMode: kv["mode"], Version: versionRe.FindString(kv["path"]), MemMB: num(kv["mem"])})
+		case "RPHOST":
+			h.Apps = append(h.Apps, report.AppService{Kind: "1c-rphost", Name: "rphost", Display: "Рабочие процессы 1С (rphost)", State: "Running",
+				Count: int(inum(kv["count"])), MemMB: num(kv["mem"])})
+		case "DB":
+			h.Databases = append(h.Databases, report.Database{Instance: kv["inst"], Name: kv["name"], State: kv["state"], Recovery: kv["rec"],
+				DataMB: num(kv["data"]), LogMB: num(kv["log"]), LastFull: ptime(kv["full"]), LastLog: ptime(kv["lg"]), BackupKnown: kv["bk"] == "1"})
+		case "DBERR":
+			if h.DBError != "" {
+				h.DBError += "; "
+			}
+			h.DBError += kv["inst"] + ": " + kv["msg"]
 		case "PROC":
 			h.TopProcs = append(h.TopProcs, report.Process{Name: kv["name"], MemMB: num(kv["mem"])})
 		}

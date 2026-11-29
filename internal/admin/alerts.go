@@ -1,12 +1,9 @@
 package admin
 
 import (
-	"bytes"
-	"encoding/json"
 	"fmt"
 	"html"
 	"log"
-	"net/http"
 	"strings"
 	"time"
 
@@ -30,6 +27,9 @@ type Alert struct {
 	Acked      bool       `json:"acked"`
 	OneShot    bool       `json:"oneShot,omitempty"`
 	ResolvedAt *time.Time `json:"resolvedAt,omitempty"`
+	IncidentID string     `json:"incidentId,omitempty"`
+	Comments   []Comment  `json:"comments,omitempty"`
+	Silent     bool       `json:"silent,omitempty"` // raised during quiet hours
 }
 
 type alertSpec struct {
@@ -73,6 +73,12 @@ func (a *App) raiseLocked(sp alertSpec) {
 			escalate := al.Severity == "warning" && sp.Severity == "critical"
 			al.Message = sp.Message
 			al.Title = sp.Title
+			if in := a.findIncident(al.IncidentID); in != nil {
+				in.Title, in.Message = al.Title, al.Message
+				if escalate {
+					in.Severity = "critical"
+				}
+			}
 			if escalate {
 				al.Severity, al.Acked = "critical", false
 				a.notifyLocked(al, false)
@@ -83,6 +89,9 @@ func (a *App) raiseLocked(sp alertSpec) {
 	al := &Alert{ID: newID(), Key: sp.Key, ClientID: sp.ClientID, HostID: sp.HostID, AgentID: sp.AgentID,
 		Severity: sp.Severity, Title: sp.Title, Message: sp.Message, Since: time.Now(), Active: true, OneShot: sp.OneShot}
 	a.alerts = append(a.alerts, al)
+	if !sp.OneShot {
+		a.openIncidentLocked(al)
+	}
 	a.logLocked(sp.Severity, sp.ClientID, sp.Title, sp.Message)
 	a.notifyLocked(al, false)
 	a.trimAlertsLocked()
@@ -94,6 +103,13 @@ func (a *App) resolveLocked(key, msg string, silent bool) {
 		if al.Key == key && al.Active {
 			now := time.Now()
 			al.Active, al.ResolvedAt = false, &now
+			if in := a.findIncident(al.IncidentID); in != nil && in.End == nil {
+				in.End = &now
+				if silent {
+					in.Closed = "silent"
+				}
+				a.requestIncSave()
+			}
 			if msg == "" {
 				msg = "Проблема устранена: " + al.Title
 			}
@@ -137,6 +153,11 @@ func (a *App) Ack(id string) {
 	for _, al := range a.alerts {
 		if al.Active && (id == "" || al.ID == id) {
 			al.Acked = true
+			if in := a.findIncident(al.IncidentID); in != nil && in.AckedAt == nil {
+				now := time.Now()
+				in.AckedAt = &now
+				a.requestIncSave()
+			}
 			if al.OneShot {
 				now := time.Now()
 				al.Active, al.ResolvedAt = false, &now
@@ -166,18 +187,22 @@ func humanDuration(d time.Duration) string {
 func (a *App) notifyLocked(al *Alert, recovered bool) {
 	s := a.data.Settings
 	defer a.updateTrayLocked()
+	quiet := a.quietForLocked(al.ClientID)
+	sound := a.soundAllowedLocked(al.ClientID)
 	if recovered {
 		if s.NotifyRecovery && a.tray != nil {
 			a.tray.Notify("✔ "+trimRunes(al.Title, 60), "Работа восстановлена", winapi.NotifyInfo)
 		}
-		if s.SoundEnabled && s.SoundOnRecovery && !a.soundOff {
+		if sound && s.SoundOnRecovery {
 			winapi.PlayWav(soundRecovery)
 		}
 		if s.TelegramEnabled {
-			go a.sendTelegram(fmt.Sprintf("✅ <b>Восстановлено</b>\n%s\nДлительность: %s", html.EscapeString(al.Title), humanDuration(time.Since(al.Since))))
+			text := fmt.Sprintf("✅ <b>Восстановлено</b>\n%s\nДлительность: %s", html.EscapeString(al.Title), humanDuration(time.Since(al.Since)))
+			go a.sendTelegram(text, nil, quiet)
 		}
 		return
 	}
+	al.Silent = quiet && !sound
 	if al.Severity == "critical" || s.NotifyWarnings {
 		if a.tray != nil {
 			kind := winapi.NotifyError
@@ -187,7 +212,7 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 			a.tray.Notify(trimRunes(al.Title, 63), trimRunes(al.Message, 255), kind)
 		}
 	}
-	if s.SoundEnabled && !a.soundOff {
+	if sound {
 		if al.Severity == "critical" {
 			winapi.PlayWav(soundAlarm)
 			a.lastSound = time.Now()
@@ -212,7 +237,23 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 				text += "\n🖥 " + html.EscapeString(trimRunes(c.RemoteAccess, 200))
 			}
 		}
-		go a.sendTelegram(text)
+		var kb [][]tgButton
+		if s.TelegramCommands {
+			row := []tgButton{{Text: "✅ Подтвердить", Data: "ack:" + al.ID}}
+			if al.ClientID != "" {
+				row = append(row, tgButton{Text: "⏸ Обслуживание 1 ч", Data: "p60:" + al.ClientID})
+			}
+			kb = append(kb, row)
+			if al.HostID != "" {
+				kb = append(kb, []tgButton{{Text: "🔄 Проверить снова", Data: "chk:" + al.HostID}})
+			}
+			text += "\n<i>Ответьте на это сообщение, чтобы добавить комментарий к инциденту</i>"
+		}
+		incID := al.IncidentID
+		go func() {
+			ids := a.sendTelegram(text, kb, quiet)
+			a.rememberTgMessages(ids, incID)
+		}()
 	}
 }
 
@@ -222,30 +263,6 @@ func trimRunes(s string, n int) string {
 		return s
 	}
 	return string(r[:n-1]) + "…"
-}
-
-func (a *App) sendTelegram(text string) error {
-	s := a.Settings()
-	if s.TelegramToken == "" || s.TelegramChat == "" {
-		return fmt.Errorf("не указан токен бота или chat id")
-	}
-	body, _ := json.Marshal(map[string]interface{}{"chat_id": s.TelegramChat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": true})
-	cl := &http.Client{Timeout: 15 * time.Second}
-	resp, err := cl.Post("https://api.telegram.org/bot"+s.TelegramToken+"/sendMessage", "application/json", bytes.NewReader(body))
-	if err != nil {
-		log.Printf("telegram: %v", err)
-		return err
-	}
-	defer resp.Body.Close()
-	if resp.StatusCode != 200 {
-		var r struct {
-			Description string `json:"description"`
-		}
-		json.NewDecoder(resp.Body).Decode(&r)
-		log.Printf("telegram: HTTP %d %s", resp.StatusCode, r.Description)
-		return fmt.Errorf("Telegram: HTTP %d %s", resp.StatusCode, r.Description)
-	}
-	return nil
 }
 
 // alertLoop repeats the alarm sound for unacknowledged critical alerts and
@@ -273,7 +290,7 @@ func (a *App) alertLoop() {
 		}
 		if s.SoundEnabled && !a.soundOff && s.SoundRepeatMin > 0 && time.Since(a.lastSound) >= time.Duration(s.SoundRepeatMin)*time.Minute {
 			for _, al := range a.alerts {
-				if al.Active && !al.Acked && al.Severity == "critical" {
+				if al.Active && !al.Acked && al.Severity == "critical" && a.soundAllowedLocked(al.ClientID) {
 					winapi.PlayWav(soundAlarm)
 					a.lastSound = time.Now()
 					if a.tray != nil {
