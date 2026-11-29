@@ -1,0 +1,323 @@
+package admin
+
+import (
+	"bufio"
+	"crypto/rand"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
+)
+
+// Settings are global program settings.
+type Settings struct {
+	GUIPort         int    `json:"guiPort"`
+	GUIToken        string `json:"guiToken"`
+	OpenInAppWindow bool   `json:"openInAppWindow"`
+	AutoStart       bool   `json:"autoStart"`
+	AutoUpdate      bool   `json:"autoUpdate"`
+	UpdateHours     int    `json:"updateHours"`
+
+	AgentListen   bool   `json:"agentListen"`
+	AgentPort     int    `json:"agentPort"`
+	AgentTLS      bool   `json:"agentTls"`
+	AgentKey      string `json:"agentKey"`
+	AgentInterval int    `json:"agentInterval"`
+	PublicAddress string `json:"publicAddress"` // address agents use to reach this PC (white IP / Radmin IP)
+
+	DefaultInterval int `json:"defaultInterval"` // seconds
+	DefaultTimeout  int `json:"defaultTimeout"`  // milliseconds
+	FailThreshold   int `json:"failThreshold"`
+
+	SoundEnabled    bool   `json:"soundEnabled"`
+	SoundOnWarning  bool   `json:"soundOnWarning"`
+	SoundOnRecovery bool   `json:"soundOnRecovery"`
+	SoundRepeatMin  int    `json:"soundRepeatMin"`
+	NotifyRecovery  bool   `json:"notifyRecovery"`
+	NotifyWarnings  bool   `json:"notifyWarnings"`
+	TelegramEnabled bool   `json:"telegramEnabled"`
+	TelegramToken   string `json:"telegramToken"`
+	TelegramChat    string `json:"telegramChat"`
+
+	DiskWarnPct     float64 `json:"diskWarnPct"`
+	DiskCritPct     float64 `json:"diskCritPct"`
+	CPUWarnPct      float64 `json:"cpuWarnPct"`
+	MemWarnPct      float64 `json:"memWarnPct"`
+	AgentOfflineMin int     `json:"agentOfflineMin"`
+	AlertStoppedSvc bool    `json:"alertStoppedSvc"`
+	AlertCritEvents bool    `json:"alertCritEvents"`
+	IgnoredServices string  `json:"ignoredServices"`
+}
+
+func defaultSettings() Settings {
+	return Settings{
+		GUIPort: 8765, OpenInAppWindow: true, AutoStart: true, AutoUpdate: true, UpdateHours: 6,
+		AgentListen: true, AgentPort: 8766, AgentTLS: true, AgentInterval: 60,
+		DefaultInterval: 60, DefaultTimeout: 2000, FailThreshold: 3,
+		SoundEnabled: true, SoundOnWarning: false, SoundOnRecovery: true, SoundRepeatMin: 5,
+		NotifyRecovery: true, NotifyWarnings: true,
+		DiskWarnPct: 15, DiskCritPct: 5, CPUWarnPct: 90, MemWarnPct: 92, AgentOfflineMin: 10,
+		AlertStoppedSvc: true, AlertCritEvents: true,
+		IgnoredServices: "gupdate,gupdatem,edgeupdate,edgeupdatem,sppsvc,RemoteRegistry,MapsBroker,tiledatamodelsvc,WbioSrvc,clr_optimization*,TrustedInstaller,Sense,ShellHWDetection,CDPSvc,wuauserv,BITS,GoogleUpdater*,MozillaMaintenance,DoSvc,UsoSvc,WaaSMedicSvc,sacsvr",
+	}
+}
+
+// Host is a monitored device of a client (server, router, ...).
+type Host struct {
+	ID            string `json:"id"`
+	Name          string `json:"name"`
+	Kind          string `json:"kind"` // server, router, switch, nas, camera, pc, other
+	Conn          string `json:"conn"` // direct, radmin, auto
+	Address       string `json:"address"`
+	RadminIP      string `json:"radminIp"`
+	RadminNetwork string `json:"radminNetwork"`
+	Ping          bool   `json:"ping"`
+	TCPPorts      string `json:"tcpPorts"`
+	HTTPURL       string `json:"httpUrl"`
+	Interval      int    `json:"interval"`
+	Timeout       int    `json:"timeout"`
+	FailThreshold int    `json:"failThreshold"`
+	Enabled       bool   `json:"enabled"`
+	Critical      bool   `json:"critical"`
+	Model         string `json:"model"`
+	Login         string `json:"login"`
+	Password      string `json:"password,omitempty"`
+	PasswordEnc   string `json:"passwordEnc,omitempty"`
+	Notes         string `json:"notes"`
+}
+
+// Contact is a client's contact person.
+type Contact struct {
+	Name     string `json:"name"`
+	Role     string `json:"role"`
+	Phone    string `json:"phone"`
+	Email    string `json:"email"`
+	Telegram string `json:"telegram"`
+}
+
+// Client is a customer card with everything needed to fix a failure fast.
+type Client struct {
+	ID           string    `json:"id"`
+	Name         string    `json:"name"`
+	LegalName    string    `json:"legalName"`
+	Address      string    `json:"address"`
+	Priority     string    `json:"priority"` // normal, high, vip
+	Contract     string    `json:"contract"`
+	SLA          string    `json:"sla"`
+	WorkHours    string    `json:"workHours"`
+	Contacts     []Contact `json:"contacts"`
+	ISP          string    `json:"isp"`
+	ISPPhone     string    `json:"ispPhone"`
+	ISPContract  string    `json:"ispContract"`
+	ExternalIP   string    `json:"externalIp"`
+	RemoteAccess string    `json:"remoteAccess"` // AnyDesk / RDP / TeamViewer IDs
+	Secrets      string    `json:"secrets,omitempty"`
+	SecretsEnc   string    `json:"secretsEnc,omitempty"`
+	Instructions string    `json:"instructions"` // what to do when it breaks
+	Notes        string    `json:"notes"`
+	Tags         string    `json:"tags"`
+	Paused       bool      `json:"paused"`
+	PausedUntil  time.Time `json:"pausedUntil"`
+	AgentKey     string    `json:"agentKey"`
+	Hosts        []*Host   `json:"hosts"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
+}
+
+// IsPaused reports whether monitoring of the client is suspended.
+func (c *Client) IsPaused(now time.Time) bool {
+	if !c.Paused {
+		return false
+	}
+	if !c.PausedUntil.IsZero() && now.After(c.PausedUntil) {
+		return false
+	}
+	return true
+}
+
+type dataFile struct {
+	Version  int       `json:"version"`
+	Settings Settings  `json:"settings"`
+	Clients  []*Client `json:"clients"`
+}
+
+func newID() string {
+	b := make([]byte, 8)
+	rand.Read(b)
+	return hex.EncodeToString(b)
+}
+
+func newKey() string {
+	b := make([]byte, 18)
+	rand.Read(b)
+	return strings.TrimRight(base64.RawURLEncoding.EncodeToString(b), "=")
+}
+
+func protect(s string) string {
+	if s == "" {
+		return ""
+	}
+	enc, err := winapi.Protect([]byte(s))
+	if err != nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(enc)
+}
+
+func unprotect(s string) string {
+	if s == "" {
+		return ""
+	}
+	b, err := base64.StdEncoding.DecodeString(s)
+	if err != nil {
+		return ""
+	}
+	p, err := winapi.Unprotect(b)
+	if err != nil {
+		return ""
+	}
+	return string(p)
+}
+
+func writeFileAtomic(path string, data []byte) error {
+	tmp := path + ".tmp"
+	if err := os.WriteFile(tmp, data, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, path)
+}
+
+// loadData reads data.json (or returns defaults).
+func loadData(dir string) (*dataFile, error) {
+	d := &dataFile{Version: 1, Settings: defaultSettings()}
+	b, err := os.ReadFile(filepath.Join(dir, "data.json"))
+	if err == nil {
+		if err := json.Unmarshal(b, d); err != nil {
+			// keep a copy of the broken file and start over with defaults
+			os.WriteFile(filepath.Join(dir, "data.broken-"+time.Now().Format("20060102-150405")+".json"), b, 0600)
+			d = &dataFile{Version: 1, Settings: defaultSettings()}
+		}
+	} else if !os.IsNotExist(err) {
+		return nil, err
+	}
+	s := &d.Settings
+	def := defaultSettings()
+	if s.GUIPort == 0 {
+		s.GUIPort = def.GUIPort
+	}
+	if s.AgentPort == 0 {
+		s.AgentPort = def.AgentPort
+	}
+	if s.GUIToken == "" {
+		s.GUIToken = newKey()
+	}
+	if s.AgentKey == "" {
+		s.AgentKey = newKey()
+	}
+	if s.DefaultInterval < 5 {
+		s.DefaultInterval = def.DefaultInterval
+	}
+	if s.DefaultTimeout < 100 {
+		s.DefaultTimeout = def.DefaultTimeout
+	}
+	if s.FailThreshold < 1 {
+		s.FailThreshold = def.FailThreshold
+	}
+	if s.AgentInterval < 10 {
+		s.AgentInterval = def.AgentInterval
+	}
+	if s.UpdateHours < 1 {
+		s.UpdateHours = def.UpdateHours
+	}
+	if s.AgentOfflineMin < 2 {
+		s.AgentOfflineMin = def.AgentOfflineMin
+	}
+	for _, c := range d.Clients {
+		c.Secrets = unprotect(c.SecretsEnc)
+		if c.AgentKey == "" {
+			c.AgentKey = newKey()
+		}
+		for _, h := range c.Hosts {
+			h.Password = unprotect(h.PasswordEnc)
+		}
+	}
+	return d, nil
+}
+
+// saveData writes data.json atomically; secrets are encrypted with DPAPI.
+func saveData(dir string, d *dataFile) error {
+	type hostCopy = Host
+	out := dataFile{Version: d.Version, Settings: d.Settings}
+	for _, c := range d.Clients {
+		cc := *c
+		cc.SecretsEnc = protect(c.Secrets)
+		cc.Secrets = ""
+		cc.Hosts = nil
+		for _, h := range c.Hosts {
+			hc := hostCopy(*h)
+			hc.PasswordEnc = protect(h.Password)
+			hc.Password = ""
+			cc.Hosts = append(cc.Hosts, &hc)
+		}
+		out.Clients = append(out.Clients, &cc)
+	}
+	b, err := json.MarshalIndent(out, "", "  ")
+	if err != nil {
+		return err
+	}
+	return writeFileAtomic(filepath.Join(dir, "data.json"), b)
+}
+
+// LogEvent is an entry in the event journal.
+type LogEvent struct {
+	Time     time.Time `json:"time"`
+	Severity string    `json:"severity"` // critical, warning, info, ok
+	ClientID string    `json:"clientId,omitempty"`
+	Client   string    `json:"client,omitempty"`
+	Title    string    `json:"title"`
+	Message  string    `json:"message,omitempty"`
+}
+
+func loadEvents(dir string, max int) []LogEvent {
+	f, err := os.Open(filepath.Join(dir, "events.jsonl"))
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	var out []LogEvent
+	sc := bufio.NewScanner(f)
+	sc.Buffer(make([]byte, 64*1024), 1024*1024)
+	for sc.Scan() {
+		var e LogEvent
+		if json.Unmarshal(sc.Bytes(), &e) == nil {
+			out = append(out, e)
+			if len(out) > max*2 {
+				out = append([]LogEvent(nil), out[len(out)-max:]...)
+			}
+		}
+	}
+	if len(out) > max {
+		out = out[len(out)-max:]
+	}
+	return out
+}
+
+func appendEvent(dir string, e LogEvent) {
+	path := filepath.Join(dir, "events.jsonl")
+	if st, err := os.Stat(path); err == nil && st.Size() > 5*1024*1024 {
+		os.Remove(path + ".1")
+		os.Rename(path, path+".1")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	defer f.Close()
+	b, _ := json.Marshal(e)
+	f.Write(append(b, '\n'))
+}

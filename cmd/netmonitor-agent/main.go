@@ -1,0 +1,224 @@
+// NetMonitor Agent — runs on client servers as a Windows service and sends
+// system health (CPU, memory, disks, S.M.A.R.T., event log, services...) to
+// the administrator's NetMonitor.
+package main
+
+import (
+	"bufio"
+	"encoding/json"
+	"flag"
+	"fmt"
+	"log"
+	"os"
+	"os/signal"
+	"strings"
+	"syscall"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/agent"
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
+)
+
+const usage = `NetMonitor Agent %s
+
+Использование:
+  NetMonitorAgent.exe install   --server АДРЕС --key КЛЮЧ [--fp ОТПЕЧАТОК] [--name ИМЯ] [--interval 60]
+                                установить службу и запустить её
+  NetMonitorAgent.exe config    [--server ...] [--key ...] [--fp ...] [--name ...] [--interval N] [--autoupdate=true|false]
+                                изменить настройки и перезапустить службу
+  NetMonitorAgent.exe uninstall удалить службу
+  NetMonitorAgent.exe status    состояние службы и настройки
+  NetMonitorAgent.exe test      собрать данные и отправить один отчёт
+  NetMonitorAgent.exe collect   вывести собранные данные (JSON)
+  NetMonitorAgent.exe run       работать в консоли (отладка)
+  NetMonitorAgent.exe update    проверить и установить обновление
+
+АДРЕС — адрес компьютера администратора, например https://26.10.20.30:8766
+(можно указать IP в сети Radmin VPN). Ключ и команду установки можно
+скопировать в NetMonitor: карточка клиента → «Агент».
+`
+
+func main() {
+	if len(os.Args) < 2 {
+		fmt.Printf(usage, version.Version)
+		printStatus()
+		if winapi.Supported {
+			fmt.Print("\nНажмите Enter для выхода…")
+			bufio.NewReader(os.Stdin).ReadString('\n')
+		}
+		return
+	}
+	cmd := os.Args[1]
+	args := os.Args[2:]
+	switch cmd {
+	case "service":
+		agent.SetupLog(false)
+		err := winapi.RunService(agent.ServiceName, func(stop <-chan struct{}) {
+			if err := agent.Run(stop); err == agent.ErrRestart {
+				// Exit without reporting STOPPED: the service control manager
+				// restarts us (recovery actions) with the new executable.
+				os.Exit(3)
+			} else if err != nil {
+				log.Printf("Ошибка: %v", err)
+			}
+		})
+		if err != nil {
+			log.Printf("Служба: %v", err)
+			os.Exit(1)
+		}
+	case "run":
+		agent.SetupLog(true)
+		stop := make(chan struct{})
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		go func() { <-sig; close(stop) }()
+		if err := agent.Run(stop); err != nil && err != agent.ErrRestart {
+			log.Fatal(err)
+		}
+	case "install", "config":
+		needAdmin(cmd, args)
+		cfg, err := agent.LoadConfig()
+		check(err)
+		applyFlags(cmd, cfg, args)
+		check(cfg.Save())
+		exe, _ := os.Executable()
+		if cmd == "install" {
+			check(winapi.InstallService(agent.ServiceName, "NetMonitor Agent",
+				"Отправляет состояние сервера (ЦП, память, диски, S.M.A.R.T., журналы событий) администратору NetMonitor.",
+				`"`+exe+`" service`))
+			fmt.Println("Служба установлена.")
+		} else {
+			winapi.StopService(agent.ServiceName)
+		}
+		if cfg.Server == "" || cfg.Key == "" {
+			fmt.Println("ВНИМАНИЕ: не указан адрес сервера или ключ — служба не сможет отправлять данные.")
+		}
+		if err := winapi.StartService(agent.ServiceName); err != nil {
+			fmt.Println("Не удалось запустить службу:", err)
+		} else {
+			fmt.Println("Служба запущена.")
+		}
+	case "uninstall":
+		needAdmin(cmd, args)
+		if err := winapi.RemoveService(agent.ServiceName); err != nil {
+			fmt.Println(err)
+		} else {
+			fmt.Println("Служба удалена.")
+		}
+	case "status":
+		printStatus()
+	case "collect":
+		col := agent.NewCollector(make(chan struct{}))
+		time.Sleep(2 * time.Second)
+		r := col.Collect(time.Minute, "")
+		b, _ := json.MarshalIndent(r, "", "  ")
+		fmt.Println(string(b))
+	case "test":
+		cfg, err := agent.LoadConfig()
+		check(err)
+		applyFlags("test", cfg, args)
+		fmt.Println("Сбор данных…")
+		col := agent.NewCollector(make(chan struct{}))
+		time.Sleep(2 * time.Second)
+		r := col.Collect(time.Minute, cfg.Name)
+		fmt.Printf("Отправка на %s…\n", agent.NormalizeServer(cfg.Server))
+		reply, err := cfg.Send(r)
+		check(err)
+		fmt.Printf("Успешно. Сервер принял отчёт (клиент: %s, интервал %d с).\n", orDash(reply.Client), reply.Interval)
+	case "update":
+		agent.SetupLog(true)
+		updated, err := agent.SelfUpdate()
+		check(err)
+		if updated {
+			fmt.Println("Обновлено. Перезапуск службы…")
+			winapi.StopService(agent.ServiceName)
+			winapi.StartService(agent.ServiceName)
+		} else {
+			fmt.Println("Установлена последняя версия", version.Version)
+		}
+	case "version", "--version", "-v":
+		fmt.Println("NetMonitor Agent", version.Version, version.Variant)
+	default:
+		fmt.Printf(usage, version.Version)
+		os.Exit(2)
+	}
+}
+
+func applyFlags(cmd string, cfg *agent.Config, args []string) {
+	fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+	server := fs.String("server", "", "адрес сервера администратора")
+	key := fs.String("key", "", "ключ агента")
+	fp := fs.String("fp", "", "SHA-256 отпечаток сертификата сервера")
+	name := fs.String("name", "", "отображаемое имя сервера")
+	interval := fs.Int("interval", 0, "интервал отчётов, секунд")
+	autoUpd := fs.String("autoupdate", "", "true/false")
+	fs.Parse(args)
+	if *server != "" {
+		newSrv := agent.NormalizeServer(*server)
+		if newSrv != cfg.Server && *fp == "" {
+			cfg.Fingerprint = "" // new server: trust on first connection
+		}
+		cfg.Server = newSrv
+	}
+	if *key != "" {
+		cfg.Key = strings.TrimSpace(*key)
+	}
+	if *fp != "" {
+		cfg.Fingerprint = strings.ToLower(strings.ReplaceAll(*fp, ":", ""))
+	}
+	if *name != "" {
+		cfg.Name = *name
+	}
+	if *interval >= 10 {
+		cfg.Interval = *interval
+	}
+	if *autoUpd != "" {
+		cfg.AutoUpdate = *autoUpd == "true" || *autoUpd == "1"
+	}
+}
+
+func needAdmin(cmd string, args []string) {
+	if !winapi.Supported || winapi.IsAdmin() {
+		return
+	}
+	exe, _ := os.Executable()
+	q := []string{cmd}
+	for _, a := range args {
+		q = append(q, `"`+strings.ReplaceAll(a, `"`, `\"`)+`"`)
+	}
+	fmt.Println("Требуются права администратора — запрос повышения прав…")
+	if err := winapi.ShellExecute("runas", exe, strings.Join(q, " "), "", 1); err != nil {
+		check(err)
+	}
+	os.Exit(0)
+}
+
+func printStatus() {
+	cfg, _ := agent.LoadConfig()
+	fmt.Println("\nСлужба:   ", winapi.ServiceState(agent.ServiceName))
+	if cfg != nil {
+		fmt.Println("Сервер:   ", orDash(cfg.Server))
+		k := cfg.Key
+		if len(k) > 6 {
+			k = k[:6] + "…"
+		}
+		fmt.Println("Ключ:     ", orDash(k))
+		fmt.Println("Интервал: ", cfg.Interval, "с")
+		fmt.Println("Данные:   ", agent.Dir())
+	}
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "—"
+	}
+	return s
+}
+
+func check(err error) {
+	if err != nil {
+		fmt.Fprintln(os.Stderr, "Ошибка:", err)
+		os.Exit(1)
+	}
+}

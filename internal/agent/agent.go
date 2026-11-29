@@ -1,0 +1,211 @@
+package agent
+
+import (
+	"bytes"
+	"compress/gzip"
+	"context"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+)
+
+// ErrRestart is returned by Run when the agent installed an update and
+// must be restarted.
+var ErrRestart = errors.New("restart required")
+
+// AssetName is the release file this binary updates itself from.
+func AssetName() string {
+	if version.Variant == "legacy" {
+		return "NetMonitorAgent-legacy.exe"
+	}
+	return "NetMonitorAgent.exe"
+}
+
+// NormalizeServer turns "1.2.3.4" or "host:8766" into a full URL.
+func NormalizeServer(s string) string {
+	s = strings.TrimSpace(strings.TrimRight(s, "/"))
+	if s == "" {
+		return ""
+	}
+	if !strings.Contains(s, "://") {
+		s = "https://" + s
+	}
+	rest := s[strings.Index(s, "://")+3:]
+	if !strings.Contains(rest, ":") {
+		s += ":8766"
+	}
+	return s
+}
+
+func (c *Config) httpClient() *http.Client {
+	tr := &http.Transport{
+		Proxy:               http.ProxyFromEnvironment,
+		TLSHandshakeTimeout: 15 * time.Second,
+		TLSClientConfig: &tls.Config{
+			// The administrator uses a self-signed certificate; instead of a CA
+			// chain we pin its SHA-256 fingerprint (trust on first use).
+			InsecureSkipVerify: true,
+			VerifyConnection: func(cs tls.ConnectionState) error {
+				if len(cs.PeerCertificates) == 0 {
+					return errors.New("сервер не предоставил сертификат")
+				}
+				sum := sha256.Sum256(cs.PeerCertificates[0].Raw)
+				fp := hex.EncodeToString(sum[:])
+				want := strings.ToLower(strings.ReplaceAll(c.Fingerprint, ":", ""))
+				if want == "" {
+					c.Fingerprint = fp
+					if err := c.Save(); err == nil {
+						log.Printf("Сохранён отпечаток сертификата сервера: %s", fp)
+					}
+					return nil
+				}
+				if fp != want {
+					return fmt.Errorf("отпечаток сертификата сервера не совпадает (ожидался %s…, получен %s…). Возможна подмена сервера", want[:12], fp[:12])
+				}
+				return nil
+			},
+		},
+	}
+	return &http.Client{Transport: tr, Timeout: 60 * time.Second}
+}
+
+// Send posts a report to the administrator.
+func (c *Config) Send(r *report.Report) (*report.Reply, error) {
+	if c.Server == "" || c.Key == "" {
+		return nil, errors.New("не настроены адрес сервера и ключ (выполните: NetMonitorAgent.exe config --server ... --key ...)")
+	}
+	var buf bytes.Buffer
+	gz := gzip.NewWriter(&buf)
+	json.NewEncoder(gz).Encode(r)
+	gz.Close()
+	req, err := http.NewRequest("POST", NormalizeServer(c.Server)+"/api/v1/report", &buf)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Content-Encoding", "gzip")
+	req.Header.Set("Authorization", "Bearer "+c.Key)
+	req.Header.Set("User-Agent", "NetMonitorAgent/"+version.Version)
+	resp, err := c.httpClient().Do(req)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	body, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if resp.StatusCode != 200 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		json.Unmarshal(body, &e)
+		if e.Error == "" {
+			e.Error = strings.TrimSpace(string(body))
+		}
+		return nil, fmt.Errorf("сервер ответил %d: %s", resp.StatusCode, e.Error)
+	}
+	var rep report.Reply
+	if err := json.Unmarshal(body, &rep); err != nil {
+		return nil, err
+	}
+	return &rep, nil
+}
+
+// Run executes the reporting loop until stop is closed.
+func Run(stop <-chan struct{}) error {
+	updater.CleanupOld()
+	cfg, err := LoadConfig()
+	if err != nil {
+		return err
+	}
+	log.Printf("NetMonitor Agent %s запущен. Сервер: %s", version.Version, cfg.Server)
+	col := NewCollector(stop)
+	interval := time.Duration(cfg.Interval) * time.Second
+	nextUpdate := time.Now().Add(2 * time.Minute)
+	failures := 0
+	timer := time.NewTimer(5 * time.Second) // first report shortly after start
+	defer timer.Stop()
+	for {
+		select {
+		case <-stop:
+			log.Printf("Агент остановлен")
+			return nil
+		case <-timer.C:
+		}
+		// reload config to pick up changes made with "config"
+		if c2, err := LoadConfig(); err == nil {
+			cfg = c2
+		}
+		rep := col.Collect(time.Duration(cfg.HeavyMin)*time.Minute, cfg.Name)
+		reply, err := cfg.Send(rep)
+		if err != nil {
+			failures++
+			if failures == 1 || failures%10 == 0 {
+				log.Printf("Ошибка отправки отчёта (%d): %v", failures, err)
+			}
+		} else {
+			if failures > 0 {
+				log.Printf("Связь с сервером восстановлена")
+			}
+			failures = 0
+			if reply.Interval >= 10 {
+				interval = time.Duration(reply.Interval) * time.Second
+			}
+		}
+		if cfg.AutoUpdate && time.Now().After(nextUpdate) {
+			nextUpdate = time.Now().Add(time.Duration(cfg.UpdateHours) * time.Hour)
+			if updated, err := SelfUpdate(); err != nil {
+				log.Printf("Автообновление: %v", err)
+			} else if updated {
+				return ErrRestart
+			}
+		}
+		wait := interval
+		if failures > 0 && interval > 30*time.Second {
+			wait = 30 * time.Second // retry sooner while the server is unreachable
+		}
+		timer.Reset(wait)
+	}
+}
+
+// SelfUpdate downloads and installs a newer agent from GitHub Releases.
+func SelfUpdate() (bool, error) {
+	if updater.IsDev() {
+		return false, nil
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
+	defer cancel()
+	rel, err := updater.Latest(ctx)
+	if err != nil {
+		return false, err
+	}
+	if !updater.Newer(rel.Version(), version.Version) {
+		return false, nil
+	}
+	log.Printf("Найдена новая версия %s, загрузка %s…", rel.Version(), AssetName())
+	exe, err := os.Executable()
+	if err != nil {
+		return false, err
+	}
+	newExe := filepath.Join(filepath.Dir(exe), "NetMonitorAgent.new.exe")
+	if err := updater.Download(ctx, rel, AssetName(), newExe); err != nil {
+		return false, err
+	}
+	if err := updater.ReplaceExecutable(newExe); err != nil {
+		return false, err
+	}
+	log.Printf("Агент обновлён до версии %s, перезапуск", rel.Version())
+	return true, nil
+}

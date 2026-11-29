@@ -1,0 +1,188 @@
+name: Сборка и релиз
+
+# Каждый push собирает программу. Успешная сборка ветки main получает
+# следующий порядковый номер (1.0.N), публикуется как GitHub Release с
+# описанием изменений, после чего установленные копии NetMonitor и агентов
+# обновляются автоматически.
+on:
+  push:
+    branches: ['**']
+    paths-ignore: ['**.md', 'docs/**', '.gitignore']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+env:
+  PKG: github.com/zigorminsk-debug/dashboard-client/internal/version
+
+jobs:
+  version:
+    name: Номер сборки
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      number: ${{ steps.v.outputs.number }}
+      release: ${{ steps.v.outputs.release }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - id: v
+        name: Вычислить версию
+        run: |
+          base=$(tr -d ' \r\n' < VERSION)
+          # номер = последний опубликованный номер + 1 (номер получают только успешные сборки)
+          last=$(git tag -l 'v*' | sed -nE 's/^v[0-9]+\.[0-9]+\.([0-9]+)$/\1/p' | sort -n | tail -1)
+          n=$(( ${last:-0} + 1 ))
+          release=false
+          if [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_EVENT_NAME" != "pull_request" ]]; then release=true; fi
+          echo "version=$base.$n" >> "$GITHUB_OUTPUT"
+          echo "number=$n" >> "$GITHUB_OUTPUT"
+          echo "release=$release" >> "$GITHUB_OUTPUT"
+          echo "Версия: $base.$n, релиз: $release"
+
+  build:
+    name: Сборка Windows
+    needs: version
+    runs-on: windows-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+          cache: false
+
+      - name: Проверки (vet, тесты)
+        shell: bash
+        run: |
+          go version
+          go vet ./...
+          go test ./...
+          GOOS=linux go vet ./...
+
+      - name: Ресурсы exe (иконка, манифест)
+        shell: bash
+        run: |
+          go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico assets/netmonitor.ico -manifest assets/netmonitor.manifest -o cmd/netmonitor/rsrc_windows_amd64.syso
+          go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico assets/agent.ico -manifest assets/agent.manifest -o cmd/netmonitor-agent/rsrc_windows_amd64.syso
+
+      - name: Сборка NetMonitor и агента
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+        run: |
+          mkdir -p dist
+          LD="-s -w -X $PKG.Version=$VERSION -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuildDate=$(date -u +%Y-%m-%dT%H:%MZ)"
+          go build -trimpath -ldflags "$LD -H windowsgui" -o dist/NetMonitor.exe ./cmd/netmonitor
+          go build -trimpath -ldflags "$LD" -o dist/NetMonitorAgent.exe ./cmd/netmonitor-agent
+
+      # Go 1.21+ не поддерживает Windows 7/8.1/Server 2008 R2/2012, поэтому
+      # для старых серверов агент собирается Go 1.20.
+      - uses: actions/setup-go@v5
+        with:
+          go-version: '1.20'
+          cache: false
+
+      - name: Сборка агента для старых Windows
+        shell: bash
+        env:
+          GOOS: windows
+          GOARCH: amd64
+          CGO_ENABLED: '0'
+          GOTOOLCHAIN: local
+        run: |
+          go version
+          LD="-s -w -X $PKG.Version=$VERSION -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuildDate=$(date -u +%Y-%m-%dT%H:%MZ) -X $PKG.Variant=legacy"
+          go build -trimpath -ldflags "$LD" -o dist/NetMonitorAgent-legacy.exe ./cmd/netmonitor-agent
+
+      - name: Установка Inno Setup
+        shell: pwsh
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+          }
+
+      - name: Сборка установщиков setup.exe
+        shell: pwsh
+        run: |
+          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          & $iscc /Qp "/DAppVersion=$env:VERSION" installer\netmonitor.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & $iscc /Qp "/DAppVersion=$env:VERSION" installer\agent.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Контрольные суммы
+        shell: bash
+        run: |
+          cd dist
+          sha256sum *.exe | sed 's/ \*/  /' > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -la
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: NetMonitor-${{ env.VERSION }}
+          path: dist/
+          if-no-files-found: error
+
+  release:
+    name: Публикация релиза
+    needs: [version, build]
+    if: needs.version.outputs.release == 'true'
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NUMBER: ${{ needs.version.outputs.number }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: NetMonitor-${{ env.VERSION }}
+          path: dist
+
+      - name: Описание изменений
+        run: |
+          prev=$(git tag -l 'v*' --sort=-v:refname | head -1)
+          if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
+          {
+            echo "## NetMonitor $VERSION — сборка №$NUMBER"
+            echo
+            echo "### Что изменилось"
+            git log --no-merges --reverse --pretty=format:'- **%s** (%h)%n%w(0,2,2)%b' $range | sed '/^[[:space:]]*$/d'
+            echo
+            echo
+            if [ -n "$prev" ]; then
+              echo "Полный список изменений: https://github.com/$GITHUB_REPOSITORY/compare/$prev...v$VERSION"
+              echo
+            fi
+            echo "### Файлы"
+            echo "- **NetMonitor-Setup.exe** — установщик программы администратора (Windows 10/11)"
+            echo "- **NetMonitorAgent-Setup.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
+            echo "- **NetMonitor.exe**, **NetMonitorAgent.exe**, **NetMonitorAgent-legacy.exe** — исполняемые файлы для автообновления и портативного запуска"
+            echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
+            echo
+            echo "Установленные копии обновятся автоматически в течение нескольких часов."
+          } > notes.md
+          cat notes.md
+
+      - name: Создать релиз
+        run: |
+          gh release create "v$VERSION" dist/* \
+            --title "NetMonitor $VERSION" \
+            --notes-file notes.md \
+            --target "$GITHUB_SHA"

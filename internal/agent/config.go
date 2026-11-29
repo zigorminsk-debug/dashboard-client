@@ -1,0 +1,100 @@
+// Package agent implements NetMonitor Agent which runs on client servers
+// as a Windows service and reports system health to the administrator.
+package agent
+
+import (
+	"encoding/json"
+	"io"
+	"log"
+	"os"
+	"path/filepath"
+	"runtime"
+)
+
+// ServiceName is the Windows service name of the agent.
+const ServiceName = "NetMonitorAgent"
+
+// Config is stored in %ProgramData%\NetMonitorAgent\config.json.
+type Config struct {
+	Server      string `json:"server"`      // https://admin-host:8766
+	Key         string `json:"key"`         // client or global agent key
+	Fingerprint string `json:"fingerprint"` // pinned SHA-256 of the admin TLS certificate
+	Interval    int    `json:"interval"`    // seconds between reports
+	HeavyMin    int    `json:"heavyMinutes"`
+	Name        string `json:"name"` // optional display name instead of the hostname
+	AutoUpdate  bool   `json:"autoUpdate"`
+	UpdateHours int    `json:"updateHours"`
+}
+
+// Dir returns the agent data directory.
+func Dir() string {
+	if d := os.Getenv("NM_AGENT_DIR"); d != "" {
+		return d
+	}
+	if runtime.GOOS == "windows" {
+		pd := os.Getenv("ProgramData")
+		if pd == "" {
+			pd = `C:\ProgramData`
+		}
+		return filepath.Join(pd, "NetMonitorAgent")
+	}
+	return filepath.Join(os.TempDir(), "NetMonitorAgent")
+}
+
+func configPath() string { return filepath.Join(Dir(), "config.json") }
+
+// LoadConfig reads the configuration (defaults when missing).
+func LoadConfig() (*Config, error) {
+	c := &Config{Interval: 60, HeavyMin: 5, AutoUpdate: true, UpdateHours: 6}
+	b, err := os.ReadFile(configPath())
+	if err != nil && !os.IsNotExist(err) {
+		return nil, err
+	}
+	if err == nil {
+		if err := json.Unmarshal(b, c); err != nil {
+			return nil, err
+		}
+	}
+	if c.Interval < 10 {
+		c.Interval = 60
+	}
+	if c.HeavyMin < 1 {
+		c.HeavyMin = 5
+	}
+	if c.UpdateHours < 1 {
+		c.UpdateHours = 6
+	}
+	return c, nil
+}
+
+// Save writes the configuration.
+func (c *Config) Save() error {
+	if err := os.MkdirAll(Dir(), 0700); err != nil {
+		return err
+	}
+	b, _ := json.MarshalIndent(c, "", "  ")
+	tmp := configPath() + ".tmp"
+	if err := os.WriteFile(tmp, b, 0600); err != nil {
+		return err
+	}
+	return os.Rename(tmp, configPath())
+}
+
+// SetupLog directs log output to agent.log (and stderr when interactive).
+func SetupLog(interactive bool) {
+	os.MkdirAll(Dir(), 0700)
+	path := filepath.Join(Dir(), "agent.log")
+	if st, err := os.Stat(path); err == nil && st.Size() > 2*1024*1024 {
+		os.Remove(path + ".1")
+		os.Rename(path, path+".1")
+	}
+	f, err := os.OpenFile(path, os.O_CREATE|os.O_APPEND|os.O_WRONLY, 0600)
+	if err != nil {
+		return
+	}
+	if interactive {
+		log.SetOutput(io.MultiWriter(os.Stderr, f))
+	} else {
+		log.SetOutput(f)
+	}
+}

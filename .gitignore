@@ -1,0 +1,6 @@
+/dist/
+/build/
+*.syso
+*.exe
+/installer/Output/
+/.tmp/
