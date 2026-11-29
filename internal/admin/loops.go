@@ -17,11 +17,14 @@ func (a *App) minuteLoop() {
 	defer t.Stop()
 	lastHistSave := time.Now()
 	lastPrune := time.Time{}
+	lastTick := time.Now()
 	for {
 		select {
 		case <-a.quit:
 			return
 		case now := <-t.C:
+			a.aliveTick(lastTick, now)
+			lastTick = now
 			a.dailyCheck(now)
 			a.dataBackupCheck(now)
 			if now.Sub(lastHistSave) >= 10*time.Minute {

@@ -93,6 +93,28 @@ foreach ($ln in @('Veeam Agent', 'Veeam Backup')) {
     O 'VEEAM' @{job=$job; lastrun=$r.TimeCreated.ToUniversalTime().ToString('o'); level=$r.Level; last=$okt; msg=$m}
   }
 }
+# ---- backups: Task Scheduler jobs that look like backups (1C/SQL dump scripts, archivers)
+$script:tc = 0
+function TF($f) {
+  foreach ($t in @($f.GetTasks(1))) {
+    if ($script:tc -ge 30) { return }
+    if (-not $t -or -not $t.Enabled) { continue }
+    $txt = $t.Name + ' ' + $t.Path; $robo = 0
+    try {
+      $txt += ' ' + $t.Definition.RegistrationInfo.Description
+      foreach ($ac in $t.Definition.Actions) { if ($ac.Type -eq 0) { $txt += ' ' + $ac.Path + ' ' + $ac.Arguments } }
+    } catch {}
+    if ($txt -notmatch '(?i)backup|бэкап|бекап|резервн|архив|archiv|dump|выгрузк|wbadmin') { continue }
+    if ($txt -match '(?i)robocopy') { $robo = 1 }
+    $lr = $t.LastRunTime
+    if (-not $lr -or $lr.Year -lt 2001) { continue }
+    $nx = ''; try { if ($t.NextRunTime.Year -gt 2000) { $nx = $t.NextRunTime.ToUniversalTime().ToString('o') } } catch {}
+    O 'TASK' @{name=$t.Name; path=$t.Path; lastrun=$lr.ToUniversalTime().ToString('o'); res=$t.LastTaskResult; next=$nx; missed=$t.NumberOfMissedRuns; robo=$robo}
+    $script:tc++
+  }
+  foreach ($sf in @($f.GetFolders(0))) { if ($sf -and $sf.Path -notlike '\Microsoft*') { TF $sf } }
+}
+try { $sch = New-Object -ComObject Schedule.Service; $sch.Connect(); TF $sch.GetFolder('\') } catch {}
 # ---- 1C:Enterprise, MS SQL Server, PostgreSQL
 $apps = @(Get-WmiObject Win32_Service | Where-Object { ($_.Name -like 'MSSQL*' -and $_.Name -notlike 'MSSQLFDLauncher*' -and $_.Name -notlike 'MSSQLLaunchpad*') -or $_.Name -like 'SQLAgent*' -or $_.Name -eq 'SQLSERVERAGENT' -or $_.Name -like 'postgresql*' -or $_.Name -like '1C:Enterprise*' -or $_.PathName -like '*ragent.exe*' })
 foreach ($s in $apps) {
@@ -244,6 +266,8 @@ func collectHeavy() *heavyData {
 				b.Result = "Failed"
 			}
 			h.Backups = append(h.Backups, b)
+		case "TASK":
+			h.Backups = append(h.Backups, taskBackup(kv))
 		case "APP":
 			h.Apps = append(h.Apps, report.AppService{Kind: appKind(kv["name"]), Name: kv["name"], Display: kv["display"], State: kv["state"],
 				StartMode: kv["mode"], Version: versionRe.FindString(kv["path"]), MemMB: num(kv["mem"])})

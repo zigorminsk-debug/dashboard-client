@@ -119,12 +119,31 @@ type Report struct {
 	LanScanAt   time.Time     `json:"lanScanAt,omitempty"`
 	FailedSends int           `json:"failedSends,omitempty"`
 	LastSendErr string        `json:"lastSendError,omitempty"`
+	// Watch: this agent watches the NetMonitor server (see Reply.Watch);
+	// WatchSent is the time of its last Telegram message about the server,
+	// WatchErr the error of the last attempt.
+	WatchCapable bool      `json:"watchCapable,omitempty"` // this agent version can be a watcher
+	Watching     bool      `json:"watching,omitempty"`
+	WatchSent    time.Time `json:"watchSent,omitempty"`
+	WatchErr     string    `json:"watchErr,omitempty"`
+}
+
+// Watch makes an agent a watcher of the NetMonitor server: when its reports
+// cannot be delivered for AfterMin minutes (the computer with NetMonitor is
+// off, has no internet or the program hangs) the agent writes to Telegram
+// itself. Backup watchers (Role 1) wait 5 more minutes.
+type Watch struct {
+	Token    string   `json:"token"`
+	Chats    []string `json:"chats"`
+	AfterMin int      `json:"afterMin"`
+	Server   string   `json:"server"` // name of the NetMonitor computer
+	Role     int      `json:"role"`
 }
 
 // Backup is the state of one backup source.
 type Backup struct {
 	Name    string    `json:"name"`
-	Kind    string    `json:"kind"` // folder, wsb, veeam
+	Kind    string    `json:"kind"` // folder, wsb, veeam, task (Task Scheduler job)
 	Path    string    `json:"path,omitempty"`
 	Last    time.Time `json:"last"`              // newest file / last successful backup
 	LastRun time.Time `json:"lastRun,omitempty"` // last run with any result
@@ -135,6 +154,22 @@ type Backup struct {
 	MaxAgeH int       `json:"maxAgeHours,omitempty"`
 	Message string    `json:"message,omitempty"`
 	Error   string    `json:"error,omitempty"`
+
+	// Folder checks (agent 1.0.6+): the newest file and the usual size of
+	// earlier files with the same name pattern, the free space of the volume.
+	Sized       bool   `json:"sized,omitempty"` // NewestSize is known (0 = empty file)
+	NewestSize  uint64 `json:"newestSize,omitempty"`
+	TypicalSize uint64 `json:"typicalSize,omitempty"` // median of up to 7 earlier similar files
+	Similar     int    `json:"similar,omitempty"`     // how many earlier similar files were found
+	Growing     bool   `json:"growing,omitempty"`     // newest file is still being written
+	MinMB       int    `json:"minMB,omitempty"`       // the administrator's minimum size
+	Free        uint64 `json:"free,omitempty"`        // free bytes on the volume
+	Total       uint64 `json:"total,omitempty"`
+	// Task Scheduler jobs: the exit code and missed runs; no age check.
+	Code   string    `json:"code,omitempty"`
+	Missed int       `json:"missed,omitempty"`
+	Next   time.Time `json:"next,omitempty"`
+	NoAge  bool      `json:"noAge,omitempty"`
 }
 
 // AppService is a business-critical service (1C, SQL ...).
@@ -168,6 +203,7 @@ type BackupTask struct {
 	Path        string `json:"path"`
 	Mask        string `json:"mask,omitempty"` // e.g. *.bak;*.zip
 	MaxAgeHours int    `json:"maxAgeHours"`
+	MinMB       int    `json:"minMB,omitempty"` // the newest file must be at least this big
 }
 
 // Command is a remote action requested by the administrator.
@@ -203,6 +239,10 @@ type Reply struct {
 	ProbesSet  bool    `json:"probesSet,omitempty"`
 	Probes     []Probe `json:"probes,omitempty"`
 	LanScanMin int     `json:"lanScanMin,omitempty"`
+	// WatchSet is true when Watch carries the current watcher settings
+	// (nil = this agent is not a watcher).
+	WatchSet bool   `json:"watchSet,omitempty"`
+	Watch    *Watch `json:"watch,omitempty"`
 }
 
 // Check is the outcome of a single probe (ping, tcp/3389, http).

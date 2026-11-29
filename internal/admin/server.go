@@ -21,6 +21,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"sort"
@@ -115,6 +116,7 @@ func (a *App) guiHandler() http.Handler {
 			}
 		}
 		r.Header.Del("X-NM-Role")
+		r.Header.Del("X-NM-User")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		if a.rc != nil && strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/local/") {
@@ -174,6 +176,40 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		readJSON(r, &req)
 		a.CheckNow(req.ID)
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "take" && m == "POST":
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		who, _ := url.QueryUnescape(r.Header.Get("X-NM-User"))
+		if who == "" {
+			who = localAdminName()
+		}
+		if !a.TakeAlert(req.ID, who, "ui") {
+			writeErr(w, 400, "тревога не найдена или уже закрыта")
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "diag" && m == "POST":
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		d, err := a.DiagNow(req.ID)
+		if err != nil {
+			writeErr(w, 404, err.Error())
+			return
+		}
+		writeJSON(w, d)
+	case len(seg) == 2 && seg[0] == "diag" && m == "GET":
+		d := a.diagFor(seg[1])
+		if d == nil {
+			writeErr(w, 404, "диагностика ещё не выполнялась")
+			return
+		}
+		writeJSON(w, d)
+	case p == "watch" && m == "GET":
+		a.apiWatch(w)
 	case p == "ack" && m == "POST":
 		var req struct {
 			ID string `json:"id"`
@@ -181,6 +217,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		readJSON(r, &req)
 		a.Ack(req.ID)
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "backupjobs" && m == "GET":
+		a.apiBackupJobs(w, r)
 	case p == "events" && m == "GET":
 		a.apiEvents(w, r)
 	case p == "settings" && m == "GET":
@@ -565,6 +603,9 @@ func cleanBackupRules(in []BackupRule) []BackupRule {
 		if b.MaxAgeHours <= 0 {
 			b.MaxAgeHours = 26
 		}
+		if b.MinMB < 0 {
+			b.MinMB = 0
+		}
 		out = append(out, b)
 	}
 	return out
@@ -921,7 +962,8 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 			alerts = append(alerts, al)
 		}
 	}
-	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts})
+	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
+		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings)})
 }
 
 func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {

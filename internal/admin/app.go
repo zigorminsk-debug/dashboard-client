@@ -53,6 +53,7 @@ type HostStatus struct {
 	Dependent string      `json:"dependent,omitempty"`
 	SNMP      *SNMPStatus `json:"snmp,omitempty"`
 	Router    *RouterInfo `json:"router,omitempty"` // SSH: state and config backups
+	Diag      string      `json:"diag,omitempty"`   // verdict of the diagnostics of the current outage
 	next      time.Time
 	snmpNext  time.Time
 	snmpBusy  bool
@@ -135,6 +136,9 @@ type App struct {
 
 	rc      *remoteConn // workstation mode: connection to the server
 	rcState remoteState
+
+	diags     map[string]*Diag // host ID -> last diagnostics (diag.go)
+	diagNetFn *diagRunner      // tests: fake network
 }
 
 // HeartbeatInfo is the state of the external heartbeat (dead man's switch).
@@ -285,6 +289,7 @@ func (a *App) Run() error {
 		log.Printf("NetMonitor остановлен")
 		return nil
 	}
+	a.checkDowntime(time.Now())
 	a.restartAgentServer()
 	go a.saver()
 	go a.monitorLoop()
@@ -307,6 +312,7 @@ func (a *App) Run() error {
 	a.saveAgents()
 	a.saveIncidents()
 	a.history.Save(a.historyPath())
+	a.writeAlive(true)
 	if a.tray != nil {
 		a.tray.Remove()
 	}
@@ -580,7 +586,7 @@ func (a *App) applyCheckLocked(c *Client, h Host, res checkResult, s Settings, n
 	a.history.Add("host:"+h.ID+":up", now, up)
 	clientName := c.Name
 	if res.ok {
-		st.LatencyMs, st.Via, st.ViaLabel, st.LastError, st.Fails, st.postponed = res.ms, res.via, res.label, "", 0, 0
+		st.LatencyMs, st.Via, st.ViaLabel, st.LastError, st.Fails, st.postponed, st.Diag = res.ms, res.via, res.label, "", 0, 0, ""
 		if st.State != "up" {
 			wasDown := st.State == "down"
 			st.State, st.Since = "up", now
@@ -640,6 +646,9 @@ func (a *App) applyCheckLocked(c *Client, h Host, res checkResult, s Settings, n
 	a.raiseLocked(alertSpec{Key: "host:" + h.ID, ClientID: c.ID, HostID: h.ID, Severity: "critical",
 		Title:   fmt.Sprintf("%s: %s не отвечает", clientName, h.Name),
 		Message: kindName(h.Kind) + ": " + res.err})
+	if !c.IsPaused(now) {
+		a.startDiagLocked(c, h, true, false) // why is it down? (once per outage)
+	}
 	a.mergeChildrenLocked(c, h.ID, now)
 	a.refreshParentAlertLocked(c, h.ID)
 }

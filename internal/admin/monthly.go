@@ -207,18 +207,17 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 			rc.Disks = append(rc.Disks, rd)
 		}
 		for _, b := range r.Report.Backups {
-			rb := reportBackup{Agent: r.Hostname, Name: b.Name, Last: fmtTime(b.Last), OK: true, Status: "в норме"}
-			maxAge := b.MaxAgeH
-			if maxAge <= 0 {
-				maxAge = s.BackupMaxAgeHours
+			if backupIgnored(b, s) {
+				continue
 			}
-			switch {
-			case b.Error != "":
-				rb.OK, rb.Status = false, b.Error
-			case strings.EqualFold(b.Result, "Failed"):
-				rb.OK, rb.Status = false, "ошибка"
-			case b.Last.IsZero() || (maxAge > 0 && now.Sub(b.Last) > time.Duration(maxAge)*time.Hour):
-				rb.OK, rb.Status = false, "устарела"
+			v := backupVerdict(b, s, now)
+			last := b.Last
+			if b.Kind == "task" && last.IsZero() {
+				last = b.LastRun
+			}
+			rb := reportBackup{Agent: r.Hostname, Name: b.Name, Last: fmtTime(last), OK: v.Sev == "ok", Status: v.Status}
+			if b.Error != "" {
+				rb.Status = b.Error
 			}
 			rc.Backups = append(rc.Backups, rb)
 		}

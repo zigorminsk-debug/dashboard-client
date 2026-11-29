@@ -88,9 +88,18 @@ func (a *App) tgCall(token, method string, payload, out interface{}, timeout tim
 }
 
 func (a *App) sendTelegramTo(chat, text string, kb [][]tgButton, silent bool) (int, error) {
+	return a.sendTelegramReply(chat, text, kb, silent, 0)
+}
+
+// sendTelegramReply sends a message, as a reply to replyTo when it is set.
+func (a *App) sendTelegramReply(chat, text string, kb [][]tgButton, silent bool, replyTo int) (int, error) {
 	s := a.Settings()
 	payload := map[string]interface{}{"chat_id": chat, "text": text, "parse_mode": "HTML",
 		"disable_web_page_preview": true, "disable_notification": silent}
+	if replyTo > 0 {
+		payload["reply_to_message_id"] = replyTo
+		payload["allow_sending_without_reply"] = true
+	}
 	if len(kb) > 0 {
 		var rows [][]map[string]string
 		for _, row := range kb {
@@ -119,6 +128,42 @@ func (a *App) sendTelegram(text string, kb [][]tgButton, silent bool) []tgMsgRef
 		refs = append(refs, tgMsgRef{chat, id})
 	}
 	return refs
+}
+
+// sendTelegramThread sends a follow-up of an incident: as a reply to the
+// alert message in every chat where it was sent, otherwise as a new message.
+func (a *App) sendTelegramThread(incidentID, text string, silent bool) {
+	replies := map[string]int{}
+	for try := 0; incidentID != "" && try < 6; try++ {
+		if try > 0 {
+			time.Sleep(2 * time.Second) // the alert message may still be on its way
+		}
+		a.mu.RLock()
+		for k, id := range a.tgMsgs {
+			if id != incidentID {
+				continue
+			}
+			if i := strings.LastIndex(k, ":"); i > 0 {
+				if n, err := strconv.Atoi(k[i+1:]); err == nil && n > replies[k[:i]] {
+					replies[k[:i]] = n
+				}
+			}
+		}
+		a.mu.RUnlock()
+		if len(replies) > 0 {
+			break
+		}
+	}
+	var refs []tgMsgRef
+	for _, chat := range tgChats(a.Settings()) {
+		id, err := a.sendTelegramReply(chat, text, nil, silent, replies[chat])
+		if err != nil {
+			log.Printf("telegram %s: %v", chat, err)
+			continue
+		}
+		refs = append(refs, tgMsgRef{chat, id})
+	}
+	a.rememberTgMessages(refs, incidentID) // a reply to it is a comment too
 }
 
 func (a *App) testTelegram() error {
@@ -293,6 +338,20 @@ func (a *App) tgCallback(data string, from tgUser) string {
 	case "chk":
 		a.CheckNow(p[1])
 		return "🔄 Проверка запущена"
+	case "take":
+		who := strings.TrimPrefix(tgAuthor(&from), " — ")
+		if who == "" {
+			who = "Telegram"
+		}
+		if a.TakeAlert(p[1], who, "telegram") {
+			return "🛠 Вы взяли тревогу в работу"
+		}
+		return "Тревога уже закрыта"
+	case "dia":
+		if _, err := a.DiagNowTelegram(p[1]); err != nil {
+			return err.Error()
+		}
+		return "🔎 Диагностика запущена — результат придёт сообщением"
 	}
 	return "Неизвестная команда"
 }
@@ -305,6 +364,7 @@ const tgHelp = `<b>Команды NetMonitor</b>
 /resume клиент — возобновить мониторинг
 /check [клиент] — проверить узлы сейчас
 /client название — карточка клиента (контакты, провайдер, что делать)
+/backups — резервные копии: что устарело или сломано
 /mute, /unmute — звук на компьютере администратора
 Ответ на сообщение о сбое — комментарий к инциденту.`
 
@@ -539,6 +599,8 @@ func (a *App) tgCommand(text string) string {
 		}
 		a.CheckNow(id)
 		return "🔄 Проверка запущена. Результат — /status через несколько секунд."
+	case "/backups", "/бэкапы", "/копии":
+		return a.backupsText()
 	case "/client", "/клиент":
 		a.mu.RLock()
 		defer a.mu.RUnlock()

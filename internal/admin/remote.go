@@ -118,7 +118,9 @@ func remoteForbidden(p, method, role string) string {
 		}
 		return ""
 	}
-	if method == "POST" && (p == "check" || p == "ack") {
+	// operational actions of the duty administrator: check, acknowledge,
+	// "taking" an alert and diagnostics change nothing in the configuration
+	if method == "POST" && (p == "check" || p == "ack" || p == "take" || p == "diag") {
 		return ""
 	}
 	return "недостаточно прав: у этого рабочего места роль «только просмотр»"
@@ -139,6 +141,7 @@ func (a *App) remoteHandler() http.Handler {
 	files := http.FileServer(http.FS(static))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("X-NM-Role") // set below, never trusted from the network
+		r.Header.Del("X-NM-User")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-NetMonitor-Version", version.Version)
@@ -203,6 +206,7 @@ func (a *App) remoteHandler() http.Handler {
 			return
 		}
 		r.Header.Set("X-NM-Role", u.Role)
+		r.Header.Set("X-NM-User", url.QueryEscape(u.Name))
 		a.apiRouter(w, r)
 	})
 }
@@ -491,6 +495,7 @@ func newRemoteConn(ci *connInfo) *remoteConn {
 			req.Header.Set("Authorization", "Bearer "+ci.token)
 			req.Header.Del("Cookie")
 			req.Header.Del("X-NM-Role")
+			req.Header.Del("X-NM-User")
 			req.Header.Del("X-Forwarded-For")
 		},
 		Transport: tr,
@@ -611,6 +616,12 @@ func (a *App) remoteLoop() {
 			}
 			if failures == 3 && a.tray != nil { // ~12 s without the server
 				a.tray.Notify("Нет связи с сервером NetMonitor", trimRunes(err.Error(), 200), winapi.NotifyError)
+			}
+			if failures == 15 && a.soundAllowedLocked("") { // ~1 min: tell the administrator out loud
+				winapi.PlayWav(soundWarning)
+				if a.tray != nil {
+					a.tray.Notify("Сервер NetMonitor недоступен уже минуту", "Тревоги о сбоях клиентов сейчас не приходят на это рабочее место", winapi.NotifyError)
+				}
 			}
 			a.rcState.Connected = false
 			a.rcState.Error = err.Error()

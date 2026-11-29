@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"html"
 	"log"
+	"os"
 	"strings"
 	"time"
 
@@ -30,6 +31,9 @@ type Alert struct {
 	IncidentID string     `json:"incidentId,omitempty"`
 	Comments   []Comment  `json:"comments,omitempty"`
 	Silent     bool       `json:"silent,omitempty"` // raised during quiet hours
+	Diag       *Diag      `json:"diag,omitempty"`   // automatic diagnostics (diag.go)
+	TakenBy    string     `json:"takenBy,omitempty"`
+	TakenAt    *time.Time `json:"takenAt,omitempty"`
 }
 
 type alertSpec struct {
@@ -244,8 +248,13 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 				row = append(row, tgButton{Text: "⏸ Обслуживание 1 ч", Data: "p60:" + al.ClientID})
 			}
 			kb = append(kb, row)
+			row2 := []tgButton{{Text: "🛠 Беру в работу", Data: "take:" + al.ID}}
 			if al.HostID != "" {
-				kb = append(kb, []tgButton{{Text: "🔄 Проверить снова", Data: "chk:" + al.HostID}})
+				row2 = append(row2, tgButton{Text: "🔄 Проверить снова", Data: "chk:" + al.HostID})
+			}
+			kb = append(kb, row2)
+			if al.HostID != "" {
+				kb = append(kb, []tgButton{{Text: "🔎 Диагностика", Data: "dia:" + al.HostID}})
 			}
 			text += "\n<i>Ответьте на это сообщение, чтобы добавить комментарий к инциденту</i>"
 		}
@@ -461,4 +470,53 @@ func (a *App) updateTrayLocked() {
 		a.tray.SetIcon(ico)
 	}
 	_ = down
+}
+
+// localAdminName is the name used for actions made on the server itself.
+func localAdminName() string {
+	if h, err := os.Hostname(); err == nil && h != "" {
+		return "администратор на " + h
+	}
+	return "администратор"
+}
+
+// TakeAlert marks an alert as taken by an administrator ("Беру в работу"):
+// it is acknowledged (no repeated siren), the other administrators see who
+// is working on it, and Telegram gets a short notice.
+func (a *App) TakeAlert(id, who, source string) bool {
+	who = strings.TrimSpace(who)
+	if who == "" {
+		who = "администратор"
+	}
+	a.mu.Lock()
+	var al *Alert
+	for _, x := range a.alerts {
+		if x.Active && x.ID == id {
+			al = x
+		}
+	}
+	if al == nil {
+		a.mu.Unlock()
+		return false
+	}
+	now := time.Now()
+	al.TakenBy, al.TakenAt, al.Acked = who, &now, true
+	title, incID := al.Title, al.IncidentID
+	if in := a.findIncident(al.IncidentID); in != nil {
+		in.TakenBy = who
+		if in.AckedAt == nil {
+			in.AckedAt = &now
+		}
+		in.Comments = append(in.Comments, Comment{Time: now, Text: "Взял в работу: " + who, Source: source})
+		al.Comments = in.Comments
+		a.requestIncSave()
+	}
+	a.logLocked("info", al.ClientID, "В работе: "+trimRunes(title, 120), who)
+	a.updateTrayLocked()
+	tg := a.data.Settings.TelegramEnabled
+	a.mu.Unlock()
+	if tg {
+		go a.sendTelegramThread(incID, "🛠 <b>"+html.EscapeString(who)+"</b> взял в работу: "+html.EscapeString(title), true)
+	}
+	return true
 }
