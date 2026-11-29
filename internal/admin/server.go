@@ -1,0 +1,875 @@
+package admin
+
+import (
+	"compress/gzip"
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
+	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
+	"crypto/x509/pkix"
+	"embed"
+	"encoding/hex"
+	"encoding/json"
+	"encoding/pem"
+	"fmt"
+	"io"
+	"io/fs"
+	"log"
+	"math/big"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/assets"
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
+)
+
+//go:embed web
+var webFS embed.FS
+
+var favicon = assets.PNG(64, assets.ColorBrand)
+
+// ---------------------------------------------------------------- GUI server
+
+func (a *App) startGUI() error {
+	s := a.Settings()
+	addr := fmt.Sprintf("127.0.0.1:%d", s.GUIPort)
+	if a.opt.GUIAddr != "" {
+		addr = a.opt.GUIAddr
+	}
+	var ln net.Listener
+	var err error
+	for i := 0; i < 20; i++ { // the previous instance may still be exiting after an update
+		ln, err = net.Listen("tcp", addr)
+		if err == nil {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	if err != nil {
+		return fmt.Errorf("не удалось открыть порт интерфейса %s: %v", addr, err)
+	}
+	host := addr
+	if strings.HasPrefix(host, "0.0.0.0:") {
+		host = "127.0.0.1:" + strings.TrimPrefix(host, "0.0.0.0:")
+	}
+	a.guiURL = "http://" + host + "/?t=" + s.GUIToken
+	srv := &http.Server{Handler: a.guiHandler(), ReadHeaderTimeout: 10 * time.Second}
+	go func() {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("gui server: %v", err)
+		}
+	}()
+	log.Printf("Интерфейс: http://%s/", host)
+	return nil
+}
+
+func (a *App) guiHandler() http.Handler {
+	static, _ := fs.Sub(webFS, "web")
+	files := http.FileServer(http.FS(static))
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/", a.apiRouter)
+	mux.HandleFunc("/favicon.png", func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "image/png")
+		w.Write(favicon)
+	})
+	mux.Handle("/", files)
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !a.opt.Dev {
+			// DNS-rebinding protection
+			h := r.Host
+			if hh, _, err := net.SplitHostPort(h); err == nil {
+				h = hh
+			}
+			if h != "127.0.0.1" && h != "localhost" {
+				http.Error(w, "forbidden host", http.StatusForbidden)
+				return
+			}
+			tok := a.Settings().GUIToken
+			if t := r.URL.Query().Get("t"); t != "" && keyEq(t, tok) {
+				http.SetCookie(w, &http.Cookie{Name: "nm_token", Value: tok, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: time.Now().AddDate(5, 0, 0)})
+				http.Redirect(w, r, "/", http.StatusFound)
+				return
+			}
+			c, err := r.Cookie("nm_token")
+			if err != nil || !keyEq(c.Value, tok) {
+				w.Header().Set("Content-Type", "text/html; charset=utf-8")
+				w.WriteHeader(http.StatusUnauthorized)
+				io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>NetMonitor</title><body style="font-family:Segoe UI,sans-serif;padding:40px;background:#0f1722;color:#e6edf3"><h2>NetMonitor</h2><p>Откройте панель через значок NetMonitor в области уведомлений (возле часов).</p></body>`)
+				return
+			}
+			if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != "GET" && r.Header.Get("X-NetMonitor") != "1" {
+				http.Error(w, "csrf", http.StatusForbidden)
+				return
+			}
+		}
+		w.Header().Set("Cache-Control", "no-store")
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		mux.ServeHTTP(w, r)
+	})
+}
+
+func writeJSON(w http.ResponseWriter, v interface{}) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	json.NewEncoder(w).Encode(v)
+}
+
+func writeErr(w http.ResponseWriter, code int, msg string) {
+	w.Header().Set("Content-Type", "application/json; charset=utf-8")
+	w.WriteHeader(code)
+	json.NewEncoder(w).Encode(map[string]string{"error": msg})
+}
+
+func readJSON(r *http.Request, v interface{}) error {
+	return json.NewDecoder(io.LimitReader(r.Body, 20<<20)).Decode(v)
+}
+
+func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
+	p := strings.TrimPrefix(r.URL.Path, "/api/")
+	seg := strings.Split(strings.Trim(p, "/"), "/")
+	m := r.Method
+	switch {
+	case p == "state" && m == "GET":
+		writeJSON(w, a.stateJSON())
+	case p == "clients" && m == "POST":
+		a.apiSaveClient(w, r)
+	case len(seg) == 2 && seg[0] == "clients" && m == "GET":
+		a.apiGetClient(w, seg[1])
+	case len(seg) == 2 && seg[0] == "clients" && m == "DELETE":
+		a.apiDeleteClient(w, seg[1])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "pause" && m == "POST":
+		a.apiPause(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "regenkey" && m == "POST":
+		a.apiRegenKey(w, seg[1])
+	case p == "check" && m == "POST":
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		a.CheckNow(req.ID)
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "ack" && m == "POST":
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		a.Ack(req.ID)
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "events" && m == "GET":
+		a.apiEvents(w, r)
+	case p == "settings" && m == "GET":
+		writeJSON(w, a.settingsJSON())
+	case p == "settings" && m == "POST":
+		a.apiSaveSettings(w, r)
+	case len(seg) == 2 && seg[0] == "agents" && m == "GET":
+		a.apiGetAgent(w, seg[1])
+	case len(seg) == 2 && seg[0] == "agents" && m == "DELETE":
+		a.apiDeleteAgent(w, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "assign" && m == "POST":
+		a.apiAssignAgent(w, r, seg[1])
+	case p == "update/check" && m == "POST":
+		a.CheckUpdate()
+		a.mu.RLock()
+		u := a.update
+		a.mu.RUnlock()
+		writeJSON(w, u)
+	case p == "update/install" && m == "POST":
+		go a.InstallUpdate()
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "test/sound" && m == "POST":
+		var req struct {
+			Kind string `json:"kind"`
+		}
+		readJSON(r, &req)
+		switch req.Kind {
+		case "warning":
+			winapi.PlayWav(soundWarning)
+		case "recovery":
+			winapi.PlayWav(soundRecovery)
+		default:
+			winapi.PlayWav(soundAlarm)
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "test/notify" && m == "POST":
+		if a.tray != nil {
+			a.tray.Notify("Проверка уведомлений", "Так будет выглядеть сообщение о сбое", winapi.NotifyError)
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "test/telegram" && m == "POST":
+		if err := a.sendTelegram("🔔 Проверка уведомлений NetMonitor " + version.Version); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "export" && m == "GET":
+		a.mu.RLock()
+		b, _ := json.MarshalIndent(dataFile{Version: 1, Settings: a.data.Settings, Clients: a.data.Clients}, "", "  ")
+		a.mu.RUnlock()
+		w.Header().Set("Content-Type", "application/json")
+		w.Header().Set("Content-Disposition", `attachment; filename="netmonitor-backup-`+time.Now().Format("2006-01-02")+`.json"`)
+		w.Write(b)
+	case p == "import" && m == "POST":
+		a.apiImport(w, r)
+	case p == "firewall" && m == "POST":
+		a.apiFirewall(w)
+	case p == "opendata" && m == "POST":
+		winapi.OpenURL(a.dir)
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "quit" && m == "POST":
+		writeJSON(w, map[string]bool{"ok": true})
+		go func() { time.Sleep(300 * time.Millisecond); a.Quit() }()
+	default:
+		writeErr(w, 404, "not found")
+	}
+}
+
+// ---------------------------------------------------------------- state
+
+type hostView struct {
+	*Host
+	Status *HostStatus `json:"status"`
+}
+
+type agentSummary struct {
+	ID         string    `json:"id"`
+	Hostname   string    `json:"hostname"`
+	ClientID   string    `json:"clientId"`
+	RemoteAddr string    `json:"remoteAddr"`
+	LastSeen   time.Time `json:"lastSeen"`
+	Online     bool      `json:"online"`
+	Version    string    `json:"version"`
+	OS         string    `json:"os"`
+	CPU        float64   `json:"cpu"`
+	Mem        float64   `json:"mem"`
+	DiskMinPct float64   `json:"diskMinPct"`
+	DiskMin    string    `json:"diskMin"`
+	Uptime     int64     `json:"uptime"`
+	Problems   int       `json:"problems"`
+	Reboot     bool      `json:"pendingReboot"`
+}
+
+type clientView struct {
+	ID        string     `json:"id"`
+	Name      string     `json:"name"`
+	Address   string     `json:"address"`
+	Priority  string     `json:"priority"`
+	Tags      string     `json:"tags"`
+	Paused    bool       `json:"paused"`
+	PausedTil time.Time  `json:"pausedUntil"`
+	Phone     string     `json:"phone"`
+	Hosts     []hostView `json:"hosts"`
+	State     string     `json:"state"`
+}
+
+func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
+	v := agentSummary{ID: r.ID, Hostname: r.Hostname, ClientID: r.ClientID, RemoteAddr: r.RemoteAddr, LastSeen: r.LastSeen,
+		Online: time.Since(r.LastSeen) < time.Duration(s.AgentOfflineMin)*time.Minute, DiskMinPct: 100}
+	if rep := r.Report; rep != nil {
+		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
+		for _, d := range rep.Disks {
+			if d.FreePct < v.DiskMinPct {
+				v.DiskMinPct, v.DiskMin = d.FreePct, d.Mount
+			}
+		}
+	}
+	for _, al := range a.alerts {
+		if al.Active && al.AgentID == r.ID {
+			v.Problems++
+		}
+	}
+	return v
+}
+
+func (a *App) stateJSON() interface{} {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	s := a.data.Settings
+	now := time.Now()
+	var clients []clientView
+	for _, c := range a.sortedClients() {
+		cv := clientView{ID: c.ID, Name: c.Name, Address: c.Address, Priority: c.Priority, Tags: c.Tags,
+			Paused: c.IsPaused(now), PausedTil: c.PausedUntil, State: "ok"}
+		for _, ct := range c.Contacts {
+			if ct.Phone != "" {
+				cv.Phone = ct.Phone
+				break
+			}
+		}
+		for _, h := range c.Hosts {
+			hc := *h
+			hc.Password = ""
+			st := a.status[h.ID]
+			if st == nil {
+				st = &HostStatus{State: "unknown"}
+			}
+			stc := *st
+			cv.Hosts = append(cv.Hosts, hostView{&hc, &stc})
+		}
+		clients = append(clients, cv)
+	}
+	var agents []agentSummary
+	for _, r := range a.agents {
+		agents = append(agents, a.summarizeAgent(r, s))
+	}
+	sort.Slice(agents, func(i, j int) bool { return agents[i].Hostname < agents[j].Hostname })
+	var alerts []*Alert
+	for i := len(a.alerts) - 1; i >= 0; i-- {
+		alerts = append(alerts, a.alerts[i])
+	}
+	return map[string]interface{}{
+		"version":   version.Version,
+		"commit":    version.Commit,
+		"buildDate": version.BuildDate,
+		"repo":      version.Repo,
+		"time":      now,
+		"clients":   clients,
+		"agents":    agents,
+		"alerts":    alerts,
+		"radmin":    DetectRadmin(),
+		"update":    a.update,
+		"soundOff":  a.soundOff,
+		"dev":       a.opt.Dev,
+		"agentInfo": a.agentInfoLocked(),
+	}
+}
+
+func (a *App) agentInfoLocked() map[string]interface{} {
+	s := a.data.Settings
+	scheme := "http"
+	if s.AgentTLS {
+		scheme = "https"
+	}
+	var ips []string
+	ifs, _ := net.Interfaces()
+	for _, ifc := range ifs {
+		if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := ifc.Addrs()
+		for _, ad := range addrs {
+			if ipn, ok := ad.(*net.IPNet); ok && ipn.IP.To4() != nil {
+				ips = append(ips, ipn.IP.String()+" ("+ifc.Name+")")
+			}
+		}
+	}
+	addr := s.PublicAddress
+	if addr == "" {
+		if ri := DetectRadmin(); ri.Present {
+			addr = ri.IP
+		} else if len(ips) > 0 {
+			addr = strings.SplitN(ips[0], " ", 2)[0]
+		}
+	}
+	return map[string]interface{}{
+		"listen":      s.AgentListen,
+		"port":        s.AgentPort,
+		"scheme":      scheme,
+		"address":     addr,
+		"url":         fmt.Sprintf("%s://%s:%d", scheme, addr, s.AgentPort),
+		"fingerprint": a.certFP,
+		"globalKey":   s.AgentKey,
+		"localIPs":    ips,
+		"downloadUrl": "https://github.com/" + version.Repo + "/releases/latest/download/NetMonitorAgent-Setup.exe",
+	}
+}
+
+func (a *App) settingsJSON() Settings {
+	return a.Settings()
+}
+
+// ---------------------------------------------------------------- client API
+
+func (a *App) apiGetClient(w http.ResponseWriter, id string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	c := a.findClient(id)
+	if c == nil {
+		writeErr(w, 404, "клиент не найден")
+		return
+	}
+	var hosts []hostView
+	for _, h := range c.Hosts {
+		st := a.status[h.ID]
+		if st == nil {
+			st = &HostStatus{State: "unknown"}
+		}
+		stc := *st
+		hosts = append(hosts, hostView{h, &stc})
+	}
+	var agents []agentSummary
+	for _, r := range a.agents {
+		if r.ClientID == id {
+			agents = append(agents, a.summarizeAgent(r, a.data.Settings))
+		}
+	}
+	var events []LogEvent
+	for i := len(a.events) - 1; i >= 0 && len(events) < 200; i-- {
+		if a.events[i].ClientID == id {
+			events = append(events, a.events[i])
+		}
+	}
+	writeJSON(w, map[string]interface{}{"client": c, "hosts": hosts, "agents": agents, "events": events})
+}
+
+func cleanHost(h *Host) {
+	h.Name = strings.TrimSpace(h.Name)
+	h.Address = strings.TrimSpace(h.Address)
+	h.RadminIP = strings.TrimSpace(h.RadminIP)
+	if h.Conn != "radmin" && h.Conn != "auto" {
+		h.Conn = "direct"
+	}
+	if h.Kind == "" {
+		h.Kind = "server"
+	}
+	if h.Name == "" {
+		h.Name = kindName(h.Kind)
+	}
+	if h.Interval != 0 && h.Interval < 5 {
+		h.Interval = 5
+	}
+}
+
+func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
+	var c Client
+	if err := readJSON(r, &c); err != nil {
+		writeErr(w, 400, "неверные данные: "+err.Error())
+		return
+	}
+	c.Name = strings.TrimSpace(c.Name)
+	if c.Name == "" {
+		writeErr(w, 400, "укажите название клиента")
+		return
+	}
+	for _, h := range c.Hosts {
+		cleanHost(h)
+		if h.ID == "" {
+			h.ID = newID()
+		}
+		switch h.Conn {
+		case "direct":
+			if h.Address == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP-адрес или имя")
+				return
+			}
+		case "radmin":
+			if h.RadminIP == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP в сети Radmin VPN (26.x.x.x)")
+				return
+			}
+		case "auto":
+			if h.Address == "" && h.RadminIP == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите белый IP и/или Radmin IP")
+				return
+			}
+		}
+	}
+	a.mu.Lock()
+	now := time.Now()
+	c.UpdatedAt = now
+	old := a.findClient(c.ID)
+	if old == nil {
+		c.ID = newID()
+		c.CreatedAt = now
+		if c.AgentKey == "" {
+			c.AgentKey = newKey()
+		}
+		a.data.Clients = append(a.data.Clients, &c)
+		a.logLocked("info", c.ID, "Добавлен клиент: "+c.Name, "")
+	} else {
+		c.CreatedAt = old.CreatedAt
+		c.AgentKey = old.AgentKey
+		c.Paused, c.PausedUntil = old.Paused, old.PausedUntil
+		*old = c
+		// reset schedule so that changes take effect immediately
+		for _, h := range c.Hosts {
+			if st := a.status[h.ID]; st != nil {
+				st.next = time.Time{}
+			}
+		}
+	}
+	a.mu.Unlock()
+	a.requestSave()
+	a.wake()
+	writeJSON(w, map[string]string{"id": c.ID})
+}
+
+func (a *App) apiDeleteClient(w http.ResponseWriter, id string) {
+	a.mu.Lock()
+	for i, c := range a.data.Clients {
+		if c.ID == id {
+			a.data.Clients = append(a.data.Clients[:i], a.data.Clients[i+1:]...)
+			for _, al := range a.alerts {
+				if al.ClientID == id && al.Active {
+					a.resolveLocked(al.Key, "", true)
+				}
+			}
+			for aid, r := range a.agents {
+				if r.ClientID == id {
+					delete(a.agents, aid)
+				}
+			}
+			a.logLocked("info", "", "Удалён клиент: "+c.Name, "")
+			break
+		}
+	}
+	a.mu.Unlock()
+	a.requestSave()
+	select {
+	case a.agentSave <- struct{}{}:
+	default:
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *App) apiPause(w http.ResponseWriter, r *http.Request, id string) {
+	var req struct {
+		Paused  bool `json:"paused"`
+		Minutes int  `json:"minutes"`
+	}
+	readJSON(r, &req)
+	a.mu.Lock()
+	c := a.findClient(id)
+	if c != nil {
+		c.Paused = req.Paused
+		c.PausedUntil = time.Time{}
+		if req.Paused && req.Minutes > 0 {
+			c.PausedUntil = time.Now().Add(time.Duration(req.Minutes) * time.Minute)
+		}
+		if req.Paused {
+			for _, al := range a.alerts {
+				if al.ClientID == id && al.Active {
+					a.resolveLocked(al.Key, "", true)
+				}
+			}
+			a.logLocked("info", id, "Режим обслуживания: "+c.Name, "Уведомления по клиенту отключены")
+		} else {
+			a.logLocked("info", id, "Мониторинг возобновлён: "+c.Name, "")
+		}
+	}
+	a.mu.Unlock()
+	a.requestSave()
+	a.wake()
+	writeJSON(w, map[string]bool{"ok": c != nil})
+}
+
+func (a *App) apiRegenKey(w http.ResponseWriter, id string) {
+	a.mu.Lock()
+	c := a.findClient(id)
+	key := ""
+	if c != nil {
+		c.AgentKey = newKey()
+		key = c.AgentKey
+	}
+	a.mu.Unlock()
+	a.requestSave()
+	writeJSON(w, map[string]string{"agentKey": key})
+}
+
+func (a *App) apiEvents(w http.ResponseWriter, r *http.Request) {
+	limit, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+	if limit <= 0 || limit > 3000 {
+		limit = 500
+	}
+	sev := r.URL.Query().Get("severity")
+	q := strings.ToLower(r.URL.Query().Get("q"))
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	var out []LogEvent
+	for i := len(a.events) - 1; i >= 0 && len(out) < limit; i-- {
+		e := a.events[i]
+		if sev != "" && e.Severity != sev {
+			continue
+		}
+		if q != "" && !strings.Contains(strings.ToLower(e.Title+" "+e.Message+" "+e.Client), q) {
+			continue
+		}
+		out = append(out, e)
+	}
+	writeJSON(w, out)
+}
+
+func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
+	var s Settings
+	if err := readJSON(r, &s); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	a.mu.Lock()
+	old := a.data.Settings
+	s.GUIToken = old.GUIToken
+	if s.AgentKey == "" {
+		s.AgentKey = old.AgentKey
+	}
+	if s.GUIPort < 1 || s.GUIPort > 65535 {
+		s.GUIPort = old.GUIPort
+	}
+	if s.AgentPort < 1 || s.AgentPort > 65535 {
+		s.AgentPort = old.AgentPort
+	}
+	if s.DefaultInterval < 5 {
+		s.DefaultInterval = 5
+	}
+	if s.DefaultTimeout < 100 {
+		s.DefaultTimeout = 100
+	}
+	if s.FailThreshold < 1 {
+		s.FailThreshold = 1
+	}
+	if s.AgentInterval < 10 {
+		s.AgentInterval = 10
+	}
+	if s.AgentOfflineMin < 2 {
+		s.AgentOfflineMin = 2
+	}
+	if s.UpdateHours < 1 {
+		s.UpdateHours = 1
+	}
+	a.data.Settings = s
+	a.mu.Unlock()
+	a.requestSave()
+	a.applyAutostart()
+	if old.AgentPort != s.AgentPort || old.AgentTLS != s.AgentTLS || old.AgentListen != s.AgentListen {
+		a.restartAgentServer()
+	}
+	msg := ""
+	if old.GUIPort != s.GUIPort {
+		msg = "Порт интерфейса изменится после перезапуска программы"
+	}
+	writeJSON(w, map[string]string{"ok": "1", "message": msg})
+}
+
+func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	r := a.agents[id]
+	if r == nil {
+		writeErr(w, 404, "агент не найден")
+		return
+	}
+	var alerts []*Alert
+	for _, al := range a.alerts {
+		if al.Active && al.AgentID == id {
+			alerts = append(alerts, al)
+		}
+	}
+	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts})
+}
+
+func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {
+	a.mu.Lock()
+	for _, al := range a.alerts {
+		if al.AgentID == id && al.Active {
+			a.resolveLocked(al.Key, "", true)
+		}
+	}
+	delete(a.agents, id)
+	a.mu.Unlock()
+	select {
+	case a.agentSave <- struct{}{}:
+	default:
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *App) apiAssignAgent(w http.ResponseWriter, r *http.Request, id string) {
+	var req struct {
+		ClientID string `json:"clientId"`
+	}
+	readJSON(r, &req)
+	a.mu.Lock()
+	if rec := a.agents[id]; rec != nil {
+		rec.ClientID = req.ClientID
+		for _, al := range a.alerts {
+			if al.AgentID == id {
+				al.ClientID = req.ClientID
+			}
+		}
+	}
+	a.mu.Unlock()
+	select {
+	case a.agentSave <- struct{}{}:
+	default:
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func (a *App) apiImport(w http.ResponseWriter, r *http.Request) {
+	var d dataFile
+	if err := readJSON(r, &d); err != nil {
+		writeErr(w, 400, "неверный файл: "+err.Error())
+		return
+	}
+	a.mu.Lock()
+	saveData(a.dir, a.data)
+	b, _ := os.ReadFile(filepath.Join(a.dir, "data.json"))
+	os.WriteFile(filepath.Join(a.dir, "data.before-import-"+time.Now().Format("20060102-150405")+".json"), b, 0600)
+	n := 0
+	for _, c := range d.Clients {
+		if c == nil || c.Name == "" {
+			continue
+		}
+		if c.ID == "" || a.findClient(c.ID) != nil {
+			c.ID = newID()
+		}
+		if c.AgentKey == "" {
+			c.AgentKey = newKey()
+		}
+		for _, h := range c.Hosts {
+			cleanHost(h)
+			if h.ID == "" {
+				h.ID = newID()
+			}
+			if h.Password == "" && h.PasswordEnc != "" {
+				h.Password = unprotect(h.PasswordEnc)
+			}
+		}
+		if c.Secrets == "" && c.SecretsEnc != "" {
+			c.Secrets = unprotect(c.SecretsEnc)
+		}
+		a.data.Clients = append(a.data.Clients, c)
+		n++
+	}
+	a.logLocked("info", "", fmt.Sprintf("Импортировано клиентов: %d", n), "")
+	a.mu.Unlock()
+	a.requestSave()
+	a.wake()
+	writeJSON(w, map[string]int{"imported": n})
+}
+
+func (a *App) apiFirewall(w http.ResponseWriter) {
+	exe, _ := os.Executable()
+	port := a.Settings().AgentPort
+	args := fmt.Sprintf(`/c netsh advfirewall firewall delete rule name="NetMonitor Agents" & netsh advfirewall firewall add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=%d program="%s" profile=any`, port, exe)
+	if err := winapi.ShellExecute("runas", "cmd.exe", args, "", 0); err != nil {
+		writeErr(w, 500, err.Error())
+		return
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// ---------------------------------------------------------------- agent server
+
+func (a *App) restartAgentServer() {
+	a.mu.Lock()
+	old := a.agentSrv
+	a.agentSrv = nil
+	s := a.data.Settings
+	a.mu.Unlock()
+	if old != nil {
+		old.Close()
+	}
+	if !s.AgentListen {
+		return
+	}
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/ping", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"service": "NetMonitor", "version": version.Version})
+	})
+	mux.HandleFunc("/api/v1/report", a.handleAgentReport)
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", s.AgentPort), Handler: mux, ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 60 * time.Second,
+		ErrorLog: log.New(io.Discard, "", 0)} // ignore TLS noise from port scanners
+	ln, err := net.Listen("tcp", srv.Addr)
+	if err != nil {
+		log.Printf("agent server: %v", err)
+		a.mu.Lock()
+		a.logLocked("warning", "", "Не удалось открыть порт для агентов "+strconv.Itoa(s.AgentPort), err.Error())
+		a.mu.Unlock()
+		return
+	}
+	if s.AgentTLS {
+		cert, fp, err := loadOrCreateCert(a.dir)
+		if err != nil {
+			log.Printf("tls: %v", err)
+			ln.Close()
+			return
+		}
+		a.certFP = fp
+		ln = tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
+	}
+	a.mu.Lock()
+	a.agentSrv = srv
+	a.mu.Unlock()
+	log.Printf("Приём отчётов агентов на порту %d (TLS: %v)", s.AgentPort, s.AgentTLS)
+	go func() {
+		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
+			log.Printf("agent server: %v", err)
+		}
+	}()
+}
+
+func (a *App) handleAgentReport(w http.ResponseWriter, r *http.Request) {
+	if r.Method != "POST" {
+		writeErr(w, 405, "method not allowed")
+		return
+	}
+	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
+	var body io.Reader = io.LimitReader(r.Body, 10<<20)
+	if r.Header.Get("Content-Encoding") == "gzip" {
+		gz, err := gzip.NewReader(body)
+		if err != nil {
+			writeErr(w, 400, "bad gzip")
+			return
+		}
+		defer gz.Close()
+		body = io.LimitReader(gz, 50<<20)
+	}
+	var rep report.Report
+	if err := json.NewDecoder(body).Decode(&rep); err != nil {
+		writeErr(w, 400, "bad json: "+err.Error())
+		return
+	}
+	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
+	reply, err := a.handleReport(key, remote, &rep)
+	if err != nil {
+		time.Sleep(time.Second) // slow down key guessing
+		writeErr(w, 403, err.Error())
+		return
+	}
+	writeJSON(w, reply)
+}
+
+// loadOrCreateCert returns the self-signed TLS certificate for the agent
+// endpoint and its SHA-256 fingerprint (agents pin it).
+func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
+	certPath, keyPath := filepath.Join(dir, "agent-cert.pem"), filepath.Join(dir, "agent-key.pem")
+	if cert, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
+		sum := sha256.Sum256(cert.Certificate[0])
+		return cert, hex.EncodeToString(sum[:]), nil
+	}
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		return tls.Certificate{}, "", err
+	}
+	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
+	host, _ := os.Hostname()
+	tpl := &x509.Certificate{
+		SerialNumber: serial,
+		Subject:      pkix.Name{CommonName: "NetMonitor " + host, Organization: []string{"NetMonitor"}},
+		NotBefore:    time.Now().Add(-24 * time.Hour),
+		NotAfter:     time.Now().AddDate(20, 0, 0),
+		KeyUsage:     x509.KeyUsageDigitalSignature,
+		ExtKeyUsage:  []x509.ExtKeyUsage{x509.ExtKeyUsageServerAuth},
+	}
+	der, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		return tls.Certificate{}, "", err
+	}
+	kb, _ := x509.MarshalECPrivateKey(key)
+	os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600)
+	os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0600)
+	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	if err != nil {
+		return tls.Certificate{}, "", err
+	}
+	sum := sha256.Sum256(der)
+	return cert, hex.EncodeToString(sum[:]), nil
+}

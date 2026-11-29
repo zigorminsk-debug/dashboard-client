@@ -1,0 +1,439 @@
+package admin
+
+import (
+	"bytes"
+	"encoding/json"
+	"fmt"
+	"html"
+	"log"
+	"net/http"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/assets"
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
+)
+
+// Alert is an active (or recently resolved) problem.
+type Alert struct {
+	ID         string     `json:"id"`
+	Key        string     `json:"key"`
+	ClientID   string     `json:"clientId,omitempty"`
+	HostID     string     `json:"hostId,omitempty"`
+	AgentID    string     `json:"agentId,omitempty"`
+	Severity   string     `json:"severity"` // critical, warning
+	Title      string     `json:"title"`
+	Message    string     `json:"message"`
+	Since      time.Time  `json:"since"`
+	Active     bool       `json:"active"`
+	Acked      bool       `json:"acked"`
+	OneShot    bool       `json:"oneShot,omitempty"`
+	ResolvedAt *time.Time `json:"resolvedAt,omitempty"`
+}
+
+type alertSpec struct {
+	Key, ClientID, HostID, AgentID string
+	Severity, Title, Message       string
+	OneShot                        bool
+}
+
+var (
+	soundAlarm    = assets.AlarmSound()
+	soundWarning  = assets.WarningSound()
+	soundRecovery = assets.RecoverySound()
+)
+
+func (a *App) clientName(id string) string {
+	if c := a.findClient(id); c != nil {
+		return c.Name
+	}
+	return ""
+}
+
+func (a *App) logLocked(sev, clientID, title, msg string) {
+	e := LogEvent{Time: time.Now(), Severity: sev, ClientID: clientID, Client: a.clientName(clientID), Title: title, Message: msg}
+	a.events = append(a.events, e)
+	if len(a.events) > 3000 {
+		a.events = a.events[len(a.events)-3000:]
+	}
+	go appendEvent(a.dir, e)
+	log.Printf("[%s] %s %s", sev, title, msg)
+}
+
+// raiseLocked creates or updates an alert (a.mu must be held).
+func (a *App) raiseLocked(sp alertSpec) {
+	if sp.ClientID != "" {
+		if c := a.findClient(sp.ClientID); c != nil && c.IsPaused(time.Now()) {
+			return
+		}
+	}
+	for _, al := range a.alerts {
+		if al.Key == sp.Key && al.Active {
+			escalate := al.Severity == "warning" && sp.Severity == "critical"
+			al.Message = sp.Message
+			al.Title = sp.Title
+			if escalate {
+				al.Severity, al.Acked = "critical", false
+				a.notifyLocked(al, false)
+			}
+			return
+		}
+	}
+	al := &Alert{ID: newID(), Key: sp.Key, ClientID: sp.ClientID, HostID: sp.HostID, AgentID: sp.AgentID,
+		Severity: sp.Severity, Title: sp.Title, Message: sp.Message, Since: time.Now(), Active: true, OneShot: sp.OneShot}
+	a.alerts = append(a.alerts, al)
+	a.logLocked(sp.Severity, sp.ClientID, sp.Title, sp.Message)
+	a.notifyLocked(al, false)
+	a.trimAlertsLocked()
+}
+
+// resolveLocked closes an active alert. silent suppresses notifications.
+func (a *App) resolveLocked(key, msg string, silent bool) {
+	for _, al := range a.alerts {
+		if al.Key == key && al.Active {
+			now := time.Now()
+			al.Active, al.ResolvedAt = false, &now
+			if msg == "" {
+				msg = "Проблема устранена: " + al.Title
+			}
+			if !silent {
+				a.logLocked("ok", al.ClientID, msg, "Длительность сбоя: "+humanDuration(now.Sub(al.Since)))
+				a.notifyLocked(al, true)
+			}
+		}
+	}
+}
+
+// resolvePrefixLocked resolves all active alerts whose key starts with prefix
+// and which are not in keep.
+func (a *App) resolvePrefixLocked(prefix string, keep map[string]bool) {
+	for _, al := range a.alerts {
+		if al.Active && !al.OneShot && strings.HasPrefix(al.Key, prefix) && !keep[al.Key] {
+			a.resolveLocked(al.Key, "", false)
+		}
+	}
+}
+
+func (a *App) trimAlertsLocked() {
+	var active, resolved []*Alert
+	for _, al := range a.alerts {
+		if al.Active {
+			active = append(active, al)
+		} else {
+			resolved = append(resolved, al)
+		}
+	}
+	if len(resolved) > 100 {
+		resolved = resolved[len(resolved)-100:]
+	}
+	a.alerts = append(active, resolved...)
+}
+
+// Ack acknowledges an alert (id) or all alerts (id == "").
+func (a *App) Ack(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, al := range a.alerts {
+		if al.Active && (id == "" || al.ID == id) {
+			al.Acked = true
+			if al.OneShot {
+				now := time.Now()
+				al.Active, al.ResolvedAt = false, &now
+			}
+		}
+	}
+	a.updateTrayLocked()
+}
+
+func humanDuration(d time.Duration) string {
+	d = d.Round(time.Second)
+	h := int(d.Hours())
+	m := int(d.Minutes()) % 60
+	s := int(d.Seconds()) % 60
+	switch {
+	case h > 24:
+		return fmt.Sprintf("%d д %d ч", h/24, h%24)
+	case h > 0:
+		return fmt.Sprintf("%d ч %d мин", h, m)
+	case m > 0:
+		return fmt.Sprintf("%d мин %d с", m, s)
+	}
+	return fmt.Sprintf("%d с", s)
+}
+
+// notifyLocked shows a toast, plays a sound and sends Telegram messages.
+func (a *App) notifyLocked(al *Alert, recovered bool) {
+	s := a.data.Settings
+	defer a.updateTrayLocked()
+	if recovered {
+		if s.NotifyRecovery && a.tray != nil {
+			a.tray.Notify("✔ "+trimRunes(al.Title, 60), "Работа восстановлена", winapi.NotifyInfo)
+		}
+		if s.SoundEnabled && s.SoundOnRecovery && !a.soundOff {
+			winapi.PlayWav(soundRecovery)
+		}
+		if s.TelegramEnabled {
+			go a.sendTelegram(fmt.Sprintf("✅ <b>Восстановлено</b>\n%s\nДлительность: %s", html.EscapeString(al.Title), humanDuration(time.Since(al.Since))))
+		}
+		return
+	}
+	if al.Severity == "critical" || s.NotifyWarnings {
+		if a.tray != nil {
+			kind := winapi.NotifyError
+			if al.Severity != "critical" {
+				kind = winapi.NotifyWarning
+			}
+			a.tray.Notify(trimRunes(al.Title, 63), trimRunes(al.Message, 255), kind)
+		}
+	}
+	if s.SoundEnabled && !a.soundOff {
+		if al.Severity == "critical" {
+			winapi.PlayWav(soundAlarm)
+			a.lastSound = time.Now()
+		} else if s.SoundOnWarning {
+			winapi.PlayWav(soundWarning)
+		}
+	}
+	if s.TelegramEnabled {
+		icon := "🔴"
+		if al.Severity != "critical" {
+			icon = "🟡"
+		}
+		text := fmt.Sprintf("%s <b>%s</b>\n%s", icon, html.EscapeString(al.Title), html.EscapeString(al.Message))
+		if c := a.findClient(al.ClientID); c != nil {
+			for _, ct := range c.Contacts {
+				if ct.Phone != "" {
+					text += fmt.Sprintf("\n📞 %s %s", html.EscapeString(ct.Name), html.EscapeString(ct.Phone))
+					break
+				}
+			}
+			if c.RemoteAccess != "" {
+				text += "\n🖥 " + html.EscapeString(trimRunes(c.RemoteAccess, 200))
+			}
+		}
+		go a.sendTelegram(text)
+	}
+}
+
+func trimRunes(s string, n int) string {
+	r := []rune(s)
+	if len(r) <= n {
+		return s
+	}
+	return string(r[:n-1]) + "…"
+}
+
+func (a *App) sendTelegram(text string) error {
+	s := a.Settings()
+	if s.TelegramToken == "" || s.TelegramChat == "" {
+		return fmt.Errorf("не указан токен бота или chat id")
+	}
+	body, _ := json.Marshal(map[string]interface{}{"chat_id": s.TelegramChat, "text": text, "parse_mode": "HTML", "disable_web_page_preview": true})
+	cl := &http.Client{Timeout: 15 * time.Second}
+	resp, err := cl.Post("https://api.telegram.org/bot"+s.TelegramToken+"/sendMessage", "application/json", bytes.NewReader(body))
+	if err != nil {
+		log.Printf("telegram: %v", err)
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		var r struct {
+			Description string `json:"description"`
+		}
+		json.NewDecoder(resp.Body).Decode(&r)
+		log.Printf("telegram: HTTP %d %s", resp.StatusCode, r.Description)
+		return fmt.Errorf("Telegram: HTTP %d %s", resp.StatusCode, r.Description)
+	}
+	return nil
+}
+
+// alertLoop repeats the alarm sound for unacknowledged critical alerts and
+// watches agents that stopped reporting.
+func (a *App) alertLoop() {
+	t := time.NewTicker(15 * time.Second)
+	defer t.Stop()
+	for {
+		select {
+		case <-a.quit:
+			return
+		case <-t.C:
+		}
+		a.mu.Lock()
+		s := a.data.Settings
+		a.checkAgentsOfflineLocked()
+		// automatically end expired maintenance windows
+		now := time.Now()
+		for _, c := range a.data.Clients {
+			if c.Paused && !c.PausedUntil.IsZero() && now.After(c.PausedUntil) {
+				c.Paused, c.PausedUntil = false, time.Time{}
+				a.logLocked("info", c.ID, "Обслуживание завершено: "+c.Name, "Мониторинг возобновлён автоматически")
+				a.requestSave()
+			}
+		}
+		if s.SoundEnabled && !a.soundOff && s.SoundRepeatMin > 0 && time.Since(a.lastSound) >= time.Duration(s.SoundRepeatMin)*time.Minute {
+			for _, al := range a.alerts {
+				if al.Active && !al.Acked && al.Severity == "critical" {
+					winapi.PlayWav(soundAlarm)
+					a.lastSound = time.Now()
+					if a.tray != nil {
+						a.tray.Notify("Неподтверждённые сбои", fmt.Sprintf("%s (и др.). Откройте панель и подтвердите.", trimRunes(al.Title, 120)), winapi.NotifyError)
+					}
+					break
+				}
+			}
+		}
+		a.updateTrayLocked()
+		a.mu.Unlock()
+	}
+}
+
+// ---------------------------------------------------------------- tray
+
+const (
+	menuOpen = iota + 1
+	menuAck
+	menuMute
+	menuCheckAll
+	menuUpdate
+	menuLogs
+	menuExit
+)
+
+var (
+	icoOK   = assets.TrayIcon(assets.ColorOK)
+	icoWarn = assets.TrayIcon(assets.ColorWarn)
+	icoErr  = assets.TrayIcon(assets.ColorError)
+	icoIdle = assets.TrayIcon(assets.ColorIdle)
+)
+
+func (a *App) setupTray() {
+	if !winapi.Supported || a.opt.Dev {
+		return
+	}
+	t := winapi.NewTray("NetMonitor "+version.Version, icoIdle)
+	t.OnOpen = a.OpenUI
+	t.OnExit = a.Quit
+	t.MenuProvider = func() []winapi.MenuItem {
+		a.mu.RLock()
+		mute := a.soundOff
+		n := 0
+		for _, al := range a.alerts {
+			if al.Active && !al.Acked {
+				n++
+			}
+		}
+		upd := a.update
+		a.mu.RUnlock()
+		updTitle := "Проверить обновления"
+		if upd.Available {
+			updTitle = "Установить обновление " + upd.Latest
+		}
+		return []winapi.MenuItem{
+			{ID: menuOpen, Title: "Открыть панель мониторинга", Default: true},
+			{Separator: true},
+			{ID: menuAck, Title: fmt.Sprintf("Подтвердить все тревоги (%d)", n), Disabled: n == 0},
+			{ID: menuMute, Title: "Выключить звук", Checked: mute},
+			{ID: menuCheckAll, Title: "Проверить все узлы сейчас"},
+			{Separator: true},
+			{ID: menuUpdate, Title: updTitle},
+			{ID: menuLogs, Title: "Открыть папку данных"},
+			{Separator: true},
+			{ID: menuExit, Title: "Выход"},
+		}
+	}
+	t.OnMenu = func(id int) {
+		switch id {
+		case menuOpen:
+			a.OpenUI()
+		case menuAck:
+			a.Ack("")
+		case menuMute:
+			a.mu.Lock()
+			a.soundOff = !a.soundOff
+			a.mu.Unlock()
+		case menuCheckAll:
+			a.CheckNow("")
+		case menuUpdate:
+			a.mu.RLock()
+			avail := a.update.Available
+			a.mu.RUnlock()
+			if avail {
+				go a.InstallUpdate()
+			} else {
+				go func() {
+					a.CheckUpdate()
+					a.mu.RLock()
+					u := a.update
+					a.mu.RUnlock()
+					if u.Error != "" {
+						t.Notify("Обновление", "Ошибка проверки: "+u.Error, winapi.NotifyWarning)
+					} else if !u.Available {
+						t.Notify("Обновление", "Установлена последняя версия "+version.Version, winapi.NotifyInfo)
+					}
+				}()
+			}
+		case menuLogs:
+			winapi.OpenURL(a.dir)
+		case menuExit:
+			a.Quit()
+		}
+	}
+	a.mu.Lock()
+	a.tray = t
+	a.updateTrayLocked()
+	a.mu.Unlock()
+}
+
+var lastTrayState string
+
+func (a *App) updateTrayLocked() {
+	if a.tray == nil {
+		return
+	}
+	crit, warn, down := 0, 0, 0
+	for _, al := range a.alerts {
+		if !al.Active {
+			continue
+		}
+		if al.Severity == "critical" {
+			crit++
+		} else {
+			warn++
+		}
+	}
+	up, total := 0, 0
+	for _, st := range a.status {
+		if st.State == "paused" || st.State == "disabled" {
+			continue
+		}
+		total++
+		if st.State == "up" {
+			up++
+		} else if st.State == "down" {
+			down++
+		}
+	}
+	state, ico := "idle", icoIdle
+	switch {
+	case crit > 0:
+		state, ico = "err", icoErr
+	case warn > 0:
+		state, ico = "warn", icoWarn
+	case total > 0:
+		state, ico = "ok", icoOK
+	}
+	tip := fmt.Sprintf("NetMonitor %s\nДоступно: %d из %d", version.Version, up, total)
+	if crit+warn > 0 {
+		tip += fmt.Sprintf("\nСбоев: %d, предупреждений: %d", crit, warn)
+	}
+	if a.soundOff {
+		tip += "\nЗвук выключен"
+	}
+	a.tray.SetTip(tip)
+	if state != lastTrayState {
+		lastTrayState = state
+		a.tray.SetIcon(ico)
+	}
+	_ = down
+}

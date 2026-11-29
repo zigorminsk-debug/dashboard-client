@@ -1,0 +1,207 @@
+// Package updater checks GitHub Releases for new versions and installs them.
+package updater
+
+import (
+	"bufio"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+)
+
+// Asset is a downloadable release file.
+type Asset struct {
+	Name string `json:"name"`
+	URL  string `json:"browser_download_url"`
+	Size int64  `json:"size"`
+}
+
+// Release describes a GitHub release.
+type Release struct {
+	Tag        string    `json:"tag_name"`
+	Name       string    `json:"name"`
+	Body       string    `json:"body"`
+	HTMLURL    string    `json:"html_url"`
+	Published  time.Time `json:"published_at"`
+	Draft      bool      `json:"draft"`
+	Prerelease bool      `json:"prerelease"`
+	Assets     []Asset   `json:"assets"`
+}
+
+// Version returns the release version without the leading "v".
+func (r *Release) Version() string { return strings.TrimPrefix(r.Tag, "v") }
+
+// Asset finds an asset by name (case-insensitive).
+func (r *Release) Asset(name string) *Asset {
+	for i := range r.Assets {
+		if strings.EqualFold(r.Assets[i].Name, name) {
+			return &r.Assets[i]
+		}
+	}
+	return nil
+}
+
+var client = &http.Client{Timeout: 10 * time.Minute}
+
+func get(ctx context.Context, url string) (*http.Response, error) {
+	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("User-Agent", "NetMonitor/"+version.Version)
+	req.Header.Set("Accept", "application/vnd.github+json")
+	resp, err := client.Do(req)
+	if err != nil {
+		return nil, err
+	}
+	if resp.StatusCode != 200 {
+		resp.Body.Close()
+		return nil, fmt.Errorf("HTTP %d при запросе %s", resp.StatusCode, url)
+	}
+	return resp, nil
+}
+
+// Latest fetches the latest published release of the repository.
+func Latest(ctx context.Context) (*Release, error) {
+	resp, err := get(ctx, "https://api.github.com/repos/"+version.Repo+"/releases/latest")
+	if err != nil {
+		if strings.Contains(err.Error(), "HTTP 404") {
+			return nil, errors.New("на GitHub пока нет опубликованных релизов")
+		}
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var r Release
+	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+		return nil, err
+	}
+	return &r, nil
+}
+
+func parts(v string) []int {
+	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
+	if i := strings.IndexAny(v, "-+"); i >= 0 {
+		v = v[:i]
+	}
+	var out []int
+	for _, p := range strings.Split(v, ".") {
+		n, _ := strconv.Atoi(p)
+		out = append(out, n)
+	}
+	return out
+}
+
+// Newer reports whether version a is newer than b.
+func Newer(a, b string) bool {
+	pa, pb := parts(a), parts(b)
+	for i := 0; i < len(pa) || i < len(pb); i++ {
+		var x, y int
+		if i < len(pa) {
+			x = pa[i]
+		}
+		if i < len(pb) {
+			y = pb[i]
+		}
+		if x != y {
+			return x > y
+		}
+	}
+	return false
+}
+
+// IsDev reports whether the running binary is a local development build.
+func IsDev() bool { return strings.HasPrefix(version.Version, "0.0.0") }
+
+// Checksum returns the expected SHA-256 of an asset from SHA256SUMS.txt.
+func Checksum(ctx context.Context, r *Release, assetName string) (string, error) {
+	a := r.Asset("SHA256SUMS.txt")
+	if a == nil {
+		return "", errors.New("в релизе нет SHA256SUMS.txt")
+	}
+	resp, err := get(ctx, a.URL)
+	if err != nil {
+		return "", err
+	}
+	defer resp.Body.Close()
+	sc := bufio.NewScanner(resp.Body)
+	for sc.Scan() {
+		f := strings.Fields(sc.Text())
+		if len(f) == 2 && strings.EqualFold(strings.TrimPrefix(f[1], "*"), assetName) {
+			return strings.ToLower(f[0]), nil
+		}
+	}
+	return "", fmt.Errorf("контрольная сумма для %s не найдена", assetName)
+}
+
+// Download saves an asset to dst verifying its SHA-256.
+func Download(ctx context.Context, r *Release, assetName, dst string) error {
+	a := r.Asset(assetName)
+	if a == nil {
+		return fmt.Errorf("в релизе %s нет файла %s", r.Tag, assetName)
+	}
+	sum, err := Checksum(ctx, r, assetName)
+	if err != nil {
+		return err
+	}
+	resp, err := get(ctx, a.URL)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	tmp := dst + ".part"
+	f, err := os.Create(tmp)
+	if err != nil {
+		return err
+	}
+	h := sha256.New()
+	_, err = io.Copy(io.MultiWriter(f, h), resp.Body)
+	f.Close()
+	if err != nil {
+		os.Remove(tmp)
+		return err
+	}
+	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
+		os.Remove(tmp)
+		return fmt.Errorf("неверная контрольная сумма %s: %s != %s", assetName, got, sum)
+	}
+	os.Remove(dst)
+	return os.Rename(tmp, dst)
+}
+
+// ReplaceExecutable swaps the running executable with newExe. Windows
+// allows renaming a running .exe, so the current file is moved to *.old.
+func ReplaceExecutable(newExe string) error {
+	exe, err := os.Executable()
+	if err != nil {
+		return err
+	}
+	exe, _ = filepath.EvalSymlinks(exe)
+	old := exe + ".old"
+	os.Remove(old)
+	if err := os.Rename(exe, old); err != nil {
+		return fmt.Errorf("не удалось переименовать %s: %v", exe, err)
+	}
+	if err := os.Rename(newExe, exe); err != nil {
+		os.Rename(old, exe)
+		return fmt.Errorf("не удалось установить новую версию: %v", err)
+	}
+	return nil
+}
+
+// CleanupOld removes the *.old file left after a previous update.
+func CleanupOld() {
+	if exe, err := os.Executable(); err == nil {
+		os.Remove(exe + ".old")
+	}
+}

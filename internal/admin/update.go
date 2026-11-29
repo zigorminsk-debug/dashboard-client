@@ -1,0 +1,142 @@
+package admin
+
+import (
+	"context"
+	"log"
+	"os"
+	"os/exec"
+	"path/filepath"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
+)
+
+const (
+	adminSetupAsset = "NetMonitor-Setup.exe"
+	adminExeAsset   = "NetMonitor.exe"
+)
+
+func (a *App) updateLoop() {
+	time.Sleep(20 * time.Second)
+	for {
+		a.CheckUpdate()
+		a.mu.RLock()
+		u := a.update
+		s := a.data.Settings
+		a.mu.RUnlock()
+		if u.Available && s.AutoUpdate && !a.opt.Dev && !updater.IsDev() {
+			a.InstallUpdate()
+		}
+		select {
+		case <-a.quit:
+			return
+		case <-time.After(time.Duration(s.UpdateHours) * time.Hour):
+		}
+	}
+}
+
+// CheckUpdate queries GitHub Releases for a newer version.
+func (a *App) CheckUpdate() {
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	rel, err := updater.Latest(ctx)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.update.CheckedAt = time.Now()
+	if err != nil {
+		a.update.Error = err.Error()
+		log.Printf("update check: %v", err)
+		return
+	}
+	a.update.Error = ""
+	a.update.Latest = rel.Version()
+	a.update.Notes = rel.Body
+	a.update.URL = rel.HTMLURL
+	a.update.Available = updater.Newer(rel.Version(), version.Version) && !updater.IsDev()
+	if a.update.Available && a.update.notified != rel.Version() {
+		a.update.notified = rel.Version()
+		a.logLocked("info", "", "Доступна новая версия "+rel.Version(), "")
+		if a.tray != nil && !a.data.Settings.AutoUpdate {
+			a.tray.Notify("Доступно обновление "+rel.Version(), "Откройте меню значка, чтобы установить", winapi.NotifyInfo)
+		}
+	}
+}
+
+// InstallUpdate downloads the new release and restarts the program.
+// When NetMonitor was installed with setup.exe, the new installer is run
+// silently (it keeps settings and restarts the program); a portable copy
+// replaces its own executable.
+func (a *App) InstallUpdate() {
+	a.mu.Lock()
+	if a.update.Installing {
+		a.mu.Unlock()
+		return
+	}
+	a.update.Installing = true
+	a.mu.Unlock()
+	defer func() {
+		a.mu.Lock()
+		a.update.Installing = false
+		a.mu.Unlock()
+	}()
+	fail := func(err error) {
+		log.Printf("update: %v", err)
+		a.mu.Lock()
+		a.update.Error = "обновление не установлено: " + err.Error()
+		a.logLocked("warning", "", "Ошибка обновления", err.Error())
+		a.mu.Unlock()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	defer cancel()
+	rel, err := updater.Latest(ctx)
+	if err != nil {
+		fail(err)
+		return
+	}
+	if !updater.Newer(rel.Version(), version.Version) {
+		return
+	}
+	exe, _ := os.Executable()
+	dir := filepath.Dir(exe)
+	_, errUninst := os.Stat(filepath.Join(dir, "unins000.exe"))
+	installed := errUninst == nil
+	tmp := filepath.Join(os.TempDir(), "NetMonitor-update")
+	os.MkdirAll(tmp, 0700)
+
+	if installed && rel.Asset(adminSetupAsset) != nil {
+		setup := filepath.Join(tmp, adminSetupAsset)
+		if err := updater.Download(ctx, rel, adminSetupAsset, setup); err != nil {
+			fail(err)
+			return
+		}
+		a.mu.Lock()
+		a.logLocked("info", "", "Установка обновления "+rel.Version(), "")
+		a.mu.Unlock()
+		cmd := exec.Command(setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/NOCANCEL")
+		if err := cmd.Start(); err != nil {
+			fail(err)
+			return
+		}
+		a.Quit()
+		return
+	}
+	newExe := filepath.Join(dir, "NetMonitor.new.exe")
+	if err := updater.Download(ctx, rel, adminExeAsset, newExe); err != nil {
+		fail(err)
+		return
+	}
+	if err := updater.ReplaceExecutable(newExe); err != nil {
+		fail(err)
+		return
+	}
+	a.mu.Lock()
+	a.logLocked("info", "", "Обновлено до версии "+rel.Version(), "")
+	a.mu.Unlock()
+	if err := exec.Command(exe, "--background", "--wait-prev").Start(); err != nil {
+		fail(err)
+		return
+	}
+	a.Quit()
+}
