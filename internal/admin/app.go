@@ -51,6 +51,7 @@ type HostStatus struct {
 	// alert of this host is merged into the parent's alert.
 	Dependent string      `json:"dependent,omitempty"`
 	SNMP      *SNMPStatus `json:"snmp,omitempty"`
+	Router    *RouterInfo `json:"router,omitempty"` // SSH: state and config backups
 	next      time.Time
 	snmpNext  time.Time
 	snmpBusy  bool
@@ -93,18 +94,20 @@ type App struct {
 	update   UpdateInfo
 	soundOff bool // temporary mute from the tray
 
-	tray      *winapi.Tray
-	lastSound time.Time
-	saveCh    chan struct{}
-	agentSave chan struct{}
-	lan       map[string]*LanState // client ID -> devices found by agents
-	quit      chan struct{}
-	quitOnce  sync.Once
-	agentSrv  *http.Server
-	guiURL    string
-	certFP    string
-	sem       chan struct{}
-	wakeCh    chan struct{}
+	tray       *winapi.Tray
+	lastSound  time.Time
+	saveCh     chan struct{}
+	agentSave  chan struct{}
+	lan        map[string]*LanState    // client ID -> devices found by agents
+	routers    map[string]*RouterState // host ID -> SSH state, config versions
+	routerWake chan struct{}
+	quit       chan struct{}
+	quitOnce   sync.Once
+	agentSrv   *http.Server
+	guiURL     string
+	certFP     string
+	sem        chan struct{}
+	wakeCh     chan struct{}
 
 	incidents   []*Incident
 	resumable   map[string]*Incident // incidents open at the last shutdown (see loadIncidents)
@@ -161,15 +164,17 @@ func New(opt Options) (*App, error) {
 	}
 	a := &App{
 		opt: opt, dir: dir, data: d,
-		status:    map[string]*HostStatus{},
-		agents:    map[string]*AgentRec{},
-		saveCh:    make(chan struct{}, 1),
-		agentSave: make(chan struct{}, 1),
-		lan:       map[string]*LanState{},
-		quit:      make(chan struct{}),
-		sem:       make(chan struct{}, 48),
-		wakeCh:    make(chan struct{}, 1),
-		update:    UpdateInfo{Current: version.Version},
+		status:     map[string]*HostStatus{},
+		agents:     map[string]*AgentRec{},
+		saveCh:     make(chan struct{}, 1),
+		agentSave:  make(chan struct{}, 1),
+		lan:        map[string]*LanState{},
+		routers:    map[string]*RouterState{},
+		routerWake: make(chan struct{}, 1),
+		quit:       make(chan struct{}),
+		sem:        make(chan struct{}, 48),
+		wakeCh:     make(chan struct{}, 1),
+		update:     UpdateInfo{Current: version.Version},
 
 		incSave:    make(chan struct{}, 1),
 		expiry:     map[string]ExpiryStatus{},
@@ -179,6 +184,7 @@ func New(opt Options) (*App, error) {
 	a.events = loadEvents(dir, 3000)
 	a.loadAgents()
 	a.loadLan()
+	a.loadRouters()
 	a.loadIncidents()
 	a.history = loadHistory(a.historyPath())
 	saveData(dir, d) // persist generated keys/tokens
@@ -256,6 +262,7 @@ func (a *App) Run() error {
 	go a.expiryLoop()
 	go a.minuteLoop()
 	go a.heartbeatLoop()
+	go a.routerLoop()
 	a.applyAutostart()
 	a.setupTray()
 	if !a.opt.Background {
@@ -340,6 +347,10 @@ func (a *App) applyAutostart() {
 // ---------------------------------------------------------------- monitoring
 
 func (a *App) wake() {
+	select {
+	case a.routerWake <- struct{}{}:
+	default:
+	}
 	select {
 	case a.wakeCh <- struct{}{}:
 	default:

@@ -153,6 +153,13 @@ type Host struct {
 	SNMPCommunity string `json:"snmpCommunity,omitempty"`
 	SNMPPort      int    `json:"snmpPort,omitempty"`
 	SNMPIfs       string `json:"snmpIfs,omitempty"` // watched interfaces (WAN1, WAN2 ...)
+	// Configuration backups and health over SSH (Login/Password above):
+	// CfgType mikrotik | keenetic | cmd (CfgCmd prints the configuration).
+	Cfg     bool   `json:"cfg,omitempty"`
+	CfgType string `json:"cfgType,omitempty"`
+	CfgPort int    `json:"cfgPort,omitempty"`
+	CfgCmd  string `json:"cfgCmd,omitempty"`
+	TempMax int    `json:"tempMax,omitempty"` // °C, 0 = 75
 }
 
 // MaintWindow is a recurring maintenance window (no alerts).

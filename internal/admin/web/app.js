@@ -371,7 +371,7 @@ views.client = {
           const checks = (st.checks || []).map(ch => `<span class="badge ${ch.ok ? 'ok' : 'err'}" title="${esc(ch.error || (ch.ms + ' мс'))}">${esc(ch.name)}${ch.ok ? ' ' + Math.round(ch.ms) + 'мс' : ''}</span>`).join(' ');
           return `<tr><td>${stateDot(st.state)}</td>
             <td><b>${kindIcon(h.kind)} ${esc(h.name)}</b><div class="small muted">${esc(STATE[st.state] || st.state)}${st.state === 'down' ? ' уже ' + dur((Date.now() - new Date(st.since)) / 1000) : ''}${st.via ? ' · ' + (st.via === 'vpn' ? 'через ' + esc(st.viaLabel || 'VPN') : st.via === 'agent' ? esc(st.viaLabel || 'через агента') : 'напрямую') : ''}</div>
-              ${st.dependent ? `<div class="small"><span class="badge">за «${esc(st.dependent)}»</span></div>` : h.parentId ? `<div class="small muted">↳ за «${esc((hosts.find(x => x.id === h.parentId) || {}).name || '?')}»</div>` : ''}${snmpHTML(st.snmp)}
+              ${st.dependent ? `<div class="small"><span class="badge">за «${esc(st.dependent)}»</span></div>` : h.parentId ? `<div class="small muted">↳ за «${esc((hosts.find(x => x.id === h.parentId) || {}).name || '?')}»</div>` : ''}${snmpHTML(st.snmp)}${routerBadges(st.router)}
               ${h.model ? `<div class="small muted">${esc(h.model)}</div>` : ''}</td>
             <td>${hostAddr(h)}${h.vpnNetwork && isVpnConn(h) ? `<div class="small muted">Сеть: ${esc(h.vpnNetwork)}</div>` : ''}${isVpnConn(h) && h.enabled !== false && !vpnUp(h) ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}</td>
             <td>${checks || '<span class="muted small">—</span>'}${st.lastError ? `<div class="small" style="color:var(--err);max-width:340px">${esc(st.lastError)}</div>` : ''}</td>
@@ -481,6 +481,7 @@ function hostInfo(h) {
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
   ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>` : ''}
   ${h.status.snmp ? `<h3>SNMP</h3>${snmpHTML(h.status.snmp)}${h.status.snmp.sysDescr ? `<div class="small muted">${esc(h.status.snmp.sysDescr)}</div>` : ''}` : ''}
+  ${h.cfg && h.conn !== 'agent' ? '<div id="hi-router"><h3>Состояние и копии конфигурации</h3><div class="muted small">Загрузка…</div></div>' : ''}
   <div class="row" style="margin-top:12px"><h3 class="grow" style="margin:0">История</h3><span id="hi-period">${periodChips(7)}</span></div><div id="hi-hist"></div>
   <div class="row" style="justify-content:flex-end;margin-top:14px"><span id="hi-qa">${quickActions(h)}</span>
     ${h.conn !== 'vpn' && h.address ? `<button class="btn" data-copy="mstsc /v:${esc(h.address)}">RDP-команда</button>` : ''}
@@ -490,6 +491,7 @@ function hostInfo(h) {
   bindQuick('#modal');
   $$('#hi-period .chip').forEach(c => c.onclick = () => hostHistory(h, +c.dataset.days));
   hostHistory(h, 7);
+  if ($('#hi-router')) routerPanel(h);
 }
 
 function installGuide(key, clientName, clientId) {
@@ -666,11 +668,17 @@ views.edit = {
         <label class="f c-snmp"><span>SNMP community</span><input data-h="snmpCommunity" value="${esc(h.snmpCommunity || '')}" placeholder="public" autocomplete="off"></label>
         <label class="f c-snmp"><span>SNMP порт (0 = 161)</span><input data-h="snmpPort" type="number" min="0" value="${h.snmpPort || 0}"></label>
         <label class="f c-snmp" style="grid-column:span 2"><span>Контролируемые интерфейсы (WAN1, резервный провайдер…)</span><input data-h="snmpIfs" value="${esc(h.snmpIfs || '')}" placeholder="ether1-isp1, ether2-isp2 или lte1 — тревога, если линк упал"></label>
+        <label class="chk c-noagent" style="align-self:end"><input type="checkbox" data-h="cfg" ${h.cfg ? 'checked' : ''}> Копии конфигурации и состояние (SSH)</label>
+        <label class="f c-cfg"><span>Устройство</span><select data-h="cfgType">${Object.entries(CFG_TYPES).map(([k, t]) => `<option value="${k}" ${(h.cfgType || 'mikrotik') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="f c-cfg"><span>Порт SSH (0 = 22)</span><input data-h="cfgPort" type="number" min="0" value="${h.cfgPort || 0}"></label>
+        <label class="f c-cfg"><span>Тревога при температуре, °C (0 = 75)</span><input data-h="tempMax" type="number" min="0" value="${h.tempMax || 0}"></label>
+        <label class="f c-cfg c-cfgcmd" style="grid-column:span 2"><span>Команда, которая выводит конфигурацию</span><input data-h="cfgCmd" value="${esc(h.cfgCmd || '')}" placeholder="show running-config  или  cat /etc/config/network"></label>
+        <div class="small muted c-cfg" style="grid-column:1/-1">Используются логин и пароль узла (поля выше). Лучше завести отдельного пользователя только для чтения: MikroTik — <span class="copy mono" data-copy="/user add name=netmonitor group=read password=ПАРОЛЬ">/user add name=netmonitor group=read password=…</span>, Keenetic — пользователь с доступом к CLI по SSH (компонент «Сервер SSH»). Копия конфигурации снимается раз в сутки и сохраняется только при изменениях (пароли MikroTik в неё не попадают), температура, загрузка и версия прошивки — каждые 15 минут.</div>
       </div>
       <div class="row" style="margin-top:10px">
         <label class="chk"><input type="checkbox" data-h="ping" ${h.ping ? 'checked' : ''}> Ping (ICMP)</label>
         <label class="chk"><input type="checkbox" data-h="enabled" ${h.enabled !== false ? 'checked' : ''}> Мониторинг включён</label>
-        <span class="grow"></span><button class="btn sm c-snmp" data-snmp-test="${i}">Проверить SNMP</button><button class="btn sm danger" data-rm-host="${i}">Удалить узел</button></div>
+        <span class="grow"></span><button class="btn sm c-cfg" data-ssh-test="${i}">Проверить SSH</button><button class="btn sm c-snmp" data-snmp-test="${i}">Проверить SNMP</button><button class="btn sm danger" data-rm-host="${i}">Удалить узел</button></div>
     </div>`).join('') || '<div class="muted" style="margin-bottom:10px">Узлов нет — добавьте сервер или роутер клиента.</div>';
     $('#hosts').insertAdjacentHTML('beforeend', `<datalist id="vpn-adapters">${(S.st?.vpn?.adapters || []).map(a => `<option value="${esc(a.name)}">${esc((a.title || 'не VPN') + ' · ' + a.ip)}</option>`).join('')}</datalist>`);
     const sync = el => {
@@ -686,8 +694,25 @@ views.edit = {
       $('[data-h=vpnAdapter]', el).placeholder = kind === 'other' ? 'имя адаптера (обязательно)' : 'любой адаптер этого VPN';
       const sn = $('[data-h=snmp]', el).checked;
       $$('.c-snmp', el).forEach(x => x.style.display = sn ? '' : 'none');
+      $$('.c-noagent', el).forEach(x => x.style.display = conn === 'agent' ? 'none' : '');
+      const cfg = $('[data-h=cfg]', el).checked && conn !== 'agent';
+      $$('.c-cfg', el).forEach(x => x.style.display = cfg ? '' : 'none');
+      $$('.c-cfgcmd', el).forEach(x => x.style.display = cfg && $('[data-h=cfgType]', el).value === 'cmd' ? '' : 'none');
     };
-    $$('.hostedit').forEach(el => { sync(el); ['conn', 'snmp', 'vpn'].forEach(k => $(`[data-h=${k}]`, el).onchange = () => sync(el)); });
+    $$('.hostedit').forEach(el => { sync(el); ['conn', 'snmp', 'vpn', 'cfg', 'cfgType'].forEach(k => $(`[data-h=${k}]`, el).onchange = () => sync(el)); });
+    $$('[data-ssh-test]').forEach(b => b.onclick = async () => {
+      this.collect();
+      const h = this.c.hosts[+b.dataset.sshTest];
+      b.disabled = true; b.textContent = 'Подключение…';
+      try {
+        const r = await api('POST', 'router/test', h);
+        const i = r.info || {};
+        modal(`<h2>SSH: ${esc(h.name || h.address)}</h2><p style="color:var(--ok)">✔ Вход выполнен</p>
+          ${h.cfgType === 'cmd' ? '' : routerKV(i)}<div class="small muted" style="margin-top:8px">Ключ сервера: <span class="mono">${esc(r.hostKey || '')}</span> — запомнится при первой копии; если он потом изменится, NetMonitor предупредит.</div>
+          <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
+      } catch (e) { toast(e.message, 'err'); }
+      b.disabled = false; b.textContent = 'Проверить SSH';
+    });
     $$('[data-snmp-test]').forEach(b => b.onclick = async () => {
       this.collect();
       const h = this.c.hosts[+b.dataset.snmpTest];
@@ -1094,6 +1119,72 @@ function quickActions(h) {
 }
 function bindQuick(root) {
   $$(root + ' [data-qa]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'action', { host: b.dataset.qh, action: b.dataset.qa }), b.dataset.qa === 'rdp' ? 'Запуск подключения RDP…' : 'Открываю…'); });
+}
+// ---------------------------------------------------------------- routers over SSH
+const CFG_TYPES = { mikrotik: 'MikroTik (RouterOS)', keenetic: 'Keenetic', cmd: 'Другое — своя команда' };
+const tset = t => t && !String(t).startsWith('0001');
+function routerBadges(r) {
+  if (!r) return '';
+  const b = [];
+  if (r.error) b.push(`<span class="badge warn" title="${esc(r.error)}">SSH: ошибка</span>`);
+  if (r.temp) b.push(`<span class="badge ${r.temp >= r.tempMax ? 'err' : r.temp >= r.tempMax - 10 ? 'warn' : ''}" title="Температура">🌡 ${Math.round(r.temp)}°</span>`);
+  if (r.cpu >= 80) b.push(`<span class="badge warn" title="Загрузка процессора">ЦП ${r.cpu}%</span>`);
+  if (r.update) b.push(`<span class="badge vpn" title="Установлена ${esc(r.version)}">⬆ ${esc(r.latest)}</span>`);
+  if (r.backupError) b.push(`<span class="badge warn" title="${esc(r.backupError)}">копия: ошибка</span>`);
+  else if (tset(r.lastBackup)) b.push(`<span class="badge" title="Последняя проверка конфигурации ${fmtTime(r.lastBackup)}${tset(r.lastChange) ? '; последнее изменение ' + fmtTime(r.lastChange) : ''}">💾 ${r.versions}</span>`);
+  return b.length ? `<div class="ifs">${b.join(' ')}</div>` : '';
+}
+function routerKV(i) {
+  const kv = (k, v) => v || v === 0 ? `<div>${k}</div><div>${v}</div>` : '';
+  const temps = Object.entries(i.temps || {}).map(([k, v]) => `${esc(k.replace(/-?temperature/, '') || 'общая')}: ${Math.round(v)} °C`).join(', ');
+  return `<div class="kv">${kv('Модель', esc(i.model || ''))}${kv('Имя', esc(i.identity || ''))}
+    ${kv('Версия ПО', i.version ? esc(i.version) + (i.update || (i.latest && i.latest !== i.version && verLess(i.version, i.latest)) ? ` <span class="badge vpn">доступна ${esc(i.latest)}</span>` : i.latest ? ' <span class="muted small">актуальная</span>' : '') : '')}
+    ${kv('RouterBOOT', i.firmware ? esc(i.firmware) + (i.fwUpgrade ? ` <span class="badge vpn">можно обновить до ${esc(i.fwUpgrade)}</span>` : '') : '')}
+    ${kv('Работает', i.uptimeSec ? dur(i.uptimeSec) : '')}${kv('Процессор', i.cpu >= 0 ? i.cpu + ' %' : '')}${kv('Память', i.mem >= 0 ? i.mem + ' % занято' : '')}
+    ${kv('Температура', i.temp ? `<b style="color:${i.temp >= (i.tempMax || 75) ? 'var(--err)' : 'inherit'}">${Math.round(i.temp)} °C</b>${temps && Object.keys(i.temps).length > 1 ? ' <span class="small muted">(' + temps + ')</span>' : ''}` : '')}
+    ${kv('Напряжение', i.voltage ? i.voltage + ' В' : '')}</div>`;
+}
+function verLess(a, b) {
+  const pa = (a.match(/\d+/g) || []).map(Number), pb = (b.match(/\d+/g) || []).map(Number);
+  for (let i = 0; i < Math.max(pa.length, pb.length); i++) { const x = pa[i] || 0, y = pb[i] || 0; if (x !== y) return x < y; }
+  return false;
+}
+async function routerPanel(h) {
+  const box = $('#hi-router'); if (!box) return;
+  let v;
+  try { v = await api('GET', 'router/' + h.id); } catch (e) { box.innerHTML = `<h3>Состояние и копии конфигурации</h3><div class="small" style="color:var(--err)">${esc(e.message)}</div>`; return; }
+  if (!$('#hi-router')) return;
+  const i = v.info || {};
+  const vers = v.versions || [];
+  const keyErr = /ключ SSH/.test(i.error || '') || /ключ SSH/.test(i.backupError || '');
+  box.innerHTML = `<h3>Состояние (SSH)${tset(i.at) ? ` <span class="small muted">· ${fmtTime(i.at)}</span>` : ''}</h3>
+    ${i.error ? `<div class="pre" style="color:var(--err)">${esc(i.error)}</div>` : ''}
+    ${tset(i.at) && !i.error || i.version ? routerKV(i) : !i.error ? '<div class="small muted">Первое подключение — в течение минуты после сохранения настроек.</div>' : ''}
+    <div class="row" style="margin-top:12px"><h3 class="grow" style="margin:0">Копии конфигурации</h3>
+      ${keyErr ? '<button class="btn sm danger" id="rt-reset">Сбросить ключ SSH</button>' : ''}<button class="btn sm" id="rt-now">💾 Снять копию сейчас</button></div>
+    ${i.backupError ? `<div class="small" style="color:var(--err);margin-top:6px">${esc(i.backupError)}</div>` : ''}
+    ${tset(i.lastBackup) ? `<div class="small muted" style="margin-top:4px">Последняя проверка: ${fmtTime(i.lastBackup)} — сохраняются только версии с изменениями, хранится ${vers.length >= 60 ? 'последние 60' : 'вся история'}.</div>` : ''}
+    ${vers.length ? `<table style="margin-top:8px"><tr><th>Версия от</th><th>Строк</th><th>Изменения</th><th></th></tr>${vers.map((x, k) => `<tr>
+      <td>${fmtTime(x.at)}${k === 0 ? ' <span class="badge ok">текущая</span>' : ''}</td><td>${x.lines}</td>
+      <td>${k === vers.length - 1 ? '<span class="muted small">первая копия</span>' : `<span style="color:var(--ok)">+${x.added}</span> <span style="color:var(--err)">−${x.removed}</span>`}</td>
+      <td style="white-space:nowrap">${k < vers.length - 1 ? `<button class="btn sm" data-diff="${esc(x.file)}">Что изменилось</button> ` : ''}<a class="btn sm" href="/api/router/${h.id}/file/${encodeURIComponent(x.file)}" download>⬇ Скачать</a></td></tr>`).join('')}</table>`
+      : '<div class="small muted" style="margin-top:6px">Копий пока нет.</div>'}
+    ${v.hostKey ? `<div class="small muted" style="margin-top:6px">Ключ SSH: <span class="mono">${esc(v.hostKey)}</span></div>` : ''}`;
+  $('#rt-now').onclick = () => act(() => api('POST', `router/${h.id}/backup`), 'Подключение к устройству…').then(() => setTimeout(() => routerPanel(h), 4000));
+  const rr = $('#rt-reset');
+  if (rr) rr.onclick = async () => { if (await confirmBox('Сбросить сохранённый ключ SSH? Делайте это, только если роутер меняли, сбрасывали или переустанавливали ПО: смена ключа без причины может означать перехват соединения.', 'Сбросить')) act(() => api('POST', `router/${h.id}/resetkey`), 'Ключ сброшен').then(() => setTimeout(() => routerPanel(h), 4000)); };
+  $$('#hi-router [data-diff]').forEach(b => b.onclick = () => showDiff(h, b.dataset.diff));
+}
+async function showDiff(h, file) {
+  let d;
+  try { d = await api('GET', `router/${h.id}/diff?b=${encodeURIComponent(file)}`); } catch (e) { toast(e.message, 'err'); return; }
+  const body = (d.hunks || []).map(hk => hk.lines.map(l => `<div class="dl ${l.k === '+' ? 'add' : l.k === '-' ? 'del' : ''}"><span class="ln">${l.a || ''}</span><span class="ln">${l.b || ''}</span><span class="mk">${l.k === ' ' ? '' : l.k === '-' ? '−' : '+'}</span>${esc(l.t)}</div>`).join('')).join('<div class="dl sep">⋯</div>');
+  modal(`<h2>${esc(h.name)}: изменения конфигурации</h2>
+    <p class="small muted">${d.a ? fmtTime(d.a.at) : '—'} → ${fmtTime(d.b.at)} · <span style="color:var(--ok)">добавлено строк: ${d.added}</span> · <span style="color:var(--err)">удалено: ${d.removed}</span></p>
+    <div class="diff">${body || '<div class="muted">Различий нет.</div>'}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="df-back">← Назад</button><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
+  $('.modal-box').classList.add('wide');
+  $('#df-back').onclick = () => hostInfo(S.st.clients.flatMap(c => c.hosts).find(x => x.id === h.id) || h);
 }
 function snmpHTML(sn) {
   if (!sn) return '';

@@ -172,6 +172,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, a.settingsJSON())
 	case p == "settings" && m == "POST":
 		a.apiSaveSettings(w, r)
+	case len(seg) >= 2 && len(seg) <= 4 && seg[0] == "router":
+		a.apiRouterCfg(w, r, seg)
 	case len(seg) >= 2 && len(seg) <= 3 && seg[0] == "lan":
 		a.apiLan(w, r, seg)
 	case len(seg) == 2 && seg[0] == "agents" && m == "GET":
@@ -578,6 +580,22 @@ func cleanHost(h *Host) {
 	if h.Interval != 0 && h.Interval < 5 {
 		h.Interval = 5
 	}
+	h.Login = strings.TrimSpace(h.Login)
+	h.CfgCmd = strings.TrimSpace(h.CfgCmd)
+	switch h.CfgType {
+	case "mikrotik", "keenetic", "cmd":
+	default:
+		h.CfgType = "mikrotik"
+	}
+	if h.CfgPort < 0 || h.CfgPort > 65535 || h.CfgPort == 22 {
+		h.CfgPort = 0
+	}
+	if h.TempMax < 0 || h.TempMax > 120 || h.TempMax == defaultTempMax {
+		h.TempMax = 0
+	}
+	if !h.Cfg {
+		h.CfgType, h.CfgPort, h.CfgCmd, h.TempMax = "", 0, "", 0
+	}
 }
 
 func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
@@ -612,6 +630,7 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			h.SNMP = false // NetMonitor cannot reach the device directly
+			h.Cfg = false
 		case "vpn", "auto":
 			if h.VPN == "other" && h.VPNAdapter == "" {
 				writeErr(w, 400, "узел «"+h.Name+"»: укажите имя VPN-адаптера")
@@ -625,6 +644,14 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 400, "узел «"+h.Name+"»: укажите белый IP и/или IP в сети VPN")
 				return
 			}
+		}
+		if h.Cfg && h.Login == "" {
+			writeErr(w, 400, "узел «"+h.Name+"»: для резервных копий конфигурации укажите логин и пароль SSH")
+			return
+		}
+		if h.Cfg && h.CfgType == "cmd" && h.CfgCmd == "" {
+			writeErr(w, 400, "узел «"+h.Name+"»: укажите команду, которая выводит конфигурацию")
+			return
 		}
 	}
 	validateParents(&c)
@@ -681,6 +708,7 @@ func (a *App) apiDeleteClient(w http.ResponseWriter, id string) {
 			for _, h := range c.Hosts {
 				a.history.Delete("host:" + h.ID + ":")
 				a.history.Delete("snmp:" + h.ID + ":")
+				a.history.Delete("rtemp:" + h.ID)
 			}
 			a.logLocked("info", "", "Удалён клиент: "+c.Name, "")
 			break
