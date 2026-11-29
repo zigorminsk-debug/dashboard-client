@@ -598,10 +598,7 @@ func (a *App) clientCardText(c *Client) string {
 				state = "⚪"
 			}
 		}
-		addr := h.Address
-		if h.Conn == "radmin" {
-			addr = "Radmin " + h.RadminIP
-		}
+		addr := hostAddrText(h)
 		fmt.Fprintf(&b, "\n%s %s <code>%s</code>", state, e(h.Name), e(addr))
 	}
 	if c.Instructions != "" {

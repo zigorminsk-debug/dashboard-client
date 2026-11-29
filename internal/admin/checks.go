@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
@@ -23,96 +24,75 @@ type CheckResult struct {
 	Error string  `json:"error,omitempty"`
 }
 
-// RadminInfo describes the local Radmin VPN adapter.
-type RadminInfo struct {
-	Present bool   `json:"present"`
-	Name    string `json:"name,omitempty"`
-	IP      string `json:"ip,omitempty"`
+// VPNState is the list of VPN adapters of this computer for the UI.
+type VPNState struct {
+	Adapters []vpn.Adapter `json:"adapters"` // all active adapters, VPN first
+	Kinds    []vpn.Kind    `json:"kinds"`
 }
 
-var (
-	radminMu    sync.Mutex
-	radminCache RadminInfo
-	radminAt    time.Time
-)
-
-// DetectRadmin finds the Radmin VPN adapter of this computer. Radmin VPN
-// assigns addresses from 26.0.0.0/8 to its virtual adapter "Radmin VPN".
-func DetectRadmin() RadminInfo {
-	radminMu.Lock()
-	defer radminMu.Unlock()
-	if time.Since(radminAt) < 10*time.Second {
-		return radminCache
+func vpnState() VPNState {
+	ads := vpn.All()
+	if ads == nil {
+		ads = []vpn.Adapter{}
 	}
-	info := RadminInfo{}
-	ifs, _ := net.Interfaces()
-	for _, ifc := range ifs {
-		if ifc.Flags&net.FlagUp == 0 {
-			continue
-		}
-		addrs, _ := ifc.Addrs()
-		byName := strings.Contains(strings.ToLower(ifc.Name), "radmin")
-		for _, a := range addrs {
-			ipn, ok := a.(*net.IPNet)
-			if !ok || ipn.IP.To4() == nil {
-				continue
-			}
-			ip4 := ipn.IP.To4()
-			if byName || ip4[0] == 26 {
-				info = RadminInfo{Present: true, Name: ifc.Name, IP: ip4.String()}
-				break
-			}
-		}
-		if info.Present && byName {
-			break
-		}
-	}
-	radminCache, radminAt = info, time.Now()
-	return info
+	return VPNState{Adapters: ads, Kinds: vpn.Kinds}
 }
 
 type route struct {
-	via  string // direct | radmin
-	addr string
-	src  net.IP
+	via   string // direct | vpn
+	label string // "напрямую", "WireGuard (office)"
+	addr  string
+	src   net.IP
 }
 
-var errRadminDown = errors.New("Radmin VPN на этом компьютере не подключён")
-
+// hostRoutes lists the ways to reach a host: direct and/or through a VPN.
 func hostRoutes(h *Host) ([]route, error) {
 	var rs []route
 	direct := strings.TrimSpace(h.Address)
-	rad := strings.TrimSpace(h.RadminIP)
-	addRadmin := func() error {
-		if rad == "" {
-			return errors.New("не указан Radmin VPN IP")
+	vip := strings.TrimSpace(h.VPNIP)
+	addVPN := func() error {
+		if vip == "" {
+			return errors.New("не указан IP узла в сети " + vpn.Title(h.VPN))
 		}
-		ri := DetectRadmin()
-		if !ri.Present {
-			return errRadminDown
+		ad, err := vpn.Find(h.VPN, h.VPNAdapter, net.ParseIP(vip))
+		if err != nil {
+			return err
 		}
-		rs = append(rs, route{"radmin", rad, net.ParseIP(ri.IP)})
+		rs = append(rs, route{"vpn", ad.Label(), vip, net.ParseIP(ad.IP)})
 		return nil
 	}
 	switch h.Conn {
-	case "radmin":
-		if err := addRadmin(); err != nil {
+	case "vpn", "radmin":
+		if err := addVPN(); err != nil {
 			return nil, err
 		}
 	case "auto":
 		if direct != "" {
-			rs = append(rs, route{"direct", direct, nil})
+			rs = append(rs, route{"direct", "напрямую", direct, nil})
 		}
-		if err := addRadmin(); err != nil && len(rs) == 0 {
-			return nil, err
+		if vip != "" {
+			if err := addVPN(); err != nil && len(rs) == 0 {
+				return nil, err
+			}
+		} else if len(rs) == 0 {
+			return nil, errors.New("не указан адрес")
 		}
 	default:
 		if direct == "" {
 			return nil, errors.New("не указан адрес")
 		}
-		rs = append(rs, route{"direct", direct, nil})
+		rs = append(rs, route{"direct", "напрямую", direct, nil})
 	}
 	return rs, nil
+}
+
+// vpnAlertKey identifies the "VPN not connected" alert of a host's VPN.
+func vpnAlertKey(h *Host) string {
+	k := "vpn:local:" + h.VPN
+	if h.VPNAdapter != "" {
+		k += ":" + strings.ToLower(h.VPNAdapter)
+	}
+	return k
 }
 
 func resolve4(ctx context.Context, host string) (net.IP, error) {
@@ -233,12 +213,13 @@ func simplifyNetErr(err error) string {
 
 // checkResult is the aggregated outcome of a host check.
 type checkResult struct {
-	ok     bool
-	via    string
-	ms     float64
-	checks []CheckResult
-	err    string
-	radmin bool // failed because local Radmin VPN is down
+	ok      bool
+	via     string
+	ms      float64
+	checks  []CheckResult
+	err     string
+	vpnDown *vpn.ErrDown // failed because the VPN of this computer is not connected
+	label   string       // route of the successful check: "напрямую", "WireGuard (office)"
 }
 
 // checkHost runs all configured probes, trying each available route.
@@ -249,7 +230,8 @@ func checkHost(ctx context.Context, h *Host, defTimeoutMs int) checkResult {
 	}
 	routes, err := hostRoutes(h)
 	if err != nil {
-		return checkResult{err: err.Error(), radmin: errors.Is(err, errRadminDown)}
+		d, _ := vpn.IsDown(err)
+		return checkResult{err: err.Error(), vpnDown: d}
 	}
 	ports := parsePorts(h.TCPPorts)
 	usePing := h.Ping || (len(ports) == 0 && strings.TrimSpace(h.HTTPURL) == "")
@@ -259,7 +241,7 @@ func checkHost(ctx context.Context, h *Host, defTimeoutMs int) checkResult {
 		var checks []CheckResult
 		ip, err := resolve4(ctx, rt.addr)
 		if err != nil {
-			lastErrs = append(lastErrs, viaName(rt.via)+": "+err.Error())
+			lastErrs = append(lastErrs, rt.label+": "+err.Error())
 			continue
 		}
 		addr := ip.String()
@@ -292,19 +274,12 @@ func checkHost(ctx context.Context, h *Host, defTimeoutMs int) checkResult {
 			}
 		}
 		if ok {
-			return checkResult{ok: true, via: rt.via, ms: ms, checks: checks}
+			return checkResult{ok: true, via: rt.via, label: rt.label, ms: ms, checks: checks}
 		}
 		lastChecks = checks
-		lastErrs = append(lastErrs, viaName(rt.via)+" ("+rt.addr+"): "+strings.Join(errs, "; "))
+		lastErrs = append(lastErrs, rt.label+" ("+rt.addr+"): "+strings.Join(errs, "; "))
 	}
 	return checkResult{checks: lastChecks, err: strings.Join(lastErrs, " | ")}
-}
-
-func viaName(v string) string {
-	if v == "radmin" {
-		return "Radmin VPN"
-	}
-	return "напрямую"
 }
 
 func sortChecks(c []CheckResult) {

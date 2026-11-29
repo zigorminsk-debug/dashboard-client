@@ -11,6 +11,7 @@ import (
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
@@ -160,10 +161,13 @@ func (c *Collector) Collect(heavyEvery time.Duration, displayName string) *repor
 		for _, a := range addrs {
 			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil {
 				r.IPs = append(r.IPs, ipn.IP.String())
-				if ipn.IP.To4()[0] == 26 || strings.Contains(strings.ToLower(ifc.Name), "radmin") {
-					r.RadminIP = ipn.IP.String()
-				}
 			}
+		}
+	}
+	for _, v := range vpn.Detect() {
+		r.VPNs = append(r.VPNs, report.VPNAddr{Kind: v.Kind, Title: v.Title, Name: v.Name, IP: v.IP})
+		if v.Kind == "radmin" && r.RadminIP == "" {
+			r.RadminIP = v.IP
 		}
 	}
 

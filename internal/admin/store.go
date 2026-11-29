@@ -111,13 +111,21 @@ func defaultSettings() Settings {
 
 // Host is a monitored device of a client (server, router, ...).
 type Host struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Kind          string `json:"kind"` // server, router, switch, nas, camera, pc, other
-	Conn          string `json:"conn"` // direct, radmin, auto
-	Address       string `json:"address"`
-	RadminIP      string `json:"radminIp"`
-	RadminNetwork string `json:"radminNetwork"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"` // server, router, switch, nas, camera, pc, other
+	Conn    string `json:"conn"` // direct, vpn, auto (direct, VPN as a fallback)
+	Address string `json:"address"`
+	// VPN is the VPN product used to reach the host (radmin, wireguard,
+	// openvpn, kerio, ideco, ras ... see package vpn), VPNAdapter an exact
+	// adapter name when there are several tunnels of the same kind.
+	VPN        string `json:"vpn,omitempty"`
+	VPNAdapter string `json:"vpnAdapter,omitempty"`
+	VPNIP      string `json:"vpnIp,omitempty"`      // address of the host inside the VPN
+	VPNNetwork string `json:"vpnNetwork,omitempty"` // network name / note
+	// legacy fields (version 1.0.2 and older), moved to VPN* on load
+	RadminIP      string `json:"radminIp,omitempty"`
+	RadminNetwork string `json:"radminNetwork,omitempty"`
 	Ping          bool   `json:"ping"`
 	TCPPorts      string `json:"tcpPorts"`
 	HTTPURL       string `json:"httpUrl"`
@@ -370,9 +378,35 @@ func loadData(dir string) (*dataFile, error) {
 		}
 		for _, h := range c.Hosts {
 			h.Password = unprotect(h.PasswordEnc)
+			migrateHost(h)
 		}
 	}
 	return d, nil
+}
+
+// migrateHost converts the Radmin-only settings of older versions:
+// conn "radmin" becomes "vpn" with VPN "radmin", RadminIP becomes VPNIP.
+func migrateHost(h *Host) {
+	if h.RadminIP != "" && h.VPNIP == "" {
+		h.VPNIP = h.RadminIP
+	}
+	if h.RadminNetwork != "" && h.VPNNetwork == "" {
+		h.VPNNetwork = h.RadminNetwork
+	}
+	h.RadminIP, h.RadminNetwork = "", ""
+	switch h.Conn {
+	case "radmin":
+		h.Conn = "vpn"
+		if h.VPN == "" {
+			h.VPN = "radmin"
+		}
+	case "vpn", "auto":
+		if h.VPN == "" {
+			h.VPN = "radmin"
+		}
+	default:
+		h.Conn = "direct"
+	}
 }
 
 // saveData writes data.json atomically; secrets are encrypted with DPAPI.

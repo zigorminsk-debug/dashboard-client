@@ -31,6 +31,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/assets"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
@@ -366,7 +367,7 @@ func (a *App) stateJSON() interface{} {
 		"clients":   clients,
 		"agents":    agents,
 		"alerts":    alerts,
-		"radmin":    DetectRadmin(),
+		"vpn":       vpnState(),
 		"update":    a.update,
 		"soundOff":  a.soundOff,
 		"dev":       a.opt.Dev,
@@ -398,8 +399,15 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 	}
 	addr := s.PublicAddress
 	if addr == "" {
-		if ri := DetectRadmin(); ri.Present {
-			addr = ri.IP
+		// agents usually reach this PC through a VPN: prefer its address
+		if v := vpn.Detect(); len(v) > 0 {
+			addr = v[0].IP
+			for _, ad := range v {
+				if ad.Kind == "radmin" {
+					addr = ad.IP
+					break
+				}
+			}
 		} else if len(ips) > 0 {
 			addr = strings.SplitN(ips[0], " ", 2)[0]
 		}
@@ -547,9 +555,13 @@ func (a *App) apiSNMPTest(w http.ResponseWriter, r *http.Request) {
 func cleanHost(h *Host) {
 	h.Name = strings.TrimSpace(h.Name)
 	h.Address = strings.TrimSpace(h.Address)
+	h.VPNIP = strings.TrimSpace(h.VPNIP)
+	h.VPNAdapter = strings.TrimSpace(h.VPNAdapter)
+	h.VPNNetwork = strings.TrimSpace(h.VPNNetwork)
 	h.RadminIP = strings.TrimSpace(h.RadminIP)
-	if h.Conn != "radmin" && h.Conn != "auto" {
-		h.Conn = "direct"
+	migrateHost(h)
+	if h.Conn == "direct" {
+		h.VPN, h.VPNAdapter = "", ""
 	}
 	if h.Kind == "" {
 		h.Kind = "server"
@@ -588,14 +600,17 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP-адрес или имя")
 				return
 			}
-		case "radmin":
-			if h.RadminIP == "" {
-				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP в сети Radmin VPN (26.x.x.x)")
+		case "vpn", "auto":
+			if h.VPN == "other" && h.VPNAdapter == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите имя VPN-адаптера")
 				return
 			}
-		case "auto":
-			if h.Address == "" && h.RadminIP == "" {
-				writeErr(w, 400, "узел «"+h.Name+"»: укажите белый IP и/или Radmin IP")
+			if h.Conn == "vpn" && h.VPNIP == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP узла в сети "+vpn.Title(h.VPN))
+				return
+			}
+			if h.Address == "" && h.VPNIP == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите белый IP и/или IP в сети VPN")
 				return
 			}
 		}

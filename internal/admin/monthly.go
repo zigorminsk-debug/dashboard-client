@@ -133,10 +133,7 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 	upN := 0
 	incs := a.clientIncidentsLocked(c.ID, from, to)
 	for _, h := range c.Hosts {
-		rh := reportHost{Name: h.Name, Kind: kindName(h.Kind), Address: h.Address}
-		if h.Conn == "radmin" {
-			rh.Address = "Radmin " + h.RadminIP
-		}
+		rh := reportHost{Name: h.Name, Kind: kindName(h.Kind), Address: hostAddrText(h)}
 		if v, n := a.history.Ratio("host:"+h.ID+":up", from, end); n > 0 {
 			rh.Uptime, rh.HasData = v*100, true
 			upSum += rh.Uptime

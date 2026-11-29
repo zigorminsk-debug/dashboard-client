@@ -7,7 +7,18 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const S = { st: null, view: null, filter: 'all', q: '', online: true, gen: 0 };
 
 const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер'], switch: ['🔀', 'Коммутатор'], nas: ['🗄', 'NAS'], camera: ['📹', 'Камеры/регистратор'], pc: ['💻', 'Компьютер'], other: ['⚙', 'Другое'] };
-const CONN = { direct: 'Белый IP / DNS', radmin: 'Radmin VPN', auto: 'Белый IP, резерв — Radmin VPN' };
+const CONN = { direct: 'Белый IP / DNS', vpn: 'Через VPN', auto: 'Белый IP, резерв — через VPN' };
+// VPN products (filled from /api/state: package vpn on the server)
+const vpnKinds = () => S.st?.vpn?.kinds || [{ id: 'radmin', title: 'Radmin VPN' }];
+const vpnTitle = id => (vpnKinds().find(k => k.id === id) || {}).title || id || 'VPN';
+const vpnShort = id => ({ radmin: 'Radmin', wireguard: 'WireGuard', openvpn: 'OpenVPN', zerotier: 'ZeroTier', tailscale: 'Tailscale', hamachi: 'Hamachi', kerio: 'Kerio', ideco: 'Ideco', softether: 'SoftEther', forticlient: 'Forti', anyconnect: 'AnyConnect', globalprotect: 'GlobalProtect', checkpoint: 'Check Point', openconnect: 'OpenConnect', netbird: 'NetBird', ras: 'VPN Windows', other: 'VPN' })[id] || 'VPN';
+const vpnHostLabel = h => vpnShort(h.vpn) + (h.vpnAdapter ? ' (' + h.vpnAdapter + ')' : '');
+// adapters of this computer that a host's VPN would use
+function vpnUp(h) {
+  const ads = S.st?.vpn?.adapters || [];
+  if (h.vpnAdapter) return ads.some(a => a.name.toLowerCase() === h.vpnAdapter.toLowerCase());
+  return ads.some(a => a.kind === h.vpn);
+}
 const STATE = { up: 'Доступен', down: 'Недоступен', unknown: 'Проверка…', paused: 'Обслуживание', disabled: 'Отключён' };
 const SEV = { critical: 'СБОЙ', warning: 'ПРЕДУПР.', info: 'ИНФО', ok: 'ОК' };
 
@@ -130,8 +141,8 @@ function clientState(c) {
 }
 const kindIcon = k => (KINDS[k] || KINDS.other)[0];
 function hostAddr(h) {
-  if (h.conn === 'radmin') return `<span class="badge radmin">Radmin</span> <span class="mono">${esc(h.radminIp)}</span>`;
-  if (h.conn === 'auto') return `<span class="mono">${esc(h.address || '')}</span>${h.radminIp ? ` <span class="badge radmin" title="Резерв через Radmin VPN: ${esc(h.radminIp)}">+Radmin</span>` : ''}`;
+  if (h.conn === 'vpn') return `<span class="badge vpn" title="${esc(vpnTitle(h.vpn))}${h.vpnAdapter ? ', адаптер ' + esc(h.vpnAdapter) : ''}">${esc(vpnHostLabel(h))}</span> <span class="mono">${esc(h.vpnIp)}</span>`;
+  if (h.conn === 'auto') return `<span class="mono">${esc(h.address || '')}</span>${h.vpnIp ? ` <span class="badge vpn" title="Резерв через ${esc(vpnTitle(h.vpn))}: ${esc(h.vpnIp)}">+${esc(vpnShort(h.vpn))}</span>` : ''}`;
   return `<span class="mono">${esc(h.address)}</span>`;
 }
 function stateDot(st) { return `<span class="dot ${st === 'up' ? 'up' : st === 'down' ? 'down' : ''}" title="${esc(STATE[st] || st)}"></span>`; }
@@ -147,12 +158,20 @@ function renderShell() {
   const ni = $('#nav-incidents'); if (ni) ni.textContent = st.incidents || '';
   $('#nav-agents').textContent = ag.length ? ag.filter(a => a.online).length + '/' + ag.length : '';
   $('#nav-update').textContent = st.update?.available ? 'new' : '';
-  const r = st.radmin;
-  const needRadmin = (st.clients || []).some(c => (c.hosts || []).some(h => h.conn !== 'direct'));
-  const rb = $('#radmin-badge');
-  rb.className = 'pill ' + (r.present ? 'ok' : needRadmin ? 'err' : '');
-  rb.innerHTML = r.present ? `● Radmin VPN: <span class="mono">${esc(r.ip)}</span>` : '○ Radmin VPN не найден';
-  rb.title = r.present ? 'Адаптер: ' + r.name : 'Узлы с подключением через Radmin VPN не будут проверяться, пока Radmin VPN не подключён';
+  // VPN adapters of this computer and VPNs required by hosts
+  const ads = (st.vpn?.adapters || []).filter(a => a.kind);
+  const need = {};
+  (st.clients || []).forEach(c => (c.hosts || []).forEach(h => { if (h.conn !== 'direct' && h.enabled !== false && !vpnUp(h)) need[vpnHostLabel(h)] = 1; }));
+  const missing = Object.keys(need);
+  const rb = $('#vpn-badge');
+  const cnt = {};
+  ads.forEach(a => cnt[vpnShort(a.kind)] = (cnt[vpnShort(a.kind)] || 0) + 1);
+  const names = Object.entries(cnt).map(([k, n]) => n > 1 ? k + ' ×' + n : k).join(', ');
+  rb.className = 'pill clickable ' + (missing.length ? 'err' : ads.length ? 'ok' : '');
+  rb.innerHTML = missing.length ? `○ Нет VPN: ${esc(missing.slice(0, 2).join(', '))}${missing.length > 2 ? '…' : ''}` : ads.length ? `● VPN: ${esc(names)}` : '○ VPN не найден';
+  rb.title = (ads.length ? 'Подключены:\n' + ads.map(a => `${a.title}${a.name && a.name !== a.title ? ' (' + a.name + ')' : ''} — ${a.ip}`).join('\n') : 'VPN-адаптеры на этом компьютере не найдены') +
+    (missing.length ? '\n\nНе подключены (узлы через них не проверяются): ' + missing.join(', ') : '') + '\n\nЩелчок — список сетевых адаптеров';
+  rb.onclick = vpnAdaptersModal;
   const qp = $('#quiet-badge');
   if (qp) { qp.style.display = st.quiet ? '' : 'none'; qp.title = 'Тихие часы: звук выключен, Telegram без звука (кроме VIP, если включено)'; }
   const hb = $('#hb-badge');
@@ -213,7 +232,7 @@ views.dash = {
     let list = clients.map(c => ({ c, s: clientState(c) }));
     if (S.filter === 'problems') list = list.filter(x => x.s === 'down' || x.s === 'warn');
     if (S.filter === 'paused') list = list.filter(x => x.s === 'paused');
-    if (q) list = list.filter(({ c }) => [c.name, c.address, c.tags, c.phone, ...(c.hosts || []).flatMap(h => [h.name, h.address, h.radminIp])].join(' ').toLowerCase().includes(q));
+    if (q) list = list.filter(({ c }) => [c.name, c.address, c.tags, c.phone, ...(c.hosts || []).flatMap(h => [h.name, h.address, h.vpnIp, h.vpnNetwork])].join(' ').toLowerCase().includes(q));
     const order = { down: 0, warn: 1, unknown: 2, ok: 3, paused: 4 };
     list.sort((a, b) => order[a.s] - order[b.s] || (b.c.priority === 'vip') - (a.c.priority === 'vip') || a.c.name.localeCompare(b.c.name));
 
@@ -338,10 +357,10 @@ views.client = {
           const st = h.status;
           const checks = (st.checks || []).map(ch => `<span class="badge ${ch.ok ? 'ok' : 'err'}" title="${esc(ch.error || (ch.ms + ' мс'))}">${esc(ch.name)}${ch.ok ? ' ' + Math.round(ch.ms) + 'мс' : ''}</span>`).join(' ');
           return `<tr><td>${stateDot(st.state)}</td>
-            <td><b>${kindIcon(h.kind)} ${esc(h.name)}</b><div class="small muted">${esc(STATE[st.state] || st.state)}${st.state === 'down' ? ' уже ' + dur((Date.now() - new Date(st.since)) / 1000) : ''}${st.via ? ' · ' + (st.via === 'radmin' ? 'через Radmin VPN' : 'напрямую') : ''}</div>
+            <td><b>${kindIcon(h.kind)} ${esc(h.name)}</b><div class="small muted">${esc(STATE[st.state] || st.state)}${st.state === 'down' ? ' уже ' + dur((Date.now() - new Date(st.since)) / 1000) : ''}${st.via ? ' · ' + (st.via === 'vpn' ? 'через ' + esc(st.viaLabel || 'VPN') : 'напрямую') : ''}</div>
               ${st.dependent ? `<div class="small"><span class="badge">за «${esc(st.dependent)}»</span></div>` : h.parentId ? `<div class="small muted">↳ за «${esc((hosts.find(x => x.id === h.parentId) || {}).name || '?')}»</div>` : ''}${snmpHTML(st.snmp)}
               ${h.model ? `<div class="small muted">${esc(h.model)}</div>` : ''}</td>
-            <td>${hostAddr(h)}${h.conn === 'auto' && h.radminIp ? `<div class="small muted">Radmin: ${esc(h.radminIp)}</div>` : ''}${h.radminNetwork ? `<div class="small muted">Сеть: ${esc(h.radminNetwork)}</div>` : ''}</td>
+            <td>${hostAddr(h)}${h.vpnNetwork && h.conn !== 'direct' ? `<div class="small muted">Сеть: ${esc(h.vpnNetwork)}</div>` : ''}${h.conn !== 'direct' && h.enabled !== false && !vpnUp(h) ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}</td>
             <td>${checks || '<span class="muted small">—</span>'}${st.lastError ? `<div class="small" style="color:var(--err);max-width:340px">${esc(st.lastError)}</div>` : ''}</td>
             <td>${spark(st.history, 120, 22)}</td>
             <td>${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</td>
@@ -373,13 +392,33 @@ views.client = {
   }
 };
 
+function vpnOptions(sel) {
+  const ads = S.st?.vpn?.adapters || [];
+  return vpnKinds().map(k => {
+    const n = ads.filter(a => a.kind === k.id).length;
+    return `<option value="${k.id}" ${sel === k.id ? 'selected' : ''}>${n ? '● ' : ''}${esc(k.title)}${n ? ' — подключён' + (n > 1 ? ' (' + n + ')' : '') : ''}</option>`;
+  }).join('');
+}
+function vpnHint(kind) {
+  const k = vpnKinds().find(x => x.id === kind) || {};
+  return k.hint || 'IP узла в сети VPN';
+}
+function vpnAdaptersModal() {
+  const ads = S.st?.vpn?.adapters || [];
+  modal(`<h2>Сетевые адаптеры этого компьютера</h2>
+    <p class="small muted">Через эти адаптеры NetMonitor проверяет узлы с подключением «Через VPN». Тип VPN определяется по имени и драйверу адаптера. Если ваш VPN не распознан, выберите у узла «Другой VPN» и укажите имя адаптера из этого списка.</p>
+    <table><tr><th>Адаптер</th><th>VPN</th><th>IP</th><th>Драйвер</th></tr>${ads.map(a => `<tr><td><span class="copy" data-copy="${esc(a.name)}">${esc(a.name)}</span></td><td>${a.kind ? `<span class="badge vpn">${esc(a.title)}</span>` : '<span class="muted">—</span>'}</td><td class="mono">${esc(a.net || a.ip)}</td><td class="small muted">${esc(a.desc || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Активных адаптеров нет</td></tr>'}</table>
+    <p class="small muted">Поддерживаются: ${vpnKinds().filter(k => k.id !== 'other').map(k => esc(k.title)).join(', ')}.</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
+  $('.modal-box').classList.add('wide');
+}
 function hostInfo(h) {
   if (!h) return;
   const kv = (k, v, cp) => v ? `<div>${k}</div><div>${cp ? `<span class="copy" data-copy="${esc(v)}">${esc(v)}</span>` : esc(v)}</div>` : '';
   $('.modal-box').classList.add('wide');
   modal(`<h2>${kindIcon(h.kind)} ${esc(h.name)}</h2><div class="kv">
-    ${kv('Тип', (KINDS[h.kind] || KINDS.other)[1])}${kv('Модель', h.model)}${kv('Подключение', CONN[h.conn])}
-    ${kv('Белый IP / DNS', h.address, true)}${kv('Radmin VPN IP', h.radminIp, true)}${kv('Сеть Radmin', h.radminNetwork)}
+    ${kv('Тип', (KINDS[h.kind] || KINDS.other)[1])}${kv('Модель', h.model)}${kv('Подключение', CONN[h.conn] + (h.conn !== 'direct' ? ': ' + vpnTitle(h.vpn) : ''))}
+    ${kv('Белый IP / DNS', h.address, true)}${h.conn !== 'direct' ? kv('IP в сети VPN', h.vpnIp, true) + kv('VPN-адаптер', h.vpnAdapter) + kv('Сеть VPN', h.vpnNetwork) : ''}${kv('Последняя проверка', h.status.viaLabel)}
     ${kv('TCP-порты', h.tcpPorts)}${kv('HTTP', h.httpUrl)}${kv('Логин', h.login, true)}${kv('Пароль', h.password ? '••••••' : '')}
   </div>${h.password ? `<button class="btn sm" style="margin-top:8px" data-copy="${esc(h.password)}">Копировать пароль</button>` : ''}
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
@@ -387,8 +426,8 @@ function hostInfo(h) {
   ${h.status.snmp ? `<h3>SNMP</h3>${snmpHTML(h.status.snmp)}${h.status.snmp.sysDescr ? `<div class="small muted">${esc(h.status.snmp.sysDescr)}</div>` : ''}` : ''}
   <div class="row" style="margin-top:12px"><h3 class="grow" style="margin:0">История</h3><span id="hi-period">${periodChips(7)}</span></div><div id="hi-hist"></div>
   <div class="row" style="justify-content:flex-end;margin-top:14px"><span id="hi-qa">${quickActions(h)}</span>
-    ${h.conn !== 'radmin' && h.address ? `<button class="btn" data-copy="mstsc /v:${esc(h.address)}">RDP-команда</button>` : ''}
-    ${h.conn !== 'direct' && h.radminIp ? `<button class="btn" data-copy="mstsc /v:${esc(h.radminIp)}">RDP через Radmin</button>` : ''}
+    ${h.conn !== 'vpn' && h.address ? `<button class="btn" data-copy="mstsc /v:${esc(h.address)}">RDP-команда</button>` : ''}
+    ${h.conn !== 'direct' && h.vpnIp ? `<button class="btn" data-copy="mstsc /v:${esc(h.vpnIp)}">RDP через ${esc(vpnShort(h.vpn))}</button>` : ''}
     <button class="btn" id="hi-check">⟳ Проверить</button><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
   $('#hi-check').onclick = () => { act(() => api('POST', 'check', { id: h.id }), 'Проверка запущена'); closeModal(); };
   bindQuick('#modal');
@@ -420,7 +459,7 @@ function installGuide(key, clientName, clientId) {
     <p class="small muted">Чтобы разрешить удалённые команды (перезапуск службы, очистка временных файлов, перезагрузка — с подтверждением), добавьте <span class="mono">/COMMANDS=1</span> к установщику или <span class="mono">--commands true</span> к команде ниже. Без этого агент только отправляет данные.</p>
     <h3>Изменить настройки уже установленного агента</h3>
     <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>
-    <p class="small muted" style="margin-top:12px">Если у клиента нет белого IP, укажите в адресе IP этого компьютера в сети Radmin VPN (26.x.x.x) — агент будет отправлять данные через Radmin VPN. Порт ${ai.port} должен быть разрешён в брандмауэре этого ПК (Настройки → «Открыть порт в брандмауэре»).</p>
+    <p class="small muted" style="margin-top:12px">Если у клиента нет белого IP, укажите в адресе IP этого компьютера в VPN (Radmin VPN, WireGuard, OpenVPN, Kerio, Ideco…) — агент будет отправлять данные через VPN. Порт ${ai.port} должен быть разрешён в брандмауэре этого ПК (Настройки → «Открыть порт в брандмауэре»).</p>
   </div>`;
 }
 
@@ -495,7 +534,7 @@ views.edit = {
       </div>
       <div class="card section"><h2>Контактные лица</h2><div id="contacts"></div><button class="btn sm" id="add-contact">＋ Контакт</button></div>
       <div class="card section"><h2>Узлы для мониторинга (серверы, роутеры…)</h2>
-        <p class="small muted">Если у сервера нет белого IP, выберите подключение «Radmin VPN» и укажите его адрес в сети Radmin (26.x.x.x) — проверки пойдут через адаптер Radmin VPN этого компьютера. Вариант «Белый IP + резерв Radmin» сначала проверяет белый IP, а при недоступности — через Radmin VPN.</p>
+        <p class="small muted">Если у узла нет белого IP, выберите подключение «Через VPN», укажите VPN (Radmin VPN, WireGuard, OpenVPN, Kerio, Ideco, ZeroTier, Tailscale, VPN-подключение Windows и др.) и адрес узла в этой сети — проверки пойдут через VPN-адаптер этого компьютера. Если туннелей одного типа несколько (например, WireGuard к разным офисам), укажите имя адаптера. Вариант «Белый IP, резерв — через VPN» сначала проверяет белый IP, а при недоступности — через VPN.</p>
         <div id="hosts"></div><button class="btn" id="add-host">＋ Добавить узел</button></div>
       <div class="card section"><h2>Информация для устранения сбоев</h2>
         <div class="grid3">${f('isp', 'Интернет-провайдер', 'Белтелеком / А1 / МТС…')}${f('ispPhone', 'Телефон техподдержки провайдера', '123')}${f('ispContract', 'Номер договора / лицевой счёт у провайдера')}</div>
@@ -546,8 +585,10 @@ views.edit = {
         <label class="f"><span>Подключение</span><select data-h="conn">${Object.entries(CONN).map(([k, t]) => `<option value="${k}" ${h.conn === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="f"><span>Модель / описание</span><input data-h="model" value="${esc(h.model || '')}" placeholder="MikroTik hAP ac2"></label>
         <label class="f c-direct"><span>Белый IP или DNS-имя</span><input data-h="address" value="${esc(h.address || '')}" placeholder="93.84.1.2 или office.example.by"></label>
-        <label class="f c-radmin"><span>IP в сети Radmin VPN</span><input data-h="radminIp" value="${esc(h.radminIp || '')}" placeholder="26.123.45.67"></label>
-        <label class="f c-radmin"><span>Название сети Radmin VPN</span><input data-h="radminNetwork" value="${esc(h.radminNetwork || '')}" placeholder="clients-net"></label>
+        <label class="f c-vpn"><span>VPN</span><select data-h="vpn">${vpnOptions(h.vpn || 'radmin')}</select></label>
+        <label class="f c-vpn"><span>IP узла в сети VPN</span><input data-h="vpnIp" value="${esc(h.vpnIp || '')}" placeholder="${esc(vpnHint(h.vpn || 'radmin'))}"></label>
+        <label class="f c-vpn"><span>Адаптер <span class="muted">(если туннелей несколько)</span></span><input data-h="vpnAdapter" list="vpn-adapters" value="${esc(h.vpnAdapter || '')}" placeholder="любой адаптер этого VPN"></label>
+        <label class="f c-vpn"><span>Сеть / примечание</span><input data-h="vpnNetwork" value="${esc(h.vpnNetwork || '')}" placeholder="clients-net, туннель «office»"></label>
         <label class="f"><span>TCP-порты (через запятую)</span><input data-h="tcpPorts" value="${esc(h.tcpPorts || '')}" placeholder="3389, 80, 8291"></label>
         <label class="f"><span>HTTP-проверка (URL, {host} = адрес)</span><input data-h="httpUrl" value="${esc(h.httpUrl || '')}" placeholder="http://{host}/"></label>
         <label class="f"><span>Интервал, с (0 = по умолчанию)</span><input data-h="interval" type="number" min="0" value="${h.interval || 0}"></label>
@@ -569,14 +610,18 @@ views.edit = {
         <label class="chk"><input type="checkbox" data-h="enabled" ${h.enabled !== false ? 'checked' : ''}> Мониторинг включён</label>
         <span class="grow"></span><button class="btn sm c-snmp" data-snmp-test="${i}">Проверить SNMP</button><button class="btn sm danger" data-rm-host="${i}">Удалить узел</button></div>
     </div>`).join('') || '<div class="muted" style="margin-bottom:10px">Узлов нет — добавьте сервер или роутер клиента.</div>';
+    $('#hosts').insertAdjacentHTML('beforeend', `<datalist id="vpn-adapters">${(S.st?.vpn?.adapters || []).map(a => `<option value="${esc(a.name)}">${esc((a.title || 'не VPN') + ' · ' + a.ip)}</option>`).join('')}</datalist>`);
     const sync = el => {
       const conn = $('[data-h=conn]', el).value;
-      $$('.c-direct', el).forEach(x => x.style.display = conn === 'radmin' ? 'none' : '');
-      $$('.c-radmin', el).forEach(x => x.style.display = conn === 'direct' ? 'none' : '');
+      $$('.c-direct', el).forEach(x => x.style.display = conn === 'vpn' ? 'none' : '');
+      $$('.c-vpn', el).forEach(x => x.style.display = conn === 'direct' ? 'none' : '');
+      const kind = $('[data-h=vpn]', el).value;
+      $('[data-h=vpnIp]', el).placeholder = vpnHint(kind);
+      $('[data-h=vpnAdapter]', el).placeholder = kind === 'other' ? 'имя адаптера (обязательно)' : 'любой адаптер этого VPN';
       const sn = $('[data-h=snmp]', el).checked;
       $$('.c-snmp', el).forEach(x => x.style.display = sn ? '' : 'none');
     };
-    $$('.hostedit').forEach(el => { sync(el); $('[data-h=conn]', el).onchange = () => sync(el); $('[data-h=snmp]', el).onchange = () => sync(el); });
+    $$('.hostedit').forEach(el => { sync(el); ['conn', 'snmp', 'vpn'].forEach(k => $(`[data-h=${k}]`, el).onchange = () => sync(el)); });
     $$('[data-snmp-test]').forEach(b => b.onclick = async () => {
       this.collect();
       const h = this.c.hosts[+b.dataset.snmpTest];
@@ -613,7 +658,8 @@ views.edit = {
     this.collect();
     const c = this.c;
     c.contacts = c.contacts.filter(x => Object.values(x).some(v => v));
-    const r = await act(() => api('POST', 'clients', c), 'Сохранено');
+    let r;
+    try { r = await act(() => api('POST', 'clients', c), 'Сохранено'); } catch (e) { return; } // error shown in a toast
     S.editing = false;
     location.hash = '#/client/' + r.id;
   }
@@ -648,7 +694,7 @@ views.agent = {
       <div class="detail" style="margin-top:14px">
         <div>
           <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('Процессор', r.cpuName)}
-            ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('Radmin VPN', r.radminIp)}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
+            ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
           <div class="card"><h2>Процессы (память)</h2><table>${(r.topProcs || []).map(p => `<tr><td>${esc(p.name)}</td><td style="text-align:right">${p.memMB.toFixed(0)} МБ</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
@@ -756,7 +802,7 @@ const SETTINGS = [
     ['agentListen', 'Принимать отчёты агентов', 'bool'],
     ['agentPort', 'Порт для агентов', 'number'],
     ['agentTls', 'Шифрование TLS (рекомендуется)', 'bool'],
-    ['publicAddress', 'Адрес этого ПК для агентов (белый IP, DNS или IP Radmin VPN). Пусто — определить автоматически', 'text'],
+    ['publicAddress', 'Адрес этого ПК для агентов (белый IP, DNS или IP этого ПК в VPN). Пусто — определить автоматически', 'text'],
     ['agentInterval', 'Интервал отчётов агентов, с', 'number'],
     ['agentOfflineMin', 'Тревога, если агент молчит дольше, мин', 'number'],
     ['diskWarnPct', 'Предупреждение: свободно на диске меньше, %', 'number'],

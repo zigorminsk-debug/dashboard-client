@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
@@ -24,15 +25,30 @@ func openPath(p string) {
 	}
 }
 
-// hostTarget returns the address used to connect to a host (Radmin IP when
-// the host is reachable only via Radmin VPN or the last check used it).
+// hostAddrText is the address of a host for messages and reports:
+// "93.84.1.2", "WireGuard 10.8.0.5" or "93.84.1.2 / Radmin VPN 26.1.2.3".
+func hostAddrText(h *Host) string {
+	switch {
+	case h.Conn == "vpn":
+		return vpn.Title(h.VPN) + " " + h.VPNIP
+	case h.Conn == "auto" && h.VPNIP != "":
+		if h.Address == "" {
+			return vpn.Title(h.VPN) + " " + h.VPNIP
+		}
+		return h.Address + " / " + vpn.Title(h.VPN) + " " + h.VPNIP
+	}
+	return h.Address
+}
+
+// hostTarget returns the address used to connect to a host (the VPN IP when
+// the host is reachable only through a VPN or the last check used it).
 func (a *App) hostTargetLocked(h *Host) string {
 	addr := h.Address
-	if strings.EqualFold(h.Conn, "radmin") && h.RadminIP != "" {
-		addr = h.RadminIP
-	} else if strings.EqualFold(h.Conn, "auto") && h.RadminIP != "" {
-		if st := a.status[h.ID]; (st != nil && st.Via == "radmin") || addr == "" {
-			addr = h.RadminIP
+	if h.Conn == "vpn" && h.VPNIP != "" {
+		addr = h.VPNIP
+	} else if h.Conn == "auto" && h.VPNIP != "" {
+		if st := a.status[h.ID]; (st != nil && st.Via == "vpn") || addr == "" {
+			addr = h.VPNIP
 		}
 	}
 	if hh, _, err := net.SplitHostPort(addr); err == nil {
@@ -152,7 +168,7 @@ func (a *App) apiAction(w http.ResponseWriter, r *http.Request) {
 			u = "http://" + u
 		}
 		if hc.WebURL != "" && hc.Conn != "direct" && addr != hc.Address && hc.Address != "" {
-			// the configured URL uses the public address; use Radmin instead
+			// the configured URL uses the public address; use the VPN address instead
 			u = strings.Replace(u, hc.Address, addr, 1)
 		}
 		openPath(u)

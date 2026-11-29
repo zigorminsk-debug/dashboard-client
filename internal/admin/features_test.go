@@ -11,10 +11,13 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 )
 
 func newTestApp(t *testing.T) *App {
@@ -680,5 +683,79 @@ func TestIncidentResumeAfterRestart(t *testing.T) {
 	}
 	if in2.End == nil || in2.Closed != "" {
 		t.Fatalf("i2 must stay closed as a normal incident: %+v", in2)
+	}
+}
+
+// ---------------------------------------------------------------- VPN
+
+func TestMigrateRadminHost(t *testing.T) {
+	h := &Host{Conn: "radmin", RadminIP: "26.1.2.3", RadminNetwork: "clients"}
+	migrateHost(h)
+	if h.Conn != "vpn" || h.VPN != "radmin" || h.VPNIP != "26.1.2.3" || h.VPNNetwork != "clients" || h.RadminIP != "" {
+		t.Fatalf("radmin host not migrated: %+v", h)
+	}
+	a := &Host{Conn: "auto", Address: "93.84.1.2", RadminIP: "26.1.2.4"}
+	migrateHost(a)
+	if a.Conn != "auto" || a.VPN != "radmin" || a.VPNIP != "26.1.2.4" {
+		t.Fatalf("auto host not migrated: %+v", a)
+	}
+	w := &Host{Conn: "vpn", VPN: "wireguard", VPNIP: "10.8.0.5"}
+	migrateHost(w)
+	if w.VPN != "wireguard" || w.Conn != "vpn" {
+		t.Fatalf("new host changed: %+v", w)
+	}
+	if got := hostAddrText(a); got != "93.84.1.2 / Radmin VPN 26.1.2.4" {
+		t.Fatalf("hostAddrText = %q", got)
+	}
+}
+
+func TestVPNDownIsLocalProblem(t *testing.T) {
+	h := &Host{ID: "k", Name: "Сервер", Conn: "vpn", VPN: "kerio", VPNIP: "192.168.77.10", TCPPorts: "3389"}
+	res := checkHost(context.Background(), h, 500)
+	if res.vpnDown == nil || res.vpnDown.Label() != "Kerio Control VPN" {
+		t.Fatalf("missing Kerio adapter must be reported as a local VPN problem: %+v", res)
+	}
+	if vpnAlertKey(h) != "vpn:local:kerio" {
+		t.Fatal(vpnAlertKey(h))
+	}
+	// auto: the public address is still checked when the VPN is down
+	h2 := &Host{Conn: "auto", Address: "127.0.0.1", VPN: "ideco", VPNIP: "10.128.0.5"}
+	rs, err := hostRoutes(h2)
+	if err != nil || len(rs) != 1 || rs[0].via != "direct" {
+		t.Fatalf("auto with VPN down: %v %v", rs, err)
+	}
+}
+
+// A check through a named adapter binds the source address of that adapter.
+func TestCheckThroughNamedAdapter(t *testing.T) {
+	var ad vpn.Adapter
+	for _, x := range vpn.All() {
+		if x.IP != "" {
+			ad = x
+			break
+		}
+	}
+	if ad.Name == "" {
+		t.Skip("no network adapters")
+	}
+	ln, err := net.Listen("tcp", ad.IP+":0")
+	if err != nil {
+		t.Skip(err)
+	}
+	defer ln.Close()
+	go func() {
+		for {
+			c, err := ln.Accept()
+			if err != nil {
+				return
+			}
+			c.Close()
+		}
+	}()
+	port := ln.Addr().(*net.TCPAddr).Port
+	h := &Host{Conn: "vpn", VPN: "other", VPNAdapter: ad.Name, VPNIP: ad.IP, TCPPorts: strconv.Itoa(port)}
+	res := checkHost(context.Background(), h, 2000)
+	if !res.ok || res.via != "vpn" || !strings.Contains(res.label, ad.Name) {
+		t.Fatalf("check through %s failed: %+v", ad.Name, res)
 	}
 }

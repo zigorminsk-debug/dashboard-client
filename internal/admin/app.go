@@ -21,6 +21,7 @@ import (
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
@@ -40,7 +41,8 @@ type HostStatus struct {
 	LatencyMs float64       `json:"latencyMs"`
 	Fails     int           `json:"fails"`
 	LastError string        `json:"lastError,omitempty"`
-	Via       string        `json:"via,omitempty"`
+	Via       string        `json:"via,omitempty"`      // direct | vpn
+	ViaLabel  string        `json:"viaLabel,omitempty"` // "напрямую", "WireGuard (office)"
 	Checks    []CheckResult `json:"checks,omitempty"`
 	History   []Point       `json:"history"`
 	Uptime    float64       `json:"uptime"`
@@ -455,7 +457,7 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 	// a failed check of a public address: make sure the administrator's own
 	// internet connection works before blaming the client
 	netOK, netProbed := true, false
-	if !res.ok && !res.radmin && res.via != "radmin" && !isPrivateHost(h.Address) {
+	if !res.ok && res.vpnDown == nil && h.Conn != "vpn" && !isPrivateHost(h.Address) {
 		netOK, netProbed = a.internetOK(), true
 	}
 	now := time.Now()
@@ -470,15 +472,16 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 	st.LastCheck = now
 	st.Checks = res.checks
 	st.next = now.Add(time.Duration(interval) * time.Second)
-	if res.radmin {
-		// Local problem: do not blame the client; a global alert is raised.
+	if d := res.vpnDown; d != nil {
+		// Local problem: do not blame the client; one alert per VPN.
 		st.LastError = res.err
-		st.Via = "radmin"
+		st.Via, st.ViaLabel = "vpn", d.Label()
 		if st.State != "down" {
 			st.State = "unknown"
 		}
-		a.raiseLocked(alertSpec{Key: "radmin:local", Severity: "critical", Title: "Radmin VPN не подключён",
-			Message: "Узлы, отслеживаемые через Radmin VPN, проверить невозможно. Запустите Radmin VPN и подключитесь к сети."})
+		a.raiseLocked(alertSpec{Key: vpnAlertKey(&h), Severity: "critical", Title: d.Label() + " не подключён",
+			Message: "Узлы, которые проверяются через " + d.Label() + ", проверить невозможно — тревоги по ним не создаются. " +
+				"Подключите VPN на этом компьютере (адаптер должен быть включён и получить IP-адрес)."})
 		st.next = now.Add(15 * time.Second)
 		return
 	}
@@ -492,11 +495,11 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 		st.next = now.Add(15 * time.Second)
 		return
 	}
-	if netProbed || (res.ok && res.via != "radmin" && !isPrivateHost(h.Address)) {
+	if netProbed || (res.ok && res.via == "direct" && !isPrivateHost(h.Address)) {
 		a.resolveLocked("local:internet", "Интернет на компьютере NetMonitor восстановлен", false)
 	}
-	if strings.EqualFold(h.Conn, "radmin") || res.via == "radmin" {
-		a.resolveLocked("radmin:local", "Radmin VPN снова подключён", false)
+	if h.Conn == "vpn" || res.via == "vpn" {
+		a.resolveLocked(vpnAlertKey(&h), vpn.Title(h.VPN)+" снова подключён", false)
 	}
 	st.History = append(st.History, Point{T: now.Unix(), OK: res.ok, Ms: res.ms})
 	if len(st.History) > 180 {
@@ -517,14 +520,14 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 	a.history.Add("host:"+h.ID+":up", now, up)
 	clientName := c.Name
 	if res.ok {
-		st.LatencyMs, st.Via, st.LastError, st.Fails, st.postponed = res.ms, res.via, "", 0, 0
+		st.LatencyMs, st.Via, st.ViaLabel, st.LastError, st.Fails, st.postponed = res.ms, res.via, res.label, "", 0, 0
 		if st.State != "up" {
 			wasDown := st.State == "down"
 			st.State, st.Since = "up", now
 			dep := st.Dependent
 			st.Dependent = ""
 			if wasDown {
-				msg := fmt.Sprintf("%s / %s снова доступен (%s)", clientName, h.Name, viaName(res.via))
+				msg := fmt.Sprintf("%s / %s снова доступен (%s)", clientName, h.Name, res.label)
 				if dep != "" {
 					a.resolveLocked("host:"+h.ID, "", true)
 				} else {
@@ -540,7 +543,7 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 	}
 	st.Fails++
 	st.LastError = res.err
-	st.Via = res.via
+	st.Via, st.ViaLabel = res.via, res.label
 	if st.Fails < threshold {
 		// confirm the failure quickly instead of waiting a full interval
 		retry := 10 * time.Second
@@ -713,7 +716,7 @@ func isPrivateHost(addr string) bool {
 	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
 		return true
 	}
-	// Radmin VPN 26.0.0.0/8, CGNAT 100.64.0.0/10 (Tailscale/ZeroTier)
+	// Radmin VPN 26.0.0.0/8, CGNAT 100.64.0.0/10 (Tailscale)
 	if v4 := ip.To4(); v4 != nil && (v4[0] == 26 || (v4[0] == 100 && v4[1]&0xc0 == 64)) {
 		return true
 	}

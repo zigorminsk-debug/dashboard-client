@@ -38,8 +38,8 @@ func TestHostRoutesDirect(t *testing.T) {
 	if err != nil || len(rs) != 1 || rs[0].via != "direct" {
 		t.Fatalf("unexpected %v %v", rs, err)
 	}
-	if _, err := hostRoutes(&Host{Conn: "radmin"}); err == nil {
-		t.Fatal("radmin without IP must fail")
+	if _, err := hostRoutes(&Host{Conn: "vpn", VPN: "radmin"}); err == nil {
+		t.Fatal("VPN without IP must fail")
 	}
 }
 

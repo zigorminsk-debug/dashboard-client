@@ -36,7 +36,8 @@ const usage = `NetMonitor Agent %s
   NetMonitorAgent.exe update    проверить и установить обновление
 
 АДРЕС — адрес компьютера администратора, например https://26.10.20.30:8766
-(можно указать IP в сети Radmin VPN). Ключ и команду установки можно
+(можно указать IP этого компьютера в VPN: Radmin VPN, WireGuard, OpenVPN,
+Kerio, Ideco и др.). Ключ и команду установки можно
 скопировать в NetMonitor: карточка клиента → «Агент».
 `
 

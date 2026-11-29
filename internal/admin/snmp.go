@@ -382,8 +382,8 @@ type SNMPStatus struct {
 
 func snmpAddr(h *Host) string {
 	host := h.Address
-	if strings.EqualFold(h.Conn, "radmin") && h.RadminIP != "" {
-		host = h.RadminIP
+	if (h.Conn == "vpn" || host == "") && h.VPNIP != "" {
+		host = h.VPNIP
 	}
 	if hh, _, err := net.SplitHostPort(host); err == nil {
 		host = hh

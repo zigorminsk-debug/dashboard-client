@@ -128,7 +128,7 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	}
 	if !r.OfflineSince.IsZero() && r.FailedSends > 0 {
 		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",
-			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, Radmin VPN).",
+			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, отключён VPN).",
 				r.OfflineSince.Local().Format("02.01 15:04"), now.Format("15:04"), r.FailedSends, trimRunes(r.LastSendErr, 200)))
 	}
 	a.resolveLocked("agent:"+id+":offline", fmt.Sprintf("Агент %s снова на связи", host), false)

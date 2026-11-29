@@ -89,6 +89,7 @@ type Report struct {
 	LastUpdate    string     `json:"lastUpdate,omitempty"`
 	IPs           []string   `json:"ips"`
 	RadminIP      string     `json:"radminIp,omitempty"`
+	VPNs          []VPNAddr  `json:"vpns,omitempty"` // VPN adapters of the server
 	Antivirus     *Antivirus `json:"antivirus,omitempty"`
 	TopProcs      []Process  `json:"topProcs"`
 	Temps         []float64  `json:"temps,omitempty"`
@@ -190,4 +191,12 @@ type Reply struct {
 	TasksSet    bool         `json:"tasksSet,omitempty"`
 	BackupTasks []BackupTask `json:"backupTasks,omitempty"`
 	Commands    []Command    `json:"commands,omitempty"`
+}
+
+// VPNAddr is a VPN adapter of the agent's server.
+type VPNAddr struct {
+	Kind  string `json:"kind"`  // radmin, wireguard, openvpn, kerio, ideco ...
+	Title string `json:"title"` // "WireGuard"
+	Name  string `json:"name"`  // adapter name
+	IP    string `json:"ip"`
 }

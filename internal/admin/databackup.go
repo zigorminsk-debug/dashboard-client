@@ -293,6 +293,7 @@ func (a *App) restorePayload(p *backupPayload) {
 			if h.Password == "" && h.PasswordEnc != "" {
 				h.Password = unprotect(h.PasswordEnc)
 			}
+			migrateHost(h)
 		}
 	}
 	if d.Settings.DataBackupPassword == "" && d.Settings.DataBackupPasswordEnc != "" {

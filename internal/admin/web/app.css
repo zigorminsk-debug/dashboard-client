@@ -86,7 +86,8 @@ label.chk { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .dot.warn { background: var(--warn); }
 @keyframes pulse { 50% { box-shadow: 0 0 0 6px rgba(229,72,77,.05); } }
 .badge { font-size: 11px; padding: 1px 7px; border-radius: 9px; background: var(--line); color: var(--text); white-space: nowrap; }
-.badge.radmin { background: rgba(58,160,255,.18); color: var(--info); }
+.badge.radmin, .badge.vpn { background: rgba(58,160,255,.18); color: var(--info); }
+.pill.clickable { cursor: pointer; }
 .badge.vip { background: rgba(232,163,23,.2); color: var(--warn); }
 .badge.high { background: rgba(229,72,77,.15); color: var(--err); }
 .badge.ok { background: rgba(34,179,102,.18); color: var(--ok); }
