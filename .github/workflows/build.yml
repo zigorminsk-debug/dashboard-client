@@ -65,8 +65,14 @@ jobs:
         shell: bash
         run: |
           go version
-          go vet ./...
-          go test ./...
+          go vet ./... 2>&1 | tee vet.log || { sed 's/%/%25/g' vet.log | head -30 | while IFS= read -r l; do echo "::error title=go vet::$l"; done; exit 1; }
+          if ! go test ./... > test.log 2>&1; then
+            cat test.log
+            # failures as annotations (visible in the PR without downloading logs)
+            grep -E -- '--- FAIL|_test\.go:[0-9]+|panic:|^FAIL|cannot|undefined' test.log | head -40 | sed 's/%/%25/g' | while IFS= read -r l; do echo "::error title=go test::$l"; done
+            exit 1
+          fi
+          cat test.log
           GOOS=linux go vet ./...
 
       - name: Ресурсы exe (иконка, манифест)
