@@ -882,6 +882,21 @@ views.settings = {
 };
 
 // ---------------------------------------------------------------- about
+const isDevBuild = v => !v || String(v).startsWith('0.0.0');
+async function checkUpdateNow() {
+  if (S.updChecking) return;
+  S.updChecking = true; views.about.refresh();
+  try {
+    const u = await api('POST', 'update/check');
+    if (u.error) toast('Не удалось проверить обновления: ' + u.error, 'err');
+    else if (u.available) toast('Доступна новая версия ' + u.latest + ' — нажмите «Установить»', 'ok');
+    else if (isDevBuild(S.st?.version)) toast('Тестовая сборка: последняя версия на GitHub — ' + u.latest, 'ok');
+    else toast('Обновлений нет: установлена последняя версия ' + (S.st?.version || u.latest), 'ok');
+  } catch (e) { toast('Не удалось проверить обновления: ' + e.message, 'err'); }
+  S.updChecking = false;
+  await poll();
+  if (location.hash === '#/about') views.about.refresh();
+}
 views.about = {
   mount() { $('#view').innerHTML = '<div id="live"></div>'; this.refresh(); },
   refresh() {
@@ -893,11 +908,13 @@ views.about = {
         <div class="small"><a href="https://github.com/${esc(st.repo)}/releases" target="_blank">Релизы на GitHub</a></div></div></div></div>
       <div class="card"><h2>Обновления</h2>
         ${u.available ? `<div class="alert warning" style="border-left-color:var(--info)"><div>⬆</div><div class="grow"><div class="t">Доступна версия ${esc(u.latest)}</div><div class="small">Программа загрузит обновление с GitHub, установит его и перезапустится.</div></div><button class="btn primary" id="u-inst" ${u.installing ? 'disabled' : ''}>${u.installing ? 'Установка…' : 'Установить'}</button></div>`
-        : `<p>${u.latest ? 'Установлена последняя версия.' : 'Проверка ещё не выполнялась.'}</p>`}
+        : `<p>${isDevBuild(st.version) ? 'Это тестовая сборка (не из релиза GitHub) — обновления для неё не устанавливаются.' : u.latest ? `Установлена последняя версия <b>${esc(st.version)}</b>.` : 'Проверка ещё не выполнялась.'}</p>`}
         ${u.error ? `<p style="color:var(--err)">${esc(u.error)}</p>` : ''}
-        <div class="row"><button class="btn" id="u-check">Проверить сейчас</button><span class="small muted">Последняя проверка: ${fmtTime(u.checkedAt)}</span></div>
+        <div class="kv" style="margin-bottom:10px"><div>Установлена</div><div>${esc(st.version)}</div><div>Последняя на GitHub</div><div>${u.latest ? `<a href="${esc(u.url || `https://github.com/${st.repo}/releases`)}" target="_blank">${esc(u.latest)}</a>` : '—'}</div></div>
+        <div class="row"><button class="btn" id="u-check" ${S.updChecking ? 'disabled' : ''}>${S.updChecking ? '⟳ Проверка…' : 'Проверить сейчас'}</button><span class="small muted">Последняя проверка: ${fmtTime(u.checkedAt)}</span></div>
+        <p class="small muted">Новая версия появляется на GitHub после того, как изменения приняты в основную ветку (main): сборка получает следующий номер и публикуется как релиз. Программа проверяет релизы каждые ${esc(st.settings?.updateHours || 6)} ч и по этой кнопке.</p>
         ${u.notes ? `<h3>Что нового в ${esc(u.latest)}</h3><div class="md">${md(u.notes)}</div>` : ''}</div>`;
-    $('#u-check').onclick = () => act(() => api('POST', 'update/check')).then(poll);
+    $('#u-check').onclick = checkUpdateNow;
     const ui = $('#u-inst'); if (ui) ui.onclick = () => act(() => api('POST', 'update/install'), 'Загрузка обновления…');
   }
 };
