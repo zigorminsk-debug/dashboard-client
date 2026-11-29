@@ -7,7 +7,8 @@ const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': 
 const S = { st: null, view: null, filter: 'all', q: '', online: true, gen: 0 };
 
 const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер'], switch: ['🔀', 'Коммутатор'], nas: ['🗄', 'NAS'], camera: ['📹', 'Камеры/регистратор'], pc: ['💻', 'Компьютер'], other: ['⚙', 'Другое'] };
-const CONN = { direct: 'Белый IP / DNS', vpn: 'Через VPN', auto: 'Белый IP, резерв — через VPN' };
+const CONN = { direct: 'Белый IP / DNS', vpn: 'Через VPN', auto: 'Белый IP, резерв — через VPN', agent: 'Через агента (локальная сеть клиента)' };
+const isVpnConn = h => h.conn === 'vpn' || h.conn === 'auto';
 // VPN products (filled from /api/state: package vpn on the server)
 const vpnKinds = () => S.st?.vpn?.kinds || [{ id: 'radmin', title: 'Radmin VPN' }];
 const vpnTitle = id => (vpnKinds().find(k => k.id === id) || {}).title || id || 'VPN';
@@ -141,6 +142,7 @@ function clientState(c) {
 }
 const kindIcon = k => (KINDS[k] || KINDS.other)[0];
 function hostAddr(h) {
+  if (h.conn === 'agent') return `<span class="badge lan" title="Проверяет ${h.agent ? 'агент ' + esc(h.agent) : 'агент клиента'} изнутри локальной сети">LAN</span> <span class="mono">${esc(h.address)}</span>`;
   if (h.conn === 'vpn') return `<span class="badge vpn" title="${esc(vpnTitle(h.vpn))}${h.vpnAdapter ? ', адаптер ' + esc(h.vpnAdapter) : ''}">${esc(vpnHostLabel(h))}</span> <span class="mono">${esc(h.vpnIp)}</span>`;
   if (h.conn === 'auto') return `<span class="mono">${esc(h.address || '')}</span>${h.vpnIp ? ` <span class="badge vpn" title="Резерв через ${esc(vpnTitle(h.vpn))}: ${esc(h.vpnIp)}">+${esc(vpnShort(h.vpn))}</span>` : ''}`;
   return `<span class="mono">${esc(h.address)}</span>`;
@@ -161,7 +163,7 @@ function renderShell() {
   // VPN adapters of this computer and VPNs required by hosts
   const ads = (st.vpn?.adapters || []).filter(a => a.kind);
   const need = {};
-  (st.clients || []).forEach(c => (c.hosts || []).forEach(h => { if (h.conn !== 'direct' && h.enabled !== false && !vpnUp(h)) need[vpnHostLabel(h)] = 1; }));
+  (st.clients || []).forEach(c => (c.hosts || []).forEach(h => { if (isVpnConn(h) && h.enabled !== false && !vpnUp(h)) need[vpnHostLabel(h)] = 1; }));
   const missing = Object.keys(need);
   const rb = $('#vpn-badge');
   const cnt = {};
@@ -319,7 +321,7 @@ views.client = {
           ${c.notes ? `<div class="card"><h2>Заметки</h2><div class="pre">${esc(c.notes)}</div></div>` : ''}
         </div>
         <div>
-          <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="events">Журнал</a></div>
+          <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
           <div id="cl-live"></div>
         </div>
       </div>`;
@@ -330,6 +332,17 @@ views.client = {
     const ss = $('#sec-show'); if (ss) ss.onclick = () => { $('#sec').textContent = c.secrets; ss.remove(); };
     $$('#cl-tabs a').forEach(a => a.onclick = e => { e.preventDefault(); this.tab = a.dataset.t; this.renderLive(); });
     this.renderLive();
+  },
+  async loadLan(c) {
+    if (this.lanBusy) return;
+    this.lanBusy = true;
+    try {
+      const v = await api('GET', 'lan/' + c.id);
+      this.lanData = { cid: c.id, v };
+      const box = $('#lan-box');
+      if (box && this.tab === 'lan') { box.innerHTML = lanHTML(v, c); bindLan(c, v, () => { this.lanData = null; this.loadLan(c); }); }
+    } catch (e) { const box = $('#lan-box'); if (box) box.innerHTML = `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`; }
+    this.lanBusy = false;
   },
   pauseMenu() {
     const c = this.d.client;
@@ -357,10 +370,10 @@ views.client = {
           const st = h.status;
           const checks = (st.checks || []).map(ch => `<span class="badge ${ch.ok ? 'ok' : 'err'}" title="${esc(ch.error || (ch.ms + ' мс'))}">${esc(ch.name)}${ch.ok ? ' ' + Math.round(ch.ms) + 'мс' : ''}</span>`).join(' ');
           return `<tr><td>${stateDot(st.state)}</td>
-            <td><b>${kindIcon(h.kind)} ${esc(h.name)}</b><div class="small muted">${esc(STATE[st.state] || st.state)}${st.state === 'down' ? ' уже ' + dur((Date.now() - new Date(st.since)) / 1000) : ''}${st.via ? ' · ' + (st.via === 'vpn' ? 'через ' + esc(st.viaLabel || 'VPN') : 'напрямую') : ''}</div>
+            <td><b>${kindIcon(h.kind)} ${esc(h.name)}</b><div class="small muted">${esc(STATE[st.state] || st.state)}${st.state === 'down' ? ' уже ' + dur((Date.now() - new Date(st.since)) / 1000) : ''}${st.via ? ' · ' + (st.via === 'vpn' ? 'через ' + esc(st.viaLabel || 'VPN') : st.via === 'agent' ? esc(st.viaLabel || 'через агента') : 'напрямую') : ''}</div>
               ${st.dependent ? `<div class="small"><span class="badge">за «${esc(st.dependent)}»</span></div>` : h.parentId ? `<div class="small muted">↳ за «${esc((hosts.find(x => x.id === h.parentId) || {}).name || '?')}»</div>` : ''}${snmpHTML(st.snmp)}
               ${h.model ? `<div class="small muted">${esc(h.model)}</div>` : ''}</td>
-            <td>${hostAddr(h)}${h.vpnNetwork && h.conn !== 'direct' ? `<div class="small muted">Сеть: ${esc(h.vpnNetwork)}</div>` : ''}${h.conn !== 'direct' && h.enabled !== false && !vpnUp(h) ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}</td>
+            <td>${hostAddr(h)}${h.vpnNetwork && isVpnConn(h) ? `<div class="small muted">Сеть: ${esc(h.vpnNetwork)}</div>` : ''}${isVpnConn(h) && h.enabled !== false && !vpnUp(h) ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}</td>
             <td>${checks || '<span class="muted small">—</span>'}${st.lastError ? `<div class="small" style="color:var(--err);max-width:340px">${esc(st.lastError)}</div>` : ''}</td>
             <td>${spark(st.history, 120, 22)}</td>
             <td>${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</td>
@@ -374,6 +387,8 @@ views.client = {
       html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name)}</div>`;
     } else if (this.tab === 'incidents') {
       html += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Инциденты</h2><a class="btn sm" href="#/incidents">Весь журнал →</a></div><div style="margin-top:10px">${(incidents || []).map(i => incidentRow(i, false)).join('') || '<div class="muted">Инцидентов не было</div>'}</div></div>`;
+    } else if (this.tab === 'lan') {
+      html += `<div id="lan-box">${this.lanData && this.lanData.cid === c.id ? lanHTML(this.lanData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'agent') {
       html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты ещё не подключались.</div>'}</div>`;
       html += installGuide(c.agentKey, c.name, c.id);
@@ -381,6 +396,7 @@ views.client = {
       html += `<div class="card">${eventsTable(events || [])}</div>`;
     }
     $('#cl-live').innerHTML = html;
+    if (this.tab === 'lan') this.loadLan(c);
     $$('#cl-live [data-host]').forEach(b => b.onclick = () => hostInfo(hosts.find(h => h.id === b.dataset.host)));
     $$('#cl-live [data-node]').forEach(n => n.onclick = () => hostInfo(hosts.find(h => h.id === n.dataset.node)));
     bindQuick('#cl-live');
@@ -392,6 +408,47 @@ views.client = {
   }
 };
 
+function agentOptions(clientId, sel) {
+  const names = [...new Set((S.st?.agents || []).filter(a => a.clientId === clientId).map(a => a.hostname))];
+  if (sel && !names.some(n => n.toLowerCase() === sel.toLowerCase())) names.push(sel);
+  return `<option value="">Любой агент клиента</option>` + names.map(n => `<option value="${esc(n)}" ${sel && sel.toLowerCase() === n.toLowerCase() ? 'selected' : ''}>${esc(n)}</option>`).join('');
+}
+// ---------------------------------------------------------------- local network devices
+function lanHTML(v, c) {
+  const mon = new Set(v.monitored || []);
+  const devs = v.devices || [];
+  const newN = devs.filter(d => d.new && !mon.has(d.ip)).length;
+  let head = '';
+  if (!v.agents?.length) head = `<div class="alert warning"><div>ℹ</div><div><div class="t">У клиента нет агента</div><div class="small">Установите NetMonitor Agent на сервер или компьютер в офисе клиента (вкладка «Агент мониторинга») — он найдёт устройства сети и будет проверять принтеры, камеры и коммутаторы изнутри.</div></div></div>`;
+  else if (!v.scanOn) head = `<div class="alert warning"><div>⏸</div><div><div class="t">Сканирование сети выключено</div><div class="small">Включите его в настройках клиента («Изменить» → «Локальная сеть клиента»).</div></div></div>`;
+  else if (!v.scans) head = `<div class="alert warning" style="border-left-color:var(--info)"><div>⟳</div><div><div class="t">Ожидание первого сканирования</div><div class="small">Агент сканирует сеть примерно через минуту после подключения и затем раз в час. Нужен агент версии 1.0.4 или новее.</div></div></div>`;
+  const rows = devs.map(d => {
+    const isMon = mon.has(d.ip);
+    const st = isMon ? '<span class="badge ok">в мониторинге</span>' : d.new ? '<span class="badge err">новое</span>' : '';
+    return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td class="mono">${esc(d.ip)}</td><td>${esc(d.name || '')}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}</td><td>${esc(d.vendor || '')}</td>
+      <td class="mono small">${esc(d.mac || '')}</td><td class="small">${d.ms ? Math.round(d.ms) + ' мс' : '<span class="muted" title="Не отвечает на ping, найдено по ARP">ARP</span>'}</td>
+      <td class="small">${fmtTime(d.firstSeen)}</td><td class="small">${fmtTime(d.lastSeen)}</td><td>${st}</td>
+      <td style="white-space:nowrap">${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
+  }).join('');
+  return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
+      <span class="small muted">${v.nets?.length ? 'Сеть: ' + esc(v.nets.join(', ')) + ' · ' : ''}${v.lastScan && !String(v.lastScan).startsWith('0001') ? 'сканирование: ' + fmtTime(v.lastScan) : ''}${devs.length ? ' · найдено: ' + devs.length : ''}${newN ? ` · <b style="color:var(--err)">новых: ${newN}</b>` : ''}</span></div>
+    ${devs.length ? `<table style="margin-top:10px"><tr><th>IP</th><th>Имя</th><th>Производитель</th><th>MAC</th><th>Ping</th><th>Впервые</th><th>Последний раз</th><th></th><th></th></tr>${rows}</table>` : '<div class="muted" style="margin-top:10px">Устройства ещё не найдены.</div>'}
+    <p class="small muted" style="margin-top:10px">Устройства, добавленные в мониторинг, проверяет агент клиента изнутри сети: белый IP и VPN для них не нужны. «Новое» — устройство появилось после первого сканирования.</p></div>`;
+}
+function bindLan(c, v, reload) {
+  const dev = k => (v.devices || []).find(d => d.key === k);
+  $$('[data-lan-known]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/known`, { key: b.dataset.lanKnown }), 'Отмечено как известное').then(reload));
+  $$('[data-lan-forget]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/forget`, { key: b.dataset.lanForget }), 'Убрано из списка').then(reload));
+  $$('[data-lan-add]').forEach(b => b.onclick = () => {
+    const d = dev(b.dataset.lanAdd); if (!d) return;
+    const guess = /hikvision|dahua/i.test(d.vendor) ? 'camera' : /synology/i.test(d.vendor) ? 'nas' : /mikrotik|keenetic|zyxel|tp-link|ubiquiti/i.test(d.vendor) ? 'router' : /виртуальная|supermicro/i.test(d.vendor) ? 'server' : 'other';
+    modal(`<h2>Добавить в мониторинг</h2><p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}${d.mac ? ' · ' + esc(d.mac) : ''}. Устройство будет проверять агент ${esc(d.agent || 'клиента')} (ping). Порты и HTTP-проверку можно добавить потом в настройках клиента.</p>
+      <div class="grid2"><label class="f"><span>Название</span><input id="la-name" value="${esc(d.name || '')}" placeholder="Принтер бухгалтерии"></label>
+      <label class="f"><span>Тип</span><select id="la-kind">${Object.entries(KINDS).map(([k, [ic, t]]) => `<option value="${k}" ${k === guess ? 'selected' : ''}>${ic} ${t}</option>`).join('')}</select></label></div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeModal()">Отмена</button><button class="btn primary" id="la-ok">Добавить</button></div>`);
+    $('#la-ok').onclick = () => { const name = $('#la-name').value.trim(), kind = $('#la-kind').value; closeModal(); act(() => api('POST', `lan/${c.id}/add`, { key: d.key, name, kind }), 'Устройство добавлено в мониторинг').then(() => { poll(); reload(); }); };
+  });
+}
 function vpnOptions(sel) {
   const ads = S.st?.vpn?.adapters || [];
   return vpnKinds().map(k => {
@@ -417,8 +474,8 @@ function hostInfo(h) {
   const kv = (k, v, cp) => v ? `<div>${k}</div><div>${cp ? `<span class="copy" data-copy="${esc(v)}">${esc(v)}</span>` : esc(v)}</div>` : '';
   $('.modal-box').classList.add('wide');
   modal(`<h2>${kindIcon(h.kind)} ${esc(h.name)}</h2><div class="kv">
-    ${kv('Тип', (KINDS[h.kind] || KINDS.other)[1])}${kv('Модель', h.model)}${kv('Подключение', CONN[h.conn] + (h.conn !== 'direct' ? ': ' + vpnTitle(h.vpn) : ''))}
-    ${kv('Белый IP / DNS', h.address, true)}${h.conn !== 'direct' ? kv('IP в сети VPN', h.vpnIp, true) + kv('VPN-адаптер', h.vpnAdapter) + kv('Сеть VPN', h.vpnNetwork) : ''}${kv('Последняя проверка', h.status.viaLabel)}
+    ${kv('Тип', (KINDS[h.kind] || KINDS.other)[1])}${kv('Модель', h.model)}${kv('Подключение', CONN[h.conn] + (isVpnConn(h) ? ': ' + vpnTitle(h.vpn) : h.conn === 'agent' ? ' — ' + (h.agent || 'любой агент клиента') : ''))}
+    ${kv(h.conn === 'agent' ? 'IP в локальной сети' : 'Белый IP / DNS', h.address, true)}${isVpnConn(h) ? kv('IP в сети VPN', h.vpnIp, true) + kv('VPN-адаптер', h.vpnAdapter) + kv('Сеть VPN', h.vpnNetwork) : ''}${kv('Последняя проверка', h.status.viaLabel)}
     ${kv('TCP-порты', h.tcpPorts)}${kv('HTTP', h.httpUrl)}${kv('Логин', h.login, true)}${kv('Пароль', h.password ? '••••••' : '')}
   </div>${h.password ? `<button class="btn sm" style="margin-top:8px" data-copy="${esc(h.password)}">Копировать пароль</button>` : ''}
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
@@ -427,7 +484,7 @@ function hostInfo(h) {
   <div class="row" style="margin-top:12px"><h3 class="grow" style="margin:0">История</h3><span id="hi-period">${periodChips(7)}</span></div><div id="hi-hist"></div>
   <div class="row" style="justify-content:flex-end;margin-top:14px"><span id="hi-qa">${quickActions(h)}</span>
     ${h.conn !== 'vpn' && h.address ? `<button class="btn" data-copy="mstsc /v:${esc(h.address)}">RDP-команда</button>` : ''}
-    ${h.conn !== 'direct' && h.vpnIp ? `<button class="btn" data-copy="mstsc /v:${esc(h.vpnIp)}">RDP через ${esc(vpnShort(h.vpn))}</button>` : ''}
+    ${isVpnConn(h) && h.vpnIp ? `<button class="btn" data-copy="mstsc /v:${esc(h.vpnIp)}">RDP через ${esc(vpnShort(h.vpn))}</button>` : ''}
     <button class="btn" id="hi-check">⟳ Проверить</button><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
   $('#hi-check').onclick = () => { act(() => api('POST', 'check', { id: h.id }), 'Проверка запущена'); closeModal(); };
   bindQuick('#modal');
@@ -535,7 +592,11 @@ views.edit = {
       <div class="card section"><h2>Контактные лица</h2><div id="contacts"></div><button class="btn sm" id="add-contact">＋ Контакт</button></div>
       <div class="card section"><h2>Узлы для мониторинга (серверы, роутеры…)</h2>
         <p class="small muted">Если у узла нет белого IP, выберите подключение «Через VPN», укажите VPN (Radmin VPN, WireGuard, OpenVPN, Kerio, Ideco, ZeroTier, Tailscale, VPN-подключение Windows и др.) и адрес узла в этой сети — проверки пойдут через VPN-адаптер этого компьютера. Если туннелей одного типа несколько (например, WireGuard к разным офисам), укажите имя адаптера. Вариант «Белый IP, резерв — через VPN» сначала проверяет белый IP, а при недоступности — через VPN.</p>
-        <div id="hosts"></div><button class="btn" id="add-host">＋ Добавить узел</button></div>
+        <div id="hosts"></div><button class="btn" id="add-host">＋ Добавить узел</button>
+        <h3 style="margin-top:16px">Локальная сеть клиента</h3>
+        <p class="small muted">Принтеры, камеры, коммутаторы и другие устройства без белого IP проверяет агент NetMonitor на сервере клиента: выберите у узла подключение «Через агента». Агент также раз в час находит все устройства сети — они видны на вкладке «Устройства» карточки клиента.</p>
+        <div class="row"><label class="chk"><input type="checkbox" data-k="lanScanOff" data-inv="1" ${c.lanScanOff ? '' : 'checked'}> Агент сканирует локальную сеть</label>
+        <label class="chk"><input type="checkbox" data-k="lanAlerts" ${c.lanAlerts ? 'checked' : ''}> Тревога при появлении нового устройства</label></div></div>
       <div class="card section"><h2>Информация для устранения сбоев</h2>
         <div class="grid3">${f('isp', 'Интернет-провайдер', 'Белтелеком / А1 / МТС…')}${f('ispPhone', 'Телефон техподдержки провайдера', '123')}${f('ispContract', 'Номер договора / лицевой счёт у провайдера')}</div>
         <div class="grid2" style="margin-top:12px">${ta('instructions', '⚡ Что делать при сбое (порядок действий)', '1. Позвонить ...\n2. Попросить перезагрузить роутер (серый шкаф в коридоре)\n3. Если не помогло — звонить провайдеру ...')}
@@ -584,6 +645,7 @@ views.edit = {
         <label class="f"><span>Тип</span><select data-h="kind">${Object.entries(KINDS).map(([k, [ic, t]]) => `<option value="${k}" ${h.kind === k ? 'selected' : ''}>${ic} ${t}</option>`).join('')}</select></label>
         <label class="f"><span>Подключение</span><select data-h="conn">${Object.entries(CONN).map(([k, t]) => `<option value="${k}" ${h.conn === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="f"><span>Модель / описание</span><input data-h="model" value="${esc(h.model || '')}" placeholder="MikroTik hAP ac2"></label>
+        <label class="f c-agent"><span>Какой агент проверяет</span><select data-h="agent">${agentOptions(this.c.id, h.agent)}</select></label>
         <label class="f c-direct"><span>Белый IP или DNS-имя</span><input data-h="address" value="${esc(h.address || '')}" placeholder="93.84.1.2 или office.example.by"></label>
         <label class="f c-vpn"><span>VPN</span><select data-h="vpn">${vpnOptions(h.vpn || 'radmin')}</select></label>
         <label class="f c-vpn"><span>IP узла в сети VPN</span><input data-h="vpnIp" value="${esc(h.vpnIp || '')}" placeholder="${esc(vpnHint(h.vpn || 'radmin'))}"></label>
@@ -614,7 +676,11 @@ views.edit = {
     const sync = el => {
       const conn = $('[data-h=conn]', el).value;
       $$('.c-direct', el).forEach(x => x.style.display = conn === 'vpn' ? 'none' : '');
-      $$('.c-vpn', el).forEach(x => x.style.display = conn === 'direct' ? 'none' : '');
+      $$('.c-vpn', el).forEach(x => x.style.display = conn === 'vpn' || conn === 'auto' ? '' : 'none');
+      $$('.c-agent', el).forEach(x => x.style.display = conn === 'agent' ? '' : 'none');
+      const ad = $('[data-h=address]', el);
+      ad.closest('label').querySelector('span').textContent = conn === 'agent' ? 'IP в локальной сети клиента' : 'Белый IP или DNS-имя';
+      ad.placeholder = conn === 'agent' ? '192.168.1.50' : '93.84.1.2 или office.example.by';
       const kind = $('[data-h=vpn]', el).value;
       $('[data-h=vpnIp]', el).placeholder = vpnHint(kind);
       $('[data-h=vpnAdapter]', el).placeholder = kind === 'other' ? 'имя адаптера (обязательно)' : 'любой адаптер этого VPN';
@@ -638,7 +704,7 @@ views.edit = {
   },
   collect() {
     const c = this.c;
-    $$('[data-k]').forEach(el => c[el.dataset.k] = el.value);
+    $$('[data-k]').forEach(el => c[el.dataset.k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.value);
     c.contacts = $$('.contact').map(row => { const o = {}; $$('[data-c]', row).forEach(el => o[el.dataset.c] = el.value.trim()); return o; });
     c.hosts = $$('.hostedit').map(el => {
       const h = Object.assign({}, c.hosts[+el.dataset.i] || {});

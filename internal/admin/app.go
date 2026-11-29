@@ -55,6 +55,8 @@ type HostStatus struct {
 	snmpNext  time.Time
 	snmpBusy  bool
 	postponed int
+	lastProbe time.Time // agent hosts: time of the last applied agent result
+	agentNext time.Time // agent hosts: next check that the agent still reports
 }
 
 // Point is one history sample.
@@ -95,6 +97,7 @@ type App struct {
 	lastSound time.Time
 	saveCh    chan struct{}
 	agentSave chan struct{}
+	lan       map[string]*LanState // client ID -> devices found by agents
 	quit      chan struct{}
 	quitOnce  sync.Once
 	agentSrv  *http.Server
@@ -162,6 +165,7 @@ func New(opt Options) (*App, error) {
 		agents:    map[string]*AgentRec{},
 		saveCh:    make(chan struct{}, 1),
 		agentSave: make(chan struct{}, 1),
+		lan:       map[string]*LanState{},
 		quit:      make(chan struct{}),
 		sem:       make(chan struct{}, 48),
 		wakeCh:    make(chan struct{}, 1),
@@ -174,6 +178,7 @@ func New(opt Options) (*App, error) {
 	}
 	a.events = loadEvents(dir, 3000)
 	a.loadAgents()
+	a.loadLan()
 	a.loadIncidents()
 	a.history = loadHistory(a.historyPath())
 	saveData(dir, d) // persist generated keys/tokens
@@ -386,6 +391,11 @@ func (a *App) monitorLoop() {
 				if st.State == "paused" || st.State == "disabled" {
 					st.State, st.Since = "unknown", now
 				}
+				if h.Conn == "agent" {
+					// checked by the client's agent: results arrive with its reports
+					a.agentHostTickLocked(c, h, st, now, s)
+					continue
+				}
 				if h.SNMP && !st.snmpBusy && !now.Before(st.snmpNext) {
 					st.snmpBusy = true
 					snmpJobs = append(snmpJobs, job{c, *h})
@@ -443,14 +453,6 @@ func (a *App) CheckNow(id string) {
 func (a *App) runCheck(c *Client, h Host, s Settings) {
 	a.sem <- struct{}{}
 	defer func() { <-a.sem }()
-	interval := h.Interval
-	if interval <= 0 {
-		interval = s.DefaultInterval
-	}
-	threshold := h.FailThreshold
-	if threshold <= 0 {
-		threshold = s.FailThreshold
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	res := checkHost(ctx, &h, s.DefaultTimeout)
 	cancel()
@@ -464,6 +466,21 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.applyCheckLocked(c, h, res, s, now, netOK, netProbed)
+}
+
+// applyCheckLocked updates the host status with a check result: history,
+// failure threshold, dependencies and alerts. It is used for the checks of
+// this computer and for the results reported by agents (local network).
+func (a *App) applyCheckLocked(c *Client, h Host, res checkResult, s Settings, now time.Time, netOK, netProbed bool) {
+	interval := h.Interval
+	if interval <= 0 {
+		interval = s.DefaultInterval
+	}
+	threshold := h.FailThreshold
+	if threshold <= 0 {
+		threshold = s.FailThreshold
+	}
 	st := a.status[h.ID]
 	if st == nil {
 		return

@@ -1,0 +1,469 @@
+package admin
+
+import (
+	"encoding/json"
+	"fmt"
+	"net"
+	"net/http"
+	"os"
+	"path/filepath"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+// Local network of a client: devices checked by the client's agent
+// (conn "agent") and the inventory of devices found by its network scans.
+
+const defaultLanScanMin = 60
+
+// agentStale is how long an agent may stay silent before its local network
+// checks are considered unknown.
+func agentStale(s Settings) time.Duration {
+	d := 3 * time.Duration(s.AgentInterval) * time.Second
+	if d < 3*time.Minute {
+		d = 3 * time.Minute
+	}
+	return d
+}
+
+// LanDevice is a device found in a client's network.
+type LanDevice struct {
+	Key       string    `json:"key"` // MAC or "ip:<address>"
+	IP        string    `json:"ip"`
+	MAC       string    `json:"mac,omitempty"`
+	Name      string    `json:"name,omitempty"`
+	Vendor    string    `json:"vendor,omitempty"`
+	Agent     string    `json:"agent,omitempty"`
+	FirstSeen time.Time `json:"firstSeen"`
+	LastSeen  time.Time `json:"lastSeen"`
+	Ms        float64   `json:"ms,omitempty"`
+	New       bool      `json:"new,omitempty"`  // appeared after the first scan, not yet reviewed
+	Note      string    `json:"note,omitempty"` // administrator's note
+}
+
+// LanState is the device inventory of one client.
+type LanState struct {
+	Devices  []*LanDevice `json:"devices"`
+	Scans    int          `json:"scans"`
+	LastScan time.Time    `json:"lastScan"`
+	Nets     []string     `json:"nets,omitempty"`
+}
+
+func (a *App) loadLan() {
+	b, err := os.ReadFile(filepath.Join(a.dir, "lan.json"))
+	if err != nil {
+		return
+	}
+	m := map[string]*LanState{}
+	if json.Unmarshal(b, &m) == nil {
+		a.lan = m
+	}
+}
+
+// lanJSONLocked encodes the inventory (caller holds a.mu at least for reading).
+func (a *App) lanJSONLocked() ([]byte, error) { return json.Marshal(a.lan) }
+
+func (a *App) saveLan() {
+	a.mu.RLock()
+	b, err := a.lanJSONLocked()
+	a.mu.RUnlock()
+	if err == nil {
+		writeFileAtomic(filepath.Join(a.dir, "lan.json"), b)
+	}
+}
+
+// clientAgentsLocked returns the agents of a client, most recently seen first.
+func (a *App) clientAgentsLocked(clientID string) []*AgentRec {
+	var out []*AgentRec
+	for _, r := range a.agents {
+		if r.ClientID == clientID {
+			out = append(out, r)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].LastSeen.After(out[j].LastSeen) })
+	return out
+}
+
+// probeAgentLocked returns the agent that checks a local network host: the
+// agent named in the host settings, otherwise the first online agent of the
+// client in alphabetical order (stable choice).
+func (a *App) probeAgentLocked(c *Client, h *Host, s Settings, now time.Time) (*AgentRec, bool) {
+	agents := a.clientAgentsLocked(c.ID)
+	online := func(r *AgentRec) bool { return now.Sub(r.LastSeen) < agentStale(s) }
+	if name := strings.TrimSpace(h.Agent); name != "" {
+		for _, r := range agents {
+			if strings.EqualFold(r.Hostname, name) {
+				return r, online(r)
+			}
+		}
+		return nil, false
+	}
+	var best *AgentRec
+	for _, r := range agents {
+		if online(r) && (best == nil || strings.ToLower(r.Hostname) < strings.ToLower(best.Hostname)) {
+			best = r
+		}
+	}
+	if best != nil {
+		return best, true
+	}
+	if len(agents) > 0 {
+		return agents[0], false
+	}
+	return nil, false
+}
+
+// probesForLocked lists the local network checks for an agent.
+func (a *App) probesForLocked(c *Client, rec *AgentRec, s Settings, now time.Time) []report.Probe {
+	out := []report.Probe{}
+	paused := c.IsPaused(now)
+	for _, h := range c.Hosts {
+		if h.Conn != "agent" || !h.Enabled || paused || strings.TrimSpace(h.Address) == "" {
+			continue
+		}
+		if r, _ := a.probeAgentLocked(c, h, s, now); r == nil || r.ID != rec.ID {
+			continue // checked by another agent of the client
+		}
+		interval := h.Interval
+		if interval <= 0 {
+			interval = s.DefaultInterval
+		}
+		timeout := h.Timeout
+		if timeout <= 0 {
+			timeout = s.DefaultTimeout
+		}
+		out = append(out, report.Probe{ID: h.ID, Address: strings.TrimSpace(h.Address), Ping: h.Ping,
+			Ports: parsePorts(h.TCPPorts), HTTPURL: strings.TrimSpace(h.HTTPURL), Interval: interval, Timeout: timeout})
+	}
+	return out
+}
+
+// applyProbeResultsLocked applies the agent's results to the hosts.
+func (a *App) applyProbeResultsLocked(c *Client, rec *AgentRec, results []report.ProbeResult, s Settings, now time.Time) {
+	byID := map[string]*Host{}
+	for _, h := range c.Hosts {
+		if h.Conn == "agent" {
+			byID[h.ID] = h
+		}
+	}
+	for _, r := range results {
+		h := byID[r.ID]
+		if h == nil || !h.Enabled {
+			continue
+		}
+		if ag, _ := a.probeAgentLocked(c, h, s, now); ag != nil && ag.ID != rec.ID {
+			continue // another agent is responsible for this device
+		}
+		st := a.status[h.ID]
+		if st == nil || c.IsPaused(now) || !r.At.After(st.lastProbe) {
+			continue
+		}
+		st.lastProbe = r.At
+		st.agentNext = now.Add(agentStale(s))
+		res := checkResult{ok: r.OK, ms: r.Ms, via: "agent", label: "агент " + rec.Hostname, err: r.Error}
+		for _, ch := range r.Checks {
+			res.checks = append(res.checks, ch)
+		}
+		if !r.OK {
+			if res.err == "" {
+				res.err = "нет ответа"
+			}
+			res.err = "агент " + rec.Hostname + " (" + h.Address + "): " + res.err
+			// the agent confirms failures itself; continue its count
+			if r.Fails > 1 && st.Fails < r.Fails-1 {
+				st.Fails = r.Fails - 1
+			}
+		}
+		a.applyCheckLocked(c, *h, res, s, now, true, false)
+	}
+}
+
+// agentHostTickLocked marks local network hosts as unknown when their agent
+// stops reporting (no alert: the agent itself raises "agent offline").
+func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.Time, s Settings) {
+	if now.Before(st.agentNext) {
+		return
+	}
+	st.agentNext = now.Add(15 * time.Second)
+	ag, online := a.probeAgentLocked(c, h, s, now)
+	if online && now.Sub(st.lastProbe) < agentStale(s)+time.Duration(maxInt(h.Interval, s.DefaultInterval))*time.Second {
+		return
+	}
+	switch {
+	case ag == nil && strings.TrimSpace(h.Agent) != "":
+		st.LastError = "агент «" + h.Agent + "» не найден — проверьте имя сервера в настройках узла"
+	case ag == nil:
+		st.LastError = "у клиента нет агента — установите NetMonitor Agent на сервер в этой сети"
+	case !online:
+		st.LastError = "агент " + ag.Hostname + " не на связи — устройство проверить невозможно"
+	default:
+		if st.lastProbe.IsZero() {
+			st.LastError = "ожидание первой проверки от агента " + ag.Hostname + " (обновите агент до версии 1.0.4, если ожидание затянулось)"
+		} else {
+			st.LastError = "агент " + ag.Hostname + " давно не присылал результат проверки"
+		}
+	}
+	st.Via, st.ViaLabel, st.Checking = "agent", "", false
+	if ag != nil {
+		st.ViaLabel = "агент " + ag.Hostname
+	}
+	if st.State != "down" {
+		st.State = "unknown"
+	}
+}
+
+func maxInt(a, b int) int {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+func lanKey(d report.LanDevice) string {
+	if d.MAC != "" {
+		return strings.ToUpper(d.MAC)
+	}
+	return "ip:" + d.IP
+}
+
+// mergeLanLocked adds the devices of a network scan to the inventory.
+// The first scan builds the baseline; later new devices are reported.
+func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now time.Time) {
+	ls := a.lan[c.ID]
+	if ls == nil {
+		ls = &LanState{}
+		a.lan[c.ID] = ls
+	}
+	byKey := map[string]*LanDevice{}
+	for _, d := range ls.Devices {
+		byKey[d.Key] = d
+	}
+	monitored := map[string]bool{}
+	for _, h := range c.Hosts {
+		monitored[strings.TrimSpace(h.Address)] = true
+	}
+	baseline := ls.Scans == 0
+	var fresh []*LanDevice
+	for _, d := range r.LanDevices {
+		k := lanKey(d)
+		x := byKey[k]
+		if x == nil && d.MAC != "" {
+			// the same device seen before without MAC
+			if y := byKey["ip:"+d.IP]; y != nil {
+				x = y
+				x.Key = k
+				byKey[k] = x
+				delete(byKey, "ip:"+d.IP)
+			}
+		}
+		if x == nil {
+			x = &LanDevice{Key: k, FirstSeen: now}
+			byKey[k] = x
+			ls.Devices = append(ls.Devices, x)
+			if !baseline && !monitored[d.IP] {
+				x.New = true
+				fresh = append(fresh, x)
+			}
+		}
+		x.IP, x.Ms, x.LastSeen, x.Agent = d.IP, d.Ms, now, rec.Hostname
+		if d.MAC != "" {
+			x.MAC = d.MAC
+		}
+		if d.Name != "" {
+			x.Name = d.Name
+		}
+		if d.Vendor != "" {
+			x.Vendor = d.Vendor
+		}
+	}
+	// keep the list tidy: forget devices not seen for 90 days
+	keep := ls.Devices[:0]
+	for _, d := range ls.Devices {
+		if byKey[d.Key] == d && now.Sub(d.LastSeen) < 90*24*time.Hour {
+			keep = append(keep, d)
+		}
+	}
+	ls.Devices = keep
+	ls.Scans++
+	ls.LastScan, ls.Nets = now, r.LanNets
+	sortLan(ls.Devices)
+	for _, d := range fresh {
+		title := fmt.Sprintf("%s: новое устройство в сети — %s", c.Name, devTitle(d))
+		detail := "Найдено агентом " + rec.Hostname + ". MAC: " + orDash(d.MAC) + ", производитель: " + orDash(d.Vendor) +
+			". Если устройство знакомо — отметьте его «Известное» на вкладке «Устройства» клиента или добавьте в мониторинг."
+		a.logLocked("warning", c.ID, title, detail)
+		if c.LanAlerts {
+			a.raiseLocked(alertSpec{Key: "lan:" + c.ID + ":" + d.Key, ClientID: c.ID, Severity: "warning", Title: title, Message: detail})
+		}
+	}
+}
+
+func devTitle(d *LanDevice) string {
+	s := d.IP
+	if d.Name != "" {
+		s += " (" + d.Name + ")"
+	}
+	if d.Vendor != "" {
+		s += ", " + d.Vendor
+	}
+	return s
+}
+
+func orDash(s string) string {
+	if s == "" {
+		return "—"
+	}
+	return s
+}
+
+func sortLan(list []*LanDevice) {
+	ipNum := func(s string) uint32 {
+		ip := net.ParseIP(s).To4()
+		if ip == nil {
+			return 0
+		}
+		return uint32(ip[0])<<24 | uint32(ip[1])<<16 | uint32(ip[2])<<8 | uint32(ip[3])
+	}
+	sort.Slice(list, func(i, j int) bool { return ipNum(list[i].IP) < ipNum(list[j].IP) })
+}
+
+// guessKind suggests a host type from the manufacturer.
+func guessKind(vendor string) string {
+	v := strings.ToLower(vendor)
+	switch {
+	case strings.Contains(v, "hikvision") || strings.Contains(v, "dahua"):
+		return "camera"
+	case strings.Contains(v, "synology"):
+		return "nas"
+	case strings.Contains(v, "mikrotik") || strings.Contains(v, "keenetic") || strings.Contains(v, "zyxel") ||
+		strings.Contains(v, "tp-link") || strings.Contains(v, "ubiquiti"):
+		return "router"
+	case strings.Contains(v, "виртуальная") || strings.Contains(v, "supermicro"):
+		return "server"
+	}
+	return "other"
+}
+
+// ---------------------------------------------------------------- API
+
+// lanView is the device inventory with the monitoring state of each device.
+type lanView struct {
+	LanState
+	ScanOn    bool     `json:"scanOn"`
+	Alerts    bool     `json:"alerts"`
+	Agents    []string `json:"agents"`
+	Monitored []string `json:"monitored"` // addresses of the client's hosts
+}
+
+func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	c := a.findClient(seg[1])
+	if c == nil {
+		writeErr(w, 404, "клиент не найден")
+		return
+	}
+	ls := a.lan[c.ID]
+	if ls == nil {
+		ls = &LanState{Devices: []*LanDevice{}}
+	}
+	find := func(key string) *LanDevice {
+		for _, d := range ls.Devices {
+			if d.Key == key {
+				return d
+			}
+		}
+		return nil
+	}
+	if len(seg) == 2 && r.Method == "GET" {
+		v := lanView{LanState: *ls, ScanOn: !c.LanScanOff, Alerts: c.LanAlerts, Agents: []string{}, Monitored: []string{}}
+		if v.Devices == nil {
+			v.Devices = []*LanDevice{}
+		}
+		for _, ag := range a.clientAgentsLocked(c.ID) {
+			v.Agents = append(v.Agents, ag.Hostname)
+		}
+		for _, h := range c.Hosts {
+			if ad := strings.TrimSpace(h.Address); ad != "" {
+				v.Monitored = append(v.Monitored, ad)
+			}
+		}
+		writeJSON(w, v)
+		return
+	}
+	var req struct {
+		Key  string `json:"key"`
+		Name string `json:"name"`
+		Kind string `json:"kind"`
+		Note string `json:"note"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	d := find(req.Key)
+	if d == nil {
+		writeErr(w, 404, "устройство не найдено")
+		return
+	}
+	switch {
+	case len(seg) == 3 && seg[2] == "known" && r.Method == "POST":
+		d.New = false
+		if req.Note != "" {
+			d.Note = strings.TrimSpace(req.Note)
+		}
+		a.resolveLocked("lan:"+c.ID+":"+d.Key, "", true)
+	case len(seg) == 3 && seg[2] == "forget" && r.Method == "POST":
+		for i, x := range ls.Devices {
+			if x == d {
+				ls.Devices = append(ls.Devices[:i], ls.Devices[i+1:]...)
+				break
+			}
+		}
+		a.resolveLocked("lan:"+c.ID+":"+d.Key, "", true)
+	case len(seg) == 3 && seg[2] == "add" && r.Method == "POST":
+		name := strings.TrimSpace(req.Name)
+		if name == "" {
+			name = d.Name
+		}
+		kind := req.Kind
+		if kind == "" {
+			kind = guessKind(d.Vendor)
+		}
+		if name == "" {
+			name = kindName(kind) + " " + d.IP
+		}
+		var parent string
+		for _, h := range c.Hosts {
+			if h.Kind == "router" {
+				parent = h.ID
+				break
+			}
+		}
+		h := &Host{ID: newID(), Name: name, Kind: kind, Conn: "agent", Address: d.IP, Agent: d.Agent, Ping: true,
+			Enabled: true, Model: d.Vendor, ParentID: parent, Notes: strings.TrimSpace("MAC: " + d.MAC)}
+		c.Hosts = append(c.Hosts, h)
+		c.UpdatedAt = time.Now()
+		d.New = false
+		a.resolveLocked("lan:"+c.ID+":"+d.Key, "", true)
+		a.requestSave()
+		a.wake()
+		writeJSON(w, h)
+		select {
+		case a.agentSave <- struct{}{}:
+		default:
+		}
+		return
+	default:
+		writeErr(w, 404, "неизвестное действие")
+		return
+	}
+	select {
+	case a.agentSave <- struct{}{}:
+	default:
+	}
+	writeJSON(w, map[string]bool{"ok": true})
+}

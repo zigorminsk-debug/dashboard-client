@@ -114,7 +114,7 @@ type Host struct {
 	ID      string `json:"id"`
 	Name    string `json:"name"`
 	Kind    string `json:"kind"` // server, router, switch, nas, camera, pc, other
-	Conn    string `json:"conn"` // direct, vpn, auto (direct, VPN as a fallback)
+	Conn    string `json:"conn"` // direct, vpn, auto (direct, VPN as a fallback), agent (checked by the client's agent)
 	Address string `json:"address"`
 	// VPN is the VPN product used to reach the host (radmin, wireguard,
 	// openvpn, kerio, ideco, ras ... see package vpn), VPNAdapter an exact
@@ -123,6 +123,9 @@ type Host struct {
 	VPNAdapter string `json:"vpnAdapter,omitempty"`
 	VPNIP      string `json:"vpnIp,omitempty"`      // address of the host inside the VPN
 	VPNNetwork string `json:"vpnNetwork,omitempty"` // network name / note
+	// Agent is the server name of the agent that checks a local network
+	// device (conn "agent"); empty = any agent of the client.
+	Agent string `json:"agent,omitempty"`
 	// legacy fields (version 1.0.2 and older), moved to VPN* on load
 	RadminIP      string `json:"radminIp,omitempty"`
 	RadminNetwork string `json:"radminNetwork,omitempty"`
@@ -210,8 +213,12 @@ type Client struct {
 	CertHosts string       `json:"certHosts"`
 	Domains   string       `json:"domains"`
 	Backups   []BackupRule `json:"backups"`
-	CreatedAt time.Time    `json:"createdAt"`
-	UpdatedAt time.Time    `json:"updatedAt"`
+	// LanScanOff disables the local network scan by the client's agents;
+	// LanAlerts raises an alert for every new device found.
+	LanScanOff bool      `json:"lanScanOff,omitempty"`
+	LanAlerts  bool      `json:"lanAlerts,omitempty"`
+	CreatedAt  time.Time `json:"createdAt"`
+	UpdatedAt  time.Time `json:"updatedAt"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual
@@ -404,6 +411,7 @@ func migrateHost(h *Host) {
 		if h.VPN == "" {
 			h.VPN = "radmin"
 		}
+	case "agent":
 	default:
 		h.Conn = "direct"
 	}

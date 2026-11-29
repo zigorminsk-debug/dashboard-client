@@ -29,6 +29,8 @@ func openPath(p string) {
 // "93.84.1.2", "WireGuard 10.8.0.5" or "93.84.1.2 / Radmin VPN 26.1.2.3".
 func hostAddrText(h *Host) string {
 	switch {
+	case h.Conn == "agent":
+		return "LAN " + h.Address
 	case h.Conn == "vpn":
 		return vpn.Title(h.VPN) + " " + h.VPNIP
 	case h.Conn == "auto" && h.VPNIP != "":

@@ -111,8 +111,14 @@ type Report struct {
 	// OfflineSince is set when previous reports could not be delivered:
 	// the time of the first failed attempt and the number of failures.
 	OfflineSince time.Time `json:"offlineSince,omitempty"`
-	FailedSends  int       `json:"failedSends,omitempty"`
-	LastSendErr  string    `json:"lastSendError,omitempty"`
+	// Probes are the latest results of the local network checks; LanDevices
+	// the devices found by the last network scan (sent once per scan).
+	Probes      []ProbeResult `json:"probes,omitempty"`
+	LanDevices  []LanDevice   `json:"lanDevices,omitempty"`
+	LanNets     []string      `json:"lanNets,omitempty"`
+	LanScanAt   time.Time     `json:"lanScanAt,omitempty"`
+	FailedSends int           `json:"failedSends,omitempty"`
+	LastSendErr string        `json:"lastSendError,omitempty"`
 }
 
 // Backup is the state of one backup source.
@@ -191,6 +197,52 @@ type Reply struct {
 	TasksSet    bool         `json:"tasksSet,omitempty"`
 	BackupTasks []BackupTask `json:"backupTasks,omitempty"`
 	Commands    []Command    `json:"commands,omitempty"`
+	// ProbesSet is true when Probes carries the full list of local network
+	// devices this agent must check; LanScanMin is the network scan period
+	// in minutes (0 = no scanning).
+	ProbesSet  bool    `json:"probesSet,omitempty"`
+	Probes     []Probe `json:"probes,omitempty"`
+	LanScanMin int     `json:"lanScanMin,omitempty"`
+}
+
+// Check is the outcome of a single probe (ping, tcp/3389, http).
+type Check struct {
+	Name  string  `json:"name"`
+	OK    bool    `json:"ok"`
+	Ms    float64 `json:"ms"`
+	Error string  `json:"error,omitempty"`
+}
+
+// Probe is a device of the client's local network checked by the agent
+// (printer, camera, switch ... that the administrator cannot reach).
+type Probe struct {
+	ID       string `json:"id"`
+	Address  string `json:"address"`
+	Ping     bool   `json:"ping,omitempty"`
+	Ports    []int  `json:"ports,omitempty"`
+	HTTPURL  string `json:"httpUrl,omitempty"`
+	Interval int    `json:"interval"` // seconds
+	Timeout  int    `json:"timeout"`  // milliseconds
+}
+
+// ProbeResult is the latest outcome of a Probe.
+type ProbeResult struct {
+	ID     string    `json:"id"`
+	OK     bool      `json:"ok"`
+	Ms     float64   `json:"ms,omitempty"`
+	Checks []Check   `json:"checks,omitempty"`
+	Error  string    `json:"error,omitempty"`
+	Fails  int       `json:"fails,omitempty"` // consecutive failures
+	At     time.Time `json:"at"`
+}
+
+// LanDevice is a device found in the local network by the agent.
+type LanDevice struct {
+	IP     string  `json:"ip"`
+	MAC    string  `json:"mac,omitempty"`
+	Name   string  `json:"name,omitempty"`   // DNS or NetBIOS name
+	Vendor string  `json:"vendor,omitempty"` // by MAC prefix
+	Ms     float64 `json:"ms,omitempty"`     // ping time, 0 = answered ARP only
 }
 
 // VPNAddr is a VPN adapter of the agent's server.

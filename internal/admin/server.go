@@ -172,6 +172,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, a.settingsJSON())
 	case p == "settings" && m == "POST":
 		a.apiSaveSettings(w, r)
+	case len(seg) >= 2 && len(seg) <= 3 && seg[0] == "lan":
+		a.apiLan(w, r, seg)
 	case len(seg) == 2 && seg[0] == "agents" && m == "GET":
 		a.apiGetAgent(w, seg[1])
 	case len(seg) == 2 && seg[0] == "agents" && m == "DELETE":
@@ -560,8 +562,12 @@ func cleanHost(h *Host) {
 	h.VPNNetwork = strings.TrimSpace(h.VPNNetwork)
 	h.RadminIP = strings.TrimSpace(h.RadminIP)
 	migrateHost(h)
-	if h.Conn == "direct" {
+	h.Agent = strings.TrimSpace(h.Agent)
+	if h.Conn == "direct" || h.Conn == "agent" {
 		h.VPN, h.VPNAdapter = "", ""
+	}
+	if h.Conn != "agent" {
+		h.Agent = ""
 	}
 	if h.Kind == "" {
 		h.Kind = "server"
@@ -600,6 +606,12 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP-адрес или имя")
 				return
 			}
+		case "agent":
+			if h.Address == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP-адрес устройства в локальной сети клиента")
+				return
+			}
+			h.SNMP = false // NetMonitor cannot reach the device directly
 		case "vpn", "auto":
 			if h.VPN == "other" && h.VPNAdapter == "" {
 				writeErr(w, 400, "узел «"+h.Name+"»: укажите имя VPN-адаптера")
