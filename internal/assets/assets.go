@@ -13,73 +13,190 @@ import (
 
 // Palette for the status icons.
 var (
-	ColorBrand = color.RGBA{0x1f, 0x7a, 0xe0, 0xff}
 	ColorOK    = color.RGBA{0x1f, 0xa8, 0x5a, 0xff}
 	ColorWarn  = color.RGBA{0xe8, 0xa3, 0x17, 0xff}
 	ColorError = color.RGBA{0xd9, 0x30, 0x30, 0xff}
 	ColorIdle  = color.RGBA{0x80, 0x88, 0x90, 0xff}
 )
 
-// pulse line (heartbeat) in unit coordinates
-var pulse = [][2]float64{{0.16, 0.55}, {0.34, 0.55}, {0.42, 0.33}, {0.53, 0.75}, {0.62, 0.45}, {0.68, 0.55}, {0.84, 0.55}}
-
-func distSeg(px, py, ax, ay, bx, by float64) float64 {
-	dx, dy := bx-ax, by-ay
-	t := ((px-ax)*dx + (py-ay)*dy) / (dx*dx + dy*dy)
-	if t < 0 {
-		t = 0
-	} else if t > 1 {
-		t = 1
-	}
-	cx, cy := ax+t*dx, ay+t*dy
-	return math.Hypot(px-cx, py-cy)
+// Style describes the colours of the radar icon.
+type Style struct {
+	Accent color.RGBA // grid, sweep and blips
+	Rim    color.RGBA // outer ring
+	Face   color.RGBA // radar screen
 }
 
-// Render draws the application icon (circle with a heartbeat line).
-func Render(size int, c color.RGBA) *image.RGBA {
-	img := image.NewRGBA(image.Rect(0, 0, size, size))
-	const ss = 4
-	lw := 0.065
-	if size <= 16 {
-		lw = 0.095
-	} else if size <= 32 {
-		lw = 0.08
+var (
+	navyRim  = color.RGBA{0x14, 0x2a, 0x5c, 0xff}
+	navyFace = color.RGBA{0x0a, 0x22, 0x4a, 0xff}
+
+	// StyleApp is the NetMonitor application icon (mint radar on navy).
+	StyleApp = Style{Accent: color.RGBA{0x2e, 0xe8, 0xa5, 0xff}, Rim: navyRim, Face: navyFace}
+	// StyleAgent is the agent icon (sky-blue radar on navy).
+	StyleAgent = Style{Accent: color.RGBA{0x3d, 0xc2, 0xff, 0xff}, Rim: navyRim, Face: navyFace}
+)
+
+// StatusStyle is the tray variant: the outer ring and the radar take the
+// status colour, so the state is recognisable even at 16x16.
+func StatusStyle(c color.RGBA) Style {
+	return Style{Accent: lighten(c, 0.25), Rim: c, Face: navyFace}
+}
+
+func lighten(c color.RGBA, k float64) color.RGBA {
+	f := func(v uint8) uint8 { return uint8(float64(v) + (255-float64(v))*k) }
+	return color.RGBA{f(c.R), f(c.G), f(c.B), 0xff}
+}
+
+type rgb struct{ r, g, b float64 }
+
+func fromC(c color.RGBA) rgb { return rgb{float64(c.R), float64(c.G), float64(c.B)} }
+
+func (a rgb) mix(b rgb, t float64) rgb {
+	if t <= 0 {
+		return a
 	}
+	if t > 1 {
+		t = 1
+	}
+	return rgb{a.r + (b.r-a.r)*t, a.g + (b.g-a.g)*t, a.b + (b.b-a.b)*t}
+}
+
+func (a rgb) scale(k float64) rgb { return rgb{a.r * k, a.g * k, a.b * k} }
+
+// radar geometry (unit coordinates, centre 0.5/0.5)
+const (
+	rOuter = 0.47 // icon edge
+	rFace  = 0.40 // screen radius
+	rBezel = 0.415
+)
+
+type blip struct{ x, y float64 }
+
+var blips = []blip{{0.303, 0.311}, {0.75, 0.594}, {0.404, 0.75}}
+
+type layout struct {
+	rings  []float64
+	cross  bool
+	lw     float64 // grid line width
+	ew     float64 // sweep edge width
+	dot    float64 // blip radius
+	blips  []blip
+	rFace  float64
+	rBezel float64
+}
+
+func layoutFor(size int) layout {
+	px := 1 / float64(size)
+	switch {
+	case size <= 16:
+		return layout{rings: []float64{0.21}, lw: 1.1 * px, ew: 1.6 * px, dot: 1.5 * px,
+			blips: []blip{{0.30, 0.66}}, rFace: 0.34, rBezel: 0.34}
+	case size <= 24:
+		return layout{rings: []float64{0.24}, cross: true, lw: 1.0 * px, ew: 1.6 * px, dot: 1.7 * px,
+			blips: []blip{{0.29, 0.33}, {0.71, 0.63}}, rFace: 0.36, rBezel: 0.36}
+	case size <= 48:
+		return layout{rings: []float64{0.27, 0.14}, cross: true, lw: 1.0 * px, ew: 1.7 * px, dot: 0.04,
+			blips: blips, rFace: 0.385, rBezel: 0.395}
+	}
+	return layout{rings: []float64{0.37, 0.28, 0.185, 0.092}, cross: true, lw: 0.0085, ew: 0.016, dot: 0.026,
+		blips: blips, rFace: rFace, rBezel: rBezel}
+}
+
+const (
+	sweepEdge  = math.Pi / 4        // leading edge (up-right)
+	sweepTrail = math.Pi * 65 / 180 // fading tail behind the edge
+)
+
+// sample returns colour and coverage (0/1) of one sub-pixel.
+func sample(px, py float64, st Style, L layout) (rgb, bool) {
+	dx, dy := px-0.5, py-0.5
+	r := math.Hypot(dx, dy)
+	if r > rOuter {
+		return rgb{}, false
+	}
+	acc := fromC(st.Accent)
+	if r > L.rBezel {
+		// outer ring with a soft top highlight
+		c := fromC(st.Rim).scale(1.08 - 0.25*py)
+		return c, true
+	}
+	if r > L.rFace {
+		return fromC(st.Face).scale(0.55), true
+	}
+	c := fromC(st.Face).scale(1.12 - 0.3*r/L.rFace)
+	// sweep tail
+	ang := math.Atan2(-dy, dx)
+	d := ang - sweepEdge
+	if d < 0 {
+		d += 2 * math.Pi
+	}
+	if d < sweepTrail {
+		t := 1 - d/sweepTrail
+		c = c.mix(acc, 0.78*t*t)
+	}
+	// grid
+	grid := 0.0
+	for _, rr := range L.rings {
+		if math.Abs(r-rr) <= L.lw/2 {
+			grid = 1
+		}
+	}
+	if L.cross && (math.Abs(dx) <= L.lw/2 || math.Abs(dy) <= L.lw/2) {
+		grid = 1
+	}
+	if grid > 0 {
+		c = c.mix(acc, 0.72)
+	}
+	// leading edge of the sweep
+	ex, ey := math.Cos(sweepEdge), -math.Sin(sweepEdge)
+	if t := dx*ex + dy*ey; t >= 0 && math.Abs(dx*ey-dy*ex) <= L.ew/2 {
+		c = c.mix(fromC(lighten(st.Accent, 0.35)), 1)
+	}
+	// blips with glow
+	for _, b := range L.blips {
+		bd := math.Hypot(px-b.x, py-b.y)
+		if bd <= L.dot {
+			c = fromC(lighten(st.Accent, 0.2))
+		} else if g := L.dot * 2.2; bd < g {
+			k := 1 - (bd-L.dot)/(g-L.dot)
+			c = c.mix(acc, 0.45*k*k)
+		}
+	}
+	return c, true
+}
+
+// Render draws the radar icon.
+func Render(size int, st Style) *image.RGBA {
+	img := image.NewRGBA(image.Rect(0, 0, size, size))
+	ss := 4
+	if size <= 48 {
+		ss = 8
+	}
+	L := layoutFor(size)
 	for y := 0; y < size; y++ {
 		for x := 0; x < size; x++ {
-			var bgCov, lineCov, shade float64
+			var sum rgb
+			cov := 0
 			for sy := 0; sy < ss; sy++ {
 				for sx := 0; sx < ss; sx++ {
-					px := (float64(x) + (float64(sx)+0.5)/ss) / float64(size)
-					py := (float64(y) + (float64(sy)+0.5)/ss) / float64(size)
-					r := math.Hypot(px-0.5, py-0.5)
-					if r <= 0.47 {
-						bgCov++
-						shade += 1 - py*0.35
-						for i := 0; i+1 < len(pulse); i++ {
-							if distSeg(px, py, pulse[i][0], pulse[i][1], pulse[i+1][0], pulse[i+1][1]) <= lw/2 {
-								lineCov++
-								break
-							}
-						}
+					px := (float64(x) + (float64(sx)+0.5)/float64(ss)) / float64(size)
+					py := (float64(y) + (float64(sy)+0.5)/float64(ss)) / float64(size)
+					c, ok := sample(px, py, st, L)
+					if ok {
+						sum.r += c.r
+						sum.g += c.g
+						sum.b += c.b
+						cov++
 					}
 				}
 			}
-			n := float64(ss * ss)
-			if bgCov == 0 {
+			if cov == 0 {
 				continue
 			}
-			k := shade / bgCov
-			br := float64(c.R)*k + 255*(1-k)*0.15
-			bg := float64(c.G)*k + 255*(1-k)*0.15
-			bb := float64(c.B)*k + 255*(1-k)*0.15
-			l := lineCov / bgCov
-			rr := br*(1-l) + 255*l
-			gg := bg*(1-l) + 255*l
-			b2 := bb*(1-l) + 255*l
-			a := bgCov / n
-			// premultiplied alpha for image.RGBA
-			img.SetRGBA(x, y, color.RGBA{uint8(rr * a), uint8(gg * a), uint8(b2 * a), uint8(255 * a)})
+			a := float64(cov) / float64(ss*ss)
+			k := a / float64(cov) // premultiplied
+			cl := func(v float64) uint8 { return uint8(math.Max(0, math.Min(255, v*k))) }
+			img.SetRGBA(x, y, color.RGBA{cl(sum.r), cl(sum.g), cl(sum.b), uint8(255*a + 0.5)})
 		}
 	}
 	return img
@@ -119,14 +236,14 @@ func dib(img *image.RGBA) []byte {
 }
 
 // ICO builds a multi-resolution .ico file. Sizes >= 256 are stored as PNG.
-func ICO(c color.RGBA, sizes ...int) []byte {
+func ICO(st Style, sizes ...int) []byte {
 	type entry struct {
 		size int
 		data []byte
 	}
 	var entries []entry
 	for _, s := range sizes {
-		img := Render(s, c)
+		img := Render(s, st)
 		var d []byte
 		if s >= 256 {
 			var pb bytes.Buffer
@@ -157,14 +274,15 @@ func ICO(c color.RGBA, sizes ...int) []byte {
 }
 
 // PNG renders the icon as PNG (used as favicon of the web UI).
-func PNG(size int, c color.RGBA) []byte {
+func PNG(size int, st Style) []byte {
 	var b bytes.Buffer
-	png.Encode(&b, Render(size, c))
+	png.Encode(&b, Render(size, st))
 	return b.Bytes()
 }
 
-// TrayIcon returns a small ICO for the given status color.
-func TrayIcon(c color.RGBA) []byte { return ICO(c, 32) }
+// TrayIcon returns an ICO for the given status colour with all common
+// small-icon sizes (100%..200% DPI); the tray picks the matching one.
+func TrayIcon(c color.RGBA) []byte { return ICO(StatusStyle(c), 16, 20, 24, 32) }
 
 // ---------------------------------------------------------------- sounds
 

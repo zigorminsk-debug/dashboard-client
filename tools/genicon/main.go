@@ -1,10 +1,9 @@
 // Command genicon renders the application icons into assets/.
 //
-//	go run ./tools/genicon
+//	go run ./tools/genicon [outdir]
 package main
 
 import (
-	"image/color"
 	"log"
 	"os"
 	"path/filepath"
@@ -18,12 +17,12 @@ func main() {
 		out = os.Args[1]
 	}
 	os.MkdirAll(out, 0755)
-	agent := color.RGBA{0x12, 0x9c, 0x8a, 0xff}
+	sizes := []int{16, 20, 24, 32, 40, 48, 64, 128, 256}
 	files := map[string][]byte{
-		"netmonitor.ico": assets.ICO(assets.ColorBrand, 16, 24, 32, 48, 64, 128, 256),
-		"agent.ico":      assets.ICO(agent, 16, 24, 32, 48, 64, 128, 256),
-		"netmonitor.png": assets.PNG(256, assets.ColorBrand),
-		"agent.png":      assets.PNG(256, agent),
+		"netmonitor.ico": assets.ICO(assets.StyleApp, sizes...),
+		"agent.ico":      assets.ICO(assets.StyleAgent, sizes...),
+		"netmonitor.png": assets.PNG(256, assets.StyleApp),
+		"agent.png":      assets.PNG(256, assets.StyleAgent),
 	}
 	for name, data := range files {
 		if err := os.WriteFile(filepath.Join(out, name), data, 0644); err != nil {
