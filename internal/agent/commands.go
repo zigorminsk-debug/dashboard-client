@@ -45,7 +45,11 @@ func execute(c report.Command, col *Collector) (string, error) {
 	case "clean-temp":
 		var total int64
 		var files int
-		for _, d := range tempDirs() {
+		dirs := tempDirs()
+		if d := os.Getenv("NM_AGENT_TEMP"); d != "" {
+			dirs = []string{d} // tests and diagnostics: clean only this folder
+		}
+		for _, d := range dirs {
 			n, sz := CleanDir(d, 24*time.Hour)
 			files += n
 			total += sz
@@ -71,7 +75,7 @@ func execute(c report.Command, col *Collector) (string, error) {
 // sub-directories. Locked files are skipped.
 func CleanDir(dir string, age time.Duration) (files int, bytes int64) {
 	dir = filepath.Clean(dir)
-	if dir == "" || dir == "." || len(dir) < 4 { // never touch a drive root
+	if dir == "" || dir == "." || len(dir) < 4 || !filepath.IsAbs(dir) { // never touch a drive root or a relative path
 		return
 	}
 	cutoff := time.Now().Add(-age)
