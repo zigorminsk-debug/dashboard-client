@@ -52,6 +52,42 @@ type Settings struct {
 	AlertStoppedSvc bool    `json:"alertStoppedSvc"`
 	AlertCritEvents bool    `json:"alertCritEvents"`
 	IgnoredServices string  `json:"ignoredServices"`
+
+	// Quiet hours: no alarm sound at night (except VIP clients if enabled),
+	// Telegram messages are delivered silently.
+	QuietEnabled  bool   `json:"quietEnabled"`
+	QuietFrom     string `json:"quietFrom"`
+	QuietTo       string `json:"quietTo"`
+	QuietVIPSound bool   `json:"quietVipSound"`
+
+	// SSL certificates and domain registration.
+	CertWarnDays   int `json:"certWarnDays"`
+	CertCritDays   int `json:"certCritDays"`
+	CertCheckHours int `json:"certCheckHours"`
+
+	// Backups, SQL, disk forecast (agent data).
+	BackupMaxAgeHours int `json:"backupMaxAgeHours"` // Windows Server Backup / Veeam
+	SQLBackupDays     int `json:"sqlBackupDays"`
+	DiskForecastDays  int `json:"diskForecastDays"`
+
+	// Telegram bot.
+	TelegramCommands bool   `json:"telegramCommands"`
+	TelegramDaily    string `json:"telegramDaily"` // "09:00" — daily summary, empty = off
+
+	// Backup of the NetMonitor database.
+	DataBackupEnabled     bool   `json:"dataBackupEnabled"`
+	DataBackupDir         string `json:"dataBackupDir"`
+	DataBackupHours       int    `json:"dataBackupHours"`
+	DataBackupKeep        int    `json:"dataBackupKeep"`
+	DataBackupPassword    string `json:"dataBackupPassword,omitempty"`
+	DataBackupPasswordEnc string `json:"dataBackupPasswordEnc,omitempty"`
+
+	// Watchdog: external heartbeat (healthchecks.io etc.) and self-check.
+	HeartbeatURL    string `json:"heartbeatUrl"`
+	HeartbeatSec    int    `json:"heartbeatSec"`
+	WatchdogEnabled bool   `json:"watchdogEnabled"`
+
+	WinboxPath string `json:"winboxPath"`
 }
 
 func defaultSettings() Settings {
@@ -63,19 +99,33 @@ func defaultSettings() Settings {
 		NotifyRecovery: true, NotifyWarnings: true,
 		DiskWarnPct: 15, DiskCritPct: 5, CPUWarnPct: 90, MemWarnPct: 92, AgentOfflineMin: 10,
 		AlertStoppedSvc: true, AlertCritEvents: true,
+		QuietFrom: "23:00", QuietTo: "08:00", QuietVIPSound: true,
+		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12,
+		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14,
+		TelegramCommands:  true,
+		DataBackupEnabled: true, DataBackupHours: 24, DataBackupKeep: 30,
+		HeartbeatSec: 60, WatchdogEnabled: true,
 		IgnoredServices: "gupdate,gupdatem,edgeupdate,edgeupdatem,sppsvc,RemoteRegistry,MapsBroker,tiledatamodelsvc,WbioSrvc,clr_optimization*,TrustedInstaller,Sense,ShellHWDetection,CDPSvc,wuauserv,BITS,GoogleUpdater*,MozillaMaintenance,DoSvc,UsoSvc,WaaSMedicSvc,sacsvr",
 	}
 }
 
 // Host is a monitored device of a client (server, router, ...).
 type Host struct {
-	ID            string `json:"id"`
-	Name          string `json:"name"`
-	Kind          string `json:"kind"` // server, router, switch, nas, camera, pc, other
-	Conn          string `json:"conn"` // direct, radmin, auto
-	Address       string `json:"address"`
-	RadminIP      string `json:"radminIp"`
-	RadminNetwork string `json:"radminNetwork"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Kind    string `json:"kind"` // server, router, switch, nas, camera, pc, other
+	Conn    string `json:"conn"` // direct, vpn, auto (direct, VPN as a fallback)
+	Address string `json:"address"`
+	// VPN is the VPN product used to reach the host (radmin, wireguard,
+	// openvpn, kerio, ideco, ras ... see package vpn), VPNAdapter an exact
+	// adapter name when there are several tunnels of the same kind.
+	VPN        string `json:"vpn,omitempty"`
+	VPNAdapter string `json:"vpnAdapter,omitempty"`
+	VPNIP      string `json:"vpnIp,omitempty"`      // address of the host inside the VPN
+	VPNNetwork string `json:"vpnNetwork,omitempty"` // network name / note
+	// legacy fields (version 1.0.2 and older), moved to VPN* on load
+	RadminIP      string `json:"radminIp,omitempty"`
+	RadminNetwork string `json:"radminNetwork,omitempty"`
 	Ping          bool   `json:"ping"`
 	TCPPorts      string `json:"tcpPorts"`
 	HTTPURL       string `json:"httpUrl"`
@@ -89,6 +139,34 @@ type Host struct {
 	Password      string `json:"password,omitempty"`
 	PasswordEnc   string `json:"passwordEnc,omitempty"`
 	Notes         string `json:"notes"`
+	// ParentID is the host this one depends on (usually the client's
+	// router): while the parent is down, alerts for this host are merged
+	// into the parent's alert.
+	ParentID string `json:"parentId,omitempty"`
+	WebURL   string `json:"webUrl,omitempty"` // web interface (router admin page)
+	RDPPort  int    `json:"rdpPort,omitempty"`
+	// SNMP v2c polling (routers): uptime, interfaces, traffic.
+	SNMP          bool   `json:"snmp,omitempty"`
+	SNMPCommunity string `json:"snmpCommunity,omitempty"`
+	SNMPPort      int    `json:"snmpPort,omitempty"`
+	SNMPIfs       string `json:"snmpIfs,omitempty"` // watched interfaces (WAN1, WAN2 ...)
+}
+
+// MaintWindow is a recurring maintenance window (no alerts).
+type MaintWindow struct {
+	Days []int  `json:"days"` // 1 = Monday ... 7 = Sunday; empty = every day
+	From string `json:"from"` // "02:00"
+	To   string `json:"to"`   // "04:00"; To <= From means "until next day"
+	Note string `json:"note,omitempty"`
+}
+
+// BackupRule is a folder with backups checked by the client's agent.
+type BackupRule struct {
+	Name        string `json:"name"`
+	Agent       string `json:"agent"` // hostname of the agent; empty = all agents of the client
+	Path        string `json:"path"`
+	Mask        string `json:"mask"`
+	MaxAgeHours int    `json:"maxAgeHours"`
 }
 
 // Contact is a client's contact person.
@@ -125,12 +203,23 @@ type Client struct {
 	PausedUntil  time.Time `json:"pausedUntil"`
 	AgentKey     string    `json:"agentKey"`
 	Hosts        []*Host   `json:"hosts"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	// Maintenance holds recurring maintenance windows.
+	Maintenance []MaintWindow `json:"maintenance"`
+	// CertHosts lists host[:port] whose TLS certificates are checked;
+	// Domains lists domains whose registration expiry is checked.
+	CertHosts string       `json:"certHosts"`
+	Domains   string       `json:"domains"`
+	Backups   []BackupRule `json:"backups"`
+	CreatedAt time.Time    `json:"createdAt"`
+	UpdatedAt time.Time    `json:"updatedAt"`
 }
 
-// IsPaused reports whether monitoring of the client is suspended.
+// IsPaused reports whether monitoring of the client is suspended (manual
+// maintenance mode or a scheduled maintenance window).
 func (c *Client) IsPaused(now time.Time) bool {
+	if ok, _ := inWindows(c.Maintenance, now); ok {
+		return true
+	}
 	if !c.Paused {
 		return false
 	}
@@ -144,6 +233,37 @@ type dataFile struct {
 	Version  int       `json:"version"`
 	Settings Settings  `json:"settings"`
 	Clients  []*Client `json:"clients"`
+}
+
+const dataVersion = 2
+
+// fixSettings clamps settings to sane values.
+func fixSettings(s *Settings) {
+	def := defaultSettings()
+	if s.CertWarnDays < 1 {
+		s.CertWarnDays = def.CertWarnDays
+	}
+	if s.CertCritDays < 0 {
+		s.CertCritDays = 0
+	}
+	if s.CertCheckHours < 1 {
+		s.CertCheckHours = def.CertCheckHours
+	}
+	if s.DataBackupHours < 1 {
+		s.DataBackupHours = def.DataBackupHours
+	}
+	if s.DataBackupKeep < 1 {
+		s.DataBackupKeep = def.DataBackupKeep
+	}
+	if s.HeartbeatSec < 15 {
+		s.HeartbeatSec = def.HeartbeatSec
+	}
+	if _, ok := parseHM(s.QuietFrom); !ok {
+		s.QuietFrom = def.QuietFrom
+	}
+	if _, ok := parseHM(s.QuietTo); !ok {
+		s.QuietTo = def.QuietTo
+	}
 }
 
 func newID() string {
@@ -194,15 +314,17 @@ func writeFileAtomic(path string, data []byte) error {
 
 // loadData reads data.json (or returns defaults).
 func loadData(dir string) (*dataFile, error) {
-	d := &dataFile{Version: 1, Settings: defaultSettings()}
+	d := &dataFile{Version: dataVersion, Settings: defaultSettings()}
 	b, err := os.ReadFile(filepath.Join(dir, "data.json"))
 	if err == nil {
 		if err := json.Unmarshal(b, d); err != nil {
 			// keep a copy of the broken file and start over with defaults
 			os.WriteFile(filepath.Join(dir, "data.broken-"+time.Now().Format("20060102-150405")+".json"), b, 0600)
-			d = &dataFile{Version: 1, Settings: defaultSettings()}
+			d = &dataFile{Version: dataVersion, Settings: defaultSettings()}
 		}
-	} else if !os.IsNotExist(err) {
+	} else if os.IsNotExist(err) {
+		d.Version = dataVersion
+	} else {
 		return nil, err
 	}
 	s := &d.Settings
@@ -237,6 +359,18 @@ func loadData(dir string) (*dataFile, error) {
 	if s.AgentOfflineMin < 2 {
 		s.AgentOfflineMin = def.AgentOfflineMin
 	}
+	if d.Version < 2 {
+		// settings introduced in data version 2
+		s.QuietFrom, s.QuietTo, s.QuietVIPSound = def.QuietFrom, def.QuietTo, def.QuietVIPSound
+		s.CertWarnDays, s.CertCritDays, s.CertCheckHours = def.CertWarnDays, def.CertCritDays, def.CertCheckHours
+		s.BackupMaxAgeHours, s.SQLBackupDays, s.DiskForecastDays = def.BackupMaxAgeHours, def.SQLBackupDays, def.DiskForecastDays
+		s.TelegramCommands = true
+		s.DataBackupEnabled, s.DataBackupHours, s.DataBackupKeep = true, def.DataBackupHours, def.DataBackupKeep
+		s.HeartbeatSec, s.WatchdogEnabled = def.HeartbeatSec, true
+		d.Version = 2
+	}
+	fixSettings(s)
+	s.DataBackupPassword = unprotect(s.DataBackupPasswordEnc)
 	for _, c := range d.Clients {
 		c.Secrets = unprotect(c.SecretsEnc)
 		if c.AgentKey == "" {
@@ -244,15 +378,43 @@ func loadData(dir string) (*dataFile, error) {
 		}
 		for _, h := range c.Hosts {
 			h.Password = unprotect(h.PasswordEnc)
+			migrateHost(h)
 		}
 	}
 	return d, nil
+}
+
+// migrateHost converts the Radmin-only settings of older versions:
+// conn "radmin" becomes "vpn" with VPN "radmin", RadminIP becomes VPNIP.
+func migrateHost(h *Host) {
+	if h.RadminIP != "" && h.VPNIP == "" {
+		h.VPNIP = h.RadminIP
+	}
+	if h.RadminNetwork != "" && h.VPNNetwork == "" {
+		h.VPNNetwork = h.RadminNetwork
+	}
+	h.RadminIP, h.RadminNetwork = "", ""
+	switch h.Conn {
+	case "radmin":
+		h.Conn = "vpn"
+		if h.VPN == "" {
+			h.VPN = "radmin"
+		}
+	case "vpn", "auto":
+		if h.VPN == "" {
+			h.VPN = "radmin"
+		}
+	default:
+		h.Conn = "direct"
+	}
 }
 
 // saveData writes data.json atomically; secrets are encrypted with DPAPI.
 func saveData(dir string, d *dataFile) error {
 	type hostCopy = Host
 	out := dataFile{Version: d.Version, Settings: d.Settings}
+	out.Settings.DataBackupPasswordEnc = protect(d.Settings.DataBackupPassword)
+	out.Settings.DataBackupPassword = ""
 	for _, c := range d.Clients {
 		cc := *c
 		cc.SecretsEnc = protect(c.Secrets)

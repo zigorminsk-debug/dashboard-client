@@ -8,17 +8,20 @@ import (
 	"fmt"
 	"io"
 	"log"
+	"net"
 	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"sync"
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
@@ -38,12 +41,20 @@ type HostStatus struct {
 	LatencyMs float64       `json:"latencyMs"`
 	Fails     int           `json:"fails"`
 	LastError string        `json:"lastError,omitempty"`
-	Via       string        `json:"via,omitempty"`
+	Via       string        `json:"via,omitempty"`      // direct | vpn
+	ViaLabel  string        `json:"viaLabel,omitempty"` // "напрямую", "WireGuard (office)"
 	Checks    []CheckResult `json:"checks,omitempty"`
 	History   []Point       `json:"history"`
 	Uptime    float64       `json:"uptime"`
 	Checking  bool          `json:"checking"`
+	// Dependent is the name of the parent host (router) that is down: the
+	// alert of this host is merged into the parent's alert.
+	Dependent string      `json:"dependent,omitempty"`
+	SNMP      *SNMPStatus `json:"snmp,omitempty"`
 	next      time.Time
+	snmpNext  time.Time
+	snmpBusy  bool
+	postponed int
 }
 
 // Point is one history sample.
@@ -91,6 +102,35 @@ type App struct {
 	certFP    string
 	sem       chan struct{}
 	wakeCh    chan struct{}
+
+	incidents   []*Incident
+	resumable   map[string]*Incident // incidents open at the last shutdown (see loadIncidents)
+	resumeUntil time.Time
+	incSave     chan struct{}
+	tgMsgs      map[string]string // telegram chat:message -> incident ID
+	tgOrder     []string
+	lastDaily   string
+	expiry      map[string]ExpiryStatus
+	expiryWake  chan struct{}
+	history     *History
+	commands    []*PendingCommand
+
+	lastBackup    time.Time
+	lastBackupErr string
+	backupBusy    bool
+
+	netMu      sync.Mutex
+	netOK      bool
+	netChecked time.Time
+
+	lastTick  time.Time // monitorLoop liveness (watchdog)
+	heartbeat HeartbeatInfo
+}
+
+// HeartbeatInfo is the state of the external heartbeat (dead man's switch).
+type HeartbeatInfo struct {
+	Last  time.Time `json:"last,omitempty"`
+	Error string    `json:"error,omitempty"`
 }
 
 // DataDir returns the default data directory (%APPDATA%\NetMonitor).
@@ -126,9 +166,16 @@ func New(opt Options) (*App, error) {
 		sem:       make(chan struct{}, 48),
 		wakeCh:    make(chan struct{}, 1),
 		update:    UpdateInfo{Current: version.Version},
+
+		incSave:    make(chan struct{}, 1),
+		expiry:     map[string]ExpiryStatus{},
+		expiryWake: make(chan struct{}, 1),
+		netOK:      true,
 	}
 	a.events = loadEvents(dir, 3000)
 	a.loadAgents()
+	a.loadIncidents()
+	a.history = loadHistory(a.historyPath())
 	saveData(dir, d) // persist generated keys/tokens
 	return a, nil
 }
@@ -179,6 +226,8 @@ func (a *App) saver() {
 			}
 		case <-a.agentSave:
 			a.saveAgents()
+		case <-a.incSave:
+			a.saveIncidents()
 		case <-a.quit:
 			return
 		}
@@ -198,6 +247,10 @@ func (a *App) Run() error {
 	go a.monitorLoop()
 	go a.alertLoop()
 	go a.updateLoop()
+	go a.telegramLoop()
+	go a.expiryLoop()
+	go a.minuteLoop()
+	go a.heartbeatLoop()
 	a.applyAutostart()
 	a.setupTray()
 	if !a.opt.Background {
@@ -208,6 +261,8 @@ func (a *App) Run() error {
 	saveData(a.dir, a.data)
 	a.mu.RUnlock()
 	a.saveAgents()
+	a.saveIncidents()
+	a.history.Save(a.historyPath())
 	if a.tray != nil {
 		a.tray.Remove()
 	}
@@ -302,8 +357,9 @@ func (a *App) monitorLoop() {
 			c *Client
 			h Host
 		}
-		var jobs []job
+		var jobs, snmpJobs []job
 		a.mu.Lock()
+		a.lastTick = now
 		s := a.data.Settings
 		seen := map[string]bool{}
 		i := 0
@@ -330,6 +386,12 @@ func (a *App) monitorLoop() {
 				if st.State == "paused" || st.State == "disabled" {
 					st.State, st.Since = "unknown", now
 				}
+				if h.SNMP && !st.snmpBusy && !now.Before(st.snmpNext) {
+					st.snmpBusy = true
+					snmpJobs = append(snmpJobs, job{c, *h})
+				} else if !h.SNMP && st.SNMP != nil {
+					st.SNMP = nil
+				}
 				if st.Checking || now.Before(st.next) {
 					continue
 				}
@@ -355,6 +417,9 @@ func (a *App) monitorLoop() {
 		first = false
 		for _, j := range jobs {
 			go a.runCheck(j.c, j.h, s)
+		}
+		for _, j := range snmpJobs {
+			go a.runSNMP(j.c, j.h, s)
 		}
 	}
 }
@@ -389,6 +454,12 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	res := checkHost(ctx, &h, s.DefaultTimeout)
 	cancel()
+	// a failed check of a public address: make sure the administrator's own
+	// internet connection works before blaming the client
+	netOK, netProbed := true, false
+	if !res.ok && res.vpnDown == nil && h.Conn != "vpn" && !isPrivateHost(h.Address) {
+		netOK, netProbed = a.internetOK(), true
+	}
 	now := time.Now()
 
 	a.mu.Lock()
@@ -401,20 +472,34 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 	st.LastCheck = now
 	st.Checks = res.checks
 	st.next = now.Add(time.Duration(interval) * time.Second)
-	if res.radmin {
-		// Local problem: do not blame the client; a global alert is raised.
+	if d := res.vpnDown; d != nil {
+		// Local problem: do not blame the client; one alert per VPN.
 		st.LastError = res.err
-		st.Via = "radmin"
+		st.Via, st.ViaLabel = "vpn", d.Label()
 		if st.State != "down" {
 			st.State = "unknown"
 		}
-		a.raiseLocked(alertSpec{Key: "radmin:local", Severity: "critical", Title: "Radmin VPN не подключён",
-			Message: "Узлы, отслеживаемые через Radmin VPN, проверить невозможно. Запустите Radmin VPN и подключитесь к сети."})
+		a.raiseLocked(alertSpec{Key: vpnAlertKey(&h), Severity: "critical", Title: d.Label() + " не подключён",
+			Message: "Узлы, которые проверяются через " + d.Label() + ", проверить невозможно — тревоги по ним не создаются. " +
+				"Подключите VPN на этом компьютере (адаптер должен быть включён и получить IP-адрес)."})
 		st.next = now.Add(15 * time.Second)
 		return
 	}
-	if strings.EqualFold(h.Conn, "radmin") || res.via == "radmin" {
-		a.resolveLocked("radmin:local", "Radmin VPN снова подключён", false)
+	if !netOK {
+		st.LastError = "нет интернета на компьютере администратора"
+		if st.State != "down" {
+			st.State = "unknown"
+		}
+		a.raiseLocked(alertSpec{Key: "local:internet", Severity: "critical", Title: "Нет интернета на компьютере NetMonitor",
+			Message: "Внешние адреса недоступны, проверки клиентов приостановлены — тревоги по клиентам не создаются, пока связь не восстановится."})
+		st.next = now.Add(15 * time.Second)
+		return
+	}
+	if netProbed || (res.ok && res.via == "direct" && !isPrivateHost(h.Address)) {
+		a.resolveLocked("local:internet", "Интернет на компьютере NetMonitor восстановлен", false)
+	}
+	if h.Conn == "vpn" || res.via == "vpn" {
+		a.resolveLocked(vpnAlertKey(&h), vpn.Title(h.VPN)+" снова подключён", false)
 	}
 	st.History = append(st.History, Point{T: now.Unix(), OK: res.ok, Ms: res.ms})
 	if len(st.History) > 180 {
@@ -427,37 +512,317 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 		}
 	}
 	st.Uptime = float64(okN) * 100 / float64(len(st.History))
+	up := 0.0
+	if res.ok {
+		up = 1
+		a.history.Add("host:"+h.ID+":ms", now, res.ms)
+	}
+	a.history.Add("host:"+h.ID+":up", now, up)
 	clientName := c.Name
 	if res.ok {
-		st.LatencyMs, st.Via, st.LastError, st.Fails = res.ms, res.via, "", 0
+		st.LatencyMs, st.Via, st.ViaLabel, st.LastError, st.Fails, st.postponed = res.ms, res.via, res.label, "", 0, 0
 		if st.State != "up" {
 			wasDown := st.State == "down"
 			st.State, st.Since = "up", now
+			dep := st.Dependent
+			st.Dependent = ""
 			if wasDown {
-				a.resolveLocked("host:"+h.ID, fmt.Sprintf("%s / %s снова доступен (%s)", clientName, h.Name, viaName(res.via)), false)
+				msg := fmt.Sprintf("%s / %s снова доступен (%s)", clientName, h.Name, res.label)
+				if dep != "" {
+					a.resolveLocked("host:"+h.ID, "", true)
+				} else {
+					a.resolveLocked("host:"+h.ID, msg, false)
+				}
+				a.childrenRecoveredLocked(c, h.ID, now)
+			}
+			if h.ParentID != "" {
+				a.refreshParentAlertLocked(c, h.ParentID)
 			}
 		}
 		return
 	}
 	st.Fails++
 	st.LastError = res.err
-	st.Via = res.via
-	if st.Fails >= threshold {
-		if st.State != "down" {
-			st.State, st.Since = "down", now
-		}
-		sev := "critical"
-		a.raiseLocked(alertSpec{Key: "host:" + h.ID, ClientID: c.ID, HostID: h.ID, Severity: sev,
-			Title:   fmt.Sprintf("%s: %s не отвечает", clientName, h.Name),
-			Message: kindName(h.Kind) + ": " + res.err})
-	} else {
+	st.Via, st.ViaLabel = res.via, res.label
+	if st.Fails < threshold {
 		// confirm the failure quickly instead of waiting a full interval
 		retry := 10 * time.Second
 		if time.Duration(interval)*time.Second < retry {
 			retry = time.Duration(interval) * time.Second
 		}
 		st.next = now.Add(retry)
+		return
 	}
+	// dependency: if the parent (router) is failing too, wait for its
+	// verdict instead of raising a separate alert for every device behind it
+	if parent, pst := a.parentStatusLocked(c, h.ParentID); parent != nil {
+		if pst.State == "down" {
+			if st.State != "down" {
+				st.State, st.Since = "down", now
+			}
+			st.Dependent = parent.Name
+			a.resolveLocked("host:"+h.ID, "", true)
+			a.refreshParentAlertLocked(c, parent.ID)
+			return
+		}
+		if (pst.Fails > 0 || pst.Checking) && st.postponed < 6 {
+			st.postponed++
+			pst.next = time.Time{}
+			st.next = now.Add(5 * time.Second)
+			a.wake()
+			return
+		}
+	}
+	if st.State != "down" {
+		st.State, st.Since = "down", now
+	}
+	st.Dependent = ""
+	a.raiseLocked(alertSpec{Key: "host:" + h.ID, ClientID: c.ID, HostID: h.ID, Severity: "critical",
+		Title:   fmt.Sprintf("%s: %s не отвечает", clientName, h.Name),
+		Message: kindName(h.Kind) + ": " + res.err})
+	a.mergeChildrenLocked(c, h.ID, now)
+	a.refreshParentAlertLocked(c, h.ID)
+}
+
+// parentStatusLocked returns the nearest parent host and its status.
+func (a *App) parentStatusLocked(c *Client, parentID string) (*Host, *HostStatus) {
+	seen := map[string]bool{}
+	for parentID != "" && !seen[parentID] {
+		seen[parentID] = true
+		var p *Host
+		for _, h := range c.Hosts {
+			if h.ID == parentID {
+				p = h
+			}
+		}
+		if p == nil {
+			return nil, nil
+		}
+		st := a.status[p.ID]
+		if st == nil || st.State == "paused" || st.State == "disabled" {
+			parentID = p.ParentID // skip disabled parents
+			continue
+		}
+		return p, st
+	}
+	return nil, nil
+}
+
+// descendantsLocked returns all hosts depending (directly or indirectly) on id.
+func descendants(c *Client, id string) []*Host {
+	var out []*Host
+	seen := map[string]bool{id: true}
+	queue := []string{id}
+	for len(queue) > 0 {
+		cur := queue[0]
+		queue = queue[1:]
+		for _, h := range c.Hosts {
+			if h.ParentID == cur && !seen[h.ID] {
+				seen[h.ID] = true
+				out = append(out, h)
+				queue = append(queue, h.ID)
+			}
+		}
+	}
+	return out
+}
+
+// mergeChildrenLocked closes the alerts of hosts behind a failed parent.
+func (a *App) mergeChildrenLocked(c *Client, parentID string, now time.Time) {
+	var parent *Host
+	for _, h := range c.Hosts {
+		if h.ID == parentID {
+			parent = h
+		}
+	}
+	if parent == nil {
+		return
+	}
+	for _, ch := range descendants(c, parentID) {
+		st := a.status[ch.ID]
+		if st == nil || st.State != "down" {
+			continue
+		}
+		st.Dependent = parent.Name
+		a.resolveLocked("host:"+ch.ID, "", true)
+	}
+}
+
+// childrenRecoveredLocked re-checks hosts behind a recovered parent at once.
+func (a *App) childrenRecoveredLocked(c *Client, parentID string, now time.Time) {
+	for _, ch := range descendants(c, parentID) {
+		if st := a.status[ch.ID]; st != nil && st.Dependent != "" {
+			st.Dependent = ""
+			st.next = time.Time{}
+			st.postponed = 0
+		}
+	}
+	a.wake()
+}
+
+// refreshParentAlertLocked updates the combined "office is down" alert.
+func (a *App) refreshParentAlertLocked(c *Client, parentID string) {
+	var parent *Host
+	for _, h := range c.Hosts {
+		if h.ID == parentID {
+			parent = h
+		}
+	}
+	if parent == nil {
+		return
+	}
+	var al *Alert
+	for _, x := range a.alerts {
+		if x.Active && x.Key == "host:"+parentID {
+			al = x
+		}
+	}
+	if al == nil {
+		return
+	}
+	var names []string
+	for _, ch := range descendants(c, parentID) {
+		if st := a.status[ch.ID]; st != nil && st.State == "down" && st.Dependent != "" {
+			names = append(names, ch.Name)
+		}
+	}
+	st := a.status[parentID]
+	base := kindName(parent.Kind) + ": "
+	if st != nil {
+		base += st.LastError
+	}
+	title := fmt.Sprintf("%s: %s не отвечает", c.Name, parent.Name)
+	msg := base
+	if len(names) > 0 {
+		title = fmt.Sprintf("%s: офис недоступен (%s не отвечает)", c.Name, parent.Name)
+		msg += ". Также недоступны: " + strings.Join(names, ", ")
+	}
+	al.Title, al.Message = title, msg
+	if in := a.findIncident(al.IncidentID); in != nil {
+		in.Title, in.Message = title, msg
+	}
+}
+
+// isPrivateHost reports whether the address is a LAN/VPN address that does
+// not depend on the internet connection.
+func isPrivateHost(addr string) bool {
+	if h, _, err := net.SplitHostPort(addr); err == nil {
+		addr = h
+	}
+	ip := net.ParseIP(strings.TrimSpace(addr))
+	if ip == nil {
+		return false
+	}
+	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return true
+	}
+	// Radmin VPN 26.0.0.0/8, CGNAT 100.64.0.0/10 (Tailscale)
+	if v4 := ip.To4(); v4 != nil && (v4[0] == 26 || (v4[0] == 100 && v4[1]&0xc0 == 64)) {
+		return true
+	}
+	return false
+}
+
+var netProbeTargets = []string{"1.1.1.1:443", "8.8.8.8:443", "77.88.8.8:443", "9.9.9.9:443"}
+
+// internetOK checks the administrator's internet connection (cached 20 s).
+func (a *App) internetOK() bool {
+	a.netMu.Lock()
+	defer a.netMu.Unlock()
+	if time.Since(a.netChecked) < 20*time.Second {
+		return a.netOK
+	}
+	ok := make(chan bool, len(netProbeTargets))
+	for _, t := range netProbeTargets {
+		go func(t string) {
+			c, err := net.DialTimeout("tcp", t, 3*time.Second)
+			if err == nil {
+				c.Close()
+			}
+			ok <- err == nil
+		}(t)
+	}
+	res := false
+	for range netProbeTargets {
+		if <-ok {
+			res = true
+		}
+	}
+	a.netOK, a.netChecked = res, time.Now()
+	return res
+}
+
+// runSNMP polls a router via SNMP.
+func (a *App) runSNMP(c *Client, h Host, s Settings) {
+	a.mu.RLock()
+	var prev *SNMPStatus
+	if st := a.status[h.ID]; st != nil {
+		prev = st.SNMP
+	}
+	a.mu.RUnlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+	res := pollSNMP(ctx, &h, prev)
+	cancel()
+	now := time.Now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := a.status[h.ID]
+	if st == nil {
+		return
+	}
+	st.snmpBusy = false
+	every := time.Duration(h.Interval) * time.Second
+	if every < 60*time.Second {
+		every = 60 * time.Second
+	}
+	st.snmpNext = now.Add(every)
+	cl := a.findClient(c.ID)
+	if cl == nil {
+		return
+	}
+	if res.Error != "" {
+		if prev != nil {
+			res.Ifs, res.SysName, res.SysDescr, res.UptimeSec = prev.Ifs, prev.SysName, prev.SysDescr, prev.UptimeSec
+		}
+		st.SNMP = res
+		return
+	}
+	// reboot detection: uptime went back
+	if prev != nil && prev.Error == "" && prev.UptimeSec > 0 && res.UptimeSec+60 < prev.UptimeSec+int64(now.Sub(prev.At).Seconds()) && res.UptimeSec < prev.UptimeSec {
+		res.Reboots++
+		a.raiseLocked(alertSpec{Key: "snmp:" + h.ID + ":reboot:" + strconv.FormatInt(now.Unix(), 10), ClientID: c.ID, HostID: h.ID, Severity: "warning",
+			Title:   fmt.Sprintf("%s: %s перезагрузился", cl.Name, h.Name),
+			Message: fmt.Sprintf("Время работы сброшено: %s (было %s). Возможно, пропадало питание.", humanDuration(time.Duration(res.UptimeSec)*time.Second), humanDuration(time.Duration(prev.UptimeSec)*time.Second)),
+			OneShot: true})
+	}
+	keep := map[string]bool{}
+	recorded := 0
+	for _, ifc := range res.Ifs {
+		label := ifc.Name
+		if ifc.Alias != "" {
+			label += " (" + ifc.Alias + ")"
+		}
+		if ifc.Watched {
+			k := "snmp:" + h.ID + ":if:" + strings.ToLower(ifc.Name)
+			if !ifc.Up {
+				keep[k] = true
+				a.raiseLocked(alertSpec{Key: k, ClientID: c.ID, HostID: h.ID, Severity: "warning",
+					Title:   fmt.Sprintf("%s: канал %s не работает", cl.Name, label),
+					Message: "Интерфейс " + label + " на " + h.Name + " отключён (link down). Если это резервный провайдер — офис работает без резерва."})
+			}
+		}
+		if (ifc.Watched || (ifc.Up && ifc.InBps+ifc.OutBps > 0 && recorded < 8)) && prev != nil {
+			recorded++
+			a.history.Add("snmp:"+h.ID+":"+ifc.Name+":in", now, ifc.InBps/1e6)
+			a.history.Add("snmp:"+h.ID+":"+ifc.Name+":out", now, ifc.OutBps/1e6)
+		}
+	}
+	for _, al := range a.alerts {
+		if al.Active && strings.HasPrefix(al.Key, "snmp:"+h.ID+":if:") && !keep[al.Key] {
+			a.resolveLocked(al.Key, fmt.Sprintf("%s: канал снова работает", cl.Name), false)
+		}
+	}
+	st.SNMP = res
 }
 
 func kindName(k string) string {

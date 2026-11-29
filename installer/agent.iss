@@ -1,6 +1,8 @@
 ﻿; NetMonitor Agent — установщик агента для серверов клиентов (Inno Setup 6)
 ; Тихая установка:
-;   NetMonitorAgent-Setup.exe /VERYSILENT /SERVER=https://26.1.2.3:8766 /KEY=ключ [/FP=отпечаток]
+;   NetMonitorAgent-Setup.exe /VERYSILENT /SERVER=https://26.1.2.3:8766 /KEY=ключ [/FP=отпечаток] [/COMMANDS=1]
+;   /COMMANDS=1 разрешает удалённые команды администратора (перезапуск службы, очистка временных файлов,
+;   перезагрузка), /COMMANDS=0 запрещает. Без параметра при обновлении сохраняется прежняя настройка.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
@@ -54,6 +56,7 @@ Type: files; Name: "{app}\NetMonitorAgent.exe.old"
 [Code]
 var
   ServerPage: TInputQueryWizardPage;
+  CmdPage: TInputOptionWizardPage;
 
 function IsModernWindows: Boolean;
 begin
@@ -65,12 +68,22 @@ begin
   Result := FileExists(ExpandConstant('{commonappdata}\NetMonitorAgent\config.json'));
 end;
 
+// CommandsWereAllowed reads the current agent setting (for updates).
+function CommandsWereAllowed: Boolean;
+var
+  S: AnsiString;
+begin
+  Result := False;
+  if LoadStringFromFile(ExpandConstant('{commonappdata}\NetMonitorAgent\config.json'), S) then
+    Result := Pos('"allowCommands": true', String(S)) > 0;
+end;
+
 procedure InitializeWizard;
 begin
   ServerPage := CreateInputQueryPage(wpSelectDir,
     'Подключение к NetMonitor',
     'Куда отправлять данные о состоянии этого сервера?',
-    'Укажите адрес компьютера администратора (белый IP, DNS-имя или IP в сети Radmin VPN) и ключ агента. ' +
+    'Укажите адрес компьютера администратора (белый IP, DNS-имя или IP в VPN: Radmin, WireGuard, OpenVPN, Kerio, Ideco…) и ключ агента. ' +
     'Их можно скопировать в NetMonitor: карточка клиента → вкладка «Агент мониторинга».' + #13#10 +
     'При обновлении уже настроенного агента поля можно оставить пустыми.');
   ServerPage.Add('Адрес сервера (например https://26.10.20.30:8766):', False);
@@ -79,6 +92,18 @@ begin
   ServerPage.Values[0] := ExpandConstant('{param:SERVER|}');
   ServerPage.Values[1] := ExpandConstant('{param:KEY|}');
   ServerPage.Values[2] := ExpandConstant('{param:FP|}');
+  CmdPage := CreateInputOptionPage(ServerPage.ID,
+    'Удалённые команды',
+    'Разрешить администратору выполнять действия на этом сервере?',
+    'Если разрешить, администратор из NetMonitor сможет перезапустить остановленную службу, очистить временные файлы ' +
+    'и перезагрузить сервер (каждое действие подтверждается). Команды принимаются только по защищённому каналу ' +
+    'от сервера с проверенным сертификатом. Произвольные программы запускать нельзя.',
+    False, False);
+  CmdPage.Add('Разрешить удалённые команды администратора');
+  if ExpandConstant('{param:COMMANDS|}') <> '' then
+    CmdPage.Values[0] := ExpandConstant('{param:COMMANDS|}') = '1'
+  else
+    CmdPage.Values[0] := CommandsWereAllowed;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -108,6 +133,14 @@ begin
     Result := Result + ' --key ' + Quote(ServerPage.Values[1]);
   if Trim(ServerPage.Values[2]) <> '' then
     Result := Result + ' --fp ' + Quote(ServerPage.Values[2]);
+  // silent update without /COMMANDS keeps the previous setting
+  if (not WizardSilent) or (ExpandConstant('{param:COMMANDS|}') <> '') or (not ConfigExists) then
+  begin
+    if CmdPage.Values[0] then
+      Result := Result + ' --commands true'
+    else
+      Result := Result + ' --commands false';
+  end;
 end;
 
 function PrepareToInstall(var NeedsRestart: Boolean): String;

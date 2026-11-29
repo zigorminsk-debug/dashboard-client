@@ -27,6 +27,18 @@ type AgentRec struct {
 	Report        *report.Report `json:"report"`
 	CPUHistory    []float64      `json:"cpuHistory"`
 	MemHistory    []float64      `json:"memHistory"`
+	Commands      []*CommandLog  `json:"commands,omitempty"`
+	Forecasts     []DiskForecast `json:"forecasts,omitempty"`
+	forecastAt    time.Time
+}
+
+// DiskForecast predicts when a volume will be full.
+type DiskForecast struct {
+	Mount     string  `json:"mount"`
+	Days      float64 `json:"days"` // -1 = not growing
+	GrowthGB  float64 `json:"growthGBPerDay"`
+	FreeGB    float64 `json:"freeGB"`
+	BasedDays float64 `json:"basedOnDays"`
 }
 
 func (a *App) loadAgents() {
@@ -110,6 +122,15 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	rec.Report = r
 	rec.CPUHistory = appendCap(rec.CPUHistory, r.CPU, 120)
 	rec.MemHistory = appendCap(rec.MemHistory, r.MemPct, 120)
+	a.recordAgentHistoryLocked(rec, now)
+	if len(r.CommandResults) > 0 {
+		a.storeResultsLocked(rec, r.CommandResults)
+	}
+	if !r.OfflineSince.IsZero() && r.FailedSends > 0 {
+		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",
+			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, отключён VPN).",
+				r.OfflineSince.Local().Format("02.01 15:04"), now.Format("15:04"), r.FailedSends, trimRunes(r.LastSendErr, 200)))
+	}
 	a.resolveLocked("agent:"+id+":offline", fmt.Sprintf("Агент %s снова на связи", host), false)
 	a.analyzeLocked(rec, s)
 	select {
@@ -119,8 +140,72 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	reply := report.Reply{OK: true, Interval: s.AgentInterval}
 	if client != nil {
 		reply.Client = client.Name
+		reply.TasksSet = true
+		reply.BackupTasks = backupTasksFor(client, host)
 	}
+	reply.Commands = a.takeCommandsLocked(rec)
 	return reply, nil
+}
+
+// backupTasksFor returns the folder backup checks for an agent.
+func backupTasksFor(c *Client, host string) []report.BackupTask {
+	out := []report.BackupTask{}
+	for _, b := range c.Backups {
+		if strings.TrimSpace(b.Path) == "" {
+			continue
+		}
+		if b.Agent != "" && !strings.EqualFold(strings.TrimSpace(b.Agent), host) {
+			continue
+		}
+		name := b.Name
+		if name == "" {
+			name = b.Path
+		}
+		out = append(out, report.BackupTask{Name: name, Path: b.Path, Mask: b.Mask, MaxAgeHours: b.MaxAgeHours})
+	}
+	return out
+}
+
+func (a *App) recordAgentHistoryLocked(rec *AgentRec, now time.Time) {
+	r := rec.Report
+	k := "agent:" + rec.ID + ":"
+	a.history.Add(k+"cpu", now, r.CPU)
+	a.history.Add(k+"mem", now, r.MemPct)
+	for _, d := range r.Disks {
+		if d.Total > 0 {
+			a.history.Add(k+"diskused:"+d.Mount, now, float64(d.Total-d.Free)/(1<<30))
+		}
+	}
+	for _, db := range r.Databases {
+		a.history.Add(k+"db:"+db.Instance+"/"+db.Name, now, db.DataMB+db.LogMB)
+	}
+}
+
+// diskForecastsLocked estimates when the volumes will be full (hourly).
+func (a *App) diskForecastsLocked(rec *AgentRec, now time.Time) {
+	if now.Sub(rec.forecastAt) < time.Hour && rec.Forecasts != nil {
+		return
+	}
+	rec.forecastAt = now
+	var out []DiskForecast
+	for _, d := range rec.Report.Disks {
+		if d.Total == 0 {
+			continue
+		}
+		pts := a.history.QueryRes("agent:"+rec.ID+":diskused:"+d.Mount, now.AddDate(0, 0, -21), now.Add(time.Hour), 1)
+		used := float64(d.Total-d.Free) / (1 << 30)
+		total := float64(d.Total) / (1 << 30)
+		eta, slope := Forecast(pts, used, total, now)
+		f := DiskForecast{Mount: d.Mount, Days: -1, GrowthGB: round2(slope), FreeGB: round2(total - used)}
+		if len(pts) > 1 {
+			f.BasedDays = round2(float64(pts[len(pts)-1].T-pts[0].T) / 86400)
+		}
+		if eta >= 0 {
+			f.Days = round2(eta.Hours() / 24)
+		}
+		out = append(out, f)
+	}
+	rec.Forecasts = out
 }
 
 func appendCap(h []float64, v float64, n int) []float64 {
@@ -202,10 +287,32 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	if s.MemWarnPct > 0 && sustained(rec.MemHistory, s.MemWarnPct, 5) {
 		raise("mem", "warning", "не хватает памяти", fmt.Sprintf("Занято %.0f%% ОЗУ (свободно %s из %s)", r.MemPct, gb(r.MemFree), gb(r.MemTotal)))
 	}
+	appSvc := map[string]bool{}
+	for _, ap := range r.Apps {
+		if ap.Kind == "1c-rphost" {
+			continue
+		}
+		appSvc[strings.ToLower(ap.Name)] = true
+		if !strings.EqualFold(ap.State, "Running") && strings.EqualFold(ap.StartMode, "Auto") && !matchIgnored(ap.Name, s.IgnoredServices) {
+			raise("app:"+ap.Name, "critical", appTitle(ap.Kind)+" остановлен(а)",
+				fmt.Sprintf("Служба «%s» (%s) в состоянии %s. Пользователи не могут работать — перезапустите службу.", ap.Display, ap.Name, ap.State))
+		}
+	}
+	a.analyzeBackupsLocked(rec, s, raise)
+	a.analyzeDatabasesLocked(rec, s, raise)
+	a.diskForecastsLocked(rec, time.Now())
+	if s.DiskForecastDays > 0 {
+		for _, f := range rec.Forecasts {
+			if f.Days >= 0 && f.Days <= float64(s.DiskForecastDays) && f.BasedDays >= 3 {
+				raise("forecast:"+f.Mount, "warning", "диск "+f.Mount+" скоро заполнится",
+					fmt.Sprintf("По текущему темпу (+%.1f ГБ/сутки) свободное место (%.1f ГБ) закончится примерно через %s", f.GrowthGB, f.FreeGB, pluralDays(int(f.Days+0.5))))
+			}
+		}
+	}
 	if s.AlertStoppedSvc {
 		var names []string
 		for _, sv := range r.StoppedSvcs {
-			if !matchIgnored(sv.Name, s.IgnoredServices) {
+			if !matchIgnored(sv.Name, s.IgnoredServices) && !appSvc[strings.ToLower(sv.Name)] {
 				names = append(names, sv.Display)
 			}
 		}
@@ -247,6 +354,98 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 			a.raiseLocked(alertSpec{Key: prefix + "events:" + newest.Format(time.RFC3339Nano), ClientID: rec.ClientID, AgentID: rec.ID,
 				Severity: "warning", Title: title + ": критические события в журнале", Message: msg, OneShot: true})
 		}
+	}
+}
+
+func appTitle(kind string) string {
+	switch kind {
+	case "mssql":
+		return "SQL Server"
+	case "mssql-agent":
+		return "агент SQL Server"
+	case "postgres":
+		return "PostgreSQL"
+	}
+	return "сервер 1С"
+}
+
+func (a *App) analyzeBackupsLocked(rec *AgentRec, s Settings, raise func(kind, sev, t, msg string)) {
+	now := time.Now()
+	for _, b := range rec.Report.Backups {
+		k := "backup:" + b.Name
+		maxAge := b.MaxAgeH
+		if maxAge <= 0 {
+			maxAge = s.BackupMaxAgeHours
+		}
+		if maxAge <= 0 {
+			maxAge = 30
+		}
+		limit := time.Duration(maxAge) * time.Hour
+		switch {
+		case b.Error != "":
+			raise(k, "warning", "не удаётся проверить резервную копию «"+b.Name+"»", b.Error+" ("+b.Path+")")
+		case strings.EqualFold(b.Result, "Failed"):
+			msg := "Последний запуск " + fmtTime(b.LastRun) + " завершился ошибкой"
+			if b.Message != "" {
+				msg += ": " + trimRunes(b.Message, 250)
+			}
+			if !b.Last.IsZero() {
+				msg += ". Последняя успешная копия: " + fmtTime(b.Last)
+			}
+			raise(k, "critical", "ошибка резервного копирования «"+b.Name+"»", msg)
+		case b.Last.IsZero():
+			raise(k, "critical", "нет успешных резервных копий «"+b.Name+"»", "Не найдено ни одной успешной копии")
+		case now.Sub(b.Last) > limit:
+			sev := "warning"
+			if now.Sub(b.Last) > 2*limit {
+				sev = "critical"
+			}
+			msg := fmt.Sprintf("Последняя копия: %s (%s назад), допустимо не старше %d ч", fmtTime(b.Last), humanDuration(now.Sub(b.Last)), maxAge)
+			if b.Newest != "" {
+				msg += ". Файл: " + b.Newest
+			}
+			raise(k, sev, "резервная копия «"+b.Name+"» устарела", msg)
+		}
+	}
+}
+
+func fmtTime(t time.Time) string {
+	if t.IsZero() {
+		return "—"
+	}
+	return t.Local().Format("02.01.2006 15:04")
+}
+
+func (a *App) analyzeDatabasesLocked(rec *AgentRec, s Settings, raise func(kind, sev, t, msg string)) {
+	now := time.Now()
+	var noBackup []string
+	for _, db := range rec.Report.Databases {
+		name := db.Name
+		if db.Instance != "." {
+			name = db.Instance + "\\" + db.Name
+		}
+		if db.State != "" && !strings.EqualFold(db.State, "ONLINE") {
+			raise("db:"+db.Instance+"/"+db.Name, "critical", "база данных "+db.Name+" недоступна", "Состояние базы «"+name+"»: "+db.State)
+			continue
+		}
+		low := strings.ToLower(db.Name)
+		if !db.BackupKnown || low == "tempdb" || low == "model" {
+			continue
+		}
+		if s.SQLBackupDays > 0 && (db.LastFull.IsZero() || now.Sub(db.LastFull) > time.Duration(s.SQLBackupDays)*24*time.Hour) {
+			if low != "master" && low != "msdb" {
+				noBackup = append(noBackup, db.Name+" ("+fmtTime(db.LastFull)+")")
+			}
+		}
+		if strings.EqualFold(db.Recovery, "FULL") && db.LogMB > 1024 && db.LogMB > db.DataMB &&
+			(db.LastLog.IsZero() || now.Sub(db.LastLog) > 48*time.Hour) {
+			raise("dblog:"+db.Instance+"/"+db.Name, "warning", "растёт журнал транзакций "+db.Name,
+				fmt.Sprintf("Журнал %.1f ГБ больше данных (%.1f ГБ): модель FULL, но резервное копирование журнала не выполняется. Настройте бэкап журнала или переведите базу в SIMPLE.", db.LogMB/1024, db.DataMB/1024))
+		}
+	}
+	if len(noBackup) > 0 {
+		raise("sqlbackup", "warning", "нет свежих резервных копий SQL",
+			fmt.Sprintf("Полной копии не было более %s: %s", pluralDays(s.SQLBackupDays), strings.Join(noBackup, ", ")))
 	}
 }
 

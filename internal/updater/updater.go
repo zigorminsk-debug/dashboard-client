@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	neturl "net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -60,14 +61,31 @@ func get(ctx context.Context, url string) (*http.Response, error) {
 		return nil, err
 	}
 	req.Header.Set("User-Agent", "NetMonitor/"+version.Version)
-	req.Header.Set("Accept", "application/vnd.github+json")
+	if strings.HasPrefix(url, "https://api.github.com/") {
+		req.Header.Set("Accept", "application/vnd.github+json")
+	}
 	resp, err := client.Do(req)
 	if err != nil {
-		return nil, err
+		// *url.Error repeats the (very long, signed) download URL: keep the cause only
+		var ue *neturl.Error
+		if errors.As(err, &ue) {
+			err = ue.Err
+		}
+		if ctx.Err() == context.DeadlineExceeded {
+			err = errors.New("превышено время ожидания")
+		}
+		return nil, fmt.Errorf("нет связи с GitHub (проверьте интернет, прокси или антивирус): %v", err)
 	}
 	if resp.StatusCode != 200 {
 		resp.Body.Close()
-		return nil, fmt.Errorf("HTTP %d при запросе %s", resp.StatusCode, url)
+		if (resp.StatusCode == 403 || resp.StatusCode == 429) && resp.Header.Get("X-RateLimit-Remaining") == "0" {
+			return nil, errors.New("GitHub временно ограничил число запросов с вашего IP-адреса (60 в час) — повторите проверку позже")
+		}
+		u := url
+		if i := strings.IndexByte(u, '?'); i >= 0 {
+			u = u[:i]
+		}
+		return nil, fmt.Errorf("HTTP %d при запросе %s", resp.StatusCode, u)
 	}
 	return resp, nil
 }
@@ -131,7 +149,7 @@ func Checksum(ctx context.Context, r *Release, assetName string) (string, error)
 	}
 	resp, err := get(ctx, a.URL)
 	if err != nil {
-		return "", err
+		return "", fmt.Errorf("загрузка SHA256SUMS.txt: %v", err)
 	}
 	defer resp.Body.Close()
 	sc := bufio.NewScanner(resp.Body)
@@ -156,7 +174,7 @@ func Download(ctx context.Context, r *Release, assetName, dst string) error {
 	}
 	resp, err := get(ctx, a.URL)
 	if err != nil {
-		return err
+		return fmt.Errorf("загрузка %s: %v", assetName, err)
 	}
 	defer resp.Body.Close()
 	tmp := dst + ".part"
@@ -169,7 +187,7 @@ func Download(ctx context.Context, r *Release, assetName, dst string) error {
 	f.Close()
 	if err != nil {
 		os.Remove(tmp)
-		return err
+		return fmt.Errorf("загрузка %s прервана: %v", assetName, err)
 	}
 	if got := hex.EncodeToString(h.Sum(nil)); got != sum {
 		os.Remove(tmp)

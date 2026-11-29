@@ -24,6 +24,10 @@ type Config struct {
 	Name        string `json:"name"` // optional display name instead of the hostname
 	AutoUpdate  bool   `json:"autoUpdate"`
 	UpdateHours int    `json:"updateHours"`
+	// AllowCommands permits remote maintenance commands from the
+	// administrator (restart a service, clean temp, reboot ...). Commands
+	// are accepted only over TLS with a pinned certificate.
+	AllowCommands bool `json:"allowCommands"`
 }
 
 // Dir returns the agent data directory.
@@ -45,7 +49,7 @@ func configPath() string { return filepath.Join(Dir(), "config.json") }
 
 // LoadConfig reads the configuration (defaults when missing).
 func LoadConfig() (*Config, error) {
-	c := &Config{Interval: 60, HeavyMin: 5, AutoUpdate: true, UpdateHours: 6}
+	c := &Config{Interval: 60, HeavyMin: 5, AutoUpdate: true, UpdateHours: 6, AllowCommands: true}
 	b, err := os.ReadFile(configPath())
 	if err != nil && !os.IsNotExist(err) {
 		return nil, err

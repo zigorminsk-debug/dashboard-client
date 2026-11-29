@@ -1,0 +1,360 @@
+package admin
+
+import (
+	"fmt"
+	"html/template"
+	"net/http"
+	"sort"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+)
+
+// ---------------------------------------------------------------- history API
+
+// apiHistory returns time series for charts:
+// /api/history?key=host:ID:ms&days=7  or  ?prefix=agent:ID:&days=30
+func (a *App) apiHistory(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	days, _ := strconv.ParseFloat(q.Get("days"), 64)
+	if days <= 0 {
+		days = 7
+	}
+	if days > 730 {
+		days = 730
+	}
+	now := time.Now()
+	from := now.Add(-time.Duration(days * 24 * float64(time.Hour)))
+	keys := q["key"]
+	if p := q.Get("prefix"); p != "" {
+		keys = append(keys, a.history.Keys(p)...)
+	}
+	out := map[string][]HView{}
+	for _, k := range keys {
+		if len(out) >= 60 {
+			break
+		}
+		out[k] = a.history.Query(k, from, now.Add(time.Minute))
+	}
+	writeJSON(w, map[string]interface{}{"from": from.Unix(), "to": now.Unix(), "series": out})
+}
+
+// ---------------------------------------------------------------- monthly report
+
+type reportHost struct {
+	Name, Kind, Address string
+	Uptime              float64
+	HasData             bool
+	Down                time.Duration
+	Incidents           int
+	AvgMs               float64
+}
+
+type reportDisk struct {
+	Agent, Mount       string
+	FreePct, FreeGB    float64
+	TotalGB            float64
+	ForecastDays       float64
+	GrowthGB           float64
+	Warn, Crit         bool
+	ForecastConfigured bool
+}
+
+type reportIncident struct {
+	Start, End string
+	Duration   string
+	Severity   string
+	Title      string
+	Message    string
+	Comments   []string
+}
+
+type reportClient struct {
+	Name, Address string
+	Hosts         []reportHost
+	Incidents     []reportIncident
+	Disks         []reportDisk
+	Backups       []reportBackup
+	Databases     []reportDB
+	Agents        []string
+	TotalDown     time.Duration
+	AvgUptime     float64
+	HasUptime     bool
+	Critical      int
+	Warnings      int
+}
+
+type reportBackup struct {
+	Agent, Name, Last, Status string
+	OK                        bool
+}
+
+type reportDB struct {
+	Agent, Name      string
+	SizeMB, GrowthMB float64
+	LastFull         string
+}
+
+type reportData struct {
+	Title     string
+	Period    string
+	Generated string
+	Version   string
+	Clients   []reportClient
+	Summary   bool
+}
+
+var monthNames = []string{"", "январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"}
+
+// monthRange parses "2026-11" (default: previous month before the 5th,
+// otherwise the current one).
+func monthRange(m string, now time.Time) (time.Time, time.Time) {
+	if t, err := time.ParseInLocation("2006-01", m, now.Location()); err == nil {
+		return t, t.AddDate(0, 1, 0)
+	}
+	start := time.Date(now.Year(), now.Month(), 1, 0, 0, 0, 0, now.Location())
+	if now.Day() < 5 {
+		start = start.AddDate(0, -1, 0)
+	}
+	return start, start.AddDate(0, 1, 0)
+}
+
+func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClient {
+	now := time.Now()
+	end := to
+	if end.After(now) {
+		end = now
+	}
+	s := a.data.Settings
+	rc := reportClient{Name: c.Name, Address: c.Address}
+	var upSum float64
+	upN := 0
+	incs := a.clientIncidentsLocked(c.ID, from, to)
+	for _, h := range c.Hosts {
+		rh := reportHost{Name: h.Name, Kind: kindName(h.Kind), Address: hostAddrText(h)}
+		if v, n := a.history.Ratio("host:"+h.ID+":up", from, end); n > 0 {
+			rh.Uptime, rh.HasData = v*100, true
+			upSum += rh.Uptime
+			upN++
+		}
+		if v, n := a.history.Ratio("host:"+h.ID+":ms", from, end); n > 0 {
+			rh.AvgMs = v
+		}
+		for _, in := range incs {
+			if in.HostID != h.ID {
+				continue
+			}
+			rh.Incidents++
+			st, en := in.Start, end
+			if in.End != nil {
+				en = *in.End
+			}
+			if st.Before(from) {
+				st = from
+			}
+			if en.After(end) {
+				en = end
+			}
+			if en.After(st) {
+				rh.Down += en.Sub(st)
+			}
+		}
+		rc.TotalDown += rh.Down
+		rc.Hosts = append(rc.Hosts, rh)
+	}
+	if upN > 0 {
+		rc.AvgUptime, rc.HasUptime = upSum/float64(upN), true
+	}
+	for _, in := range incs {
+		ri := reportIncident{Start: in.Start.Local().Format("02.01 15:04"), Severity: in.Severity, Title: in.Title, Message: in.Message,
+			Duration: humanDuration(in.Duration(now))}
+		if in.End != nil {
+			ri.End = in.End.Local().Format("02.01 15:04")
+		} else {
+			ri.End = "продолжается"
+		}
+		for _, cm := range in.Comments {
+			ri.Comments = append(ri.Comments, cm.Time.Local().Format("02.01 15:04")+" — "+cm.Text)
+		}
+		if in.Severity == "critical" {
+			rc.Critical++
+		} else {
+			rc.Warnings++
+		}
+		rc.Incidents = append(rc.Incidents, ri)
+	}
+	var agents []*AgentRec
+	for _, r := range a.agents {
+		if r.ClientID == c.ID && r.Report != nil {
+			agents = append(agents, r)
+		}
+	}
+	sort.Slice(agents, func(i, j int) bool { return agents[i].Hostname < agents[j].Hostname })
+	for _, r := range agents {
+		rc.Agents = append(rc.Agents, r.Hostname)
+		fc := map[string]DiskForecast{}
+		for _, f := range r.Forecasts {
+			fc[f.Mount] = f
+		}
+		for _, d := range r.Report.Disks {
+			rd := reportDisk{Agent: r.Hostname, Mount: d.Mount, FreePct: d.FreePct, FreeGB: float64(d.Free) / (1 << 30), TotalGB: float64(d.Total) / (1 << 30),
+				Warn: d.FreePct < s.DiskWarnPct, Crit: d.FreePct < s.DiskCritPct, ForecastDays: -1}
+			if f, ok := fc[d.Mount]; ok {
+				rd.ForecastDays, rd.GrowthGB = f.Days, f.GrowthGB
+			}
+			rc.Disks = append(rc.Disks, rd)
+		}
+		for _, b := range r.Report.Backups {
+			rb := reportBackup{Agent: r.Hostname, Name: b.Name, Last: fmtTime(b.Last), OK: true, Status: "в норме"}
+			maxAge := b.MaxAgeH
+			if maxAge <= 0 {
+				maxAge = s.BackupMaxAgeHours
+			}
+			switch {
+			case b.Error != "":
+				rb.OK, rb.Status = false, b.Error
+			case strings.EqualFold(b.Result, "Failed"):
+				rb.OK, rb.Status = false, "ошибка"
+			case b.Last.IsZero() || (maxAge > 0 && now.Sub(b.Last) > time.Duration(maxAge)*time.Hour):
+				rb.OK, rb.Status = false, "устарела"
+			}
+			rc.Backups = append(rc.Backups, rb)
+		}
+		for _, db := range r.Report.Databases {
+			low := strings.ToLower(db.Name)
+			if low == "master" || low == "model" || low == "msdb" || low == "tempdb" {
+				continue
+			}
+			rd := reportDB{Agent: r.Hostname, Name: db.Name, SizeMB: db.DataMB + db.LogMB, LastFull: fmtTime(db.LastFull)}
+			pts := a.history.QueryRes("agent:"+r.ID+":db:"+db.Instance+"/"+db.Name, from, end, 2)
+			if len(pts) > 1 {
+				rd.GrowthMB = pts[len(pts)-1].Avg - pts[0].Avg
+			}
+			rc.Databases = append(rc.Databases, rd)
+		}
+	}
+	return rc
+}
+
+var reportFuncs = template.FuncMap{
+	"pct": func(v float64) string { return strconv.FormatFloat(v, 'f', 2, 64) + "%" },
+	"f1":  func(v float64) string { return strconv.FormatFloat(v, 'f', 1, 64) },
+	"dur": func(d time.Duration) string {
+		if d <= 0 {
+			return "—"
+		}
+		return humanDuration(d)
+	},
+	"upclass": func(v float64) string {
+		switch {
+		case v >= 99.5:
+			return "good"
+		case v >= 98:
+			return "warn"
+		}
+		return "bad"
+	},
+	"days": func(v float64) string {
+		if v < 0 {
+			return "не растёт"
+		}
+		if v > 365 {
+			return "более года"
+		}
+		return "≈ " + pluralDays(int(v+0.5))
+	},
+	"gb": func(mb float64) string {
+		if mb >= 1024 || mb <= -1024 {
+			return strconv.FormatFloat(mb/1024, 'f', 1, 64) + " ГБ"
+		}
+		return strconv.FormatFloat(mb, 'f', 0, 64) + " МБ"
+	},
+}
+
+var reportTmpl = template.Must(template.New("r").Funcs(reportFuncs).Parse(`<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><title>{{.Title}}</title>
+<style>
+*{box-sizing:border-box}body{font:13px/1.45 "Segoe UI",Arial,sans-serif;color:#1d2733;margin:0;background:#eef2f5}
+.page{max-width:1000px;margin:20px auto;background:#fff;padding:36px 44px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
+h1{font-size:22px;margin:0 0 2px}h2{font-size:18px;margin:34px 0 8px;padding-bottom:6px;border-bottom:3px solid #1fbf86}
+h3{font-size:14px;margin:18px 0 6px;color:#44546a}.muted{color:#6b7a8c}
+table{width:100%;border-collapse:collapse;margin:6px 0 10px}th,td{text-align:left;padding:5px 8px;border-bottom:1px solid #e3e8ee;vertical-align:top}
+th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-align:right;white-space:nowrap}
+.good{color:#13915f;font-weight:600}.warn{color:#c47f00;font-weight:600}.bad{color:#d0312d;font-weight:600}
+.kpis{display:flex;gap:12px;margin:12px 0 4px;flex-wrap:wrap}.kpi{flex:1;min-width:150px;border:1px solid #e3e8ee;border-radius:8px;padding:10px 14px}
+.kpi b{display:block;font-size:22px}.kpi span{color:#6b7a8c;font-size:12px}
+.cm{color:#44546a;font-size:12px;margin-top:3px;padding-left:10px;border-left:2px solid #1fbf86}
+.bar{position:sticky;top:0;background:#142a5c;color:#fff;padding:10px 20px;display:flex;gap:10px;align-items:center}
+.bar button{background:#2ee8a5;color:#0a224a;border:0;border-radius:6px;padding:7px 16px;font-weight:600;cursor:pointer}
+.head{display:flex;justify-content:space-between;align-items:flex-start}.logo{font-weight:700;color:#1fbf86}
+.client{page-break-before:always}.client:first-of-type{page-break-before:auto}
+@media print{body{background:#fff}.page{box-shadow:none;margin:0;max-width:none;padding:0}.bar{display:none}h2{break-after:avoid}tr{break-inside:avoid}}
+</style></head><body>
+<div class="bar"><button onclick="print()">Печать / сохранить в PDF</button><span>Совет: в окне печати выберите «Сохранить как PDF»</span></div>
+<div class="page">
+<div class="head"><div><h1>{{.Title}}</h1><div class="muted">Период: {{.Period}}</div></div>
+<div class="muted" style="text-align:right"><span class="logo">NetMonitor</span><br>сформирован {{.Generated}}</div></div>
+{{range .Clients}}<div class="client">
+<h2>{{.Name}}</h2>{{if .Address}}<div class="muted">{{.Address}}</div>{{end}}
+<div class="kpis">
+<div class="kpi"><b class="{{if .HasUptime}}{{upclass .AvgUptime}}{{end}}">{{if .HasUptime}}{{pct .AvgUptime}}{{else}}—{{end}}</b><span>средняя доступность</span></div>
+<div class="kpi"><b>{{dur .TotalDown}}</b><span>суммарный простой узлов</span></div>
+<div class="kpi"><b class="{{if .Critical}}bad{{else}}good{{end}}">{{.Critical}}</b><span>сбоев</span></div>
+<div class="kpi"><b class="{{if .Warnings}}warn{{end}}">{{.Warnings}}</b><span>предупреждений</span></div>
+</div>
+{{if .Hosts}}<h3>Доступность оборудования</h3>
+<table><tr><th>Узел</th><th>Тип</th><th>Адрес</th><th class="n">Доступность</th><th class="n">Простой</th><th class="n">Сбоев</th><th class="n">Отклик</th></tr>
+{{range .Hosts}}<tr><td>{{.Name}}</td><td>{{.Kind}}</td><td>{{.Address}}</td>
+<td class="n {{if .HasData}}{{upclass .Uptime}}{{end}}">{{if .HasData}}{{pct .Uptime}}{{else}}нет данных{{end}}</td>
+<td class="n">{{dur .Down}}</td><td class="n">{{.Incidents}}</td><td class="n">{{if .AvgMs}}{{f1 .AvgMs}} мс{{else}}—{{end}}</td></tr>{{end}}</table>{{end}}
+{{if .Disks}}<h3>Диски серверов</h3>
+<table><tr><th>Сервер</th><th>Диск</th><th class="n">Свободно</th><th class="n">Объём</th><th class="n">Рост в сутки</th><th class="n">Заполнится через</th></tr>
+{{range .Disks}}<tr><td>{{.Agent}}</td><td>{{.Mount}}</td><td class="n {{if .Crit}}bad{{else if .Warn}}warn{{end}}">{{f1 .FreeGB}} ГБ ({{f1 .FreePct}}%)</td>
+<td class="n">{{f1 .TotalGB}} ГБ</td><td class="n">{{if gt .GrowthGB 0.0}}+{{f1 .GrowthGB}} ГБ{{else}}—{{end}}</td><td class="n">{{days .ForecastDays}}</td></tr>{{end}}</table>{{end}}
+{{if .Backups}}<h3>Резервное копирование</h3>
+<table><tr><th>Сервер</th><th>Задание</th><th>Последняя копия</th><th>Состояние</th></tr>
+{{range .Backups}}<tr><td>{{.Agent}}</td><td>{{.Name}}</td><td>{{.Last}}</td><td class="{{if .OK}}good{{else}}bad{{end}}">{{.Status}}</td></tr>{{end}}</table>{{end}}
+{{if .Databases}}<h3>Базы данных</h3>
+<table><tr><th>Сервер</th><th>База</th><th class="n">Размер</th><th class="n">Рост за период</th><th>Полная копия</th></tr>
+{{range .Databases}}<tr><td>{{.Agent}}</td><td>{{.Name}}</td><td class="n">{{gb .SizeMB}}</td><td class="n">{{if .GrowthMB}}{{gb .GrowthMB}}{{else}}—{{end}}</td><td>{{.LastFull}}</td></tr>{{end}}</table>{{end}}
+<h3>Журнал инцидентов</h3>
+{{if .Incidents}}<table><tr><th>Начало</th><th>Окончание</th><th class="n">Длительность</th><th>Событие</th></tr>
+{{range .Incidents}}<tr><td>{{.Start}}</td><td>{{.End}}</td><td class="n">{{.Duration}}</td>
+<td><span class="{{if eq .Severity "critical"}}bad{{else}}warn{{end}}">{{.Title}}</span><div class="muted">{{.Message}}</div>{{range .Comments}}<div class="cm">{{.}}</div>{{end}}</td></tr>{{end}}</table>
+{{else}}<p class="good">За период инцидентов не было.</p>{{end}}
+</div>{{end}}
+<p class="muted" style="margin-top:30px;font-size:11px">Доступность рассчитана по результатам автоматических проверок; периоды обслуживания не учитываются. NetMonitor {{.Version}}</p>
+</div></body></html>`))
+
+// apiMonthlyReport renders the printable report:
+// /api/report?client=ID|all&month=2026-11
+func (a *App) apiMonthlyReport(w http.ResponseWriter, r *http.Request) {
+	q := r.URL.Query()
+	now := time.Now()
+	from, to := monthRange(q.Get("month"), now)
+	a.mu.RLock()
+	data := reportData{Generated: now.Format("02.01.2006 15:04"), Version: version.Version,
+		Period: fmt.Sprintf("%s %d (%s — %s)", monthNames[from.Month()], from.Year(), from.Format("02.01.2006"), to.AddDate(0, 0, -1).Format("02.01.2006"))}
+	id := q.Get("client")
+	if id == "" || id == "all" {
+		data.Title = "Отчёт о работе ИТ-инфраструктуры"
+		data.Summary = true
+		for _, c := range a.sortedClients() {
+			data.Clients = append(data.Clients, a.buildClientReportLocked(c, from, to))
+		}
+	} else if c := a.findClient(id); c != nil {
+		data.Title = "Отчёт о работе ИТ-инфраструктуры: " + c.Name
+		data.Clients = append(data.Clients, a.buildClientReportLocked(c, from, to))
+	}
+	a.mu.RUnlock()
+	if len(data.Clients) == 0 && !data.Summary {
+		http.Error(w, "клиент не найден", 404)
+		return
+	}
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	if err := reportTmpl.Execute(w, data); err != nil {
+		fmt.Fprintf(w, "<p>Ошибка: %s</p>", template.HTMLEscapeString(err.Error()))
+	}
+}

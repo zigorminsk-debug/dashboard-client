@@ -3,6 +3,7 @@ package agent
 import (
 	"net"
 	"os"
+	"regexp"
 	"runtime"
 	"strings"
 	"sync"
@@ -10,6 +11,7 @@ import (
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
@@ -32,6 +34,13 @@ type heavyData struct {
 	TopProcs      []report.Process
 	Temps         []float64
 	Errors        []string
+	Backups       []report.Backup // auto-detected: Windows Server Backup, Veeam
+	Apps          []report.AppService
+	Databases     []report.Database
+	DBError       string
+
+	folderBackups []report.Backup
+	backupsOK     bool
 }
 
 // Collector gathers system information.
@@ -42,6 +51,14 @@ type Collector struct {
 	heavyAt time.Time
 	prevI   uint64
 	prevT   uint64
+	force   bool
+}
+
+// ForceHeavy makes the next Collect refresh the heavy (PowerShell) data.
+func (c *Collector) ForceHeavy() {
+	c.mu.Lock()
+	c.force = true
+	c.mu.Unlock()
 }
 
 // NewCollector starts the CPU sampler.
@@ -144,18 +161,23 @@ func (c *Collector) Collect(heavyEvery time.Duration, displayName string) *repor
 		for _, a := range addrs {
 			if ipn, ok := a.(*net.IPNet); ok && ipn.IP.To4() != nil {
 				r.IPs = append(r.IPs, ipn.IP.String())
-				if ipn.IP.To4()[0] == 26 || strings.Contains(strings.ToLower(ifc.Name), "radmin") {
-					r.RadminIP = ipn.IP.String()
-				}
 			}
+		}
+	}
+	for _, v := range vpn.Detect() {
+		r.VPNs = append(r.VPNs, report.VPNAddr{Kind: v.Kind, Title: v.Title, Name: v.Name, IP: v.IP})
+		if v.Kind == "radmin" && r.RadminIP == "" {
+			r.RadminIP = v.IP
 		}
 	}
 
 	c.mu.Lock()
-	needHeavy := c.heavy == nil || time.Since(c.heavyAt) >= heavyEvery
+	needHeavy := c.heavy == nil || time.Since(c.heavyAt) >= heavyEvery || c.force
+	c.force = false
 	c.mu.Unlock()
 	if needHeavy {
 		h := collectHeavy()
+		h.folderBackups, h.backupsOK = scanBackups()
 		c.mu.Lock()
 		c.heavy, c.heavyAt = h, time.Now()
 		c.mu.Unlock()
@@ -169,6 +191,9 @@ func (c *Collector) Collect(heavyEvery time.Duration, displayName string) *repor
 		r.PhysDisks, r.Events, r.StoppedSvcs = h.PhysDisks, h.Events, h.StoppedSvcs
 		r.PendingReboot, r.LastUpdate, r.Antivirus, r.TopProcs, r.Temps = h.PendingReboot, h.LastUpdate, h.Antivirus, h.TopProcs, h.Temps
 		r.Errors = h.Errors
+		r.Backups = append(append([]report.Backup(nil), h.folderBackups...), h.Backups...)
+		r.BackupsChecked = h.backupsOK
+		r.Apps, r.Databases, r.DBError = h.Apps, h.Databases, h.DBError
 		if !h.BootTime.IsZero() {
 			r.BootTime = h.BootTime
 		}
@@ -180,4 +205,27 @@ func (c *Collector) Collect(heavyEvery time.Duration, displayName string) *repor
 		r.Events = []report.Event{}
 	}
 	return r
+}
+
+var versionRe = regexp.MustCompile(`\d+\.\d+\.\d+\.\d+`)
+
+func ptime(s string) time.Time {
+	t, _ := time.Parse(time.RFC3339Nano, strings.TrimSpace(s))
+	return t
+}
+
+// appKind classifies a business-critical service by its name.
+func appKind(name string) string {
+	n := strings.ToUpper(name)
+	switch {
+	case n == "MSSQLSERVER" || strings.HasPrefix(n, "MSSQL$"):
+		return "mssql"
+	case n == "SQLSERVERAGENT" || strings.HasPrefix(n, "SQLAGENT"):
+		return "mssql-agent"
+	case strings.HasPrefix(n, "POSTGRESQL"):
+		return "postgres"
+	case strings.HasPrefix(n, "MSSQL"):
+		return "mssql"
+	}
+	return "1c"
 }

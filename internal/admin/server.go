@@ -2,6 +2,7 @@ package admin
 
 import (
 	"compress/gzip"
+	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
@@ -30,6 +31,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/assets"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
@@ -205,14 +207,41 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		}
 		writeJSON(w, map[string]bool{"ok": true})
 	case p == "test/telegram" && m == "POST":
-		if err := a.sendTelegram("🔔 Проверка уведомлений NetMonitor " + version.Version); err != nil {
+		if err := a.testTelegram(); err != nil {
 			writeErr(w, 400, err.Error())
 			return
 		}
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "incidents" && m == "GET":
+		a.apiIncidents(w, r)
+	case len(seg) == 3 && seg[0] == "incidents" && seg[2] == "comment" && m == "POST":
+		var req struct {
+			Text string `json:"text"`
+		}
+		readJSON(r, &req)
+		if !a.AddComment(seg[1], req.Text, "ui") {
+			writeErr(w, 400, "инцидент не найден или пустой комментарий")
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "history" && m == "GET":
+		a.apiHistory(w, r)
+	case p == "report" && m == "GET":
+		a.apiMonthlyReport(w, r)
+	case p == "action" && m == "POST":
+		a.apiAction(w, r)
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "command" && m == "POST":
+		a.apiAgentCommand(w, r, seg[1])
+	case seg[0] == "backups":
+		a.apiBackups(w, r, strings.Join(seg[1:], "/"))
+	case p == "expiry/check" && m == "POST":
+		go a.runExpiryChecks(true)
+		writeJSON(w, map[string]bool{"ok": true})
+	case p == "snmp/test" && m == "POST":
+		a.apiSNMPTest(w, r)
 	case p == "export" && m == "GET":
 		a.mu.RLock()
-		b, _ := json.MarshalIndent(dataFile{Version: 1, Settings: a.data.Settings, Clients: a.data.Clients}, "", "  ")
+		b, _ := json.MarshalIndent(dataFile{Version: dataVersion, Settings: a.data.Settings, Clients: a.data.Clients}, "", "  ")
 		a.mu.RUnlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", `attachment; filename="netmonitor-backup-`+time.Now().Format("2006-01-02")+`.json"`)
@@ -268,6 +297,7 @@ type clientView struct {
 	Phone     string     `json:"phone"`
 	Hosts     []hostView `json:"hosts"`
 	State     string     `json:"state"`
+	Maint     string     `json:"maint,omitempty"` // active maintenance window
 }
 
 func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
@@ -298,6 +328,9 @@ func (a *App) stateJSON() interface{} {
 	for _, c := range a.sortedClients() {
 		cv := clientView{ID: c.ID, Name: c.Name, Address: c.Address, Priority: c.Priority, Tags: c.Tags,
 			Paused: c.IsPaused(now), PausedTil: c.PausedUntil, State: "ok"}
+		if ok, desc := inWindows(c.Maintenance, now); ok {
+			cv.Maint = desc
+		}
 		for _, ct := range c.Contacts {
 			if ct.Phone != "" {
 				cv.Phone = ct.Phone
@@ -334,11 +367,14 @@ func (a *App) stateJSON() interface{} {
 		"clients":   clients,
 		"agents":    agents,
 		"alerts":    alerts,
-		"radmin":    DetectRadmin(),
+		"vpn":       vpnState(),
 		"update":    a.update,
 		"soundOff":  a.soundOff,
 		"dev":       a.opt.Dev,
 		"agentInfo": a.agentInfoLocked(),
+		"quiet":     quietNow(s, now),
+		"heartbeat": a.heartbeat,
+		"incidents": a.openIncidentCountLocked(),
 	}
 }
 
@@ -363,8 +399,15 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 	}
 	addr := s.PublicAddress
 	if addr == "" {
-		if ri := DetectRadmin(); ri.Present {
-			addr = ri.IP
+		// agents usually reach this PC through a VPN: prefer its address
+		if v := vpn.Detect(); len(v) > 0 {
+			addr = v[0].IP
+			for _, ad := range v {
+				if ad.Kind == "radmin" {
+					addr = ad.IP
+					break
+				}
+			}
 		} else if len(ips) > 0 {
 			addr = strings.SplitN(ips[0], " ", 2)[0]
 		}
@@ -417,15 +460,108 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string) {
 			events = append(events, a.events[i])
 		}
 	}
-	writeJSON(w, map[string]interface{}{"client": c, "hosts": hosts, "agents": agents, "events": events})
+	var incidents []incidentView
+	for i := len(a.incidents) - 1; i >= 0 && len(incidents) < 100; i-- {
+		in := a.incidents[i]
+		if in.ClientID == id && (in.Closed != "silent" || len(in.Comments) > 0) {
+			incidents = append(incidents, incidentView{Incident: in, Duration: in.Duration(time.Now()).Seconds(), Active: in.End == nil})
+		}
+	}
+	var maint []string
+	for _, mw := range c.Maintenance {
+		maint = append(maint, describeWindow(mw))
+	}
+	active, desc := inWindows(c.Maintenance, time.Now())
+	if !active {
+		desc = ""
+	}
+	writeJSON(w, map[string]interface{}{"client": c, "hosts": hosts, "agents": agents, "events": events,
+		"incidents": incidents, "expiry": a.clientExpiryLocked(id), "maintenance": maint, "maintActive": desc})
+}
+
+func (a *App) openIncidentCountLocked() int {
+	n := 0
+	for _, al := range a.alerts {
+		if al.Active {
+			n++
+		}
+	}
+	return n
+}
+
+// validateParents clears invalid or cyclic dependencies.
+func validateParents(c *Client) {
+	ids := map[string]*Host{}
+	for _, h := range c.Hosts {
+		ids[h.ID] = h
+	}
+	for _, h := range c.Hosts {
+		if h.ParentID == h.ID || ids[h.ParentID] == nil {
+			h.ParentID = ""
+		}
+	}
+	for _, h := range c.Hosts {
+		seen := map[string]bool{h.ID: true}
+		cur := h.ParentID
+		for cur != "" {
+			if seen[cur] {
+				h.ParentID = "" // cycle
+				break
+			}
+			seen[cur] = true
+			cur = ids[cur].ParentID
+		}
+	}
+}
+
+func cleanBackupRules(in []BackupRule) []BackupRule {
+	var out []BackupRule
+	for _, b := range in {
+		b.Name, b.Path, b.Mask, b.Agent = strings.TrimSpace(b.Name), strings.TrimSpace(b.Path), strings.TrimSpace(b.Mask), strings.TrimSpace(b.Agent)
+		if b.Path == "" {
+			continue
+		}
+		if b.MaxAgeHours <= 0 {
+			b.MaxAgeHours = 26
+		}
+		out = append(out, b)
+	}
+	return out
+}
+
+func (a *App) apiSNMPTest(w http.ResponseWriter, r *http.Request) {
+	var h Host
+	if err := readJSON(r, &h); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	if h.ID != "" && h.SNMPCommunity == "" {
+		a.mu.RLock()
+		if _, old := a.findHostLocked(h.ID); old != nil {
+			h.SNMPCommunity = old.SNMPCommunity
+		}
+		a.mu.RUnlock()
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
+	defer cancel()
+	st := pollSNMP(ctx, &h, nil)
+	if st.Error != "" {
+		writeErr(w, 400, st.Error)
+		return
+	}
+	writeJSON(w, st)
 }
 
 func cleanHost(h *Host) {
 	h.Name = strings.TrimSpace(h.Name)
 	h.Address = strings.TrimSpace(h.Address)
+	h.VPNIP = strings.TrimSpace(h.VPNIP)
+	h.VPNAdapter = strings.TrimSpace(h.VPNAdapter)
+	h.VPNNetwork = strings.TrimSpace(h.VPNNetwork)
 	h.RadminIP = strings.TrimSpace(h.RadminIP)
-	if h.Conn != "radmin" && h.Conn != "auto" {
-		h.Conn = "direct"
+	migrateHost(h)
+	if h.Conn == "direct" {
+		h.VPN, h.VPNAdapter = "", ""
 	}
 	if h.Kind == "" {
 		h.Kind = "server"
@@ -449,6 +585,10 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "укажите название клиента")
 		return
 	}
+	c.Maintenance = cleanWindows(c.Maintenance)
+	c.Backups = cleanBackupRules(c.Backups)
+	c.CertHosts = strings.Join(splitList(c.CertHosts), ", ")
+	c.Domains = strings.Join(splitList(c.Domains), ", ")
 	for _, h := range c.Hosts {
 		cleanHost(h)
 		if h.ID == "" {
@@ -460,18 +600,22 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP-адрес или имя")
 				return
 			}
-		case "radmin":
-			if h.RadminIP == "" {
-				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP в сети Radmin VPN (26.x.x.x)")
+		case "vpn", "auto":
+			if h.VPN == "other" && h.VPNAdapter == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите имя VPN-адаптера")
 				return
 			}
-		case "auto":
-			if h.Address == "" && h.RadminIP == "" {
-				writeErr(w, 400, "узел «"+h.Name+"»: укажите белый IP и/или Radmin IP")
+			if h.Conn == "vpn" && h.VPNIP == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP узла в сети "+vpn.Title(h.VPN))
+				return
+			}
+			if h.Address == "" && h.VPNIP == "" {
+				writeErr(w, 400, "узел «"+h.Name+"»: укажите белый IP и/или IP в сети VPN")
 				return
 			}
 		}
 	}
+	validateParents(&c)
 	a.mu.Lock()
 	now := time.Now()
 	c.UpdatedAt = now
@@ -499,6 +643,10 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	a.requestSave()
 	a.wake()
+	select {
+	case a.expiryWake <- struct{}{}:
+	default:
+	}
 	writeJSON(w, map[string]string{"id": c.ID})
 }
 
@@ -515,7 +663,12 @@ func (a *App) apiDeleteClient(w http.ResponseWriter, id string) {
 			for aid, r := range a.agents {
 				if r.ClientID == id {
 					delete(a.agents, aid)
+					a.history.Delete("agent:" + aid + ":")
 				}
+			}
+			for _, h := range c.Hosts {
+				a.history.Delete("host:" + h.ID + ":")
+				a.history.Delete("snmp:" + h.ID + ":")
 			}
 			a.logLocked("info", "", "Удалён клиент: "+c.Name, "")
 			break
@@ -536,29 +689,43 @@ func (a *App) apiPause(w http.ResponseWriter, r *http.Request, id string) {
 		Minutes int  `json:"minutes"`
 	}
 	readJSON(r, &req)
+	ok := a.SetPause(id, req.Paused, req.Minutes, "")
+	writeJSON(w, map[string]bool{"ok": ok})
+}
+
+// SetPause switches the maintenance mode of a client.
+func (a *App) SetPause(id string, paused bool, minutes int, source string) bool {
 	a.mu.Lock()
 	c := a.findClient(id)
 	if c != nil {
-		c.Paused = req.Paused
+		c.Paused = paused
 		c.PausedUntil = time.Time{}
-		if req.Paused && req.Minutes > 0 {
-			c.PausedUntil = time.Now().Add(time.Duration(req.Minutes) * time.Minute)
+		if paused && minutes > 0 {
+			c.PausedUntil = time.Now().Add(time.Duration(minutes) * time.Minute)
 		}
-		if req.Paused {
+		src := ""
+		if source != "" {
+			src = " (" + source + ")"
+		}
+		if paused {
 			for _, al := range a.alerts {
 				if al.ClientID == id && al.Active {
 					a.resolveLocked(al.Key, "", true)
 				}
 			}
-			a.logLocked("info", id, "Режим обслуживания: "+c.Name, "Уведомления по клиенту отключены")
+			until := "до отмены"
+			if !c.PausedUntil.IsZero() {
+				until = "до " + c.PausedUntil.Format("02.01 15:04")
+			}
+			a.logLocked("info", id, "Режим обслуживания: "+c.Name, "Уведомления по клиенту отключены "+until+src)
 		} else {
-			a.logLocked("info", id, "Мониторинг возобновлён: "+c.Name, "")
+			a.logLocked("info", id, "Мониторинг возобновлён: "+c.Name, src)
 		}
 	}
 	a.mu.Unlock()
 	a.requestSave()
 	a.wake()
-	writeJSON(w, map[string]bool{"ok": c != nil})
+	return c != nil
 }
 
 func (a *App) apiRegenKey(w http.ResponseWriter, id string) {
@@ -633,6 +800,19 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if s.UpdateHours < 1 {
 		s.UpdateHours = 1
 	}
+	s.TelegramDaily = strings.TrimSpace(s.TelegramDaily)
+	if _, ok := parseHM(s.TelegramDaily); !ok {
+		s.TelegramDaily = ""
+	}
+	s.HeartbeatURL = strings.TrimSpace(s.HeartbeatURL)
+	if s.HeartbeatURL != "" && !strings.HasPrefix(s.HeartbeatURL, "http://") && !strings.HasPrefix(s.HeartbeatURL, "https://") {
+		a.mu.Unlock()
+		writeErr(w, 400, "адрес heartbeat должен начинаться с https://")
+		return
+	}
+	s.DataBackupDir = strings.TrimSpace(s.DataBackupDir)
+	s.DataBackupPasswordEnc = ""
+	fixSettings(&s)
 	a.data.Settings = s
 	a.mu.Unlock()
 	a.requestSave()
@@ -672,6 +852,7 @@ func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {
 		}
 	}
 	delete(a.agents, id)
+	a.history.Delete("agent:" + id + ":")
 	a.mu.Unlock()
 	select {
 	case a.agentSave <- struct{}{}:

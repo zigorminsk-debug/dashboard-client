@@ -1,6 +1,12 @@
 package updater
 
-import "testing"
+import (
+	"context"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
 
 func TestNewer(t *testing.T) {
 	cases := []struct {
@@ -19,5 +25,25 @@ func TestNewer(t *testing.T) {
 		if got := Newer(c.a, c.b); got != c.want {
 			t.Errorf("Newer(%q, %q) = %v, want %v", c.a, c.b, got, c.want)
 		}
+	}
+}
+
+func TestErrorsAreShort(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Accept") != "" {
+			t.Errorf("download must not send the GitHub API Accept header, got %q", r.Header.Get("Accept"))
+		}
+		hj, _ := w.(http.Hijacker)
+		c, _, _ := hj.Hijack()
+		c.Close() // connection dropped: EOF
+	}))
+	defer srv.Close()
+	long := srv.URL + "/asset?sig=" + strings.Repeat("x", 500)
+	_, err := get(context.Background(), long)
+	if err == nil || strings.Contains(err.Error(), "sig=") || len(err.Error()) > 200 {
+		t.Fatalf("error must be short and without the signed URL: %v", err)
+	}
+	if !strings.Contains(err.Error(), "нет связи с GitHub") {
+		t.Fatalf("unexpected error text: %v", err)
 	}
 }
