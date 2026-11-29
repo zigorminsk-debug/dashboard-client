@@ -123,6 +123,20 @@ const Radar = (() => {
     hud();
   }
 
+  // ---- HUD panels: labels must not run under them ------------------------
+  let hudRects = [], hudAt = 0;
+  function huds(now) {
+    if (now - hudAt < 500) return hudRects;
+    hudAt = now;
+    const base = el.getBoundingClientRect();
+    hudRects = [...el.querySelectorAll('.rd-hud')].map(h => {
+      const r = h.getBoundingClientRect();
+      return r.width && r.height ? { x1: r.left - base.left - 14, y1: r.top - base.top - 6, x2: r.right - base.left + 14, y2: r.bottom - base.top + 6 } : null;
+    }).filter(Boolean);
+    return hudRects;
+  }
+  const hit = (a, b) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
+
   // ---- geometry --------------------------------------------------------
   const xy = (ang, r) => [cx + Math.sin(ang) * r * R, cy - Math.cos(ang) * r * R];
   function resize() {
@@ -205,19 +219,38 @@ const Radar = (() => {
     const fs = Math.max(11, Math.min(15, R * 0.035));
     ctx.font = `600 ${fs}px Segoe UI, system-ui, sans-serif`;
     ctx.textBaseline = 'middle';
+    const hr = huds(performance.now());
+    const fit = (text, w) => {
+      if (ctx.measureText(text).width <= w) return text;
+      while (text.length > 3 && ctx.measureText(text + '…').width > w) text = text.slice(0, -1);
+      return text + '…';
+    };
     for (const s of sectors) {
       const arc = (s.end - s.start) * R * 1.13;
-      let name = s.name;
-      if (ctx.measureText(name).width > arc * 1.6 && sectors.length > 1) {
-        if (arc < 34) continue;
-        while (name.length > 3 && ctx.measureText(name + '…').width > arc * 1.6) name = name.slice(0, -1);
-        name += '…';
-      }
-      const [x, y] = xy(s.mid, 1.13);
+      if (sectors.length > 1 && arc < 34) continue;
+      const full = (s.paused ? '⏸ ' : '') + s.name;
+      let [x, y] = xy(s.mid, 1.13);
       const sx = Math.sin(s.mid);
-      ctx.textAlign = Math.abs(sx) < 0.3 ? 'center' : sx > 0 ? 'left' : 'right';
+      let align = Math.abs(sx) < 0.3 ? 'center' : sx > 0 ? 'left' : 'right';
+      // free horizontal room: up to the screen edge or a HUD panel on the same height
+      const y1 = y - fs * 0.7, y2 = y + fs * 0.7;
+      let lo = 8, hi = W - 8;
+      for (const r of hr) {
+        if (y2 < r.y1 || y1 > r.y2) continue;
+        if (r.x2 <= x) lo = Math.max(lo, r.x2); else if (r.x1 >= x) hi = Math.min(hi, r.x1);
+        else { lo = hi = x; } // the anchor itself is under a panel
+      }
+      let room = align === 'left' ? hi - x : align === 'right' ? x - lo : 2 * Math.min(x - lo, hi - x);
+      const want = sectors.length > 1 ? Math.max(arc * 1.6, 90) : W;
+      if (room < Math.min(70, ctx.measureText(full).width)) {
+        // no room outside: write the name on the bezel, centred over the sector
+        [x, y] = xy(s.mid, 1.065); align = 'center'; room = Math.max(40, arc * 0.95);
+      }
+      const name = fit(full, Math.min(room, want));
+      ctx.textAlign = align;
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(4,14,34,.8)'; ctx.lineJoin = 'round'; ctx.strokeText(name, x, y);
       ctx.fillStyle = s.bad ? C.down : s.paused ? C.off : hexA(C.acc, 0.85);
-      ctx.fillText((s.paused ? '⏸ ' : '') + name, x, y);
+      ctx.fillText(name, x, y);
     }
   }
 
@@ -268,6 +301,7 @@ const Radar = (() => {
     const fs = Math.max(10, Math.min(13, R * 0.028));
     ctx.font = `${fs}px Segoe UI, system-ui, sans-serif`; ctx.textBaseline = 'middle';
     const showLabels = labels && nodes.length <= 80;
+    const pend = [];
     for (const n of nodes) {
       const [x, y] = xy(n.ang, n.r);
       n.x = x; n.y = y;
@@ -334,11 +368,51 @@ const Radar = (() => {
         const parts = [[n.name, nameCol, n.isRoot ? '600 ' : '']];
         if (n.addr) parts.push(['  ' + n.addr, down ? 'rgba(255,179,186,.8)' : hexA('#c9d4ea', n.state === 'off' ? 0.45 : Math.max(0.6, k)), '']);
         if (n.type === 'host' && n.state === 'up' && n.h.status && n.h.status.latencyMs) parts.push(['  ' + (n.h.status.latencyMs < 1 ? '<1' : Math.round(n.h.status.latencyMs)) + ' мс', hexA('#d8fff1', 0.45 + 0.4 * glow), '']);
-        const off = n.isRoot ? dot * 2.9 : dot * 2;
-        if (below) label(parts, x, y + (n.isRoot ? dot * 2.7 : dot) + fs * 0.95, 'center', fs);
-        else label(parts, x + (right ? off : -off), y, right ? 'left' : 'right', fs);
+        pend.push({ n, parts, x, y, right, below, alpha: ctx.globalAlpha, prio: n === hover ? 4 : down ? 3 : n.isRoot ? 2 : 1 });
       }
       ctx.restore();
+    }
+    placeLabels(pend, dot, fs, now);
+  }
+
+  // placeLabels draws the node captions so that they do not cover each other,
+  // other dots or the HUD: preferred side, other side, below, above; then the
+  // name without the address; a caption that fits nowhere is hidden (except for
+  // failed nodes and the one under the mouse).
+  function placeLabels(pend, dot, fs, now) {
+    const font = w => `${w}${fs}px Segoe UI, system-ui, sans-serif`;
+    const width = parts => parts.reduce((a, [t, , w]) => { ctx.font = font(w); return a + ctx.measureText(t).width; }, 0);
+    const taken = huds(now).slice();
+    for (const n of nodes) { const r = dot * (n.isRoot ? 1.9 : 1.5); taken.push({ x1: n.x - r, y1: n.y - r, x2: n.x + r, y2: n.y + r, n }); }
+    pend.sort((a, b) => b.prio - a.prio);
+    for (const p of pend) {
+      const off = p.n.isRoot ? dot * 2.9 : dot * 2, vOff = (p.n.isRoot ? dot * 2.7 : dot) + fs * 0.95;
+      const variants = [p.parts];
+      if (p.parts.length > 1) variants.push(p.parts.slice(0, 2), p.parts.slice(0, 1));
+      let done = false;
+      for (const parts of variants) {
+        const w = width(parts), h = fs * 1.25;
+        const cands = [];
+        const side = r => ({ x: p.x + (r ? off : -off), y: p.y, align: r ? 'left' : 'right' });
+        if (p.below) cands.push({ x: p.x, y: p.y + vOff, align: 'center' });
+        cands.push(side(p.right), side(!p.right));
+        if (!p.below) cands.push({ x: p.x, y: p.y + vOff, align: 'center' });
+        cands.push({ x: p.x, y: p.y - vOff, align: 'center' });
+        for (const c of cands) {
+          const x1 = c.align === 'left' ? c.x : c.align === 'right' ? c.x - w : c.x - w / 2;
+          const box = { x1, y1: c.y - h / 2, x2: x1 + w, y2: c.y + h / 2 };
+          if (box.x1 < 4 || box.x2 > W - 4 || box.y1 < 4 || box.y2 > H - 4) continue;
+          if (taken.some(t => t.n !== p.n && hit(box, t))) continue;
+          taken.push(box);
+          ctx.globalAlpha = p.alpha; label(parts, c.x, c.y, c.align, fs); ctx.globalAlpha = 1;
+          done = true; break;
+        }
+        if (done) break;
+      }
+      if (!done && p.prio >= 3) { // failed nodes are always signed
+        const c = p.below ? { x: p.x, y: p.y + vOff, align: 'center' } : { x: p.x + (p.right ? off : -off), y: p.y, align: p.right ? 'left' : 'right' };
+        ctx.globalAlpha = p.alpha; label(p.parts.slice(0, 2), c.x, c.y, c.align, fs); ctx.globalAlpha = 1;
+      }
     }
   }
 

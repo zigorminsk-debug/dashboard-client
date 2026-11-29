@@ -112,10 +112,10 @@ function exportDialog() {
       <label class="chk tr-all"><input type="checkbox" id="ex-all" checked> <b>Все клиенты</b> <span class="muted">(${plural(clients.length, 'клиент', 'клиента', 'клиентов')}, ${plural(clients.reduce((n, c) => n + c.hosts.length, 0), 'узел', 'узла', 'узлов')})</span></label>
       ${clients.map(c => `<label class="chk"><input type="checkbox" data-ex="${esc(c.id)}" checked> ${esc(c.name)} <span class="muted">· ${c.hosts.length}</span></label>`).join('') || '<p class="muted">Клиентов нет</p>'}
     </div>
-    <div class="grid2" style="margin-top:12px">
-      <label class="chk"><input type="checkbox" id="ex-sec" checked> Пароли узлов и заметки клиентов</label>
-      <label class="chk"><input type="checkbox" id="ex-srv" checked> Ключи агентов и сертификат сервера <span class="muted small">(для переноса сервера: агентов не нужно перенастраивать)</span></label>
-      <label class="chk"><input type="checkbox" id="ex-set"> Настройки программы <span class="muted small">(Telegram, звук, пороги, агенты)</span></label>
+    <div class="tr-opts">
+      <label class="chk"><input type="checkbox" id="ex-sec" checked><span>Пароли узлов и заметки клиентов</span></label>
+      <label class="chk"><input type="checkbox" id="ex-srv" checked><span>Ключи агентов и сертификат сервера <span class="muted small">— для переноса сервера: агентов не нужно перенастраивать</span></span></label>
+      <label class="chk"><input type="checkbox" id="ex-set"><span>Настройки программы <span class="muted small">— Telegram, звук, пороги, агенты</span></span></label>
     </div>
     <label class="f" style="margin-top:10px"><span>Пароль файла (рекомендуется). С паролем файл зашифрован (.nmexport, AES-256); без пароля — обычный JSON, пароли в нём видны</span>
       <input type="password" id="ex-pw" autocomplete="new-password" placeholder="не шифровать"></label>
@@ -157,16 +157,18 @@ async function importDialog(file, password = '') {
     </div>
     <div class="grid2" style="margin-top:12px">
       <label class="f"><span>Как загрузить</span><select id="im-mode">
-        <option value="merge">Объединить: добавить новое, обновить совпадающее, ничего не удалять</option>
-        <option value="replace">Заменить: удалить здесь всех клиентов и загрузить из файла</option></select></label>
-      <div>
-        ${pv.hasServer ? `<label class="chk"><input type="checkbox" id="im-srv"> Установить ключи агентов и сертификат из файла <span class="muted small">— этот компьютер заменяет старый сервер, агенты подключатся без перенастройки</span></label>` : ''}
-        ${pv.hasSettings ? `<label class="chk"><input type="checkbox" id="im-set"> Загрузить настройки программы</label>` : ''}
+        <option value="merge">Объединить с текущими</option>
+        <option value="replace">Заменить всех клиентов</option></select>
+        <span class="small muted" id="im-mode-d">Новое добавится, совпадающее (по названию) обновится, ничего не удаляется.</span></label>
+      <div class="tr-opts" style="margin-top:0">
+        ${pv.hasServer ? `<label class="chk"><input type="checkbox" id="im-srv"><span>Установить ключи агентов и сертификат из файла <span class="muted small">— этот компьютер заменяет старый сервер, агенты подключатся без перенастройки</span></span></label>` : ''}
+        ${pv.hasSettings ? `<label class="chk"><input type="checkbox" id="im-set"><span>Загрузить настройки программы</span></label>` : ''}
       </div>
     </div>
     <p class="small muted">Перед загрузкой текущие данные сохраняются в папку данных (data.before-import-*.json).</p>
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="im-no">Отмена</button><button class="btn primary" id="im-ok">⬆ Загрузить</button></div>`);
   const boxes = $$('[data-im]');
+  $('#im-mode').onchange = e => { $('#im-mode-d').textContent = e.target.value === 'replace' ? 'Все клиенты на этом компьютере будут удалены и заменены клиентами из файла.' : 'Новое добавится, совпадающее (по названию) обновится, ничего не удаляется.'; };
   $('#im-all').onchange = e => boxes.forEach(b => b.checked = e.target.checked);
   boxes.forEach(b => b.onchange = () => { $('#im-all').checked = boxes.every(x => x.checked); });
   $('#im-no').onclick = closeModal;
@@ -203,7 +205,7 @@ function askImportPassword(file, err) {
 function csvExportDialog() {
   modal(`<h2>Скачать таблицу узлов</h2>
     <p class="small muted">Файл CSV (разделитель «;», UTF-8) открывается в Excel двойным щелчком. Колонки: Клиент, Узел, Тип, Адрес, Подключение, VPN, VPN IP, Агент, Зависит от, проверки, модель, логин, пароль, примечание.</p>
-    <label class="chk"><input type="checkbox" id="cx-pw"> Включить пароли узлов <span class="muted small">(в открытом виде)</span></label>
+    <label class="chk"><input type="checkbox" id="cx-pw"><span>Включить пароли узлов <span class="muted small">(в открытом виде)</span></span></label>
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="cx-no">Отмена</button><button class="btn primary" id="cx-ok">⬇ Скачать</button></div>`);
   $('#cx-no').onclick = closeModal;
   $('#cx-ok').onclick = async () => {
@@ -308,7 +310,7 @@ function addUserDialog() {
       <div class="codebox mono copy" data-copy="${esc(r.connect)}">${esc(r.connect)}</div>
       <p style="margin-top:12px"><b>2. Браузером</b> (с любого компьютера в той же сети или VPN): откройте <span class="mono copy" data-copy="${esc(r.browserUrl)}">${esc(r.browserUrl)}</span> и введите ключ:</p>
       <div class="codebox mono copy" data-copy="${esc(r.token)}">${esc(r.token)}</div>
-      <p class="small muted">Браузер предупредит о самоподписанном сертификате — это нормально, отпечаток сертификата сервера: проверяется программой автоматически. Ключ показывается один раз — сохраните его. Если адрес сервера в строке неверный (например, нужен адрес в VPN), исправьте его в разделе агентов («Адрес этого ПК для агентов») и создайте ключ заново или поправьте адрес вручную.</p>
+      <p class="small muted">Браузер предупредит о самоподписанном сертификате — это нормально (программа NetMonitor проверяет отпечаток сертификата сервера автоматически). Ключ показывается один раз — сохраните его. Если адрес сервера в строке неверный (например, нужен адрес в VPN), исправьте его в разделе агентов («Адрес этого ПК для агентов») и создайте ключ заново или поправьте адрес вручную.</p>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-copy="${esc(r.connect)}">Скопировать строку</button><button class="btn primary" id="ru-done">Готово</button></div>`);
     $('#ru-done').onclick = closeModal;
     loadLocal(); remoteBlock();

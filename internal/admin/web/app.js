@@ -87,7 +87,7 @@ function bar(v, warn, crit, invert) {
 }
 function spark(hist, w = 120, h = 22) {
   hist = (hist || []).slice(-40);
-  if (!hist.length) return `<svg class="spark" width="${w}" height="${h}"></svg>`;
+  if (!hist.length) return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"></svg>`;
   const max = Math.max(5, ...hist.map(p => p.ms || 0));
   const bw = w / 40;
   let s = '';
@@ -96,7 +96,7 @@ function spark(hist, w = 120, h = 22) {
     const bh = p.ok ? Math.max(4, (p.ms || 0) / max * (h - 2)) : h;
     s += `<rect x="${x.toFixed(1)}" y="${(h - bh).toFixed(1)}" width="${(bw - 1).toFixed(1)}" height="${bh.toFixed(1)}" rx="1" fill="${p.ok ? 'var(--ok)' : 'var(--err)'}" opacity="${p.ok ? .75 : 1}"/>`;
   });
-  return `<svg class="spark" width="${w}" height="${h}">${s}</svg>`;
+  return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none">${s}</svg>`;
 }
 function lineChart(vals, w = 300, h = 50, color = 'var(--accent)') {
   vals = vals || [];
@@ -257,26 +257,80 @@ views.dash = {
   }
 };
 
+// hosts in tree order: routers (network roots) first, each followed by what is behind it
+function hostOrder(hosts) {
+  const ids = new Set(hosts.map(h => h.id)), kids = {}, out = [], seen = new Set();
+  hosts.forEach(h => { const p = h.parentId && ids.has(h.parentId) && h.parentId !== h.id ? h.parentId : ''; (kids[p] = kids[p] || []).push(h); });
+  const rank = h => h.kind === 'router' ? 0 : (kids[h.id] || []).length ? 1 : 2;
+  const walk = (p, depth) => (kids[p] || []).slice().sort((a, b) => rank(a) - rank(b) || (a.name || '').localeCompare(b.name || '', 'ru')).forEach(h => {
+    if (seen.has(h.id)) return; seen.add(h.id); out.push({ h, depth }); walk(h.id, depth + 1);
+  });
+  walk('', 0);
+  hosts.forEach(h => { if (!seen.has(h.id)) out.push({ h, depth: 0 }); }); // cycles
+  return out;
+}
+const isMainHost = (h, hosts) => !h.parentId && (h.kind === 'router' || hosts.some(x => x.parentId === h.id));
+function hostProblem(h, alertHosts) {
+  const st = h.status || {};
+  if (['paused', 'disabled'].includes(st.state)) return false;
+  return st.state === 'down' || st.fails > 0 || !!st.lastError || alertHosts.has(h.id);
+}
+const agentProblem = a => !a.online || (a.diskMinPct != null && a.diskMinPct < 20) || a.cpu > 90 || a.mem > 92;
+
+// Dashboard card: the router (main node) first and only the hosts with problems;
+// everything that works is folded into one line of dots. Click opens the client.
 function clientCard(c, s) {
   const al = clientAlerts(c.id);
-  const hosts = (c.hosts || []).map(h => {
+  const alertHosts = new Set(al.map(a => a.hostId).filter(Boolean));
+  const all = c.hosts || [];
+  const hostRow = h => {
     const st = h.status;
     const lat = st.state === 'up' ? `<span class="small muted">${st.latencyMs < 1 ? '<1' : Math.round(st.latencyMs)} мс</span>` : st.state === 'down' ? `<span class="small" style="color:var(--err)">${esc(dur((Date.now() - new Date(st.since)) / 1000))}</span>` : `<span class="small muted">${esc(STATE[st.state] || '')}</span>`;
-    return `<div class="hrow" title="${esc(st.lastError || '')}">${stateDot(st.state)}<span class="ic">${kindIcon(h.kind)}</span><div class="hmain"><div class="nm">${esc(h.name)}</div><div class="addr small muted">${hostAddr(h)}</div></div>${spark(st.history, 56, 18)}<span class="lat">${lat}</span></div>`;
-  }).join('');
-  const agents = clientAgents(c.id).map(a => `<div class="hrow">${stateDot(a.online ? 'up' : 'down')}<span>⛁</span><span class="nm">${esc(a.hostname)}</span>
-      <span class="metric">ЦП<b>${pct(a.cpu)}</b></span><span class="metric">ОЗУ<b>${pct(a.mem)}</b></span><span class="metric">${esc(a.diskMin || 'диск')}<b style="color:${a.diskMinPct < 10 ? 'var(--err)' : a.diskMinPct < 20 ? 'var(--warn)' : 'inherit'}">${pct(a.diskMinPct)}</b></span></div>`).join('');
+    const err = st.state !== 'up' && st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : '';
+    return `<div class="hrow" title="${esc(st.lastError || '')}">${stateDot(st.state)}<span class="ic">${kindIcon(h.kind)}</span><div class="hmain"><div class="nm">${esc(h.name)}</div><div class="addr small muted">${hostAddr(h)}</div>${err}</div>${spark(st.history, 56, 18)}<span class="lat">${lat}</span></div>`;
+  };
+  const ordered = hostOrder(all).map(x => x.h);
+  const main = ordered.filter(h => isMainHost(h, all));
+  const shown = new Set(main.map(h => h.id));
+  const behindDown = [], noVpn = {};
+  const probs = ordered.filter(h => {
+    if (shown.has(h.id) || !hostProblem(h, alertHosts)) return false;
+    if (h.status.dependent) { behindDown.push(h); return false; } // folded: it is the router's fault
+    if (h.status.state !== 'down' && isVpnConn(h) && h.enabled !== false && !vpnUp(h) && !alertHosts.has(h.id)) { // folded: VPN of this PC is off
+      const t = vpnTitle(h.vpn); (noVpn[t] = noVpn[t] || []).push(h); return false;
+    }
+    return true;
+  });
+  probs.forEach(h => shown.add(h.id));
+  const folded = new Set([...behindDown, ...Object.values(noVpn).flat()].map(h => h.id));
+  const rest = ordered.filter(h => !shown.has(h.id) && !folded.has(h.id));
+  const agents = clientAgents(c.id);
+  const agentRow = a => `<div class="hrow">${stateDot(a.online ? 'up' : 'down')}<span class="ic">⛁</span><span class="nm">${esc(a.hostname)}${a.online ? '' : ' <span class="small" style="color:var(--err)">агент не на связи</span>'}</span>
+      <span class="metric">ЦП<b>${pct(a.cpu)}</b></span><span class="metric">ОЗУ<b>${pct(a.mem)}</b></span><span class="metric">${esc(a.diskMin || 'диск')}<b style="color:${a.diskMinPct < 10 ? 'var(--err)' : a.diskMinPct < 20 ? 'var(--warn)' : 'inherit'}">${pct(a.diskMinPct)}</b></span></div>`;
+  const badAgents = agents.filter(agentProblem), okAgents = agents.length - badAgents.length;
+  // summary of what is fine
+  const dots = rest.map(h => `<i class="sd ${h.status.state === 'up' ? 'up' : h.status.state === 'down' ? 'down' : ''}" title="${esc(h.name + ' — ' + (STATE[h.status.state] || h.status.state))}"></i>`).join('');
+  const upN = rest.filter(h => h.status.state === 'up').length, waitN = rest.length - upN;
+  const sum = [];
+  if (upN) sum.push(`${shown.size ? 'ещё ' : ''}${upN} в норме`);
+  if (waitN) sum.push(`${waitN} ${rest.some(h => h.status.state === 'unknown') ? 'на проверке' : 'отключено'}`);
+  if (behindDown.length) sum.push(`<span style="color:var(--err)" title="${esc(behindDown.map(h => h.name).join(', '))}">${behindDown.length} за упавшим роутером</span>`);
+  Object.entries(noVpn).forEach(([t, hs]) => sum.push(`<span style="color:var(--warn)" title="${esc(hs.map(h => h.name).join(', '))}">${hs.length} не проверить — нет ${esc(t)}</span>`));
+  if (okAgents) sum.push(`агентов ${okAgents} ✓`);
+  const summary = sum.length ? `<div class="hsum">${dots ? `<span class="sdots">${dots}</span>` : ''}<span>${sum.join(' · ')}</span></div>` : '';
   const pr = c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий</span>' : '';
   const paused = c.paused ? `<span class="badge">обслуживание${c.pausedUntil && !c.pausedUntil.startsWith('0001') ? ' до ' + fmtTime(c.pausedUntil) : ''}</span>` : '';
-  const alertLine = al.length ? `<div class="small" style="color:${al.some(a => a.severity === 'critical') ? 'var(--err)' : 'var(--warn)'};margin-top:6px">⚠ ${esc(al[0].title.replace(c.name + ': ', '').replace(c.name + ' / ', ''))}${al.length > 1 ? ' (+' + (al.length - 1) + ')' : ''}</div>` : '';
-  return `<div class="ccard ${s}" data-id="${c.id}">
+  const hostAl = al.filter(a => !a.hostId || !shown.has(a.hostId) || h0(a));
+  function h0(a) { const h = all.find(x => x.id === a.hostId); return h && h.status.state === 'up'; } // e.g. certificate warnings on a working host
+  const alertLine = hostAl.length ? `<div class="small" style="color:${hostAl.some(a => a.severity === 'critical') ? 'var(--err)' : 'var(--warn)'};margin-top:6px">⚠ ${esc(hostAl[0].title.replace(c.name + ': ', '').replace(c.name + ' / ', ''))}${hostAl.length > 1 ? ' (+' + (hostAl.length - 1) + ')' : ''}</div>` : '';
+  const body = main.map(hostRow).join('') + probs.map(hostRow).join('') + badAgents.map(agentRow).join('');
+  return `<div class="ccard ${s}" data-id="${c.id}" title="Открыть: все узлы и сведения клиента">
     <div class="head"><span class="dot ${s === 'down' ? 'down' : s === 'ok' ? 'up' : s === 'warn' ? 'warn' : ''}"></span><b>${esc(c.name)}</b>${pr}${paused}<span class="grow"></span>
       ${c.phone ? `<span class="small muted copy" data-copy="${esc(c.phone)}" title="Скопировать телефон">📞 ${esc(c.phone)}</span>` : ''}</div>
-    ${hosts || (agents ? '' : '<div class="small muted">Нет узлов для мониторинга</div>')}${agents}${alertLine}
+    ${body || summary ? body + summary : '<div class="small muted">Нет узлов для мониторинга</div>'}${alertLine}
   </div>`;
 }
 
-// ---------------------------------------------------------------- client detail
 views.client = {
   tab: 'main',
   async mount(id) {
@@ -306,6 +360,18 @@ views.client = {
       ${x.email ? `<a href="mailto:${esc(x.email)}">✉ ${esc(x.email)}</a><br>` : ''}
       ${x.telegram ? `<span>✈ ${esc(x.telegram)}</span>` : ''}</div>`).join('') || '<span class="muted">Контакты не указаны</span>';
     const kv = (k, v, cp) => v ? `<div>${k}</div><div>${cp ? `<span class="copy" data-copy="${esc(v)}">${esc(v)}</span>` : `<span class="pre">${esc(v)}</span>`}</div>` : '';
+    const info = kv('Юр. лицо', c.legalName) + kv('Адрес', c.address, true) + kv('Режим работы', c.workHours) + kv('Договор', c.contract) + kv('SLA', c.sla) +
+      kv('Внешний IP', c.externalIp, true) + kv('Провайдер', c.isp) + kv('Тел. провайдера', c.ispPhone, true) + kv('Договор с пров.', c.ispContract, true) + kv('Теги', c.tags);
+    const hasContacts = (c.contacts || []).some(x => x.name || x.phone || x.email);
+    const top = [
+      c.instructions ? `<div class="card cl-instr"><h2>⚡ Что делать при сбое</h2><div class="instr">${esc(c.instructions)}</div></div>` : '',
+      hasContacts ? `<div class="card"><h2>Контакты</h2>${contacts}</div>` : '',
+      info ? `<div class="card"><h2>Сведения</h2><div class="kv">${info}</div></div>` : '',
+      c.remoteAccess ? `<div class="card"><h2>Удалённый доступ</h2><div class="pre mono small">${esc(c.remoteAccess)}</div><button class="btn sm" style="margin-top:8px" data-copy="${esc(c.remoteAccess)}">Копировать</button></div>` : '',
+      c.secrets ? `<div class="card"><h2>Учётные данные</h2><div id="sec" class="pre mono small">••••••••</div><div class="row" style="margin-top:8px"><button class="btn sm" id="sec-show">Показать</button><button class="btn sm" data-copy="${esc(c.secrets)}">Копировать</button></div></div>` : '',
+      c.notes ? `<div class="card"><h2>Заметки</h2><div class="pre">${esc(c.notes)}</div></div>` : '',
+    ].filter(Boolean);
+    const missing = [!hasContacts && 'контакты', !info && 'сведения'].filter(Boolean);
     $('#view').innerHTML = `
       <div class="toolbar"><a href="#/" class="btn sm">←</a><h1 id="cl-title"></h1><span class="grow"></span>
         <button class="btn" id="cl-check">⟳ Проверить</button>
@@ -313,23 +379,10 @@ views.client = {
         <button class="btn" id="cl-pause"></button>
         <a class="btn primary" href="#/edit/${c.id}">✎ Редактировать</a>
         <button class="btn danger" id="cl-del">Удалить</button></div>
-      <div class="detail">
-        <div>
-          ${c.instructions ? `<div class="card"><h2>⚡ Что делать при сбое</h2><div class="instr">${esc(c.instructions)}</div></div>` : ''}
-          <div class="card"><h2>Контакты</h2>${contacts}</div>
-          <div class="card"><h2>Сведения</h2><div class="kv">
-            ${kv('Юр. лицо', c.legalName)}${kv('Адрес', c.address, true)}${kv('Режим работы', c.workHours)}${kv('Договор', c.contract)}${kv('SLA', c.sla)}
-            ${kv('Внешний IP', c.externalIp, true)}${kv('Провайдер', c.isp)}${kv('Тел. провайдера', c.ispPhone, true)}${kv('Договор с пров.', c.ispContract, true)}${kv('Теги', c.tags)}
-          </div></div>
-          ${c.remoteAccess ? `<div class="card"><h2>Удалённый доступ</h2><div class="pre mono small">${esc(c.remoteAccess)}</div><button class="btn sm" style="margin-top:8px" data-copy="${esc(c.remoteAccess)}">Копировать</button></div>` : ''}
-          ${c.secrets ? `<div class="card"><h2>Учётные данные</h2><div id="sec" class="pre mono small">••••••••</div><div class="row" style="margin-top:8px"><button class="btn sm" id="sec-show">Показать</button><button class="btn sm" data-copy="${esc(c.secrets)}">Копировать</button></div><div class="small muted" style="margin-top:6px">Хранятся зашифрованными (Windows DPAPI)</div></div>` : ''}
-          ${c.notes ? `<div class="card"><h2>Заметки</h2><div class="pre">${esc(c.notes)}</div></div>` : ''}
-        </div>
-        <div>
-          <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
-          <div id="cl-live"></div>
-        </div>
-      </div>`;
+      ${top.length ? `<div class="cl-top">${top.join('')}</div>` : ''}
+      ${missing.length ? `<div class="cl-missing small muted">Не заполнены ${missing.join(' и ')} — <a href="#/edit/${c.id}">добавить</a></div>` : ''}
+      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
+      <div id="cl-live"></div>`;
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
     $('#cl-del').onclick = async () => { if (await confirmBox(`Удалить клиента «${c.name}» со всеми узлами?`)) { await act(() => api('DELETE', 'clients/' + c.id), 'Клиент удалён'); location.hash = '#/'; } };
     $('#cl-pause').onclick = () => this.pauseMenu();
@@ -370,21 +423,7 @@ views.client = {
       if (c.paused) html += `<div class="alert warning"><div>⏸</div><div><div class="t">Режим обслуживания${c.pausedUntil && !c.pausedUntil.startsWith('0001') ? ' до ' + fmtTime(c.pausedUntil) : ''}</div><div class="small muted">Уведомления по клиенту отключены</div></div></div>`;
       else if (maintActive) html += `<div class="alert warning"><div>🛠</div><div><div class="t">Плановое окно обслуживания: ${esc(maintActive)}</div><div class="small muted">Проверки и уведомления приостановлены по расписанию</div></div></div>`;
       html += al.map(alertHTML).join('');
-      html += `<div class="card"><h2>Узлы</h2>${hosts?.length ? `<table><tr><th></th><th>Узел</th><th>Адрес</th><th>Проверки</th><th>История</th><th>Доступность</th><th>Последняя проверка</th><th></th></tr>
-        ${hosts.map(h => {
-          const st = h.status;
-          const checks = (st.checks || []).map(ch => `<span class="badge ${ch.ok ? 'ok' : 'err'}" title="${esc(ch.error || (ch.ms + ' мс'))}">${esc(ch.name)}${ch.ok ? ' ' + Math.round(ch.ms) + 'мс' : ''}</span>`).join(' ');
-          return `<tr><td>${stateDot(st.state)}</td>
-            <td><b>${kindIcon(h.kind)} ${esc(h.name)}</b><div class="small muted">${esc(STATE[st.state] || st.state)}${st.state === 'down' ? ' уже ' + dur((Date.now() - new Date(st.since)) / 1000) : ''}${st.via ? ' · ' + (st.via === 'vpn' ? 'через ' + esc(st.viaLabel || 'VPN') : st.via === 'agent' ? esc(st.viaLabel || 'через агента') : 'напрямую') : ''}</div>
-              ${st.dependent ? `<div class="small"><span class="badge">за «${esc(st.dependent)}»</span></div>` : h.parentId ? `<div class="small muted">↳ за «${esc((hosts.find(x => x.id === h.parentId) || {}).name || '?')}»</div>` : ''}${snmpHTML(st.snmp)}${routerBadges(st.router)}
-              ${h.model ? `<div class="small muted">${esc(h.model)}</div>` : ''}</td>
-            <td>${hostAddr(h)}${h.vpnNetwork && isVpnConn(h) ? `<div class="small muted">Сеть: ${esc(h.vpnNetwork)}</div>` : ''}${isVpnConn(h) && h.enabled !== false && !vpnUp(h) ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}</td>
-            <td>${checks || '<span class="muted small">—</span>'}${st.lastError ? `<div class="small brk" style="color:var(--err);max-width:340px">${esc(st.lastError)}</div>` : ''}</td>
-            <td>${spark(st.history, 90, 22)}</td>
-            <td>${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</td>
-            <td class="small">${fmtTime(st.lastCheck, true)}${st.latencyMs && st.state === 'up' ? `<div class="muted">${st.latencyMs.toFixed(1)} мс</div>` : ''}</td>
-            <td class="acts">${quickActions(h)} <button class="btn sm" data-host="${h.id}" title="Сведения и история">⋯</button></td></tr>`;
-        }).join('')}</table>` : `<div class="muted">Узлы не добавлены. <a href="#/edit/${c.id}">Добавить</a></div>`}</div>`;
+      html += hostsOverview(hosts || [], agents || [], c);
       if (agents?.length) html += `<div class="card"><h2>Серверы с агентом</h2>${agentTable(agents, false)}</div>`;
       html += expiryCard(expiry);
       if (maintenance?.length) html += `<div class="card"><h2>Плановые окна обслуживания</h2><div class="small">${maintenance.map(esc).join('<br>')}</div></div>`;
@@ -412,6 +451,67 @@ views.client = {
     const rk = $('#regen-key'); if (rk) rk.onclick = async () => { if (await confirmBox('Создать новый ключ? Уже установленные агенты этого клиента перестанут подключаться, пока не получат новый ключ.', 'Создать')) { await act(() => api('POST', `clients/${c.id}/regenkey`), 'Ключ обновлён'); this.refresh(true); } };
   }
 };
+
+// ---------------------------------------------------------------- client page: node tiles
+function hostTile(h, hosts, nc) {
+  const st = h.status || {};
+  const down = st.state === 'down';
+  const checks = (st.checks || []).map(ch => `<span class="badge ${ch.ok ? 'ok' : 'err'}" title="${esc(ch.error || (ch.ms + ' мс'))}">${esc(ch.name)}${ch.ok ? ' ' + Math.round(ch.ms) + 'мс' : ''}</span>`).join(' ');
+  const via = st.via ? (st.via === 'vpn' ? 'через ' + esc(st.viaLabel || 'VPN') : st.via === 'agent' ? esc(st.viaLabel || 'через агента') : 'напрямую') : '';
+  const parent = h.parentId ? (hosts.find(x => x.id === h.parentId) || {}).name : '';
+  const right = st.state === 'up' && st.latencyMs ? `<span class="nt-lat">${st.latencyMs < 1 ? '<1' : Math.round(st.latencyMs)} мс</span>`
+    : down ? `<span class="nt-lat" style="color:var(--err)">${esc(dur((Date.now() - new Date(st.since)) / 1000))}</span>` : `<span class="nt-lat muted">${esc(STATE[st.state] || '')}</span>`;
+  const vpnOff = isVpnConn(h) && h.enabled !== false && !vpnUp(h) && !/не подключ/.test(st.lastError || '');
+  return `<div class="ntile ${down ? 'down' : st.state === 'up' ? (st.fails || st.lastError ? 'warn' : 'up') : 'idle'}" data-host="${h.id}" ${nc ? `style="--nc:${nc}"` : ''} title="Подробнее об узле">
+    <div class="nt-h">${stateDot(st.state)}<span class="ic">${kindIcon(h.kind)}</span><b>${esc(h.name)}</b>${h.critical ? '<span class="badge high" title="Важный узел">важный</span>' : ''}<span class="grow"></span>${right}</div>
+    <div class="nt-a">${hostAddr(h)}</div>
+    <div class="small muted">${esc(STATE[st.state] || st.state || '')}${via ? ' · ' + via : ''}${parent ? ' · за «' + esc(parent) + '»' : ''}${h.model ? ' · ' + esc(h.model) : ''}</div>
+    ${st.dependent ? `<div class="small"><span class="badge">недоступен из-за «${esc(st.dependent)}»</span></div>` : ''}
+    ${vpnOff ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}
+    ${checks ? `<div class="nt-c">${checks}</div>` : ''}
+    ${st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : ''}
+    ${snmpHTML(st.snmp)}${routerBadges(st.router)}
+    <div class="nt-f">${spark(st.history, 200, 22)}<span title="Доступность">${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</span><span class="muted" title="Последняя проверка">${fmtTime(st.lastCheck, true)}</span></div>
+    <div class="nt-act">${quickActions(h)}<span class="grow"></span><button class="btn sm" data-host="${h.id}" title="Сведения и история">Подробнее</button></div>
+  </div>`;
+}
+function hostsOverview(hosts, agents, c) {
+  if (!hosts.length) return `<div class="card"><h2>Узлы</h2><div class="muted">Узлы не добавлены. <a href="#/edit/${c.id}">Добавить</a></div></div>`;
+  const up = hosts.filter(h => h.status.state === 'up').length, down = hosts.filter(h => h.status.state === 'down').length;
+  const hist = hosts.filter(h => h.status.history?.length);
+  const avail = hist.length ? (hist.reduce((a, h) => a + h.status.uptime, 0) / hist.length).toFixed(1) + '%' : '—';
+  const agOn = agents.filter(a => a.online).length;
+  const stats = `<div class="cl-stats">
+    <div class="tile"><b>${hosts.length}</b><span>узлов</span></div>
+    <div class="tile"><b style="color:var(--ok)">${up}</b><span>в сети</span></div>
+    <div class="tile"><b style="color:${down ? 'var(--err)' : 'inherit'}">${down}</b><span>недоступно</span></div>
+    <div class="tile"><b>${avail}</b><span>доступность (история)</span></div>
+    <div class="tile"><b>${agOn}<small> / ${agents.length}</small></b><span>агентов на связи</span></div></div>`;
+  // group by network: a router (or a node with dependants) and everything behind it
+  const ncm = netColorMap({ clients: [{ id: c.id, name: c.name, hosts }], agents: [] });
+  const groups = [], byRoot = {};
+  hostOrder(hosts).forEach(({ h }) => {
+    const n = ncm[h.id], key = n ? n.root : '';
+    if (!byRoot[key]) { byRoot[key] = { net: n, hosts: [] }; groups.push(byRoot[key]); }
+    byRoot[key].hosts.push(h);
+  });
+  const sev = h => h.status.state === 'down' ? 0 : h.status.fails || h.status.lastError ? 1 : 2;
+  groups.forEach(g => {
+    const rootId = g.net && g.net.root;
+    g.hosts = g.hosts.map((h, i) => ({ h, i })).sort((a, b) => (b.h.id === rootId) - (a.h.id === rootId) || sev(a.h) - sev(b.h) || a.i - b.i).map(x => x.h);
+  });
+  // global colours (the same as on the radar and the map)
+  const gcm = S.st ? netColorMap(S.st) : {};
+  const body = groups.map(g => {
+    const root = g.net && hosts.find(h => h.id === g.net.root);
+    const color = root && gcm[root.id] ? gcm[root.id].color : g.net ? g.net.color : '';
+    const bad = g.hosts.filter(h => h.status.state === 'down').length;
+    const head = root ? `<div class="ngh" style="--nc:${color}"><i></i>Сеть «${esc(root.name)}» <span class="mono small muted">${esc(root.address || root.vpnIp || '')}</span><span class="small muted">· ${plural(g.hosts.length, 'узел', 'узла', 'узлов')}${bad ? ` · <b style="color:var(--err)">недоступно ${bad}</b>` : ''}</span></div>`
+      : groups.length > 1 ? `<div class="ngh"><i></i>Отдельные узлы <span class="small muted">· ${g.hosts.length}</span></div>` : '';
+    return `<div class="ngroup">${head}<div class="ntiles">${g.hosts.map(h => hostTile(h, hosts, color)).join('')}</div></div>`;
+  }).join('');
+  return stats + `<div class="card"><h2>Узлы</h2>${body}</div>`;
+}
 
 function agentOptions(clientId, sel) {
   const names = [...new Set((S.st?.agents || []).filter(a => a.clientId === clientId).map(a => a.hostname))];
