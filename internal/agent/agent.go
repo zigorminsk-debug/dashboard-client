@@ -138,6 +138,10 @@ func Run(stop <-chan struct{}) error {
 	}
 	log.Printf("NetMonitor Agent %s запущен. Сервер: %s", version.Version, cfg.Server)
 	col := NewCollector(stop)
+	prober, scanner := NewProber(), NewScanner()
+	go prober.Loop(stop)
+	go scanner.Loop(stop)
+	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
 	failures := 0
@@ -152,7 +156,19 @@ func Run(stop <-chan struct{}) error {
 			log.Printf("Агент остановлен")
 			return nil
 		case <-timer.C:
+		case <-prober.Wake:
+		case <-scanner.Wake:
 		}
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		if d := time.Since(lastSend); d < 3*time.Second {
+			time.Sleep(3*time.Second - d) // a burst of state changes: one report
+		}
+		lastSend = time.Now()
 		// reload config to pick up changes made with "config"
 		if c2, err := LoadConfig(); err == nil {
 			cfg = c2
@@ -160,6 +176,8 @@ func Run(stop <-chan struct{}) error {
 		rep := col.Collect(time.Duration(cfg.HeavyMin)*time.Minute, cfg.Name)
 		rep.CommandsEnabled = cfg.CommandsAllowed()
 		rep.CommandResults = pending
+		rep.Probes = prober.Results()
+		scanner.Attach(rep)
 		if failures > 0 {
 			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
 		}
@@ -185,6 +203,16 @@ func Run(stop <-chan struct{}) error {
 			}
 			if reply.TasksSet {
 				SetBackupTasks(reply.BackupTasks)
+			}
+			if reply.ProbesSet {
+				if n := len(reply.Probes); n != prober.Len() {
+					log.Printf("Проверка устройств локальной сети: %d", n)
+				}
+				prober.Set(reply.Probes)
+				scanner.SetEvery(reply.LanScanMin)
+			}
+			if !rep.LanScanAt.IsZero() {
+				scanner.Delivered(rep.LanScanAt)
 			}
 			for _, c := range reply.Commands {
 				var res report.CommandResult

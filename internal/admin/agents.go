@@ -55,6 +55,7 @@ func (a *App) loadAgents() {
 }
 
 func (a *App) saveAgents() {
+	a.saveLan()
 	a.mu.RLock()
 	list := make([]*AgentRec, 0, len(a.agents))
 	for _, r := range a.agents {
@@ -131,6 +132,15 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, отключён VPN).",
 				r.OfflineSince.Local().Format("02.01 15:04"), now.Format("15:04"), r.FailedSends, trimRunes(r.LastSendErr, 200)))
 	}
+	if client != nil {
+		if len(r.Probes) > 0 {
+			a.applyProbeResultsLocked(client, rec, r.Probes, s, now)
+		}
+		if !r.LanScanAt.IsZero() {
+			a.mergeLanLocked(client, rec, r, now)
+		}
+	}
+	r.LanDevices = nil // kept in lan.json, not in every stored report
 	a.resolveLocked("agent:"+id+":offline", fmt.Sprintf("Агент %s снова на связи", host), false)
 	a.analyzeLocked(rec, s)
 	select {
@@ -142,6 +152,11 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 		reply.Client = client.Name
 		reply.TasksSet = true
 		reply.BackupTasks = backupTasksFor(client, host)
+		reply.ProbesSet = true
+		reply.Probes = a.probesForLocked(client, rec, s, now)
+		if !client.LanScanOff {
+			reply.LanScanMin = defaultLanScanMin
+		}
 	}
 	reply.Commands = a.takeCommandsLocked(rec)
 	return reply, nil

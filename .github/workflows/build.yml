@@ -42,10 +42,17 @@ jobs:
           n=$(( ${last:-0} + 1 ))
           release=false
           if [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_EVENT_NAME" != "pull_request" ]]; then release=true; fi
-          echo "version=$base.$n" >> "$GITHUB_OUTPUT"
+          ver="$base.$n"
+          if [[ "$release" != "true" ]]; then
+            # тестовая сборка ветки: 1.0.<последний релиз>.<запуск> — она не выдаёт
+            # себя за следующий релиз, и установленная тестовая копия потом
+            # нормально обновится до настоящего 1.0.N
+            ver="$base.${last:-0}.$GITHUB_RUN_NUMBER"
+          fi
+          echo "version=$ver" >> "$GITHUB_OUTPUT"
           echo "number=$n" >> "$GITHUB_OUTPUT"
           echo "release=$release" >> "$GITHUB_OUTPUT"
-          echo "Версия: $base.$n, релиз: $release"
+          echo "Версия: $ver, релиз: $release"
 
   build:
     name: Сборка Windows

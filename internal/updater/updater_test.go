@@ -47,3 +47,14 @@ func TestErrorsAreShort(t *testing.T) {
 		t.Fatalf("unexpected error text: %v", err)
 	}
 }
+
+// A test build of a branch (1.0.<last release>.<run>) must update to the
+// next real release and must not be offered the release it is based on.
+func TestBranchBuildVersions(t *testing.T) {
+	if !Newer("1.0.4", "1.0.3.57") {
+		t.Error("release 1.0.4 must be newer than test build 1.0.3.57")
+	}
+	if Newer("1.0.3", "1.0.3.57") {
+		t.Error("1.0.3 must not replace test build 1.0.3.57")
+	}
+}

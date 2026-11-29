@@ -2,27 +2,17 @@ package admin
 
 import (
 	"context"
-	"crypto/tls"
 	"errors"
-	"fmt"
 	"net"
-	"net/http"
-	"strconv"
 	"strings"
-	"sync"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/probe"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
-	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
 // CheckResult is the outcome of a single probe.
-type CheckResult struct {
-	Name  string  `json:"name"`
-	OK    bool    `json:"ok"`
-	Ms    float64 `json:"ms"`
-	Error string  `json:"error,omitempty"`
-}
+type CheckResult = probe.Result
 
 // VPNState is the list of VPN adapters of this computer for the UI.
 type VPNState struct {
@@ -95,120 +85,11 @@ func vpnAlertKey(h *Host) string {
 	return k
 }
 
-func resolve4(ctx context.Context, host string) (net.IP, error) {
-	if ip := net.ParseIP(host); ip != nil {
-		return ip, nil
-	}
-	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
-	if err != nil {
-		return nil, fmt.Errorf("DNS: %v", err)
-	}
-	for _, ip := range ips {
-		if ip.IP.To4() != nil {
-			return ip.IP, nil
-		}
-	}
-	return nil, errors.New("DNS: нет IPv4 адреса")
-}
-
-func parsePorts(s string) []int {
-	var out []int
-	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ' ' || r == ';' }) {
-		n, err := strconv.Atoi(strings.TrimSpace(p))
-		if err == nil && n > 0 && n < 65536 {
-			out = append(out, n)
-		}
-	}
-	return out
-}
-
-func probePing(ip, src net.IP, timeout time.Duration) CheckResult {
-	r := CheckResult{Name: "ping"}
-	var lastErr error
-	for i := 0; i < 2; i++ {
-		d, err := winapi.Ping(ip, src, timeout)
-		if err == nil {
-			r.OK, r.Ms = true, float64(d.Microseconds())/1000
-			return r
-		}
-		lastErr = err
-	}
-	r.Error = lastErr.Error()
-	return r
-}
-
-func dialer(src net.IP, timeout time.Duration) *net.Dialer {
-	d := &net.Dialer{Timeout: timeout}
-	if src != nil {
-		d.LocalAddr = &net.TCPAddr{IP: src}
-	}
-	return d
-}
-
+func resolve4(ctx context.Context, host string) (net.IP, error) { return probe.Resolve4(ctx, host) }
+func parsePorts(s string) []int                                 { return probe.ParsePorts(s) }
+func simplifyNetErr(err error) string                           { return probe.SimplifyErr(err) }
 func probeTCP(ctx context.Context, addr string, port int, src net.IP, timeout time.Duration) CheckResult {
-	r := CheckResult{Name: "tcp/" + strconv.Itoa(port)}
-	start := time.Now()
-	c, err := dialer(src, timeout).DialContext(ctx, "tcp", net.JoinHostPort(addr, strconv.Itoa(port)))
-	if err != nil {
-		r.Error = simplifyNetErr(err)
-		return r
-	}
-	c.Close()
-	r.OK, r.Ms = true, float64(time.Since(start).Microseconds())/1000
-	return r
-}
-
-func probeHTTP(ctx context.Context, rawURL, addr string, src net.IP, timeout time.Duration) CheckResult {
-	r := CheckResult{Name: "http"}
-	u := strings.ReplaceAll(rawURL, "{host}", addr)
-	if !strings.Contains(u, "://") {
-		u = "http://" + u
-	}
-	d := dialer(src, timeout)
-	tr := &http.Transport{
-		DialContext:     d.DialContext,
-		TLSClientConfig: &tls.Config{InsecureSkipVerify: true}, // routers often use self-signed certs
-	}
-	defer tr.CloseIdleConnections()
-	cl := &http.Client{Transport: tr, Timeout: timeout * 2, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}
-	req, err := http.NewRequestWithContext(ctx, "GET", u, nil)
-	if err != nil {
-		r.Error = err.Error()
-		return r
-	}
-	req.Header.Set("User-Agent", "NetMonitor")
-	start := time.Now()
-	resp, err := cl.Do(req)
-	if err != nil {
-		r.Error = simplifyNetErr(err)
-		return r
-	}
-	resp.Body.Close()
-	r.Ms = float64(time.Since(start).Microseconds()) / 1000
-	if resp.StatusCode >= 500 {
-		r.Error = "HTTP " + strconv.Itoa(resp.StatusCode)
-		return r
-	}
-	r.OK = true
-	return r
-}
-
-func simplifyNetErr(err error) string {
-	s := err.Error()
-	switch {
-	case strings.Contains(s, "timeout") || strings.Contains(s, "deadline exceeded"):
-		return "превышено время ожидания"
-	case strings.Contains(s, "refused") || strings.Contains(s, "actively refused"):
-		return "соединение отклонено"
-	case strings.Contains(s, "unreachable"):
-		return "сеть недоступна"
-	case strings.Contains(s, "no such host"):
-		return "имя не найдено (DNS)"
-	}
-	if len(s) > 160 {
-		s = s[:160]
-	}
-	return s
+	return probe.TCP(ctx, addr, port, src, timeout)
 }
 
 // checkResult is the aggregated outcome of a host check.
@@ -244,35 +125,8 @@ func checkHost(ctx context.Context, h *Host, defTimeoutMs int) checkResult {
 			lastErrs = append(lastErrs, rt.label+": "+err.Error())
 			continue
 		}
-		addr := ip.String()
-		var wg sync.WaitGroup
-		var mu sync.Mutex
-		add := func(c CheckResult) { mu.Lock(); checks = append(checks, c); mu.Unlock() }
-		if usePing {
-			wg.Add(1)
-			go func() { defer wg.Done(); add(probePing(ip, rt.src, timeout)) }()
-		}
-		for _, p := range ports {
-			wg.Add(1)
-			go func(p int) { defer wg.Done(); add(probeTCP(ctx, addr, p, rt.src, timeout)) }(p)
-		}
-		if u := strings.TrimSpace(h.HTTPURL); u != "" {
-			wg.Add(1)
-			go func() { defer wg.Done(); add(probeHTTP(ctx, u, addr, rt.src, timeout)) }()
-		}
-		wg.Wait()
-		sortChecks(checks)
-		ok := true
-		var ms float64
-		var errs []string
-		for _, c := range checks {
-			if !c.OK {
-				ok = false
-				errs = append(errs, c.Name+": "+c.Error)
-			} else if ms == 0 || c.Name == "ping" {
-				ms = c.Ms
-			}
-		}
+		checks, ok, ms, errs := probe.Run(ctx, probe.Target{Address: ip.String(), Ping: usePing, Ports: ports,
+			HTTPURL: h.HTTPURL, Src: rt.src, Timeout: timeout})
 		if ok {
 			return checkResult{ok: true, via: rt.via, label: rt.label, ms: ms, checks: checks}
 		}
@@ -282,10 +136,4 @@ func checkHost(ctx context.Context, h *Host, defTimeoutMs int) checkResult {
 	return checkResult{checks: lastChecks, err: strings.Join(lastErrs, " | ")}
 }
 
-func sortChecks(c []CheckResult) {
-	for i := 1; i < len(c); i++ {
-		for j := i; j > 0 && c[j].Name < c[j-1].Name; j-- {
-			c[j], c[j-1] = c[j-1], c[j]
-		}
-	}
-}
+func sortChecks(c []CheckResult) { probe.Sort(c) }

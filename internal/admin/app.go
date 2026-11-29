@@ -51,10 +51,13 @@ type HostStatus struct {
 	// alert of this host is merged into the parent's alert.
 	Dependent string      `json:"dependent,omitempty"`
 	SNMP      *SNMPStatus `json:"snmp,omitempty"`
+	Router    *RouterInfo `json:"router,omitempty"` // SSH: state and config backups
 	next      time.Time
 	snmpNext  time.Time
 	snmpBusy  bool
 	postponed int
+	lastProbe time.Time // agent hosts: time of the last applied agent result
+	agentNext time.Time // agent hosts: next check that the agent still reports
 }
 
 // Point is one history sample.
@@ -91,17 +94,20 @@ type App struct {
 	update   UpdateInfo
 	soundOff bool // temporary mute from the tray
 
-	tray      *winapi.Tray
-	lastSound time.Time
-	saveCh    chan struct{}
-	agentSave chan struct{}
-	quit      chan struct{}
-	quitOnce  sync.Once
-	agentSrv  *http.Server
-	guiURL    string
-	certFP    string
-	sem       chan struct{}
-	wakeCh    chan struct{}
+	tray       *winapi.Tray
+	lastSound  time.Time
+	saveCh     chan struct{}
+	agentSave  chan struct{}
+	lan        map[string]*LanState    // client ID -> devices found by agents
+	routers    map[string]*RouterState // host ID -> SSH state, config versions
+	routerWake chan struct{}
+	quit       chan struct{}
+	quitOnce   sync.Once
+	agentSrv   *http.Server
+	guiURL     string
+	certFP     string
+	sem        chan struct{}
+	wakeCh     chan struct{}
 
 	incidents   []*Incident
 	resumable   map[string]*Incident // incidents open at the last shutdown (see loadIncidents)
@@ -158,14 +164,17 @@ func New(opt Options) (*App, error) {
 	}
 	a := &App{
 		opt: opt, dir: dir, data: d,
-		status:    map[string]*HostStatus{},
-		agents:    map[string]*AgentRec{},
-		saveCh:    make(chan struct{}, 1),
-		agentSave: make(chan struct{}, 1),
-		quit:      make(chan struct{}),
-		sem:       make(chan struct{}, 48),
-		wakeCh:    make(chan struct{}, 1),
-		update:    UpdateInfo{Current: version.Version},
+		status:     map[string]*HostStatus{},
+		agents:     map[string]*AgentRec{},
+		saveCh:     make(chan struct{}, 1),
+		agentSave:  make(chan struct{}, 1),
+		lan:        map[string]*LanState{},
+		routers:    map[string]*RouterState{},
+		routerWake: make(chan struct{}, 1),
+		quit:       make(chan struct{}),
+		sem:        make(chan struct{}, 48),
+		wakeCh:     make(chan struct{}, 1),
+		update:     UpdateInfo{Current: version.Version},
 
 		incSave:    make(chan struct{}, 1),
 		expiry:     map[string]ExpiryStatus{},
@@ -174,6 +183,8 @@ func New(opt Options) (*App, error) {
 	}
 	a.events = loadEvents(dir, 3000)
 	a.loadAgents()
+	a.loadLan()
+	a.loadRouters()
 	a.loadIncidents()
 	a.history = loadHistory(a.historyPath())
 	saveData(dir, d) // persist generated keys/tokens
@@ -251,6 +262,7 @@ func (a *App) Run() error {
 	go a.expiryLoop()
 	go a.minuteLoop()
 	go a.heartbeatLoop()
+	go a.routerLoop()
 	a.applyAutostart()
 	a.setupTray()
 	if !a.opt.Background {
@@ -336,6 +348,10 @@ func (a *App) applyAutostart() {
 
 func (a *App) wake() {
 	select {
+	case a.routerWake <- struct{}{}:
+	default:
+	}
+	select {
 	case a.wakeCh <- struct{}{}:
 	default:
 	}
@@ -385,6 +401,11 @@ func (a *App) monitorLoop() {
 				}
 				if st.State == "paused" || st.State == "disabled" {
 					st.State, st.Since = "unknown", now
+				}
+				if h.Conn == "agent" {
+					// checked by the client's agent: results arrive with its reports
+					a.agentHostTickLocked(c, h, st, now, s)
+					continue
 				}
 				if h.SNMP && !st.snmpBusy && !now.Before(st.snmpNext) {
 					st.snmpBusy = true
@@ -443,14 +464,6 @@ func (a *App) CheckNow(id string) {
 func (a *App) runCheck(c *Client, h Host, s Settings) {
 	a.sem <- struct{}{}
 	defer func() { <-a.sem }()
-	interval := h.Interval
-	if interval <= 0 {
-		interval = s.DefaultInterval
-	}
-	threshold := h.FailThreshold
-	if threshold <= 0 {
-		threshold = s.FailThreshold
-	}
 	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 	res := checkHost(ctx, &h, s.DefaultTimeout)
 	cancel()
@@ -464,6 +477,21 @@ func (a *App) runCheck(c *Client, h Host, s Settings) {
 
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	a.applyCheckLocked(c, h, res, s, now, netOK, netProbed)
+}
+
+// applyCheckLocked updates the host status with a check result: history,
+// failure threshold, dependencies and alerts. It is used for the checks of
+// this computer and for the results reported by agents (local network).
+func (a *App) applyCheckLocked(c *Client, h Host, res checkResult, s Settings, now time.Time, netOK, netProbed bool) {
+	interval := h.Interval
+	if interval <= 0 {
+		interval = s.DefaultInterval
+	}
+	threshold := h.FailThreshold
+	if threshold <= 0 {
+		threshold = s.FailThreshold
+	}
 	st := a.status[h.ID]
 	if st == nil {
 		return
