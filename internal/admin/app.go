@@ -10,6 +10,7 @@ import (
 	"log"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -131,6 +132,9 @@ type App struct {
 
 	lastTick  time.Time // monitorLoop liveness (watchdog)
 	heartbeat HeartbeatInfo
+
+	rc      *remoteConn // workstation mode: connection to the server
+	rcState remoteState
 }
 
 // HeartbeatInfo is the state of the external heartbeat (dead man's switch).
@@ -187,6 +191,12 @@ func New(opt Options) (*App, error) {
 	a.loadRouters()
 	a.loadIncidents()
 	a.history = loadHistory(a.historyPath())
+	if s := d.Settings; s.Role == "client" && s.RemoteServer != "" && s.RemoteToken != "" {
+		if u, err := url.Parse(s.RemoteServer); err == nil && u.Host != "" {
+			a.rc = newRemoteConn(&connInfo{base: &url.URL{Scheme: u.Scheme, Host: u.Host}, token: s.RemoteToken, fp: s.RemoteFP})
+			a.rcState.Error = "подключение…"
+		}
+	}
 	saveData(dir, d) // persist generated keys/tokens
 	return a, nil
 }
@@ -252,6 +262,28 @@ func (a *App) Run() error {
 	log.Printf("NetMonitor %s запущен, данные: %s", version.Version, a.dir)
 	if err := a.startGUI(); err != nil {
 		return err
+	}
+	if a.clientMode() {
+		// workstation: monitoring is done by the server, this copy shows its
+		// data and raises notifications
+		log.Printf("Режим рабочего места, сервер: %s", a.rc.info.base.Host)
+		go a.saver()
+		go a.updateLoop()
+		go a.remoteLoop()
+		a.applyAutostart()
+		a.setupTray()
+		if !a.opt.Background {
+			go func() { time.Sleep(400 * time.Millisecond); a.OpenUI() }()
+		}
+		<-a.quit
+		a.mu.RLock()
+		saveData(a.dir, a.data)
+		a.mu.RUnlock()
+		if a.tray != nil {
+			a.tray.Remove()
+		}
+		log.Printf("NetMonitor остановлен")
+		return nil
 	}
 	a.restartAgentServer()
 	go a.saver()

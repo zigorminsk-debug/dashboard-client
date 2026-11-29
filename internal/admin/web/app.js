@@ -262,7 +262,7 @@ function clientCard(c, s) {
   const hosts = (c.hosts || []).map(h => {
     const st = h.status;
     const lat = st.state === 'up' ? `<span class="small muted">${st.latencyMs < 1 ? '<1' : Math.round(st.latencyMs)} мс</span>` : st.state === 'down' ? `<span class="small" style="color:var(--err)">${esc(dur((Date.now() - new Date(st.since)) / 1000))}</span>` : `<span class="small muted">${esc(STATE[st.state] || '')}</span>`;
-    return `<div class="hrow" title="${esc(st.lastError || '')}">${stateDot(st.state)}<span>${kindIcon(h.kind)}</span><span class="nm">${esc(h.name)} <span class="muted small">${hostAddr(h)}</span></span>${spark(st.history, 80, 18)}${lat}</div>`;
+    return `<div class="hrow" title="${esc(st.lastError || '')}">${stateDot(st.state)}<span class="ic">${kindIcon(h.kind)}</span><div class="hmain"><div class="nm">${esc(h.name)}</div><div class="addr small muted">${hostAddr(h)}</div></div>${spark(st.history, 56, 18)}<span class="lat">${lat}</span></div>`;
   }).join('');
   const agents = clientAgents(c.id).map(a => `<div class="hrow">${stateDot(a.online ? 'up' : 'down')}<span>⛁</span><span class="nm">${esc(a.hostname)}</span>
       <span class="metric">ЦП<b>${pct(a.cpu)}</b></span><span class="metric">ОЗУ<b>${pct(a.mem)}</b></span><span class="metric">${esc(a.diskMin || 'диск')}<b style="color:${a.diskMinPct < 10 ? 'var(--err)' : a.diskMinPct < 20 ? 'var(--warn)' : 'inherit'}">${pct(a.diskMinPct)}</b></span></div>`).join('');
@@ -294,6 +294,11 @@ views.client = {
     else this.renderLive();
   },
   renderFull() {
+    if (!this.onResize) {
+      let t, w = 0;
+      this.onResize = () => { clearTimeout(t); t = setTimeout(() => { const box = $('#cl-live'); if (box && this.tab === 'map' && this.d && box.clientWidth !== w) { w = box.clientWidth; this.renderLive(); } }, 150); };
+      window.addEventListener('resize', this.onResize);
+    }
     const { client: c } = this.d;
     const contacts = (c.contacts || []).filter(x => x.name || x.phone || x.email).map(x => `
       <div style="margin-bottom:8px"><b>${esc(x.name || '—')}</b> <span class="muted small">${esc(x.role || '')}</span><br>
@@ -374,17 +379,17 @@ views.client = {
               ${st.dependent ? `<div class="small"><span class="badge">за «${esc(st.dependent)}»</span></div>` : h.parentId ? `<div class="small muted">↳ за «${esc((hosts.find(x => x.id === h.parentId) || {}).name || '?')}»</div>` : ''}${snmpHTML(st.snmp)}${routerBadges(st.router)}
               ${h.model ? `<div class="small muted">${esc(h.model)}</div>` : ''}</td>
             <td>${hostAddr(h)}${h.vpnNetwork && isVpnConn(h) ? `<div class="small muted">Сеть: ${esc(h.vpnNetwork)}</div>` : ''}${isVpnConn(h) && h.enabled !== false && !vpnUp(h) ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}</td>
-            <td>${checks || '<span class="muted small">—</span>'}${st.lastError ? `<div class="small" style="color:var(--err);max-width:340px">${esc(st.lastError)}</div>` : ''}</td>
-            <td>${spark(st.history, 120, 22)}</td>
+            <td>${checks || '<span class="muted small">—</span>'}${st.lastError ? `<div class="small brk" style="color:var(--err);max-width:340px">${esc(st.lastError)}</div>` : ''}</td>
+            <td>${spark(st.history, 90, 22)}</td>
             <td>${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</td>
             <td class="small">${fmtTime(st.lastCheck, true)}${st.latencyMs && st.state === 'up' ? `<div class="muted">${st.latencyMs.toFixed(1)} мс</div>` : ''}</td>
-            <td style="white-space:nowrap">${quickActions(h)} <button class="btn sm" data-host="${h.id}" title="Сведения и история">⋯</button></td></tr>`;
+            <td class="acts">${quickActions(h)} <button class="btn sm" data-host="${h.id}" title="Сведения и история">⋯</button></td></tr>`;
         }).join('')}</table>` : `<div class="muted">Узлы не добавлены. <a href="#/edit/${c.id}">Добавить</a></div>`}</div>`;
       if (agents?.length) html += `<div class="card"><h2>Серверы с агентом</h2>${agentTable(agents, false)}</div>`;
       html += expiryCard(expiry);
       if (maintenance?.length) html += `<div class="card"><h2>Плановые окна обслуживания</h2><div class="small">${maintenance.map(esc).join('<br>')}</div></div>`;
     } else if (this.tab === 'map') {
-      html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name)}</div>`;
+      html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name, ($('#cl-live')?.clientWidth || 600) - 34)}</div>`;
     } else if (this.tab === 'incidents') {
       html += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Инциденты</h2><a class="btn sm" href="#/incidents">Весь журнал →</a></div><div style="margin-top:10px">${(incidents || []).map(i => incidentRow(i, false)).join('') || '<div class="muted">Инцидентов не было</div>'}</div></div>`;
     } else if (this.tab === 'lan') {
@@ -428,7 +433,7 @@ function lanHTML(v, c) {
     return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td class="mono">${esc(d.ip)}</td><td>${esc(d.name || '')}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}</td><td>${esc(d.vendor || '')}</td>
       <td class="mono small">${esc(d.mac || '')}</td><td class="small">${d.ms ? Math.round(d.ms) + ' мс' : '<span class="muted" title="Не отвечает на ping, найдено по ARP">ARP</span>'}</td>
       <td class="small">${fmtTime(d.firstSeen)}</td><td class="small">${fmtTime(d.lastSeen)}</td><td>${st}</td>
-      <td style="white-space:nowrap">${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
+      <td class="acts">${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
   }).join('');
   return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
       <span class="small muted">${v.nets?.length ? 'Сеть: ' + esc(v.nets.join(', ')) + ' · ' : ''}${v.lastScan && !String(v.lastScan).startsWith('0001') ? 'сканирование: ' + fmtTime(v.lastScan) : ''}${devs.length ? ' · найдено: ' + devs.length : ''}${newN ? ` · <b style="color:var(--err)">новых: ${newN}</b>` : ''}</span></div>
@@ -933,42 +938,53 @@ views.settings = {
     const s = await api('GET', 'settings');
     if (g !== S.gen) return;
     this.s = s;
-    $('#view').innerHTML = `<div class="toolbar"><h1>Настройки</h1><span class="grow"></span><button class="btn primary" id="ss">💾 Сохранить</button></div>
-      ${SETTINGS.map(([title, fields]) => `<div class="card section"><h2>${title}</h2><div class="grid2">${fields.map(([k, label, t]) => t === 'bool'
+    const client = typeof isClientMode === 'function' && isClientMode(), editable = typeof canEditServer !== 'function' || canEditServer();
+    this.server = Object.assign({}, s);
+    if (client && S.local.sound) Object.assign(s, S.local.sound);
+    const sections = SETTINGS.filter(([title]) => client ? editable || LOCAL_SECTIONS.includes(title) : editable)
+      .map(([title, fields]) => [title, client ? fields.filter(f => f[0] !== 'guiPort') : fields]);
+    const here = title => client && LOCAL_SECTIONS.includes(title) ? ' <span class="badge">этот компьютер</span>' : '';
+    $('#view').innerHTML = `<div class="toolbar"><h1>Настройки${client ? ' <span class="small muted">· сервер ' + esc(S.local.state?.serverName || S.local.server) + '</span>' : ''}</h1><span class="grow"></span>${sections.length ? '<button class="btn primary" id="ss">💾 Сохранить</button>' : ''}</div>
+      <div class="card section" id="rm-card"><h2>Сервер и рабочие места</h2><div id="rm-block"></div></div>
+      ${!editable && !client ? '<div class="card section muted">Настройки сервера доступны только рабочим местам с полными правами.</div>' : ''}
+      ${sections.map(([title, fields]) => `<div class="card section"><h2>${title}${here(title)}</h2><div class="grid2">${fields.map(([k, label, t]) => t === 'bool'
         ? `<label class="chk"><input type="checkbox" data-s="${k}" ${s[k] ? 'checked' : ''}> ${label}</label>`
         : `<label class="f"><span>${label}</span><input data-s="${k}" type="${t === 'number' ? 'number' : t === 'password' ? 'password' : t === 'time' ? 'time' : 'text'}" value="${esc(s[k] ?? '')}" ${t === 'password' ? 'autocomplete="new-password"' : ''}></label>`).join('')}</div>
         ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" id="t-notify">Проверить уведомление</button></div>` : ''}
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
         ${title === 'Резервная копия базы NetMonitor' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
-        ${title.startsWith('Агенты') ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button><span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span></div>` : ''}
+        ${title.startsWith('Агенты') && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button><span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span></div>` : ''}
       </div>`).join('')}
-      <div class="card section"><h2>Данные</h2><div class="row">
-        <a class="btn" href="/api/export">⬇ Экспорт в JSON</a>
-        <label class="btn">⬆ Импорт клиентов<input type="file" id="imp" accept=".json" hidden></label>
-        <button class="btn" id="od">📁 Открыть папку данных</button>
-        <span class="grow"></span><button class="btn danger" id="quit">Завершить программу</button></div>
-        <p class="small muted">Экспорт содержит пароли в открытом виде — храните файл надёжно.</p></div>`;
-    $('#ss').onclick = () => this.save();
-    backupsBlock();
+      <div class="card section"><h2>Данные: перенос и выгрузка</h2><div id="tr-block"></div><div class="row">
+        ${isBrowserRemote() ? '' : '<button class="btn" id="od">📁 Открыть папку данных</button>'}
+        <span class="grow"></span>${isBrowserRemote() ? '' : `<button class="btn danger" id="quit">Завершить программу${client ? ' на этом компьютере' : ''}</button>`}</div></div>`;
+    if ($('#ss')) $('#ss').onclick = () => this.save();
+    if ($('#bk-block')) backupsBlock();
+    remoteBlock();
+    transferBlock();
+    const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
     $$('[data-snd]').forEach(b => b.onclick = () => api('POST', 'test/sound', { kind: b.dataset.snd }));
-    $('#t-notify').onclick = () => act(() => api('POST', 'test/notify'), 'Уведомление отправлено');
-    $('#t-tg').onclick = () => act(() => api('POST', 'test/telegram'), 'Сообщение отправлено в Telegram');
-    $('#fw').onclick = () => act(() => api('POST', 'firewall'), 'Подтвердите запрос прав администратора');
-    $('#od').onclick = () => api('POST', 'opendata');
-    $('#quit').onclick = async () => { if (await confirmBox('Завершить NetMonitor? Мониторинг будет остановлен до следующего запуска.', 'Завершить')) api('POST', 'quit'); };
-    $('#imp').onchange = async e => {
-      const f = e.target.files[0]; if (!f) return;
-      try { const r = await api('POST', 'import', JSON.parse(await f.text())); toast('Импортировано клиентов: ' + r.imported, 'ok'); } catch (err) { toast(err.message, 'err'); }
-    };
+    on('#t-notify', () => act(() => api('POST', 'test/notify'), 'Уведомление отправлено'));
+    on('#t-tg', () => act(() => api('POST', 'test/telegram'), 'Сообщение отправлено в Telegram'));
+    on('#fw', () => act(() => api('POST', 'firewall'), 'Подтвердите запрос прав администратора'));
+    on('#od', () => api('POST', 'opendata'));
+    on('#quit', async () => { if (await confirmBox(client ? 'Завершить NetMonitor на этом компьютере? Уведомления сюда приходить не будут, мониторинг на сервере продолжится.' : 'Завершить NetMonitor? Мониторинг будет остановлен до следующего запуска.', 'Завершить')) api('POST', 'quit'); });
   },
   async save() {
     const s = Object.assign({}, this.s);
     $$('[data-s]').forEach(el => { const k = el.dataset.s; s[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? parseFloat(el.value) || 0 : el.value.trim(); });
+    if (isClientMode()) { // sound and program settings stay on this computer
+      const loc = {};
+      LOCAL_KEYS.forEach(k => { loc[k] = s[k]; s[k] = this.server[k]; });
+      await act(() => apiOrig('POST', 'local/sound', loc));
+      S.local.sound = loc;
+      if (!canEditServer()) { toast('Настройки этого компьютера сохранены', 'ok'); return; }
+    }
     const r = await act(() => api('POST', 'settings', s), 'Настройки сохранены');
     if (r && r.message) toast(r.message);
     this.s = s;
     if (S.st) S.st.settings = s;
-    backupsBlock();
+    if ($('#bk-block')) backupsBlock();
   }
 };
 
@@ -1204,10 +1220,50 @@ function expiryCard(list) {
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Сертификаты и домены</h2><button class="btn sm" id="exp-check">⟳ Проверить</button></div><table style="margin-top:8px">${list.map(row).join('')}</table></div>`;
 }
 
-// network map (dependencies between hosts)
-function netMap(hosts, clientName) {
+// Network colours: every router (or any host other devices depend on) starts its own
+// network; the devices behind it share its colour. The same colours are used on the
+// radar and on the network map of the client. Colours avoid the status colours
+// (green / red / yellow / grey).
+const NET_COLORS = ['#4da3ff', '#c084fc', '#ff7ad9', '#2fd5e0', '#ff9a3c', '#a3e635', '#818cf8', '#f9a8d4', '#14b8a6', '#fcd9a8', '#93c5fd', '#e879f9'];
+function netColorMap(state) {
+  const out = {};
+  let k = 0;
+  const agentsBy = {};
+  ((state && state.agents) || []).forEach(a => (agentsBy[a.clientId || ''] = agentsBy[a.clientId || ''] || []).push(a));
+  [...((state && state.clients) || [])].sort((a, b) => a.name.localeCompare(b.name, 'ru')).forEach(c => {
+    const hs = c.hosts || [], ids = new Set(hs.map(h => h.id)), kids = {}, seen = new Set(), roots = [];
+    hs.forEach(h => { const p = h.parentId && ids.has(h.parentId) && h.parentId !== h.id ? h.parentId : ''; (kids[p] = kids[p] || []).push(h); });
+    const walk = (p, net) => (kids[p] || []).slice().sort((x, y) => (y.kind === 'router') - (x.kind === 'router') || (x.name || '').localeCompare(y.name || '', 'ru')).forEach(h => {
+      if (seen.has(h.id)) return;
+      seen.add(h.id);
+      let n = net;
+      if (h.kind === 'router' || (kids[h.id] || []).length) { n = { color: NET_COLORS[k++ % NET_COLORS.length], root: h.id, name: h.name, client: c.name }; roots.push(n); }
+      if (n) out[h.id] = n;
+      walk(h.id, n);
+    });
+    walk('', null);
+    // with a single network, LAN hosts checked by the agent and the agents themselves are in it
+    if (roots.length === 1) {
+      hs.forEach(h => { if (!out[h.id] && h.conn === 'agent') out[h.id] = roots[0]; });
+      (agentsBy[c.id] || []).forEach(a => out['agent:' + a.id] = roots[0]);
+    }
+  });
+  return out;
+}
+// address lines of a node on the network map (one or two)
+function mapAddr(h) {
+  if (h.conn === 'agent') return ['LAN ' + (h.address || '')];
+  if (h.conn === 'vpn') return [(vpnShort(h.vpn) + ' ' + (h.vpnIp || '')).trim()];
+  if (h.conn === 'auto' && h.vpnIp) return [h.address || '', vpnShort(h.vpn) + ' ' + h.vpnIp].filter(Boolean);
+  return h.address ? [h.address] : [];
+}
+// netMap draws the dependency tree. avail is the width of the container: if a level
+// does not fit into one row the map is drawn as an indented tree, so nodes never
+// shrink and the text stays readable.
+function netMap(hosts, clientName, avail) {
   if (!hosts || !hosts.length) return '<div class="muted">Нет узлов</div>';
   const byId = Object.fromEntries(hosts.map(h => [h.id, h]));
+  const nets = netColorMap(S.st && S.st.clients && S.st.clients.some(c => (c.hosts || []).some(h => byId[h.id])) ? S.st : { clients: [{ name: clientName || '', hosts }] });
   const kids = {};
   hosts.forEach(h => { const p = byId[h.parentId] ? h.parentId : '_inet'; (kids[p] = kids[p] || []).push(h); });
   const levels = [];
@@ -1215,35 +1271,69 @@ function netMap(hosts, clientName) {
   walk('_inet', 0);
   const placed = new Set(levels.flat().map(h => h.id));
   hosts.filter(h => !placed.has(h.id)).forEach(h => (levels[0] = levels[0] || []).push(h)); // cycles (should not happen)
-  const NW = 168, NH = 52, GX = 22, GY = 46;
-  const maxN = Math.max(...levels.map(l => l.length));
-  const W = Math.max(maxN * (NW + GX) + GX, 400);
-  const pos = { _inet: { x: W / 2, y: 24 } };
-  levels.forEach((l, d) => {
-    const total = l.length * NW + (l.length - 1) * GX;
-    l.forEach((h, i) => pos[h.id] = { x: (W - total) / 2 + i * (NW + GX) + NW / 2, y: 70 + d * (NH + GY) + NH / 2 });
-  });
-  const H = 70 + levels.length * (NH + GY);
-  let svg = '';
-  hosts.forEach(h => {
-    const p = pos[byId[h.parentId] ? h.parentId : '_inet'], c = pos[h.id];
-    if (!p || !c) return;
-    const down = h.status.state === 'down';
-    const y1 = p.y + (p === pos._inet ? 14 : NH / 2), y2 = c.y - NH / 2, my = (y1 + y2) / 2;
-    svg += `<path d="M${p.x},${y1} C${p.x},${my} ${c.x},${my} ${c.x},${y2}" class="link ${down ? 'down' : ''}"/>`;
-  });
-  svg += `<g class="inet"><circle cx="${W / 2}" cy="24" r="16"/><text x="${W / 2}" y="29" text-anchor="middle">🌐</text><text x="${W / 2 + 24}" y="28" class="lbl">Интернет</text></g>`;
+  // node width fits the longest name / address (SVG text does not wrap)
+  const longest = Math.max(...hosts.map(h => Math.max(h.name.length * 8.1, ...mapAddr(h).map(a => a.length * 7.2))));
+  const lines = Math.max(1, ...hosts.map(h => mapAddr(h).length));
+  avail = Math.max(avail || 0, 300);
+  const NW = Math.round(Math.min(Math.max(longest + 52, 168), 360, avail - 8)), NH = 52 + lines * 16, GX = 22, GY = 46;
+  const perRow = Math.max(1, Math.floor((avail - GX) / (NW + GX)));
+  // a wrapped grid would look like a chain of dependencies — use an indented tree instead
+  const tree = levels.some(l => l.length > perRow);
+  const pos = {};
+  const linkCls = h => 'link' + (h.status.state === 'down' ? ' down' : '');
+  const linkCol = h => h.status.state !== 'down' && nets[h.id] ? ` style="stroke:${nets[h.id].color}"` : '';
+  let W, H, svg = '', NWn = NW;
+  if (!tree) {
+    const maxN = Math.max(...levels.map(l => l.length));
+    W = Math.max(maxN * (NW + GX) + GX, Math.min(400, avail));
+    pos._inet = { x: W / 2, y: 24 };
+    levels.forEach((l, d) => {
+      const total = l.length * NW + (l.length - 1) * GX;
+      l.forEach((h, i) => pos[h.id] = { x: (W - total) / 2 + i * (NW + GX) + NW / 2, y: 70 + d * (NH + GY) + NH / 2 });
+    });
+    H = 70 + levels.length * (NH + GY);
+    hosts.forEach(h => {
+      const p = pos[byId[h.parentId] ? h.parentId : '_inet'], c = pos[h.id];
+      if (!p || !c) return;
+      const y1 = p.y + (p === pos._inet ? 14 : NH / 2), y2 = c.y - NH / 2, my = (y1 + y2) / 2;
+      svg += `<path d="M${p.x},${y1} C${p.x},${my} ${c.x},${my} ${c.x},${y2}" class="${linkCls(h)}"${linkCol(h)}/>`;
+    });
+  } else {
+    const IND = 28, X0 = 44, order = [], depth = {};
+    const dfs = (id, d) => (kids[id] || []).forEach(h => { if (depth[h.id] !== undefined) return; depth[h.id] = d; order.push(h); dfs(h.id, d + 1); });
+    dfs('_inet', 0);
+    hosts.filter(h => depth[h.id] === undefined).forEach(h => { depth[h.id] = 0; order.push(h); });
+    const maxD = Math.max(...order.map(h => depth[h.id]));
+    NWn = Math.max(160, Math.min(NW, avail - X0 - maxD * IND - 4));
+    W = X0 + maxD * IND + NWn + 4;
+    pos._inet = { x: 22, y: 24 };
+    let y = 56;
+    order.forEach(h => { const left = X0 + depth[h.id] * IND; pos[h.id] = { x: left + NWn / 2, y: y + NH / 2, left }; y += NH + 14; });
+    H = y;
+    order.forEach(h => {
+      const p = pos[byId[h.parentId] ? h.parentId : '_inet'], c = pos[h.id];
+      const px = p === pos._inet ? 22 : p.left + 14, y1 = p === pos._inet ? 40 : p.y + NH / 2;
+      svg += `<path d="M${px},${y1} V${c.y - 6} Q${px},${c.y} ${px + 6},${c.y} H${c.left}" class="${linkCls(h)}"${linkCol(h)}/>`;
+    });
+  }
+  const ix = pos._inet.x;
+  svg += `<g class="inet"><circle cx="${ix}" cy="24" r="16"/><text x="${ix}" y="29" text-anchor="middle">🌐</text><text x="${ix + 24}" y="28" class="lbl">Интернет</text></g>`;
   hosts.forEach(h => {
     const c = pos[h.id]; if (!c) return;
-    const st = h.status.state;
+    const st = h.status.state, net = nets[h.id];
     const sub = st === 'down' ? (h.status.dependent ? 'за «' + h.status.dependent + '»' : 'НЕДОСТУПЕН ' + dur((Date.now() - new Date(h.status.since)) / 1000)) : st === 'up' ? (h.status.latencyMs < 1 ? '<1' : Math.round(h.status.latencyMs)) + ' мс' : STATE[st] || st;
-    const nm = h.name.length > 20 ? h.name.slice(0, 19) + '…' : h.name;
-    svg += `<g class="node ${st} ${h.status.dependent ? 'dep' : ''}" data-node="${h.id}" transform="translate(${c.x - NW / 2},${c.y - NH / 2})">
-      <rect width="${NW}" height="${NH}" rx="9"/><text x="12" y="21" class="ic">${kindIcon(h.kind)}</text>
-      <text x="36" y="21" class="nm">${esc(nm)}</text><text x="36" y="39" class="sub">${esc(sub)}</text></g>`;
+    const fit = (s, px) => { const n = Math.floor((NWn - 46) / px); return s.length > n ? s.slice(0, n - 1) + '…' : s; };
+    const addr = mapAddr(h);
+    const oy = 8 * (lines - addr.length); // centre the text block vertically
+    const ips = addr.map((a, i) => `<text x="36" y="${oy + 38 + i * 16}" class="ip">${esc(fit(a, 7.2))}</text>`).join('');
+    const bar = net ? `<rect class="netbar" width="${net.root === h.id ? 7 : 4}" height="${NH - 16}" x="${net.root === h.id ? 1 : 2}" y="8" rx="2" style="fill:${net.color};stroke:none"/>` : '';
+    svg += `<g class="node ${st} ${h.status.dependent ? 'dep' : ''}" data-node="${h.id}" transform="translate(${c.x - NWn / 2},${c.y - NH / 2})">
+      <title>${esc(h.name)}${addr.length ? '\n' + esc(addr.join('\n')) : ''}${net ? '\nСеть: ' + esc(net.name) : ''}${h.status.lastError ? '\n' + esc(h.status.lastError) : ''}</title>
+      <rect width="${NWn}" height="${NH}" rx="9"/>${bar}<text x="12" y="${oy + 22}" class="ic">${kindIcon(h.kind)}</text>
+      <text x="36" y="${oy + 21}" class="nm">${esc(fit(h.name, 8.1))}</text>${ips}<text x="36" y="${oy + 40 + addr.length * 16}" class="sub">${esc(fit(sub, 6.4))}</text></g>`;
   });
   return `<div class="netmap"><svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${svg}</svg></div>
-    <p class="small muted">Связи задаются в редактировании узла: поле «Зависит от». Если вышестоящий узел (обычно роутер) недоступен, тревоги по устройствам за ним объединяются в одну: «офис недоступен».</p>`;
+    <p class="small muted">Цвет полоски слева — сеть: роутер и устройства за ним (те же цвета на радаре). Связи задаются в редактировании узла: поле «Зависит от». Если вышестоящий узел (обычно роутер) недоступен, тревоги по устройствам за ним объединяются в одну: «офис недоступен».</p>`;
 }
 
 // ---------------------------------------------------------------- incidents view
@@ -1498,6 +1588,36 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
+// Responsive tables: every table is wrapped into a horizontally scrollable box. A table
+// that does not fit first gets a compact style; if it still does not fit, its rows are
+// shown as cards ("label: value"), so nothing is cut at any window size.
+function fitTables() {
+  document.querySelectorAll('table').forEach(t => {
+    let w = t.parentElement;
+    if (!w.classList.contains('tw')) {
+      w = document.createElement('div'); w.className = 'tw';
+      t.parentNode.insertBefore(w, t); w.appendChild(t);
+    }
+    const head = t.rows[0] && [...t.rows[0].cells].every(c => c.tagName === 'TH') ? t.rows[0] : null;
+    if (!head) return;
+    if (!t.dataset.lbl) {
+      const names = [...head.cells].map(c => c.textContent.trim());
+      [...t.rows].slice(1).forEach(r => [...r.cells].forEach((c, i) => { if (!c.hasAttribute('data-label')) c.setAttribute('data-label', c.colSpan > 1 ? '' : names[i] || ''); }));
+      t.dataset.lbl = '1';
+    }
+    if (!w.clientWidth) return; // hidden
+    w.classList.remove('stack', 'tight');
+    if (t.scrollWidth <= w.clientWidth + 2) return;
+    w.classList.add('tight');
+    if (t.scrollWidth > w.clientWidth + 2) { w.classList.remove('tight'); w.classList.add('stack'); }
+  });
+}
+let fitPending = false;
+const fitSoon = () => { if (fitPending) return; fitPending = true; requestAnimationFrame(() => { fitPending = false; tablesObs.disconnect(); fitTables(); tablesObs.observe(document.body, { childList: true, subtree: true }); }); };
+const tablesObs = new MutationObserver(fitSoon);
+tablesObs.observe(document.body, { childList: true, subtree: true });
+window.addEventListener('resize', fitSoon);
+
 let polling = false;
 async function poll() {
   if (polling) return;
@@ -1518,11 +1638,14 @@ async function poll() {
   } finally { polling = false; }
 }
 
-(async function init() {
+async function init() {
+  if (typeof loadLocal === 'function') await loadLocal();
   if (localStorage.getItem('nm-theme') === 'light') document.body.classList.add('light');
   $('#theme-btn').onclick = () => { document.body.classList.toggle('light'); localStorage.setItem('nm-theme', document.body.classList.contains('light') ? 'light' : 'dark'); };
-  try { S.st = await api('GET', 'state'); S.st.settings = await api('GET', 'settings'); setConn(true); renderShell(); } catch (e) { setConn(false); }
+  try { S.st = await api('GET', 'state'); S.st.settings = await api('GET', 'settings').catch(() => ({})); setConn(true); renderShell(); } catch (e) { setConn(false); }
   route();
   setInterval(poll, 3000);
   setInterval(async () => { try { if (S.st) S.st.settings = await api('GET', 'settings'); } catch (e) { } }, 30000);
-})();
+}
+// remote.js (loaded after this file) must be ready before the first render
+if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();

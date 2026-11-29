@@ -114,8 +114,13 @@ func (a *App) guiHandler() http.Handler {
 				return
 			}
 		}
+		r.Header.Del("X-NM-Role")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		if a.rc != nil && strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/local/") {
+			a.rc.proxy.ServeHTTP(w, r) // workstation: the data lives on the server
+			return
+		}
 		mux.ServeHTTP(w, r)
 	})
 }
@@ -144,8 +149,18 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, a.stateJSON())
 	case p == "clients" && m == "POST":
 		a.apiSaveClient(w, r)
+	case seg[0] == "local":
+		a.apiLocal(w, r, strings.Join(seg[1:], "/"))
+	case seg[0] == "remote":
+		a.apiRemote(w, r, strings.Join(seg[1:], "/"))
+	case seg[0] == "transfer" && len(seg) == 2:
+		if r.Header.Get("X-NM-Role") == "view" {
+			writeErr(w, 403, "недостаточно прав")
+			return
+		}
+		a.apiTransfer(w, r, seg[1])
 	case len(seg) == 2 && seg[0] == "clients" && m == "GET":
-		a.apiGetClient(w, seg[1])
+		a.apiGetClient(w, seg[1], r.Header.Get("X-NM-Role") == "view")
 	case len(seg) == 2 && seg[0] == "clients" && m == "DELETE":
 		a.apiDeleteClient(w, seg[1])
 	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "pause" && m == "POST":
@@ -169,7 +184,14 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	case p == "events" && m == "GET":
 		a.apiEvents(w, r)
 	case p == "settings" && m == "GET":
-		writeJSON(w, a.settingsJSON())
+		s := a.settingsJSON()
+		if role := r.Header.Get("X-NM-Role"); role != "" { // another administrator's workstation
+			s.GUIToken = ""
+			if role == "view" {
+				s.TelegramToken, s.AgentKey, s.DataBackupPassword, s.HeartbeatURL = "", "", "", ""
+			}
+		}
+		writeJSON(w, s)
 	case p == "settings" && m == "POST":
 		a.apiSaveSettings(w, r)
 	case len(seg) >= 2 && len(seg) <= 4 && seg[0] == "router":
@@ -245,7 +267,9 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiSNMPTest(w, r)
 	case p == "export" && m == "GET":
 		a.mu.RLock()
-		b, _ := json.MarshalIndent(dataFile{Version: dataVersion, Settings: a.data.Settings, Clients: a.data.Clients}, "", "  ")
+		es := a.data.Settings
+		machineSettings(&es, Settings{GUIPort: es.GUIPort})
+		b, _ := json.MarshalIndent(dataFile{Version: dataVersion, Settings: es, Clients: a.data.Clients}, "", "  ")
 		a.mu.RUnlock()
 		w.Header().Set("Content-Type", "application/json")
 		w.Header().Set("Content-Disposition", `attachment; filename="netmonitor-backup-`+time.Now().Format("2006-01-02")+`.json"`)
@@ -430,18 +454,31 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 }
 
 func (a *App) settingsJSON() Settings {
-	return a.Settings()
+	s := a.Settings()
+	s.RemoteToken, s.RemoteTokenEnc = "", ""
+	s.RemoteUsers = nil // managed on the "remote" endpoints
+	return s
 }
 
 // ---------------------------------------------------------------- client API
 
-func (a *App) apiGetClient(w http.ResponseWriter, id string) {
+func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	c := a.findClient(id)
 	if c == nil {
 		writeErr(w, 404, "клиент не найден")
 		return
+	}
+	if hideSecrets { // workstation with the "view" role: no passwords
+		cc := *c
+		cc.Secrets, cc.SecretsEnc, cc.Hosts = "", "", nil
+		for _, h := range c.Hosts {
+			hc := *h
+			hc.Password, hc.PasswordEnc = "", ""
+			cc.Hosts = append(cc.Hosts, &hc)
+		}
+		c = &cc
 	}
 	var hosts []hostView
 	for _, h := range c.Hosts {
@@ -813,6 +850,9 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	old := a.data.Settings
 	s.GUIToken = old.GUIToken
+	// server / workstation settings are changed on their own endpoints
+	s.Role, s.RemoteAllow, s.RemoteUsers = old.Role, old.RemoteAllow, old.RemoteUsers
+	s.RemoteServer, s.RemoteFP, s.RemoteToken, s.RemoteTokenEnc = old.RemoteServer, old.RemoteFP, old.RemoteToken, ""
 	if s.AgentKey == "" {
 		s.AgentKey = old.AgentKey
 	}
@@ -996,6 +1036,7 @@ func (a *App) restartAgentServer() {
 		writeJSON(w, map[string]string{"service": "NetMonitor", "version": version.Version})
 	})
 	mux.HandleFunc("/api/v1/report", a.handleAgentReport)
+	mux.Handle("/", a.remoteHandler()) // workstations and browsers of other administrators
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", s.AgentPort), Handler: mux, ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 60 * time.Second,
 		ErrorLog: log.New(io.Discard, "", 0)} // ignore TLS noise from port scanners
 	ln, err := net.Listen("tcp", srv.Addr)
