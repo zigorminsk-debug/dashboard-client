@@ -177,7 +177,7 @@ func backupTasksFor(c *Client, host string) []report.BackupTask {
 		if name == "" {
 			name = b.Path
 		}
-		out = append(out, report.BackupTask{Name: name, Path: b.Path, Mask: b.Mask, MaxAgeHours: b.MaxAgeHours})
+		out = append(out, report.BackupTask{Name: name, Path: b.Path, Mask: b.Mask, MaxAgeHours: b.MaxAgeHours, MinMB: b.MinMB})
 	}
 	return out
 }
@@ -383,46 +383,6 @@ func appTitle(kind string) string {
 		return "PostgreSQL"
 	}
 	return "сервер 1С"
-}
-
-func (a *App) analyzeBackupsLocked(rec *AgentRec, s Settings, raise func(kind, sev, t, msg string)) {
-	now := time.Now()
-	for _, b := range rec.Report.Backups {
-		k := "backup:" + b.Name
-		maxAge := b.MaxAgeH
-		if maxAge <= 0 {
-			maxAge = s.BackupMaxAgeHours
-		}
-		if maxAge <= 0 {
-			maxAge = 30
-		}
-		limit := time.Duration(maxAge) * time.Hour
-		switch {
-		case b.Error != "":
-			raise(k, "warning", "не удаётся проверить резервную копию «"+b.Name+"»", b.Error+" ("+b.Path+")")
-		case strings.EqualFold(b.Result, "Failed"):
-			msg := "Последний запуск " + fmtTime(b.LastRun) + " завершился ошибкой"
-			if b.Message != "" {
-				msg += ": " + trimRunes(b.Message, 250)
-			}
-			if !b.Last.IsZero() {
-				msg += ". Последняя успешная копия: " + fmtTime(b.Last)
-			}
-			raise(k, "critical", "ошибка резервного копирования «"+b.Name+"»", msg)
-		case b.Last.IsZero():
-			raise(k, "critical", "нет успешных резервных копий «"+b.Name+"»", "Не найдено ни одной успешной копии")
-		case now.Sub(b.Last) > limit:
-			sev := "warning"
-			if now.Sub(b.Last) > 2*limit {
-				sev = "critical"
-			}
-			msg := fmt.Sprintf("Последняя копия: %s (%s назад), допустимо не старше %d ч", fmtTime(b.Last), humanDuration(now.Sub(b.Last)), maxAge)
-			if b.Newest != "" {
-				msg += ". Файл: " + b.Newest
-			}
-			raise(k, sev, "резервная копия «"+b.Name+"» устарела", msg)
-		}
-	}
 }
 
 func fmtTime(t time.Time) string {

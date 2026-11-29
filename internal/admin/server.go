@@ -217,6 +217,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		readJSON(r, &req)
 		a.Ack(req.ID)
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "backupjobs" && m == "GET":
+		a.apiBackupJobs(w, r)
 	case p == "events" && m == "GET":
 		a.apiEvents(w, r)
 	case p == "settings" && m == "GET":
@@ -601,6 +603,9 @@ func cleanBackupRules(in []BackupRule) []BackupRule {
 		if b.MaxAgeHours <= 0 {
 			b.MaxAgeHours = 26
 		}
+		if b.MinMB < 0 {
+			b.MinMB = 0
+		}
 		out = append(out, b)
 	}
 	return out
@@ -957,7 +962,8 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 			alerts = append(alerts, al)
 		}
 	}
-	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts})
+	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
+		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings)})
 }
 
 func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {

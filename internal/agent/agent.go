@@ -212,8 +212,8 @@ func Run(stop <-chan struct{}) error {
 			if reply.Interval >= 5 {
 				interval = time.Duration(reply.Interval) * time.Second
 			}
-			if reply.TasksSet {
-				SetBackupTasks(reply.BackupTasks)
+			if reply.TasksSet && SetBackupTasks(reply.BackupTasks) {
+				col.ForceHeavy() // new backup folders: check them with the next report
 			}
 			if reply.ProbesSet {
 				if n := len(reply.Probes); n != prober.Len() {

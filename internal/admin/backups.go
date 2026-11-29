@@ -1,0 +1,278 @@
+package admin
+
+import (
+	"fmt"
+	"html"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+// Backup checks: one verdict function is shared by the alerts, the agent
+// page, the "all backups" overview and the Telegram /backups command.
+
+// BackupVerdict is the assessment of one backup source.
+type BackupVerdict struct {
+	Sev     string `json:"sev"`    // ok, warning, critical
+	Status  string `json:"status"` // short label: «в норме», «устарела» ...
+	Title   string `json:"title,omitempty"`
+	Message string `json:"message,omitempty"`
+}
+
+// humanSize formats a byte count: 512 КБ, 12.3 МБ, 1.2 ГБ.
+func humanSize(v uint64) string {
+	switch {
+	case v >= 1<<40:
+		return fmt.Sprintf("%.1f ТБ", float64(v)/(1<<40))
+	case v >= 1<<30:
+		return fmt.Sprintf("%.1f ГБ", float64(v)/(1<<30))
+	case v >= 1<<20:
+		return fmt.Sprintf("%.1f МБ", float64(v)/(1<<20))
+	case v >= 1<<10:
+		return fmt.Sprintf("%.0f КБ", float64(v)/(1<<10))
+	}
+	return fmt.Sprintf("%d байт", v)
+}
+
+// backupMaxAge returns the allowed age of the newest copy.
+func backupMaxAge(b report.Backup, s Settings) int {
+	maxAge := b.MaxAgeH
+	if maxAge <= 0 {
+		maxAge = s.BackupMaxAgeHours
+	}
+	if maxAge <= 0 {
+		maxAge = 30
+	}
+	return maxAge
+}
+
+// backupVerdict checks one backup source. The most important problem wins:
+// error > failed run > no copies > stale > empty / too small > warning > space.
+func backupVerdict(b report.Backup, s Settings, now time.Time) BackupVerdict {
+	q := "«" + b.Name + "»"
+	maxAge := backupMaxAge(b, s)
+	limit := time.Duration(maxAge) * time.Hour
+	switch {
+	case b.Error != "":
+		msg := b.Error
+		if b.Path != "" {
+			msg += " (" + b.Path + ")"
+		}
+		return BackupVerdict{"warning", "не проверить", "не удаётся проверить резервную копию " + q, msg}
+	case strings.EqualFold(b.Result, "Failed"):
+		msg := "Последний запуск " + fmtTime(b.LastRun) + " завершился ошибкой"
+		if b.Message != "" {
+			msg += ": " + trimRunes(b.Message, 250)
+		}
+		if !b.Last.IsZero() {
+			msg += ". Последняя успешная копия: " + fmtTime(b.Last)
+		}
+		return BackupVerdict{"critical", "ошибка", "ошибка резервного копирования " + q, msg}
+	case b.NoAge:
+	case b.Last.IsZero():
+		return BackupVerdict{"critical", "нет копий", "нет успешных резервных копий " + q, "Не найдено ни одной успешной копии"}
+	case now.Sub(b.Last) > limit:
+		sev := "warning"
+		if now.Sub(b.Last) > 2*limit {
+			sev = "critical"
+		}
+		msg := fmt.Sprintf("Последняя копия: %s (%s назад), допустимо не старше %d ч", fmtTime(b.Last), humanDuration(now.Sub(b.Last)), maxAge)
+		if b.Newest != "" {
+			msg += ". Файл: " + b.Newest
+		}
+		return BackupVerdict{sev, "устарела", "резервная копия " + q + " устарела", msg}
+	}
+	file := ""
+	if b.Newest != "" {
+		file = " «" + b.Newest + "»"
+	}
+	if b.Sized && !b.Growing {
+		switch {
+		case b.NewestSize == 0:
+			return BackupVerdict{"critical", "пустой файл", "резервная копия " + q + " пустая",
+				"Последний файл" + file + " от " + fmtTime(b.Last) + " имеет размер 0 байт — копия не создалась. Проверьте задание резервного копирования и место на диске."}
+		case b.MinMB > 0 && b.NewestSize < uint64(b.MinMB)<<20:
+			return BackupVerdict{"critical", "слишком мала", "резервная копия " + q + " слишком маленькая",
+				fmt.Sprintf("Последний файл%s: %s, а должно быть не меньше %d МБ. Копия, скорее всего, неполная.", file, humanSize(b.NewestSize), b.MinMB)}
+		case b.TypicalSize >= 1<<20 && b.Similar >= 2 && b.NewestSize*2 < b.TypicalSize:
+			sev := "warning"
+			if b.NewestSize*10 < b.TypicalSize {
+				sev = "critical"
+			}
+			return BackupVerdict{sev, "меньше обычного", "резервная копия " + q + " подозрительно маленькая",
+				fmt.Sprintf("Последний файл%s: %s, обычно %s (по %d предыдущим копиям) — в %.0f раз меньше. Проверьте, не прервалось ли копирование и не пропала ли база.",
+					file, humanSize(b.NewestSize), humanSize(b.TypicalSize), b.Similar, float64(b.TypicalSize)/float64(maxU64(b.NewestSize, 1)))}
+		}
+	}
+	if strings.EqualFold(b.Result, "Warning") {
+		msg := "Последний запуск " + fmtTime(b.LastRun) + " завершился с предупреждением"
+		if b.Message != "" {
+			msg += ": " + trimRunes(b.Message, 250)
+		}
+		return BackupVerdict{"warning", "предупреждение", "резервное копирование " + q + " с предупреждением", msg}
+	}
+	if b.Total > 0 {
+		next := maxU64(b.NewestSize, b.TypicalSize)
+		pct := float64(b.Free) * 100 / float64(b.Total)
+		switch {
+		case next > 0 && b.Free < next:
+			return BackupVerdict{"warning", "мало места", "следующая копия " + q + " может не поместиться",
+				fmt.Sprintf("На диске с копиями свободно %s, а копия занимает около %s. Удалите старые копии или настройте их автоматическое удаление.", humanSize(b.Free), humanSize(next))}
+		case strings.HasPrefix(b.Path, `\\`) && pct < 5:
+			return BackupVerdict{"warning", "мало места", "на хранилище копий " + q + " заканчивается место",
+				fmt.Sprintf("Свободно %s из %s (%.1f%%)", humanSize(b.Free), humanSize(b.Total), pct)}
+		}
+	}
+	return BackupVerdict{Sev: "ok", Status: "в норме"}
+}
+
+func maxU64(a, b uint64) uint64 {
+	if a > b {
+		return a
+	}
+	return b
+}
+
+// backupIgnored: Task Scheduler detection can be switched off, and single
+// sources muted by name (comma-separated, * at the end = prefix).
+func backupIgnored(b report.Backup, s Settings) bool {
+	return (b.Kind == "task" && s.BackupTasksOff) || matchIgnored(b.Name, s.IgnoredBackups)
+}
+
+func (a *App) analyzeBackupsLocked(rec *AgentRec, s Settings, raise func(kind, sev, t, msg string)) {
+	now := time.Now()
+	for _, b := range rec.Report.Backups {
+		if backupIgnored(b, s) {
+			continue
+		}
+		if v := backupVerdict(b, s, now); v.Sev != "ok" {
+			raise("backup:"+b.Name, v.Sev, v.Title, v.Message)
+		}
+	}
+}
+
+// backupVerdictsLocked returns the verdicts of an agent's backups by name.
+func backupVerdictsLocked(rec *AgentRec, s Settings) map[string]BackupVerdict {
+	out := map[string]BackupVerdict{}
+	if rec == nil || rec.Report == nil {
+		return out
+	}
+	now := time.Now()
+	for _, b := range rec.Report.Backups {
+		v := backupVerdict(b, s, now)
+		if backupIgnored(b, s) {
+			v = BackupVerdict{Sev: "ok", Status: "не отслеживается"}
+		}
+		out[b.Name] = v
+	}
+	return out
+}
+
+// BackupJob is a row of the "all backups" overview.
+type BackupJob struct {
+	report.Backup
+	Verdict  BackupVerdict `json:"verdict"`
+	MaxAge   int           `json:"maxAge"`
+	ClientID string        `json:"clientId"`
+	Client   string        `json:"client"`
+	AgentID  string        `json:"agentId"`
+	Agent    string        `json:"agent"`
+	Online   bool          `json:"online"`
+	Seen     time.Time     `json:"seen"`
+	Ignored  bool          `json:"ignored,omitempty"`
+}
+
+var sevRank = map[string]int{"critical": 0, "warning": 1, "ok": 2}
+
+// backupJobsLocked lists the backups of all agents, problems first.
+func (a *App) backupJobsLocked() []BackupJob {
+	s := a.data.Settings
+	now := time.Now()
+	clients := map[string]string{}
+	for _, c := range a.data.Clients {
+		clients[c.ID] = c.Name
+	}
+	out := []BackupJob{}
+	for _, rec := range a.agents {
+		if rec.Report == nil {
+			continue
+		}
+		online := now.Sub(rec.LastSeen) < agentStale(s)
+		for _, b := range rec.Report.Backups {
+			j := BackupJob{Backup: b, Verdict: backupVerdict(b, s, now), MaxAge: backupMaxAge(b, s),
+				ClientID: rec.ClientID, Client: clients[rec.ClientID], AgentID: rec.ID, Agent: rec.Hostname, Online: online, Seen: rec.LastSeen}
+			if backupIgnored(b, s) {
+				j.Ignored, j.Verdict = true, BackupVerdict{Sev: "ok", Status: "не отслеживается"}
+			}
+			out = append(out, j)
+		}
+	}
+	sort.SliceStable(out, func(i, j int) bool {
+		if ri, rj := sevRank[out[i].Verdict.Sev], sevRank[out[j].Verdict.Sev]; ri != rj {
+			return ri < rj
+		}
+		if out[i].Client != out[j].Client {
+			return out[i].Client < out[j].Client
+		}
+		if out[i].Agent != out[j].Agent {
+			return out[i].Agent < out[j].Agent
+		}
+		return out[i].Name < out[j].Name
+	})
+	return out
+}
+
+// apiBackupJobs: GET /api/backupjobs — backups of all clients.
+func (a *App) apiBackupJobs(w http.ResponseWriter, r *http.Request) {
+	a.mu.RLock()
+	jobs := a.backupJobsLocked()
+	a.mu.RUnlock()
+	writeJSON(w, map[string]interface{}{"jobs": jobs})
+}
+
+// backupsText is the Telegram /backups answer: problems in detail, the rest
+// as a count.
+func (a *App) backupsText() string {
+	a.mu.RLock()
+	jobs := a.backupJobsLocked()
+	a.mu.RUnlock()
+	if len(jobs) == 0 {
+		return "Резервные копии не отслеживаются: агенты их не нашли, а папки с копиями не заданы (карточка клиента → Редактировать → «Резервные копии»)."
+	}
+	var sb strings.Builder
+	ok, ignored := 0, 0
+	for _, j := range jobs {
+		if j.Ignored {
+			ignored++
+			continue
+		}
+		v := j.Verdict
+		if v.Sev == "ok" {
+			ok++
+			continue
+		}
+		icon := "🟡"
+		if v.Sev == "critical" {
+			icon = "🔴"
+		}
+		e := html.EscapeString
+		fmt.Fprintf(&sb, "%s <b>%s</b> · %s: %s — %s\n", icon, e(j.Client), e(j.Agent), e(j.Name), e(v.Status))
+		if v.Message != "" {
+			sb.WriteString("   " + e(trimRunes(v.Message, 200)) + "\n")
+		}
+		if !j.Online {
+			sb.WriteString("   (агент не на связи с " + fmtTime(j.Seen) + ")\n")
+		}
+	}
+	if sb.Len() == 0 {
+		sb.WriteString("✅ Все резервные копии в норме.\n")
+	}
+	fmt.Fprintf(&sb, "\nВсего: %d, в норме: %d", len(jobs)-ignored, ok)
+	if ignored > 0 {
+		fmt.Fprintf(&sb, ", не отслеживаются: %d", ignored)
+	}
+	return "💾 <b>Резервные копии</b>\n\n" + sb.String()
+}

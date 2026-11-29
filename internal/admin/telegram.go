@@ -364,6 +364,7 @@ const tgHelp = `<b>Команды NetMonitor</b>
 /resume клиент — возобновить мониторинг
 /check [клиент] — проверить узлы сейчас
 /client название — карточка клиента (контакты, провайдер, что делать)
+/backups — резервные копии: что устарело или сломано
 /mute, /unmute — звук на компьютере администратора
 Ответ на сообщение о сбое — комментарий к инциденту.`
 
@@ -598,6 +599,8 @@ func (a *App) tgCommand(text string) string {
 		}
 		a.CheckNow(id)
 		return "🔄 Проверка запущена. Результат — /status через несколько секунд."
+	case "/backups", "/бэкапы", "/копии":
+		return a.backupsText()
 	case "/client", "/клиент":
 		a.mu.RLock()
 		defer a.mu.RUnlock()

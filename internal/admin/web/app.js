@@ -916,7 +916,7 @@ views.agent = {
     const sc = $('main').scrollTop;
     const kv = (k, v) => v ? `<div>${k}</div><div>${esc(v)}</div>` : '';
     const s = S.st?.settings || {};
-    const ex = agentExtras(a, r);
+    const ex = agentExtras(a, r, d.backupVerdicts);
     $('#view').innerHTML = `
       <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
@@ -1033,6 +1033,8 @@ const SETTINGS = [
   ]],
   ['Резервные копии, 1С/SQL и прогнозы (данные агентов)', [
     ['backupMaxAgeHours', 'Windows Server Backup / Veeam: копия должна быть не старше, ч', 'number'],
+    ['backupTasksOff', 'Проверять задания Планировщика Windows, похожие на бэкапы (скрипты выгрузки 1С, SQL, архивации): ошибка запуска — тревога', 'boolinv'],
+    ['ignoredBackups', 'Не отслеживать резервные копии (названия через запятую, * в конце — начало названия)', 'text'],
     ['sqlBackupDays', 'MS SQL: полная резервная копия не старше, дней (0 — не проверять)', 'number'],
     ['diskForecastDays', 'Предупреждать, если по прогнозу диск заполнится раньше чем через N дней (0 — выкл.)', 'number'],
   ]],
@@ -1528,6 +1530,8 @@ views.reports = {
     const m = prev.getFullYear() + '-' + pad(prev.getMonth() + 1);
     const cl = S.st?.clients || [];
     $('#view').innerHTML = `<div class="toolbar"><h1>Отчёты</h1></div>
+      <div class="card section" id="bj-card"><div class="row"><h2 style="margin:0">Резервные копии всех клиентов</h2><span class="grow"></span>
+        <label class="chk small"><input type="checkbox" id="bj-bad" ${S.bjBad ? 'checked' : ''}> только проблемы</label></div><div id="bj" class="muted small">Загрузка…</div></div>
       <div class="card section"><h2>Ежемесячный отчёт для клиента</h2>
         <p class="small muted">Доступность каждого узла (%), простои, журнал инцидентов с комментариями, диски и прогноз заполнения, резервные копии и базы данных. Отчёт открывается в отдельном окне — его можно распечатать или сохранить в PDF и отправить клиенту.</p>
         <div class="grid3" style="max-width:820px"><label class="f"><span>Клиент</span><select id="r-client"><option value="all">Все клиенты (сводный)</option>${cl.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
@@ -1537,6 +1541,21 @@ views.reports = {
     const open = (client, month) => window.open(`/api/report?client=${encodeURIComponent(client)}&month=${encodeURIComponent(month)}`, '_blank');
     $('#r-open').onclick = () => open($('#r-client').value, $('#r-month').value);
     $$('[data-month]').forEach(b => b.onclick = () => open('all', b.dataset.month));
+    $('#bj-bad').onchange = e => { S.bjBad = e.target.checked; this.jobs(); };
+    this.jobs();
+  },
+  async jobs() {
+    let d;
+    try { d = await api('GET', 'backupjobs'); } catch (e) { if ($('#bj')) $('#bj').textContent = e.message; return; }
+    const el = $('#bj'); if (!el) return;
+    const s = S.st?.settings || {}, all = d.jobs || [];
+    const bad = all.filter(j => j.verdict.sev !== 'ok');
+    const list = S.bjBad ? bad : all;
+    if (!all.length) { el.innerHTML = 'Агенты пока не нашли резервных копий. Папки с бэкапами задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика определяются автоматически.'; return; }
+    el.classList.remove('muted', 'small');
+    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Всего ${all.length}: ${bad.length ? `<b style="color:var(--err)">с проблемами ${bad.length}</b>` : '<b style="color:var(--ok)">все в норме</b>'}. Обновляется по отчётам агентов (папки — раз в 30 минут).</div>
+      ${list.length ? `<table class="bk"><tr><th>Клиент · сервер</th><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>
+      ${list.map(j => backupRow(j, j.verdict, s, `<td><a href="#/client/${j.clientId}"><b>${esc(j.client || '—')}</b></a><div class="small"><a href="#/agent/${j.agentId}">${esc(j.agent)}</a>${j.online ? '' : ' <span class="badge warn">не на связи</span>'}</div></td>`)).join('')}</table>` : '<div class="muted">Проблем нет.</div>'}`;
   }
 };
 
@@ -1561,18 +1580,42 @@ async function agentCommand(agent, action, arg) {
   toast(`Команда поставлена в очередь — агент выполнит её при следующем отчёте (до ${r.waitSec} с)`, 'ok');
   views.agent.refresh();
 }
-function agentExtras(a, r) {
+// backup sources: kind names, row of the agent page, the verdict badge
+const BK_KIND = { folder: 'папка', wsb: 'Windows Server Backup', veeam: 'Veeam', task: 'Планировщик заданий' };
+const isZeroT = t => !t || String(t).startsWith('0001');
+function bkSize(b) {
+  if (!b.sized && !b.size) return '';
+  const parts = [];
+  if (b.sized) parts.push(`последний: <b>${b.growing ? 'записывается…' : gbAuto(b.newestSize || 0)}</b>`);
+  if (b.typicalSize) parts.push(`обычно ${gbAuto(b.typicalSize)}`);
+  if (b.files > 1) parts.push(`всего ${gbAuto(b.size)} в ${b.files} файлах`);
+  if (b.total) parts.push(`свободно ${gbAuto(b.free)} из ${gbAuto(b.total)}`);
+  return parts.join(' · ');
+}
+function bkBadge(v, b, s) {
+  if (!v) { // old server answer: age only
+    const maxH = b.maxAgeHours || s.backupMaxAgeHours || 30;
+    const age = isZeroT(b.last) ? Infinity : (Date.now() - new Date(b.last)) / 3600e3;
+    v = b.error ? { sev: 'warning', status: b.error } : /fail/i.test(b.result || '') ? { sev: 'critical', status: 'ошибка' } : age > maxH ? { sev: 'warning', status: 'устарела' } : { sev: 'ok', status: 'в норме' };
+  }
+  return `<span class="badge ${v.sev === 'ok' ? 'ok' : v.sev === 'critical' ? 'err' : 'warn'}">${esc(v.status)}</span>`;
+}
+function backupRow(b, v, s, extra) {
+  const maxH = b.maxAgeHours || s.backupMaxAgeHours || 30;
+  const last = isZeroT(b.last) && b.kind === 'task' ? b.lastRun : b.last;
+  const age = isZeroT(last) ? Infinity : (Date.now() - new Date(last)) / 3600e3;
+  const norm = b.noAge ? (isZeroT(b.next) ? '' : 'следующий запуск ' + fmtTime(b.next)) : `норма: не старше ${maxH} ч${b.minMB ? ', не меньше ' + b.minMB + ' МБ' : ''}`;
+  return `<tr>${extra || ''}<td><b>${esc(b.name)}</b><div class="small muted">${BK_KIND[b.kind] || esc(b.kind)}${b.path ? ' · ' + esc(b.path) : ''}</div></td>
+    <td>${fmtTime(last)}<div class="small muted">${age < Infinity ? dur(age * 3600) + ' назад' : ''}</div></td>
+    <td>${b.newest ? `<span class="mono small">${esc(b.newest)}</span>` : ''}<div class="small muted">${bkSize(b)}</div></td>
+    <td>${bkBadge(v, b, s)}${v && v.message ? `<div class="small">${esc(v.message)}</div>` : b.message ? `<div class="small muted">${esc(b.message)}</div>` : ''}<div class="small muted">${norm}</div></td></tr>`;
+}
+const gbAuto = v => v >= 1 << 30 ? (v / (1 << 30)).toFixed(1) + ' ГБ' : v >= 1 << 20 ? (v / (1 << 20)).toFixed(1) + ' МБ' : v >= 1024 ? Math.round(v / 1024) + ' КБ' : v + ' Б';
+
+function agentExtras(a, r, verdicts) {
   const s = S.st?.settings || {};
   const fc = Object.fromEntries((a.forecasts || []).map(f => [f.mount, f]));
-  const backups = (r.backups || []).map(b => {
-    const maxH = b.maxAgeHours || s.backupMaxAgeHours || 30;
-    const age = b.last && !b.last.startsWith('0001') ? (Date.now() - new Date(b.last)) / 3600e3 : Infinity;
-    const bad = b.error || /fail/i.test(b.result || '') || age > maxH;
-    const st = b.error ? b.error : /fail/i.test(b.result || '') ? 'ошибка' : age === Infinity ? 'нет копий' : age > maxH ? 'устарела' : 'в норме';
-    return `<tr><td><b>${esc(b.name)}</b><div class="small muted">${{ folder: 'папка', wsb: 'Windows Server Backup', veeam: 'Veeam' }[b.kind] || b.kind}${b.path ? ' · ' + esc(b.path) : ''}</div></td>
-      <td>${fmtTime(b.last)}<div class="small muted">${age < Infinity ? dur(age * 3600) + ' назад' : ''}</div></td><td>${b.newest ? esc(b.newest) : ''}${b.size ? `<div class="small muted">${gb(b.size)}, файлов: ${b.files}</div>` : ''}</td>
-      <td><span class="badge ${bad ? 'err' : 'ok'}">${esc(st)}</span>${b.message ? `<div class="small muted">${esc(b.message)}</div>` : ''}<div class="small muted">норма: не старше ${maxH} ч</div></td></tr>`;
-  }).join('');
+  const backups = (r.backups || []).map(b => backupRow(b, verdicts?.[b.name], s)).join('');
   const apps = (r.apps || []).map(ap => `<tr><td><b>${esc(APP_KIND[ap.kind] || ap.kind)}</b><div class="small muted">${esc(ap.display || ap.name)}</div></td>
     <td><span class="badge ${/running/i.test(ap.state) ? 'ok' : 'err'}">${esc(ap.state || '')}</span>${ap.count ? ` <span class="small">процессов: ${ap.count}</span>` : ''}</td>
     <td class="small">${ap.version ? esc(ap.version) : ''}</td><td class="small">${ap.memMB ? ap.memMB.toFixed(0) + ' МБ' : ''}</td>
@@ -1588,7 +1631,7 @@ function agentExtras(a, r) {
   return {
     fc,
     html: `
-    ${backups || r.backupsChecked ? `<div class="card"><h2>Резервные копии</h2>${backups ? `<table><tr><th>Задание</th><th>Последняя копия</th><th>Файл</th><th>Состояние</th></tr>${backups}</table>` : '<div class="muted">Заданий нет. Папки с бэкапами задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup и Veeam определяются автоматически.</div>'}</div>` : ''}
+    ${backups || r.backupsChecked ? `<div class="card"><h2>Резервные копии</h2>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : '<div class="muted">Заданий нет. Папки с бэкапами задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>'}</div>` : ''}
     ${apps || dbs || r.dbError ? `<div class="card"><h2>1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${apps}</table>` : ''}
       ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${dbs}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
@@ -1712,12 +1755,13 @@ function maintEditor(list) {
     <button class="btn sm danger" data-rm-mw="${i}">✕</button></div>`).join('') || '<div class="muted small">Окон нет</div>';
 }
 function backupRulesEditor(list) {
-  return (list || []).map((b, i) => `<div class="br grid4" data-i="${i}" style="grid-template-columns:1fr 1fr 2fr 1fr .8fr auto;margin-bottom:8px">
+  return (list || []).map((b, i) => `<div class="br grid4" data-i="${i}" style="grid-template-columns:1fr 1fr 2fr 1fr .7fr .7fr auto;margin-bottom:8px">
     <label class="f"><span>Название</span><input data-b="name" value="${esc(b.name || '')}" placeholder="Бэкап 1С"></label>
     <label class="f"><span>Сервер (имя ПК, пусто — все)</span><input data-b="agent" value="${esc(b.agent || '')}" placeholder="SRV-1C"></label>
     <label class="f"><span>Папка или файл на сервере</span><input data-b="path" value="${esc(b.path || '')}" placeholder="D:\\Backup\\1C"></label>
     <label class="f"><span>Маска файлов</span><input data-b="mask" value="${esc(b.mask || '')}" placeholder="*.zip;*.bak"></label>
     <label class="f"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>
+    <label class="f" title="Последний файл меньше — тревога. 0 — не проверять (подозрительно маленькая копия по сравнению с предыдущими определяется автоматически)"><span>Не меньше, МБ</span><input data-b="minMB" type="number" min="0" value="${b.minMB || 0}"></label>
     <button class="btn sm danger" style="align-self:end" data-rm-br="${i}">✕</button></div>`).join('') || '<div class="muted small">Папок нет</div>';
 }
 

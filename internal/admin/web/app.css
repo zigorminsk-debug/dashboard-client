@@ -373,3 +373,8 @@ td.acts { white-space: nowrap; }
   .dhop { grid-template-columns: 24px 1fr auto; }
   .dhop .muted { display: none; }
 }
+
+/* backups */
+table.bk td { vertical-align: top; }
+table.bk td:last-child { max-width: 420px; }
+table.bk .mono { overflow-wrap: anywhere; }

@@ -66,9 +66,11 @@ type Settings struct {
 	CertCheckHours int `json:"certCheckHours"`
 
 	// Backups, SQL, disk forecast (agent data).
-	BackupMaxAgeHours int `json:"backupMaxAgeHours"` // Windows Server Backup / Veeam
-	SQLBackupDays     int `json:"sqlBackupDays"`
-	DiskForecastDays  int `json:"diskForecastDays"`
+	BackupMaxAgeHours int    `json:"backupMaxAgeHours"` // Windows Server Backup / Veeam
+	BackupTasksOff    bool   `json:"backupTasksOff"`    // don't check Task Scheduler backup jobs
+	IgnoredBackups    string `json:"ignoredBackups"`    // names, comma-separated, * = prefix
+	SQLBackupDays     int    `json:"sqlBackupDays"`
+	DiskForecastDays  int    `json:"diskForecastDays"`
 
 	// Telegram bot.
 	TelegramCommands bool   `json:"telegramCommands"`
@@ -199,6 +201,7 @@ type BackupRule struct {
 	Path        string `json:"path"`
 	Mask        string `json:"mask"`
 	MaxAgeHours int    `json:"maxAgeHours"`
+	MinMB       int    `json:"minMB,omitempty"` // the newest file must be at least this big
 }
 
 // Contact is a client's contact person.
