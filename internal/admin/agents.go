@@ -159,6 +159,7 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 		}
 	}
 	reply.Commands = a.takeCommandsLocked(rec)
+	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
 	return reply, nil
 }
 

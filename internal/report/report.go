@@ -119,6 +119,25 @@ type Report struct {
 	LanScanAt   time.Time     `json:"lanScanAt,omitempty"`
 	FailedSends int           `json:"failedSends,omitempty"`
 	LastSendErr string        `json:"lastSendError,omitempty"`
+	// Watch: this agent watches the NetMonitor server (see Reply.Watch);
+	// WatchSent is the time of its last Telegram message about the server,
+	// WatchErr the error of the last attempt.
+	WatchCapable bool      `json:"watchCapable,omitempty"` // this agent version can be a watcher
+	Watching     bool      `json:"watching,omitempty"`
+	WatchSent    time.Time `json:"watchSent,omitempty"`
+	WatchErr     string    `json:"watchErr,omitempty"`
+}
+
+// Watch makes an agent a watcher of the NetMonitor server: when its reports
+// cannot be delivered for AfterMin minutes (the computer with NetMonitor is
+// off, has no internet or the program hangs) the agent writes to Telegram
+// itself. Backup watchers (Role 1) wait 5 more minutes.
+type Watch struct {
+	Token    string   `json:"token"`
+	Chats    []string `json:"chats"`
+	AfterMin int      `json:"afterMin"`
+	Server   string   `json:"server"` // name of the NetMonitor computer
+	Role     int      `json:"role"`
 }
 
 // Backup is the state of one backup source.
@@ -203,6 +222,10 @@ type Reply struct {
 	ProbesSet  bool    `json:"probesSet,omitempty"`
 	Probes     []Probe `json:"probes,omitempty"`
 	LanScanMin int     `json:"lanScanMin,omitempty"`
+	// WatchSet is true when Watch carries the current watcher settings
+	// (nil = this agent is not a watcher).
+	WatchSet bool   `json:"watchSet,omitempty"`
+	Watch    *Watch `json:"watch,omitempty"`
 }
 
 // Check is the outcome of a single probe (ping, tcp/3389, http).

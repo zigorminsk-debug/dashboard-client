@@ -148,6 +148,8 @@ func Run(stop <-chan struct{}) error {
 	var pending []report.CommandResult // command results not yet delivered
 	var firstFail time.Time
 	var lastErr string
+	watch := newWatcher()
+	client := ""
 	timer := time.NewTimer(5 * time.Second) // first report shortly after start
 	defer timer.Stop()
 	for {
@@ -178,6 +180,7 @@ func Run(stop <-chan struct{}) error {
 		rep.CommandResults = pending
 		rep.Probes = prober.Results()
 		scanner.Attach(rep)
+		watch.attach(rep)
 		if failures > 0 {
 			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
 		}
@@ -192,12 +195,20 @@ func Run(stop <-chan struct{}) error {
 			if failures == 1 || failures%10 == 0 {
 				log.Printf("Ошибка отправки отчёта (%d): %v", failures, err)
 			}
+			watch.failed(err, rep.Hostname, client, time.Now())
 		} else {
 			if failures > 0 {
 				log.Printf("Связь с сервером восстановлена")
 			}
 			failures = 0
 			pending = nil
+			watch.ok(rep.Hostname, time.Now())
+			if reply.WatchSet {
+				watch.apply(reply.Watch)
+			}
+			if reply.Client != "" {
+				client = reply.Client
+			}
 			if reply.Interval >= 5 {
 				interval = time.Duration(reply.Interval) * time.Second
 			}

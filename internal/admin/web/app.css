@@ -342,3 +342,34 @@ td.acts { white-space: nowrap; }
 .nt-f span { white-space: nowrap; }
 .nt-act { display: flex; gap: 6px; align-items: center; margin-top: 2px; flex-wrap: wrap; }
 .ntile .brk { overflow-wrap: anywhere; }
+
+/* automatic diagnostics, "taken" alerts, watchdog */
+.al-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; }
+.badge.taken { background: rgba(77,163,255,.16); color: #7fb8ff; }
+.diag { margin: 6px 0 2px; padding: 7px 10px; border-radius: 7px; background: rgba(77,163,255,.07); border: 1px solid rgba(77,163,255,.22); }
+.diag-v { line-height: 1.4; }
+.diag details { margin-top: 4px; }
+.diag summary { cursor: pointer; color: var(--muted); }
+.diag.big { font-size: 15px; margin-bottom: 10px; }
+.diag.big > div + div { margin-top: 6px; }
+.diag-inc { color: #9cc7ff; margin-top: 2px; }
+.dsteps { display: grid; gap: 3px; margin-top: 6px; }
+.dstep { display: grid; grid-template-columns: 22px 210px 1fr; gap: 8px; align-items: baseline; font-size: 13px; padding: 2px 0; }
+.dstep .muted { overflow-wrap: anywhere; }
+.dhops { margin-top: 8px; display: grid; gap: 1px; }
+.dhop { display: grid; grid-template-columns: 26px 130px 1fr auto; gap: 8px; font-size: 12.5px; padding: 1px 4px; border-radius: 4px; }
+.dhop:nth-child(even) { background: rgba(255,255,255,.025); }
+.dhop.silent { color: var(--muted); }
+.dhop.dest { color: var(--ok); font-weight: 600; }
+.dhop .muted { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.nt-diag { color: #9cc7ff; line-height: 1.35; }
+.dg-spin { width: 28px; height: 28px; margin: 18px auto; border: 3px solid rgba(77,163,255,.25); border-top-color: #4da3ff; border-radius: 50%; animation: dgspin 0.9s linear infinite; }
+@keyframes dgspin { to { transform: rotate(360deg); } }
+.wd { padding: 8px 12px; border-radius: 8px; background: var(--card2); border: 1px solid var(--line); }
+.wd-list { margin: 6px 0 0; padding-left: 4px; list-style: none; display: grid; gap: 4px; }
+@media (max-width: 700px) {
+  .dstep { grid-template-columns: 22px 1fr; }
+  .dstep .muted { grid-column: 2; }
+  .dhop { grid-template-columns: 24px 1fr auto; }
+  .dhop .muted { display: none; }
+}

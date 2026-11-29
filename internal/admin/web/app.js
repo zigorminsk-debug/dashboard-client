@@ -472,7 +472,8 @@ function hostTile(h, hosts, nc) {
     ${st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : ''}
     ${snmpHTML(st.snmp)}${routerBadges(st.router)}
     <div class="nt-f">${spark(st.history, 200, 22)}<span title="Доступность">${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</span><span class="muted" title="Последняя проверка">${fmtTime(st.lastCheck, true)}</span></div>
-    <div class="nt-act">${quickActions(h)}<span class="grow"></span><button class="btn sm" data-host="${h.id}" title="Сведения и история">Подробнее</button></div>
+    ${down && st.diag ? `<div class="small nt-diag" title="Вывод автоматической диагностики">🔎 ${esc(st.diag)}</div>` : ''}
+    <div class="nt-act">${quickActions(h)}<span class="grow"></span>${down || st.fails ? `<button class="btn sm" data-diag="${h.id}" data-name="${esc(h.name)}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}<button class="btn sm" data-host="${h.id}" title="Сведения и история">Подробнее</button></div>
   </div>`;
 }
 function hostsOverview(hosts, agents, c) {
@@ -591,8 +592,9 @@ function hostInfo(h) {
   <div class="row" style="justify-content:flex-end;margin-top:14px"><span id="hi-qa">${quickActions(h)}</span>
     ${h.conn !== 'vpn' && h.address ? `<button class="btn" data-copy="mstsc /v:${esc(h.address)}">RDP-команда</button>` : ''}
     ${isVpnConn(h) && h.vpnIp ? `<button class="btn" data-copy="mstsc /v:${esc(h.vpnIp)}">RDP через ${esc(vpnShort(h.vpn))}</button>` : ''}
-    <button class="btn" id="hi-check">⟳ Проверить</button><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
+    <button class="btn" id="hi-diag" title="Выяснить причину недоступности">🔎 Диагностика</button><button class="btn" id="hi-check">⟳ Проверить</button><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
   $('#hi-check').onclick = () => { act(() => api('POST', 'check', { id: h.id }), 'Проверка запущена'); closeModal(); };
+  $('#hi-diag').onclick = () => diagnose(h.id, h.name);
   bindQuick('#modal');
   $$('#hi-period .chip').forEach(c => c.onclick = () => hostHistory(h, +c.dataset.days));
   hostHistory(h, 7);
@@ -654,13 +656,53 @@ function alertHTML(a) {
   return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}">
     <div>${a.active ? (a.severity === 'critical' ? '🔴' : '🟡') : '✅'}</div>
     <div class="grow"><div class="t">${esc(a.title)}</div><div class="small">${esc(a.message)}</div>
-      <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${a.acked && a.active ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
+      <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
+      ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
+      ${a.diag ? diagSummary(a.diag, a.hostId) : ''}
       ${commentsHTML(a.comments)}</div>
+    <div class="al-btns">
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано">💬</button>` : ''}
-    ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}</div>`;
+    ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
+    ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
+    ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}</div></div>`;
+}
+const DIAG_ICON = { ok: '✅', fail: '❌', warn: '⚠️', info: 'ℹ️' };
+const DIAG_OPEN = {}; // expanded diagnostics survive the periodic re-render
+// diagSummary: the verdict of the automatic diagnostics with details on demand
+function diagSummary(d, hostId) {
+  if (d.running) return `<div class="diag small muted">🔎 Диагностика выполняется…</div>`;
+  return `<div class="diag"><div class="diag-v"><b>🔎 Вывод:</b> ${esc(d.verdict)}</div>
+    ${d.advice ? `<div class="small"><b>Что делать:</b> ${esc(d.advice)}</div>` : ''}
+    <details data-dk="${esc(hostId || d.hostId || '')}" ${DIAG_OPEN[hostId || d.hostId] ? 'open' : ''}><summary class="small">Подробности диагностики (${fmtTime(d.started, true)})</summary>${diagDetails(d)}
+    ${hostId ? `<button class="btn sm" data-diag="${hostId}" style="margin-top:6px">⟳ Повторить диагностику</button>` : ''}</details></div>`;
+}
+function diagDetails(d) {
+  const steps = (d.steps || []).map(s => `<div class="dstep ${s.status}"><span>${DIAG_ICON[s.status] || 'ℹ️'}</span><b>${esc(s.name)}</b><span class="muted">${esc(s.detail)}</span></div>`).join('');
+  const hops = (d.hops || []).length ? `<div class="dhops"><div class="small muted">Маршрут до ${esc(d.target || '')}:</div>${d.hops.map(h => `<div class="dhop ${h.dest ? 'dest' : h.addr ? '' : 'silent'}"><span class="mono">${h.n}</span><span class="mono">${h.addr ? esc(h.addr) : '*'}</span><span class="muted small">${esc(h.name || '')}</span><span class="small">${h.addr ? (h.ms < 1 ? '<1' : Math.round(h.ms)) + ' мс' : 'нет ответа'}</span></div>`).join('')}</div>` : '';
+  return `<div class="dsteps">${steps}</div>${hops}`;
+}
+// diagnose: run the diagnostics of a host now and show the result
+async function diagnose(hostId, name) {
+  $('.modal-box').classList.add('wide');
+  modal(`<h2>🔎 Диагностика${name ? ': ' + esc(name) : ''}</h2><div id="dg-body"><div class="muted">Проверяем интернет этого компьютера, DNS, ping, порты, маршрут и агента клиента… Обычно это 5–20 секунд.</div><div class="dg-spin"></div></div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
+  let d;
+  try { d = await api('POST', 'diag', { id: hostId }); } catch (e) { $('#dg-body').innerHTML = `<div class="alert critical">${esc(e.message)}</div>`; return; }
+  for (let i = 0; i < 60 && d && d.running; i++) {
+    await new Promise(r => setTimeout(r, 1000));
+    if (!$('#dg-body')) return;
+    try { d = await api('GET', 'diag/' + hostId); } catch (e) { break; }
+  }
+  if (!$('#dg-body') || !d) return;
+  $('#dg-body').innerHTML = d.running ? '<div class="muted">Диагностика ещё идёт — результат появится у тревоги.</div>'
+    : `<div class="diag big"><div class="diag-v"><b>Вывод:</b> ${esc(d.verdict)}</div>${d.advice ? `<div><b>Что делать:</b> ${esc(d.advice)}</div>` : ''}</div>${diagDetails(d)}`;
+  poll();
 }
 function bindAlerts(root) {
   $$(root + ' [data-ack]').forEach(b => b.onclick = () => act(() => api('POST', 'ack', { id: b.dataset.ack })).then(poll));
+  $$(root + ' [data-take]').forEach(b => b.onclick = () => act(() => api('POST', 'take', { id: b.dataset.take }), 'Отмечено: вы занимаетесь этой проблемой').then(poll));
+  $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
+  $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   bindComments(root, poll);
 }
 function eventsTable(ev) {
@@ -1016,7 +1058,14 @@ const SETTINGS = [
     ['dataBackupKeep', 'Хранить последних копий', 'number'],
     ['dataBackupPassword', 'Пароль копий (без пароля копию можно восстановить только под этой учётной записью Windows)', 'password'],
   ]],
+  ['Автодиагностика при сбое', [
+    ['diagOff', 'Выяснять причину сбоя автоматически: интернет этого ПК, DNS, ping, порты, маршрут (трассировка), агент клиента, другие клиенты того же провайдера', 'boolinv'],
+    ['diagTelegramOff', 'Присылать вывод диагностики в Telegram — ответом на сообщение о сбое, без звука', 'boolinv'],
+  ]],
   ['Контроль работы NetMonitor', [
+    ['watchAgents', 'Агенты-сторожа: если этот компьютер перестанет принимать отчёты (выключен, нет интернета, программа зависла), агенты двух клиентов сами напишут в Telegram. Для этого им передаётся токен бота (только по TLS)', 'bool'],
+    ['watchAfterMin', 'Сторожа пишут, если сервер не отвечает дольше, мин', 'number'],
+    ['downNotifyOff', 'После выключения, сбоя или сна сообщать в Telegram, сколько мониторинг не работал', 'boolinv'],
     ['heartbeatUrl', 'URL внешнего мониторинга (healthchecks.io, Uptime Kuma push…). Если этот ПК выключится или программа зависнет — сервис пришлёт вам уведомление', 'text'],
     ['heartbeatSec', 'Отправлять сигнал каждые N секунд', 'number'],
   ]],
@@ -1047,12 +1096,13 @@ views.settings = {
     $('#view').innerHTML = `<div class="toolbar"><h1>Настройки${client ? ' <span class="small muted">· сервер ' + esc(S.local.state?.serverName || S.local.server) + '</span>' : ''}</h1><span class="grow"></span>${sections.length ? '<button class="btn primary" id="ss">💾 Сохранить</button>' : ''}</div>
       <div class="card section" id="rm-card"><h2>Сервер и рабочие места</h2><div id="rm-block"></div></div>
       ${!editable && !client ? '<div class="card section muted">Настройки сервера доступны только рабочим местам с полными правами.</div>' : ''}
-      ${sections.map(([title, fields]) => `<div class="card section"><h2>${title}${here(title)}</h2><div class="grid2">${fields.map(([k, label, t]) => t === 'bool'
-        ? `<label class="chk"><input type="checkbox" data-s="${k}" ${s[k] ? 'checked' : ''}> ${label}</label>`
+      ${sections.map(([title, fields]) => `<div class="card section"><h2>${title}${here(title)}</h2><div class="grid2">${fields.map(([k, label, t]) => t === 'bool' || t === 'boolinv'
+        ? `<label class="chk"><input type="checkbox" data-s="${k}" ${t === 'boolinv' ? 'data-inv="1"' : ''} ${(t === 'boolinv' ? !s[k] : s[k]) ? 'checked' : ''}> ${label}</label>`
         : `<label class="f"><span>${label}</span><input data-s="${k}" type="${t === 'number' ? 'number' : t === 'password' ? 'password' : t === 'time' ? 'time' : 'text'}" value="${esc(s[k] ?? '')}" ${t === 'password' ? 'autocomplete="new-password"' : ''}></label>`).join('')}</div>
         ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" id="t-notify">Проверить уведомление</button></div>` : ''}
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
         ${title === 'Резервная копия базы NetMonitor' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
+        ${title === 'Контроль работы NetMonitor' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
         ${title.startsWith('Агенты') && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button><span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span></div>` : ''}
       </div>`).join('')}
       <div class="card section"><h2>Данные: перенос и выгрузка</h2><div id="tr-block"></div><div class="row">
@@ -1060,6 +1110,7 @@ views.settings = {
         <span class="grow"></span>${isBrowserRemote() ? '' : `<button class="btn danger" id="quit">Завершить программу${client ? ' на этом компьютере' : ''}</button>`}</div></div>`;
     if ($('#ss')) $('#ss').onclick = () => this.save();
     if ($('#bk-block')) backupsBlock();
+    if ($('#wd-block')) watchBlock();
     remoteBlock();
     transferBlock();
     const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
@@ -1072,7 +1123,7 @@ views.settings = {
   },
   async save() {
     const s = Object.assign({}, this.s);
-    $$('[data-s]').forEach(el => { const k = el.dataset.s; s[k] = el.type === 'checkbox' ? el.checked : el.type === 'number' ? parseFloat(el.value) || 0 : el.value.trim(); });
+    $$('[data-s]').forEach(el => { const k = el.dataset.s; s[k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.type === 'number' ? parseFloat(el.value) || 0 : el.value.trim(); });
     if (isClientMode()) { // sound and program settings stay on this computer
       const loc = {};
       LOCAL_KEYS.forEach(k => { loc[k] = s[k]; s[k] = this.server[k]; });
@@ -1085,6 +1136,7 @@ views.settings = {
     this.s = s;
     if (S.st) S.st.settings = s;
     if ($('#bk-block')) backupsBlock();
+    if ($('#wd-block')) watchBlock();
   }
 };
 
@@ -1217,6 +1269,8 @@ function incidentRow(i, withClient) {
     <div class="ic">${i.active ? (i.severity === 'critical' ? '🔴' : '🟡') : i.closed === 'silent' ? '⚪' : '✅'}</div>
     <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}</div>
       <div class="small muted">${fmtTime(i.start)} — ${i.active ? 'продолжается' : fmtTime(i.end)} · ${dur(d)}${i.ackedAt ? ' · подтверждено через ' + dur((new Date(i.ackedAt) - new Date(i.start)) / 1000) : ''}${i.closed === 'silent' ? ' · закрыт без уведомления (обслуживание/зависимость)' : ''}${withClient && i.client ? ` · <a href="#/client/${i.clientId}">${esc(i.client)}</a>` : ''}</div>
+      ${i.takenBy ? `<div class="small"><span class="badge taken">🛠 ${esc(i.takenBy)}</span></div>` : ''}
+      ${i.diagnosis ? `<div class="small diag-inc">🔎 ${esc(i.diagnosis)}</div>` : ''}
       ${commentsHTML(i.comments)}</div>
     <button class="btn sm" data-comment="${i.id}" data-title="${esc(i.title)}">💬</button></div>`;
 }
@@ -1749,3 +1803,20 @@ async function init() {
 }
 // remote.js (loaded after this file) must be ready before the first render
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
+
+// watchBlock: who watches NetMonitor itself (settings → «Контроль работы»)
+async function watchBlock() {
+  let w;
+  try { w = await api('GET', 'watch'); } catch (e) { return; }
+  const el = $('#wd-block'); if (!el) return;
+  const st = S.st?.settings || {};
+  const role = r => r === 0 ? 'основной' : 'резервный, +5 мин';
+  const ag = w.watchers.map(x => `<b>${esc(x.name)}</b> <span class="muted">(${esc(x.client)}, ${role(x.role)}${x.active ? '' : ', получит настройку со следующим отчётом'}${x.sent && !x.sent.startsWith('0001') ? ', последнее сообщение ' + fmtTime(x.sent) : ''})</span>${x.error ? ` <span style="color:var(--err)">ошибка Telegram: ${esc(x.error)}</span>` : ''}`).join(', ');
+  el.innerHTML = `<div class="wd"><div class="small"><b>Кто сообщит, если этот компьютер перестанет работать:</b></div>
+    <ul class="small wd-list">
+      <li>${w.ready ? '✅' : w.enabled ? '⚠️' : '○'} Агенты-сторожа: ${w.enabled ? (ag || '—') : 'выключены'}${w.problem ? ` <span class="muted">— ${esc(w.problem)}</span>` : ''}</li>
+      <li>${st.telegramDaily && st.telegramEnabled ? '✅ Ежедневная сводка в ' + esc(st.telegramDaily) + ': если утром её нет — NetMonitor не работает' : '○ Ежедневная сводка выключена (раздел Telegram). С ней отсутствие утреннего сообщения — тоже сигнал'}</li>
+      <li>${st.heartbeatUrl ? '✅ Внешний heartbeat настроен' : '○ Внешний heartbeat не настроен (самый надёжный вариант — бесплатный healthchecks.io)'}</li>
+      <li>✅ Рабочие места администраторов предупреждают звуком, если сервер не отвечает минуту</li>
+    </ul></div>`;
+}

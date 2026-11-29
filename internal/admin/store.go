@@ -86,6 +86,18 @@ type Settings struct {
 	HeartbeatURL    string `json:"heartbeatUrl"`
 	HeartbeatSec    int    `json:"heartbeatSec"`
 	WatchdogEnabled bool   `json:"watchdogEnabled"`
+	// WatchAgents: up to two agents of clients watch this computer and
+	// write to Telegram themselves when it stops receiving their reports
+	// (computer off, no internet). The bot token is sent to these agents.
+	WatchAgents   bool `json:"watchAgents"`
+	WatchAfterMin int  `json:"watchAfterMin"`
+	// DownNotify: after a restart or sleep tell Telegram how long NetMonitor
+	// was not working.
+	DownNotifyOff bool `json:"downNotifyOff,omitempty"`
+
+	// Automatic diagnostics when a host goes down (diag.go).
+	DiagOff         bool `json:"diagOff,omitempty"`
+	DiagTelegramOff bool `json:"diagTelegramOff,omitempty"`
 
 	WinboxPath string `json:"winboxPath"`
 
@@ -114,7 +126,7 @@ func defaultSettings() Settings {
 		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14,
 		TelegramCommands:  true,
 		DataBackupEnabled: true, DataBackupHours: 24, DataBackupKeep: 30,
-		HeartbeatSec: 60, WatchdogEnabled: true,
+		HeartbeatSec: 60, WatchdogEnabled: true, WatchAfterMin: 10,
 		IgnoredServices: "gupdate,gupdatem,edgeupdate,edgeupdatem,sppsvc,RemoteRegistry,MapsBroker,tiledatamodelsvc,WbioSrvc,clr_optimization*,TrustedInstaller,Sense,ShellHWDetection,CDPSvc,wuauserv,BITS,GoogleUpdater*,MozillaMaintenance,DoSvc,UsoSvc,WaaSMedicSvc,sacsvr",
 	}
 }
@@ -281,6 +293,9 @@ func fixSettings(s *Settings) {
 	}
 	if s.HeartbeatSec < 15 {
 		s.HeartbeatSec = def.HeartbeatSec
+	}
+	if s.WatchAfterMin < 3 {
+		s.WatchAfterMin = def.WatchAfterMin
 	}
 	if _, ok := parseHM(s.QuietFrom); !ok {
 		s.QuietFrom = def.QuietFrom

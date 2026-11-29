@@ -36,6 +36,10 @@ type Incident struct {
 	// closed by maintenance mode, a parent outage or deletion.
 	Closed   string    `json:"closed,omitempty"`
 	Comments []Comment `json:"comments,omitempty"`
+	// Diagnosis is the verdict of the automatic diagnostics.
+	Diagnosis string `json:"diagnosis,omitempty"`
+	// TakenBy is the administrator who took the incident ("Беру в работу").
+	TakenBy string `json:"takenBy,omitempty"`
 }
 
 // Duration returns the incident duration up to now for open incidents.
