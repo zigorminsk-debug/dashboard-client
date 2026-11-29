@@ -16,6 +16,14 @@ const Radar = (() => {
   let t0 = 0, beam = 0, prevBeam = 0, rev = 0, polledRev = 0, polledLast = 0;
   let speed = pref('speed', 'normal'), poll = pref('poll', true), sound = pref('sound', false), labels = pref('labels', true);
   let hover = null, sprites = {}, audio = null, queue = [], sending = false;
+  let nets = [], hlNet = null; // networks: a router and the devices behind it, each with its own colour
+
+  // address shown next to the name: the IP (or host name) the node is checked by
+  function addrOf(h) {
+    let a = h.conn === 'vpn' ? h.vpnIp : h.address || h.vpnIp || '';
+    a = String(a || '');
+    return a.length > 30 ? a.slice(0, 29) + '…' : a;
+  }
 
   // ---- data ------------------------------------------------------------
   function nodeState(h) {
@@ -43,7 +51,9 @@ const Radar = (() => {
     const total = list.reduce((s, g) => s + Math.max(1, g.hosts.length + g.agents.length), 0) || 1;
     const gap = list.length > 1 ? Math.min(0.06, 0.5 / list.length) : 0;
     let a = 0;
-    nodes = []; sectors = []; byId = {};
+    const netOf = netColorMap(state);
+    const netBy = {};
+    nodes = []; sectors = []; byId = {}; nets = [];
     for (const g of list) {
       const n = g.hosts.length + g.agents.length;
       const w = TAU * Math.max(1, n) / total;
@@ -79,11 +89,17 @@ const Radar = (() => {
         else r = [0.34, 0.6, 0.8, 0.88][Math.min(it.depth, 3)];
         if (leaves.length > 6 && !hasKids(it)) r += (leaves.indexOf(it) % 2 ? 0.035 : -0.035);
         const prev = old[it.id] || {};
-        const nd = Object.assign(prev, it, { ang, r, client: g.name, clientId: g.id });
+        const net = netOf[it.id] || null;
+        const nd = Object.assign(prev, it, { ang, r, client: g.name, clientId: g.id, net, isRoot: !!(net && it.type === 'host' && net.root === it.h.id) });
+        if (net) {
+          const t = netBy[net.root] || (netBy[net.root] = { id: net.root, color: net.color, name: net.name, client: g.name, a1: ang, a2: ang, r1: r, r2: r, n: 0, pad: width / Math.max(1, leaves.length) * 0.45 });
+          t.a1 = Math.min(t.a1, ang); t.a2 = Math.max(t.a2, ang); t.r1 = Math.min(t.r1, r); t.r2 = Math.max(t.r2, r); t.n++;
+        }
         if (it.type === 'host') {
           nd.state = g.paused ? 'off' : nodeState(it.h);
           nd.name = it.h.name || (KINDS[it.h.kind] || KINDS.other)[1];
           nd.icon = kindIcon(it.h.kind);
+          nd.addr = addrOf(it.h);
           const lc = it.h.status && it.h.status.lastCheck;
           if (prev.lastCheck && lc && lc !== prev.lastCheck) { nd.resultAt = performance.now(); nd.pending = false; }
           nd.lastCheck = lc;
@@ -93,6 +109,7 @@ const Radar = (() => {
           nd.state = !it.ag.online ? 'down' : it.ag.problems ? 'warn' : 'up';
           nd.name = it.ag.hostname;
           nd.icon = '⛁';
+          nd.addr = it.ag.remoteAddr || '';
         }
         nodes.push(nd); byId[it.id] = nd;
       });
@@ -100,8 +117,25 @@ const Radar = (() => {
       sectors.push({ start: a, end: a + w, mid: start + width / 2, name: g.name, id: g.id, bad, paused: g.paused });
       a += w;
     }
+    nets = Object.values(netBy);
+    nets.forEach(t => { t.root = byId[t.id]; t.down = !!(t.root && t.root.state === 'down'); });
+    if (hlNet && !netBy[hlNet]) hlNet = null;
     hud();
   }
+
+  // ---- HUD panels: labels must not run under them ------------------------
+  let hudRects = [], hudAt = 0;
+  function huds(now) {
+    if (now - hudAt < 500) return hudRects;
+    hudAt = now;
+    const base = el.getBoundingClientRect();
+    hudRects = [...el.querySelectorAll('.rd-hud')].map(h => {
+      const r = h.getBoundingClientRect();
+      return r.width && r.height ? { x1: r.left - base.left - 14, y1: r.top - base.top - 6, x2: r.right - base.left + 14, y2: r.bottom - base.top + 6 } : null;
+    }).filter(Boolean);
+    return hudRects;
+  }
+  const hit = (a, b) => a.x1 < b.x2 && a.x2 > b.x1 && a.y1 < b.y2 && a.y2 > b.y1;
 
   // ---- geometry --------------------------------------------------------
   const xy = (ang, r) => [cx + Math.sin(ang) * r * R, cy - Math.cos(ang) * r * R];
@@ -171,23 +205,52 @@ const Radar = (() => {
       for (const s of sectors) { const [x1, y1] = xy(s.start, 0.16), [x2, y2] = xy(s.start, 1); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
       ctx.stroke(); ctx.setLineDash([]);
     }
+    // networks: a translucent band in the colour of the router, from the router to its devices
+    for (const t of nets) {
+      if (t.n < 2) continue;
+      const a1 = t.a1 - t.pad - Math.PI / 2, a2 = t.a2 + t.pad - Math.PI / 2;
+      const r1 = Math.max(0.2, t.r1 - 0.075) * R, r2 = Math.min(0.985, t.r2 + 0.075) * R;
+      const dim = hlNet && hlNet !== t.id;
+      ctx.beginPath(); ctx.arc(cx, cy, r2, a1, a2); ctx.arc(cx, cy, r1, a2, a1, true); ctx.closePath();
+      ctx.fillStyle = hexA(t.color, dim ? 0.02 : hlNet === t.id ? 0.16 : 0.075); ctx.fill();
+      ctx.strokeStyle = hexA(t.color, dim ? 0.08 : 0.4); ctx.lineWidth = 1; ctx.setLineDash([4, 4]); ctx.stroke(); ctx.setLineDash([]);
+    }
     // client labels outside the bezel
     const fs = Math.max(11, Math.min(15, R * 0.035));
     ctx.font = `600 ${fs}px Segoe UI, system-ui, sans-serif`;
     ctx.textBaseline = 'middle';
+    const hr = huds(performance.now());
+    const fit = (text, w) => {
+      if (ctx.measureText(text).width <= w) return text;
+      while (text.length > 3 && ctx.measureText(text + '…').width > w) text = text.slice(0, -1);
+      return text + '…';
+    };
     for (const s of sectors) {
       const arc = (s.end - s.start) * R * 1.13;
-      let name = s.name;
-      if (ctx.measureText(name).width > arc * 1.6 && sectors.length > 1) {
-        if (arc < 34) continue;
-        while (name.length > 3 && ctx.measureText(name + '…').width > arc * 1.6) name = name.slice(0, -1);
-        name += '…';
-      }
-      const [x, y] = xy(s.mid, 1.13);
+      if (sectors.length > 1 && arc < 34) continue;
+      const full = (s.paused ? '⏸ ' : '') + s.name;
+      let [x, y] = xy(s.mid, 1.13);
       const sx = Math.sin(s.mid);
-      ctx.textAlign = Math.abs(sx) < 0.3 ? 'center' : sx > 0 ? 'left' : 'right';
+      let align = Math.abs(sx) < 0.3 ? 'center' : sx > 0 ? 'left' : 'right';
+      // free horizontal room: up to the screen edge or a HUD panel on the same height
+      const y1 = y - fs * 0.7, y2 = y + fs * 0.7;
+      let lo = 8, hi = W - 8;
+      for (const r of hr) {
+        if (y2 < r.y1 || y1 > r.y2) continue;
+        if (r.x2 <= x) lo = Math.max(lo, r.x2); else if (r.x1 >= x) hi = Math.min(hi, r.x1);
+        else { lo = hi = x; } // the anchor itself is under a panel
+      }
+      let room = align === 'left' ? hi - x : align === 'right' ? x - lo : 2 * Math.min(x - lo, hi - x);
+      const want = sectors.length > 1 ? Math.max(arc * 1.6, 90) : W;
+      if (room < Math.min(70, ctx.measureText(full).width)) {
+        // no room outside: write the name on the bezel, centred over the sector
+        [x, y] = xy(s.mid, 1.065); align = 'center'; room = Math.max(40, arc * 0.95);
+      }
+      const name = fit(full, Math.min(room, want));
+      ctx.textAlign = align;
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(4,14,34,.8)'; ctx.lineJoin = 'round'; ctx.strokeText(name, x, y);
       ctx.fillStyle = s.bad ? C.down : s.paused ? C.off : hexA(C.acc, 0.85);
-      ctx.fillText((s.paused ? '⏸ ' : '') + name, x, y);
+      ctx.fillText(name, x, y);
     }
   }
 
@@ -227,7 +290,10 @@ const Radar = (() => {
       const p = byId[n.parentId]; if (!p) continue;
       const [x1, y1] = xy(p.ang, p.r), [x2, y2] = xy(n.ang, n.r);
       const bad = p.state === 'down';
-      ctx.strokeStyle = bad ? hexA(C.down, 0.45) : hexA(C.acc, 0.2);
+      const nc = n.net && n.net.color;
+      const dimL = hlNet && (!n.net || n.net.root !== hlNet);
+      ctx.lineWidth = nc ? 1.6 : 1.2;
+      ctx.strokeStyle = bad ? hexA(C.down, dimL ? 0.12 : 0.45) : nc ? hexA(nc, dimL ? 0.1 : 0.6) : hexA(C.acc, dimL ? 0.06 : 0.2);
       ctx.setLineDash(bad ? [4, 4] : []);
       ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
     }
@@ -235,10 +301,25 @@ const Radar = (() => {
     const fs = Math.max(10, Math.min(13, R * 0.028));
     ctx.font = `${fs}px Segoe UI, system-ui, sans-serif`; ctx.textBaseline = 'middle';
     const showLabels = labels && nodes.length <= 80;
+    const pend = [];
     for (const n of nodes) {
       const [x, y] = xy(n.ang, n.r);
       n.x = x; n.y = y;
       const col = colorOf(n);
+      const nc = n.net && n.net.color;
+      ctx.globalAlpha = 1;
+      const dimN = hlNet && (!n.net || n.net.root !== hlNet) && n !== hover;
+      ctx.save();
+      if (dimN) ctx.globalAlpha = 0.22;
+      // network colour: a halo and a double ring for the router, a ring for the devices behind it
+      if (nc) {
+        if (n.isRoot) {
+          ctx.beginPath(); ctx.arc(x, y, dot * 2.7, 0, TAU); ctx.fillStyle = hexA(nc, 0.2); ctx.fill();
+          ctx.strokeStyle = nc; ctx.lineWidth = 1.2; ctx.beginPath(); ctx.arc(x, y, dot * 2.7, 0, TAU); ctx.stroke();
+        }
+        ctx.strokeStyle = nc; ctx.lineWidth = n.isRoot ? 2.6 : 1.9;
+        ctx.beginPath(); ctx.arc(x, y, dot * (n.isRoot ? 1.85 : 1.6), 0, TAU); ctx.stroke();
+      }
       let d = beam - n.ang; d = ((d % TAU) + TAU) % TAU;            // radians since the beam passed
       let glow = 0.28 + 0.72 * Math.pow(Math.max(0, 1 - d / (TAU * 0.85)), 2.2);
       const down = n.state === 'down';
@@ -264,12 +345,13 @@ const Radar = (() => {
         glow = 1;
       }
       const sp = sprite(col);
-      ctx.globalAlpha = glow;
+      const ga = dimN ? 0.22 : 1;
+      ctx.globalAlpha = glow * ga;
       const s = sp.s * (down ? 1.25 : 1) * (dot / 6);
       ctx.drawImage(sp.c, x - s, y - s, s * 2, s * 2);
-      ctx.globalAlpha = 1;
-      ctx.beginPath(); ctx.arc(x, y, dot * (n.type === 'agent' ? 0.7 : 1), 0, TAU);
-      ctx.fillStyle = col; ctx.globalAlpha = Math.max(0.55, glow); ctx.fill(); ctx.globalAlpha = 1;
+      ctx.globalAlpha = ga;
+      ctx.beginPath(); ctx.arc(x, y, dot * (n.type === 'agent' ? 0.7 : n.isRoot ? 1.3 : 1), 0, TAU);
+      ctx.fillStyle = col; ctx.globalAlpha = Math.max(0.55, glow) * ga; ctx.fill(); ctx.globalAlpha = ga;
       if (n.type === 'agent') { ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(x - dot * 1.25, y - dot * 1.25, dot * 2.5, dot * 2.5); }
       // polling in progress
       if (n.pending && now - n.sentAt > 12000) n.pending = false;
@@ -279,16 +361,76 @@ const Radar = (() => {
         ctx.beginPath(); ctx.arc(x, y, dot * 1.9, a, a + 1.6); ctx.stroke();
       }
       if (n === hover) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, dot * 2.4, 0, TAU); ctx.stroke(); }
-      if (showLabels || down || n === hover) {
+      if ((showLabels || down || n === hover) && !(dimN && !down)) {
         const right = Math.sin(n.ang) >= -0.05, below = n.r < 0.45; // inner ring: label under the dot
-        ctx.textAlign = below ? 'center' : right ? 'left' : 'right';
-        ctx.fillStyle = down ? '#ffb3ba' : n.state === 'off' ? hexA('#c9d4ea', 0.5) : hexA('#d8fff1', 0.35 + 0.6 * glow);
-        let txt = n.name;
-        if (n.type === 'host' && n.state === 'up' && n.h.status && n.h.status.latencyMs) txt += '  ' + (n.h.status.latencyMs < 1 ? '<1' : Math.round(n.h.status.latencyMs)) + ' мс';
-        if (below) ctx.fillText(txt, x, y + dot + fs * 0.95);
-        else ctx.fillText(txt, x + (right ? dot * 2 : -dot * 2), y);
+        const k = 0.35 + 0.6 * glow;
+        const nameCol = down ? '#ffb3ba' : n.state === 'off' ? hexA('#c9d4ea', 0.5) : nc ? hexA(nc, Math.max(0.75, k)) : hexA('#d8fff1', k);
+        const parts = [[n.name, nameCol, n.isRoot ? '600 ' : '']];
+        if (n.addr) parts.push(['  ' + n.addr, down ? 'rgba(255,179,186,.8)' : hexA('#c9d4ea', n.state === 'off' ? 0.45 : Math.max(0.6, k)), '']);
+        if (n.type === 'host' && n.state === 'up' && n.h.status && n.h.status.latencyMs) parts.push(['  ' + (n.h.status.latencyMs < 1 ? '<1' : Math.round(n.h.status.latencyMs)) + ' мс', hexA('#d8fff1', 0.45 + 0.4 * glow), '']);
+        pend.push({ n, parts, x, y, right, below, alpha: ctx.globalAlpha, prio: n === hover ? 4 : down ? 3 : n.isRoot ? 2 : 1 });
+      }
+      ctx.restore();
+    }
+    placeLabels(pend, dot, fs, now);
+  }
+
+  // placeLabels draws the node captions so that they do not cover each other,
+  // other dots or the HUD: preferred side, other side, below, above; then the
+  // name without the address; a caption that fits nowhere is hidden (except for
+  // failed nodes and the one under the mouse).
+  function placeLabels(pend, dot, fs, now) {
+    const font = w => `${w}${fs}px Segoe UI, system-ui, sans-serif`;
+    const width = parts => parts.reduce((a, [t, , w]) => { ctx.font = font(w); return a + ctx.measureText(t).width; }, 0);
+    const taken = huds(now).slice();
+    for (const n of nodes) { const r = dot * (n.isRoot ? 1.9 : 1.5); taken.push({ x1: n.x - r, y1: n.y - r, x2: n.x + r, y2: n.y + r, n }); }
+    pend.sort((a, b) => b.prio - a.prio);
+    for (const p of pend) {
+      const off = p.n.isRoot ? dot * 2.9 : dot * 2, vOff = (p.n.isRoot ? dot * 2.7 : dot) + fs * 0.95;
+      const variants = [p.parts];
+      if (p.parts.length > 1) variants.push(p.parts.slice(0, 2), p.parts.slice(0, 1));
+      let done = false;
+      for (const parts of variants) {
+        const w = width(parts), h = fs * 1.25;
+        const cands = [];
+        const side = r => ({ x: p.x + (r ? off : -off), y: p.y, align: r ? 'left' : 'right' });
+        if (p.below) cands.push({ x: p.x, y: p.y + vOff, align: 'center' });
+        cands.push(side(p.right), side(!p.right));
+        if (!p.below) cands.push({ x: p.x, y: p.y + vOff, align: 'center' });
+        cands.push({ x: p.x, y: p.y - vOff, align: 'center' });
+        for (const c of cands) {
+          const x1 = c.align === 'left' ? c.x : c.align === 'right' ? c.x - w : c.x - w / 2;
+          const box = { x1, y1: c.y - h / 2, x2: x1 + w, y2: c.y + h / 2 };
+          if (box.x1 < 4 || box.x2 > W - 4 || box.y1 < 4 || box.y2 > H - 4) continue;
+          if (taken.some(t => t.n !== p.n && hit(box, t))) continue;
+          taken.push(box);
+          ctx.globalAlpha = p.alpha; label(parts, c.x, c.y, c.align, fs); ctx.globalAlpha = 1;
+          done = true; break;
+        }
+        if (done) break;
+      }
+      if (!done && p.prio >= 3) { // failed nodes are always signed
+        const c = p.below ? { x: p.x, y: p.y + vOff, align: 'center' } : { x: p.x + (p.right ? off : -off), y: p.y, align: p.right ? 'left' : 'right' };
+        ctx.globalAlpha = p.alpha; label(p.parts.slice(0, 2), c.x, c.y, c.align, fs); ctx.globalAlpha = 1;
       }
     }
+  }
+
+  // label draws one line of text made of differently coloured parts
+  function label(parts, x, y, align, fs) {
+    const font = w => `${w}${fs}px Segoe UI, system-ui, sans-serif`;
+    const ws = parts.map(([t, , w]) => { ctx.font = font(w); return ctx.measureText(t).width; });
+    const total = ws.reduce((a, b) => a + b, 0);
+    let px = align === 'left' ? x : align === 'right' ? x - total : x - total / 2;
+    ctx.textAlign = 'left';
+    // dark outline keeps the text readable over links and bands
+    parts.forEach(([t, c, w], i) => {
+      ctx.font = font(w);
+      ctx.lineWidth = 3; ctx.strokeStyle = 'rgba(4,14,34,.75)'; ctx.lineJoin = 'round'; ctx.strokeText(t, px, y);
+      ctx.fillStyle = c; ctx.fillText(t, px, y);
+      px += ws[i];
+    });
+    ctx.font = font('');
   }
 
   // ---- beam polling ----------------------------------------------------
@@ -373,6 +515,13 @@ const Radar = (() => {
       ? `<h4>Недоступны</h4>${down.slice(0, 14).map(n => `<a data-node="${esc(n.id)}"><i></i>${esc(n.client)} · ${esc(n.name)}${n.h && n.h.status && n.h.status.since ? `<span>${dur((Date.now() - new Date(n.h.status.since)) / 1000)}</span>` : ''}</a>`).join('')}${down.length > 14 ? `<div class="more">и ещё ${down.length - 14}</div>` : ''}`
       : `<h4 class="okh">Все узлы на связи</h4>`;
     el.querySelectorAll('.rd-down [data-node]').forEach(a => a.onclick = () => go(byId[a.dataset.node]));
+    const box = el.querySelector('.rd-nets');
+    box.innerHTML = nets.length ? `<h4>Сети</h4>${nets.map(t => `<a data-net="${esc(t.id)}" class="${t.down ? 'bad' : ''}" title="${esc(t.client)} · ${esc(t.name)}${t.root && t.root.addr ? ' · ' + esc(t.root.addr) : ''} — устройств за ним: ${t.n - 1}"><i style="background:${t.color};box-shadow:0 0 8px ${t.color}"></i><b>${esc(t.name)}</b>${t.root && t.root.addr ? `<em>${esc(t.root.addr)}</em>` : ''}<span>${esc(t.client)}</span></a>`).join('')}` : '';
+    box.querySelectorAll('[data-net]').forEach(a => {
+      a.onmouseenter = () => { hlNet = a.dataset.net; };
+      a.onmouseleave = () => { hlNet = null; };
+      a.onclick = () => { const t = nets.find(x => x.id === a.dataset.net); if (t && t.root) go(t.root); };
+    });
   }
   function hudRev() {
     if (!el) return;
@@ -426,13 +575,13 @@ const Radar = (() => {
     el = document.createElement('div');
     el.id = 'radar';
     el.innerHTML = `<canvas></canvas>
-      <div class="rd-hud tl"><div class="rd-title"><img src="/favicon.png" alt="">РАДАР <span>NetMonitor</span></div><div class="rd-clock"></div><div class="rd-rev"></div></div>
+      <div class="rd-hud tl"><div class="rd-title"><img src="/favicon.png" alt="">РАДАР <span>NetMonitor</span></div><div class="rd-clock"></div><div class="rd-rev"></div><div class="rd-nets"></div></div>
       <div class="rd-hud tr">
         <div class="rd-row"><button data-speed="slow">Медленно</button><button data-speed="normal">Обычно</button><button data-speed="fast">Быстро</button></div>
         <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку каждого узла, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound" title="Сигнал, когда луч проходит над недоступным узлом">🔈 Звук</button></div>
         <div class="rd-row"><button data-t="full" title="Во весь экран (F)">⛶</button><button data-t="close" class="x" title="Закрыть (Esc)">✕ Закрыть</button></div>
       </div>
-      <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>в сети</span><span><i style="background:${C.down}"></i>недоступен</span><span><i style="background:${C.warn}"></i>проверка / предупр.</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>агент</span></div></div>
+      <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>в сети</span><span><i style="background:${C.down}"></i>недоступен</span><span><i style="background:${C.warn}"></i>проверка / предупр.</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>агент</span><span><i class="ring"></i>цвет кольца — сеть (роутер и всё за ним)</span></div></div>
       <div class="rd-hud br rd-down"></div>
       <div class="rd-tip"></div>`;
     document.body.appendChild(el);

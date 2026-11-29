@@ -364,13 +364,21 @@ func (a *App) setupTray() {
 		case menuOpen:
 			a.OpenUI()
 		case menuAck:
-			a.Ack("")
+			if a.clientMode() {
+				go a.remoteAction("ack", map[string]string{"id": ""})
+			} else {
+				a.Ack("")
+			}
 		case menuMute:
 			a.mu.Lock()
 			a.soundOff = !a.soundOff
 			a.mu.Unlock()
 		case menuCheckAll:
-			a.CheckNow("")
+			if a.clientMode() {
+				go a.remoteAction("check", map[string]string{"id": ""})
+			} else {
+				a.CheckNow("")
+			}
 		case menuUpdate:
 			a.mu.RLock()
 			avail := a.update.Available

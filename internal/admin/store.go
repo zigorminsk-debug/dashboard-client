@@ -88,6 +88,16 @@ type Settings struct {
 	WatchdogEnabled bool   `json:"watchdogEnabled"`
 
 	WinboxPath string `json:"winboxPath"`
+
+	// Server and workstations (see remote.go). Role "client" = this computer
+	// is a workstation of another NetMonitor server.
+	Role           string       `json:"role,omitempty"`
+	RemoteAllow    bool         `json:"remoteAllow"`
+	RemoteUsers    []RemoteUser `json:"remoteUsers,omitempty"`
+	RemoteServer   string       `json:"remoteServer,omitempty"` // https://host:port
+	RemoteFP       string       `json:"remoteFp,omitempty"`
+	RemoteToken    string       `json:"remoteToken,omitempty"`
+	RemoteTokenEnc string       `json:"remoteTokenEnc,omitempty"`
 }
 
 func defaultSettings() Settings {
@@ -385,6 +395,7 @@ func loadData(dir string) (*dataFile, error) {
 	}
 	fixSettings(s)
 	s.DataBackupPassword = unprotect(s.DataBackupPasswordEnc)
+	s.RemoteToken = unprotect(s.RemoteTokenEnc)
 	for _, c := range d.Clients {
 		c.Secrets = unprotect(c.SecretsEnc)
 		if c.AgentKey == "" {
@@ -430,6 +441,8 @@ func saveData(dir string, d *dataFile) error {
 	out := dataFile{Version: d.Version, Settings: d.Settings}
 	out.Settings.DataBackupPasswordEnc = protect(d.Settings.DataBackupPassword)
 	out.Settings.DataBackupPassword = ""
+	out.Settings.RemoteTokenEnc = protect(d.Settings.RemoteToken)
+	out.Settings.RemoteToken = ""
 	for _, c := range d.Clients {
 		cc := *c
 		cc.SecretsEnc = protect(c.Secrets)
