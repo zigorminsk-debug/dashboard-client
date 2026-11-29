@@ -1,0 +1,508 @@
+'use strict';
+// ---------------------------------------------------------------- radar
+// Full-screen animated radar: every host of every client is a blip, the
+// rotating beam "polls" the nodes it passes (a real check is requested for
+// each host), the blip flashes with the result.
+const Radar = (() => {
+  const C = { face: '#0a224a', face2: '#061633', rim: '#142a5c', acc: '#2ee8a5', up: '#2ee8a5', down: '#ff4d5e', warn: '#ffc94d', off: '#6f7f9f', chk: '#e8fff6' };
+  const TAU = Math.PI * 2;
+  const SPEEDS = { slow: 20, normal: 10, fast: 5 };
+  const pref = (k, d) => { try { const v = localStorage.getItem('radar.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
+  const setPref = (k, v) => { try { localStorage.setItem('radar.' + k, JSON.stringify(v)); } catch (e) { } };
+
+  let el, cv, ctx, raf = 0, timer = 0, open = false;
+  let W = 0, H = 0, DPR = 1, cx = 0, cy = 0, R = 0;
+  let st = null, nodes = [], sectors = [], byId = {};
+  let t0 = 0, beam = 0, prevBeam = 0, rev = 0, polledRev = 0, polledLast = 0;
+  let speed = pref('speed', 'normal'), poll = pref('poll', true), sound = pref('sound', false), labels = pref('labels', true);
+  let hover = null, sprites = {}, audio = null, queue = [], sending = false;
+
+  // ---- data ------------------------------------------------------------
+  function nodeState(h) {
+    const s = h.status || {};
+    if (!h.enabled || s.state === 'disabled') return 'off';
+    if (s.state === 'paused') return 'off';
+    if (s.state === 'down') return s.dependent ? 'dep' : 'down';
+    if (s.state === 'up') return (s.snmp && s.snmp.ifs || []).some(i => i.watched && !i.up) ? 'warn' : 'up';
+    return 'unk';
+  }
+  function colorOf(n) {
+    return { up: C.up, down: C.down, dep: C.down, warn: C.warn, unk: C.warn, off: C.off }[n.state] || C.off;
+  }
+  // build places every node; positions stay stable between refreshes as long
+  // as the set of nodes does not change
+  function build(state) {
+    st = state;
+    const old = byId;
+    const clients = [...(state.clients || [])].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    const agentsBy = {};
+    (state.agents || []).forEach(a => (agentsBy[a.clientId || ''] = agentsBy[a.clientId || ''] || []).push(a));
+    const groups = clients.map(c => ({ id: c.id, name: c.name, paused: c.paused, hosts: c.hosts || [], agents: agentsBy[c.id] || [] }));
+    if (agentsBy[''] && agentsBy[''].length) groups.push({ id: '', name: 'Без клиента', hosts: [], agents: agentsBy[''] });
+    const list = groups.filter(g => g.hosts.length + g.agents.length);
+    const total = list.reduce((s, g) => s + Math.max(1, g.hosts.length + g.agents.length), 0) || 1;
+    const gap = list.length > 1 ? Math.min(0.06, 0.5 / list.length) : 0;
+    let a = 0;
+    nodes = []; sectors = []; byId = {};
+    for (const g of list) {
+      const n = g.hosts.length + g.agents.length;
+      const w = TAU * Math.max(1, n) / total;
+      const start = a + gap / 2, width = w - gap;
+      // order hosts as a tree (children next to their parent), depth -> ring
+      const ids = new Set(g.hosts.map(h => h.id));
+      const kids = {};
+      g.hosts.forEach(h => { const p = h.parentId && ids.has(h.parentId) && h.parentId !== h.id ? h.parentId : ''; (kids[p] = kids[p] || []).push(h); });
+      const order = [], seen = new Set();
+      const walk = (p, d) => (kids[p] || []).sort((x, y) => (y.kind === 'router') - (x.kind === 'router') || (x.name || '').localeCompare(y.name || '', 'ru')).forEach(h => {
+        if (seen.has(h.id)) return; seen.add(h.id); order.push([h, d]); walk(h.id, d + 1);
+      });
+      walk('', 0);
+      g.hosts.forEach(h => { if (!seen.has(h.id)) order.push([h, 1]); });
+      const items = order.map(([h, d]) => ({ type: 'host', id: h.id, h, depth: d }))
+        .concat(g.agents.map(ag => ({ type: 'agent', id: 'agent:' + ag.id, ag, depth: 3 })));
+      // tree layout: leaves take evenly spaced slots, a parent sits at the
+      // middle of its children (a fan from the router to its devices)
+      const hasKids = it => it.type === 'host' && (kids[it.h.id] || []).some(k => seen.has(k.id));
+      const leaves = items.filter(it => !hasKids(it));
+      const angOf = {};
+      leaves.forEach((it, i) => angOf[it.id] = start + (i + 0.5) / leaves.length * width);
+      const place = id => {
+        if (angOf[id] !== undefined) return angOf[id];
+        const ch = (kids[id] || []).filter(k => seen.has(k.id)).map(k => place(k.id));
+        return (angOf[id] = ch.length ? ch.reduce((x, y) => x + y, 0) / ch.length : start + width / 2);
+      };
+      items.forEach((it, i) => {
+        const ang = place(it.id);
+        let r;
+        if (it.type === 'agent') r = 0.88;
+        else if (it.depth === 0) r = it.h.kind === 'router' || kids[it.h.id] ? 0.34 : 0.6;
+        else r = [0.34, 0.6, 0.8, 0.88][Math.min(it.depth, 3)];
+        if (leaves.length > 6 && !hasKids(it)) r += (leaves.indexOf(it) % 2 ? 0.035 : -0.035);
+        const prev = old[it.id] || {};
+        const nd = Object.assign(prev, it, { ang, r, client: g.name, clientId: g.id });
+        if (it.type === 'host') {
+          nd.state = g.paused ? 'off' : nodeState(it.h);
+          nd.name = it.h.name || (KINDS[it.h.kind] || KINDS.other)[1];
+          nd.icon = kindIcon(it.h.kind);
+          const lc = it.h.status && it.h.status.lastCheck;
+          if (prev.lastCheck && lc && lc !== prev.lastCheck) { nd.resultAt = performance.now(); nd.pending = false; }
+          nd.lastCheck = lc;
+          nd.checking = !!(it.h.status && it.h.status.checking);
+          nd.parentId = it.h.parentId || '';
+        } else {
+          nd.state = !it.ag.online ? 'down' : it.ag.problems ? 'warn' : 'up';
+          nd.name = it.ag.hostname;
+          nd.icon = '⛁';
+        }
+        nodes.push(nd); byId[it.id] = nd;
+      });
+      const bad = items.some(it => byId[it.id].state === 'down');
+      sectors.push({ start: a, end: a + w, mid: start + width / 2, name: g.name, id: g.id, bad, paused: g.paused });
+      a += w;
+    }
+    hud();
+  }
+
+  // ---- geometry --------------------------------------------------------
+  const xy = (ang, r) => [cx + Math.sin(ang) * r * R, cy - Math.cos(ang) * r * R];
+  function resize() {
+    DPR = Math.min(window.devicePixelRatio || 1, 2);
+    W = el.clientWidth; H = el.clientHeight;
+    cv.width = W * DPR; cv.height = H * DPR;
+    cv.style.width = W + 'px'; cv.style.height = H + 'px';
+    cx = W / 2; cy = H / 2 + 6;
+    R = Math.max(80, Math.min(W, H) / 2 - Math.max(46, Math.min(W, H) * 0.075));
+    sprites = {};
+  }
+  function sprite(color) {
+    const k = color + '|' + Math.round(R);
+    if (sprites[k]) return sprites[k];
+    const s = Math.max(28, Math.round(R * 0.09)) * DPR;
+    const c = document.createElement('canvas'); c.width = c.height = s * 2;
+    const g = c.getContext('2d');
+    const gr = g.createRadialGradient(s, s, 0, s, s, s);
+    gr.addColorStop(0, color); gr.addColorStop(0.18, color); gr.addColorStop(0.32, hexA(color, 0.45)); gr.addColorStop(1, hexA(color, 0));
+    g.fillStyle = gr; g.fillRect(0, 0, s * 2, s * 2);
+    return (sprites[k] = { c, s: s / DPR });
+  }
+  function hexA(hex, a) {
+    const n = parseInt(hex.slice(1), 16);
+    return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
+  }
+
+  // ---- drawing ---------------------------------------------------------
+  function drawStatic(now) {
+    // background
+    const bg = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, Math.max(W, H) * 0.75);
+    bg.addColorStop(0, '#0b1d40'); bg.addColorStop(1, '#020814');
+    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    // bezel
+    ctx.beginPath(); ctx.arc(cx, cy, R * 1.075, 0, TAU);
+    const rim = ctx.createLinearGradient(0, cy - R, 0, cy + R);
+    rim.addColorStop(0, '#1d3b7a'); rim.addColorStop(1, '#0e1f45');
+    ctx.fillStyle = rim; ctx.fill();
+    ctx.beginPath(); ctx.arc(cx, cy, R * 1.02, 0, TAU); ctx.fillStyle = '#05112a'; ctx.fill();
+    // face
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU);
+    const fg = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
+    fg.addColorStop(0, '#0e2a5a'); fg.addColorStop(1, C.face2);
+    ctx.fillStyle = fg; ctx.fill();
+    // degree ticks on the bezel
+    ctx.save(); ctx.translate(cx, cy);
+    for (let d = 0; d < 360; d += 5) {
+      const a = d / 180 * Math.PI, long = d % 30 === 0;
+      ctx.strokeStyle = hexA(C.acc, long ? 0.7 : 0.3); ctx.lineWidth = long ? 1.6 : 1;
+      ctx.beginPath(); ctx.moveTo(Math.sin(a) * R * 1.022, -Math.cos(a) * R * 1.022);
+      ctx.lineTo(Math.sin(a) * R * (long ? 1.055 : 1.04), -Math.cos(a) * R * (long ? 1.055 : 1.04)); ctx.stroke();
+    }
+    ctx.restore();
+    // rings and cross
+    ctx.strokeStyle = hexA(C.acc, 0.32); ctx.lineWidth = 1.2;
+    for (const k of [0.25, 0.5, 0.75, 1]) { ctx.beginPath(); ctx.arc(cx, cy, R * k, 0, TAU); ctx.stroke(); }
+    ctx.beginPath(); ctx.moveTo(cx - R, cy); ctx.lineTo(cx + R, cy); ctx.moveTo(cx, cy - R); ctx.lineTo(cx, cy + R); ctx.stroke();
+    ctx.strokeStyle = hexA(C.acc, 0.12); ctx.setLineDash([3, 6]);
+    ctx.beginPath();
+    for (const a of [Math.PI / 4, 3 * Math.PI / 4]) { const [x1, y1] = xy(a, 1), [x2, y2] = xy(a + Math.PI, 1); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
+    ctx.stroke(); ctx.setLineDash([]);
+    // client sectors
+    if (sectors.length > 1) {
+      ctx.strokeStyle = hexA(C.acc, 0.22); ctx.lineWidth = 1; ctx.setLineDash([2, 5]);
+      ctx.beginPath();
+      for (const s of sectors) { const [x1, y1] = xy(s.start, 0.16), [x2, y2] = xy(s.start, 1); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); }
+      ctx.stroke(); ctx.setLineDash([]);
+    }
+    // client labels outside the bezel
+    const fs = Math.max(11, Math.min(15, R * 0.035));
+    ctx.font = `600 ${fs}px Segoe UI, system-ui, sans-serif`;
+    ctx.textBaseline = 'middle';
+    for (const s of sectors) {
+      const arc = (s.end - s.start) * R * 1.13;
+      let name = s.name;
+      if (ctx.measureText(name).width > arc * 1.6 && sectors.length > 1) {
+        if (arc < 34) continue;
+        while (name.length > 3 && ctx.measureText(name + '…').width > arc * 1.6) name = name.slice(0, -1);
+        name += '…';
+      }
+      const [x, y] = xy(s.mid, 1.13);
+      const sx = Math.sin(s.mid);
+      ctx.textAlign = Math.abs(sx) < 0.3 ? 'center' : sx > 0 ? 'left' : 'right';
+      ctx.fillStyle = s.bad ? C.down : s.paused ? C.off : hexA(C.acc, 0.85);
+      ctx.fillText((s.paused ? '⏸ ' : '') + name, x, y);
+    }
+  }
+
+  function drawSweep() {
+    const trail = 1.15; // radians of afterglow behind the beam
+    ctx.save();
+    ctx.beginPath(); ctx.arc(cx, cy, R, 0, TAU); ctx.clip();
+    if (ctx.createConicGradient) {
+      const g = ctx.createConicGradient(beam - trail - Math.PI / 2, cx, cy);
+      const f = trail / TAU;
+      g.addColorStop(0, hexA(C.acc, 0)); g.addColorStop(f * 0.6, hexA(C.acc, 0.08)); g.addColorStop(f * 0.97, hexA(C.acc, 0.42));
+      g.addColorStop(f, hexA(C.acc, 0.55)); g.addColorStop(Math.min(1, f + 0.001), hexA(C.acc, 0)); g.addColorStop(1, hexA(C.acc, 0));
+      ctx.fillStyle = g; ctx.fillRect(cx - R, cy - R, R * 2, R * 2);
+    } else {
+      for (let i = 0; i < 40; i++) {
+        const a1 = beam - trail * (i + 1) / 40, a2 = beam - trail * i / 40;
+        ctx.beginPath(); ctx.moveTo(cx, cy); ctx.arc(cx, cy, R, a1 - Math.PI / 2, a2 - Math.PI / 2); ctx.closePath();
+        ctx.fillStyle = hexA(C.acc, 0.5 * Math.pow(1 - i / 40, 2) / 4); ctx.fill();
+      }
+    }
+    // leading edge
+    const [ex, ey] = xy(beam, 1);
+    ctx.shadowColor = C.acc; ctx.shadowBlur = 14;
+    ctx.strokeStyle = '#a9ffe0'; ctx.lineWidth = 2.2;
+    ctx.beginPath(); ctx.moveTo(cx, cy); ctx.lineTo(ex, ey); ctx.stroke();
+    ctx.restore();
+    // hub
+    ctx.beginPath(); ctx.arc(cx, cy, Math.max(3, R * 0.012), 0, TAU); ctx.fillStyle = '#a9ffe0'; ctx.fill();
+  }
+
+  function drawNodes(now) {
+    const dot = Math.max(3.5, Math.min(8, R * 0.017));
+    // links parent -> child
+    ctx.lineWidth = 1.2;
+    for (const n of nodes) {
+      if (n.type !== 'host' || !n.parentId) continue;
+      const p = byId[n.parentId]; if (!p) continue;
+      const [x1, y1] = xy(p.ang, p.r), [x2, y2] = xy(n.ang, n.r);
+      const bad = p.state === 'down';
+      ctx.strokeStyle = bad ? hexA(C.down, 0.45) : hexA(C.acc, 0.2);
+      ctx.setLineDash(bad ? [4, 4] : []);
+      ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke();
+    }
+    ctx.setLineDash([]);
+    const fs = Math.max(10, Math.min(13, R * 0.028));
+    ctx.font = `${fs}px Segoe UI, system-ui, sans-serif`; ctx.textBaseline = 'middle';
+    const showLabels = labels && nodes.length <= 80;
+    for (const n of nodes) {
+      const [x, y] = xy(n.ang, n.r);
+      n.x = x; n.y = y;
+      const col = colorOf(n);
+      let d = beam - n.ang; d = ((d % TAU) + TAU) % TAU;            // radians since the beam passed
+      let glow = 0.28 + 0.72 * Math.pow(Math.max(0, 1 - d / (TAU * 0.85)), 2.2);
+      const down = n.state === 'down';
+      if (down) glow = Math.max(glow, 0.65 + 0.35 * Math.sin(now / 160));
+      if (n.state === 'off') glow = Math.min(glow, 0.5);
+      // pulsing alarm rings
+      if (down) {
+        const k = (now % 1400) / 1400;
+        ctx.strokeStyle = hexA(C.down, 0.7 * (1 - k)); ctx.lineWidth = 2;
+        ctx.beginPath(); ctx.arc(x, y, dot * (1.4 + 3.2 * k), 0, TAU); ctx.stroke();
+      }
+      // ripple when the beam hits the node
+      if (n.hitAt && now - n.hitAt < 900) {
+        const k = (now - n.hitAt) / 900;
+        ctx.strokeStyle = hexA(C.acc, 0.8 * (1 - k)); ctx.lineWidth = 1.5;
+        ctx.beginPath(); ctx.arc(x, y, dot * (1 + 4 * k), 0, TAU); ctx.stroke();
+      }
+      // result flash
+      if (n.resultAt && now - n.resultAt < 1200) {
+        const k = (now - n.resultAt) / 1200;
+        ctx.strokeStyle = hexA(n.state === 'up' ? '#b6ffe6' : C.down, 0.95 * (1 - k)); ctx.lineWidth = 3 * (1 - k) + 1;
+        ctx.beginPath(); ctx.arc(x, y, dot * (1.3 + 1.8 * k), 0, TAU); ctx.stroke();
+        glow = 1;
+      }
+      const sp = sprite(col);
+      ctx.globalAlpha = glow;
+      const s = sp.s * (down ? 1.25 : 1) * (dot / 6);
+      ctx.drawImage(sp.c, x - s, y - s, s * 2, s * 2);
+      ctx.globalAlpha = 1;
+      ctx.beginPath(); ctx.arc(x, y, dot * (n.type === 'agent' ? 0.7 : 1), 0, TAU);
+      ctx.fillStyle = col; ctx.globalAlpha = Math.max(0.55, glow); ctx.fill(); ctx.globalAlpha = 1;
+      if (n.type === 'agent') { ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(x - dot * 1.25, y - dot * 1.25, dot * 2.5, dot * 2.5); }
+      // polling in progress
+      if (n.pending && now - n.sentAt > 12000) n.pending = false;
+      if (n.checking || n.pending) {
+        const a = now / 180;
+        ctx.strokeStyle = hexA(C.chk, 0.85); ctx.lineWidth = 1.6;
+        ctx.beginPath(); ctx.arc(x, y, dot * 1.9, a, a + 1.6); ctx.stroke();
+      }
+      if (n === hover) { ctx.strokeStyle = '#fff'; ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(x, y, dot * 2.4, 0, TAU); ctx.stroke(); }
+      if (showLabels || down || n === hover) {
+        const right = Math.sin(n.ang) >= -0.05, below = n.r < 0.45; // inner ring: label under the dot
+        ctx.textAlign = below ? 'center' : right ? 'left' : 'right';
+        ctx.fillStyle = down ? '#ffb3ba' : n.state === 'off' ? hexA('#c9d4ea', 0.5) : hexA('#d8fff1', 0.35 + 0.6 * glow);
+        let txt = n.name;
+        if (n.type === 'host' && n.state === 'up' && n.h.status && n.h.status.latencyMs) txt += '  ' + (n.h.status.latencyMs < 1 ? '<1' : Math.round(n.h.status.latencyMs)) + ' мс';
+        if (below) ctx.fillText(txt, x, y + dot + fs * 0.95);
+        else ctx.fillText(txt, x + (right ? dot * 2 : -dot * 2), y);
+      }
+    }
+  }
+
+  // ---- beam polling ----------------------------------------------------
+  function crossed(a) {
+    // did the beam pass angle a between the previous and the current frame?
+    const span = ((beam - prevBeam) % TAU + TAU) % TAU;
+    const d = ((beam - a) % TAU + TAU) % TAU;
+    return d <= span && span < Math.PI;
+  }
+  function sweepHits(now) {
+    for (const n of nodes) {
+      if (!crossed(n.ang)) continue;
+      n.hitAt = now;
+      if (n.state === 'down' && sound) beep(n.type === 'agent' ? 330 : 440);
+      if (!poll || n.type !== 'host' || n.state === 'off') continue;
+      const gap = Math.max(4000, SPEEDS[speed] * 800);
+      if (n.sentAt && now - n.sentAt < gap) continue;
+      if (n.checking) continue;
+      n.sentAt = now; n.pending = true; polledRev++;
+      queue.push(n.id);
+    }
+    if (queue.length && !sending) flush();
+  }
+  async function flush() {
+    sending = true;
+    while (queue.length && open) {
+      const batch = queue.splice(0, 6).filter(Boolean); // an empty id would check everything
+      await Promise.all(batch.map(id => api('POST', 'check', { id }).catch(() => { })));
+    }
+    sending = false;
+  }
+  function beep(f) {
+    try {
+      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
+      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
+      o.type = 'sine'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f / 2, t + 0.18);
+      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
+      o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t + 0.25);
+    } catch (e) { }
+  }
+
+  // ---- loop --------------------------------------------------------------
+  function frame() {
+    if (!open) return;
+    const now = performance.now();
+    raf = requestAnimationFrame(frame);
+    if (document.hidden) return;
+    const period = SPEEDS[speed] * 1000;
+    const pos = (now - t0) / period;
+    prevBeam = beam;
+    beam = (pos % 1) * TAU;
+    const r = Math.floor(pos);
+    if (r !== rev) { rev = r; polledLast = polledRev; polledRev = 0; hudRev(); }
+    ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
+    drawStatic(now);
+    drawSweep();
+    drawNodes(now);
+    sweepHits(now);
+    if (!nodes.length) {
+      ctx.fillStyle = hexA('#d8fff1', 0.7); ctx.textAlign = 'center'; ctx.font = '15px Segoe UI, system-ui, sans-serif';
+      ctx.fillText('Узлов пока нет — добавьте клиентов и их оборудование', cx, cy + R * 0.5);
+    }
+  }
+  async function refresh() {
+    try { build(await api('GET', 'state')); } catch (e) { }
+  }
+
+  // ---- HUD ---------------------------------------------------------------
+  function hud() {
+    if (!el) return;
+    const hosts = nodes.filter(n => n.type === 'host'), ags = nodes.filter(n => n.type === 'agent');
+    const cnt = s => hosts.filter(n => n.state === s).length;
+    const down = nodes.filter(n => n.state === 'down');
+    el.querySelector('.rd-stats').innerHTML = `
+      <div><b>${hosts.length}</b><span>узлов</span></div>
+      <div class="ok"><b>${cnt('up')}</b><span>в сети</span></div>
+      <div class="${down.length ? 'bad' : ''}"><b>${down.length}</b><span>недоступно</span></div>
+      <div><b>${cnt('dep')}</b><span>за упавшим роутером</span></div>
+      <div><b>${cnt('off')}</b><span>обслуживание / откл.</span></div>
+      ${ags.length ? `<div><b>${ags.filter(n => n.state === 'up' || n.state === 'warn').length}/${ags.length}</b><span>агентов на связи</span></div>` : ''}`;
+    el.querySelector('.rd-down').innerHTML = down.length
+      ? `<h4>Недоступны</h4>${down.slice(0, 14).map(n => `<a data-node="${esc(n.id)}"><i></i>${esc(n.client)} · ${esc(n.name)}${n.h && n.h.status && n.h.status.since ? `<span>${dur((Date.now() - new Date(n.h.status.since)) / 1000)}</span>` : ''}</a>`).join('')}${down.length > 14 ? `<div class="more">и ещё ${down.length - 14}</div>` : ''}`
+      : `<h4 class="okh">Все узлы на связи</h4>`;
+    el.querySelectorAll('.rd-down [data-node]').forEach(a => a.onclick = () => go(byId[a.dataset.node]));
+  }
+  function hudRev() {
+    if (!el) return;
+    el.querySelector('.rd-rev').textContent = `оборот ${rev + 1} · луч ${SPEEDS[speed]} с` + (poll ? ` · опрошено за прошлый оборот: ${polledLast}` : ' · опрос выключен');
+  }
+  function controls() {
+    el.querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', b.dataset.speed === speed));
+    el.querySelector('[data-t=poll]').classList.toggle('on', poll);
+    el.querySelector('[data-t=sound]').classList.toggle('on', sound);
+    el.querySelector('[data-t=sound]').textContent = sound ? '🔊 Звук' : '🔈 Звук';
+    el.querySelector('[data-t=labels]').classList.toggle('on', labels);
+    hudRev();
+  }
+  function tip(n, mx, my) {
+    const t = el.querySelector('.rd-tip');
+    if (!n) { t.style.display = 'none'; return; }
+    let body;
+    if (n.type === 'host') {
+      const s = n.h.status || {};
+      const stt = n.state === 'dep' ? 'недоступен (за упавшим «' + s.dependent + '»)' : (STATE[s.state] || s.state || '');
+      body = `<b>${n.icon} ${esc(n.name)}</b><div class="c">${esc(n.client)}</div>
+        <div>${esc(stt)}${s.state === 'up' && s.latencyMs ? ' · ' + (s.latencyMs < 1 ? '<1' : s.latencyMs.toFixed(0)) + ' мс' : ''}</div>
+        ${n.h.address ? `<div class="m">${esc(n.h.address)}</div>` : ''}
+        ${s.lastCheck && !s.lastCheck.startsWith('0001') ? `<div class="m">проверен ${fmtTime(s.lastCheck)}</div>` : ''}
+        ${s.lastError && s.state === 'down' ? `<div class="e">${esc(s.lastError.slice(0, 140))}</div>` : ''}
+        <div class="m">щелчок — открыть карточку</div>`;
+    } else {
+      body = `<b>⛁ ${esc(n.name)}</b><div class="c">${esc(n.client)} · агент</div><div>${n.ag.online ? 'на связи' : 'нет связи с ' + fmtTime(n.ag.lastSeen)}</div>
+        <div class="m">ЦП ${Math.round(n.ag.cpu || 0)}% · ОЗУ ${Math.round(n.ag.mem || 0)}%${n.ag.problems ? ' · проблем: ' + n.ag.problems : ''}</div>`;
+    }
+    t.innerHTML = body; t.style.display = 'block';
+    const w = t.offsetWidth, h = t.offsetHeight;
+    t.style.left = Math.min(W - w - 10, mx + 16) + 'px';
+    t.style.top = Math.min(H - h - 10, my + 14) + 'px';
+  }
+  function pick(mx, my) {
+    let best = null, bd = 18 * 18;
+    for (const n of nodes) { const d = (n.x - mx) ** 2 + (n.y - my) ** 2; if (d < bd) { bd = d; best = n; } }
+    return best;
+  }
+  function go(n) {
+    if (!n) return;
+    close();
+    if (n.type === 'agent') { location.hash = '#/agent/' + n.ag.id; return; }
+    location.hash = '#/client/' + n.clientId;
+    setTimeout(() => { const h = n.h; if (h && typeof hostInfo === 'function') hostInfo(h); }, 700);
+  }
+
+  // ---- open / close --------------------------------------------------------
+  function mount() {
+    el = document.createElement('div');
+    el.id = 'radar';
+    el.innerHTML = `<canvas></canvas>
+      <div class="rd-hud tl"><div class="rd-title"><img src="/favicon.png" alt="">РАДАР <span>NetMonitor</span></div><div class="rd-clock"></div><div class="rd-rev"></div></div>
+      <div class="rd-hud tr">
+        <div class="rd-row"><button data-speed="slow">Медленно</button><button data-speed="normal">Обычно</button><button data-speed="fast">Быстро</button></div>
+        <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку каждого узла, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound" title="Сигнал, когда луч проходит над недоступным узлом">🔈 Звук</button></div>
+        <div class="rd-row"><button data-t="full" title="Во весь экран (F)">⛶</button><button data-t="close" class="x" title="Закрыть (Esc)">✕ Закрыть</button></div>
+      </div>
+      <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>в сети</span><span><i style="background:${C.down}"></i>недоступен</span><span><i style="background:${C.warn}"></i>проверка / предупр.</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>агент</span></div></div>
+      <div class="rd-hud br rd-down"></div>
+      <div class="rd-tip"></div>`;
+    document.body.appendChild(el);
+    cv = el.querySelector('canvas'); ctx = cv.getContext('2d');
+    el.querySelectorAll('[data-speed]').forEach(b => b.onclick = () => {
+      const now = performance.now(), frac = beam / TAU;
+      speed = b.dataset.speed; setPref('speed', speed);
+      t0 = now - frac * SPEEDS[speed] * 1000; // keep the beam where it is
+      rev = Math.floor((now - t0) / (SPEEDS[speed] * 1000));
+      controls();
+    });
+    el.querySelector('[data-t=poll]').onclick = () => { poll = !poll; setPref('poll', poll); controls(); };
+    el.querySelector('[data-t=sound]').onclick = () => { sound = !sound; setPref('sound', sound); if (sound) beep(660); controls(); };
+    el.querySelector('[data-t=labels]').onclick = () => { labels = !labels; setPref('labels', labels); controls(); };
+    el.querySelector('[data-t=full]').onclick = () => fullscreen(!document.fullscreenElement);
+    el.querySelector('[data-t=close]').onclick = close;
+    cv.onmousemove = e => { const r = cv.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; hover = pick(mx, my); cv.style.cursor = hover ? 'pointer' : 'default'; tip(hover, mx, my); };
+    cv.onmouseleave = () => { hover = null; tip(null); };
+    cv.onclick = e => { const r = cv.getBoundingClientRect(); go(pick(e.clientX - r.left, e.clientY - r.top)); };
+  }
+  function fullscreen(on) {
+    try {
+      if (on && !document.fullscreenElement && el.requestFullscreen) el.requestFullscreen().catch(() => { });
+      else if (!on && document.fullscreenElement) document.exitFullscreen().catch(() => { });
+    } catch (e) { }
+  }
+  function onKey(e) {
+    if (!open) return;
+    if (e.key === 'Escape' && !document.fullscreenElement) { e.preventDefault(); close(); }
+    else if (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А') fullscreen(!document.fullscreenElement);
+    else if (e.key === ' ') { e.preventDefault(); poll = !poll; setPref('poll', poll); controls(); }
+  }
+  function clock() {
+    const c = el && el.querySelector('.rd-clock');
+    if (c) { const d = new Date(); c.textContent = d.toLocaleDateString('ru-RU', { weekday: 'short', day: '2-digit', month: '2-digit' }) + ' · ' + d.toLocaleTimeString('ru-RU'); }
+  }
+  function show() {
+    if (open) return;
+    if (!el) mount();
+    open = true;
+    el.style.display = 'block';
+    document.body.classList.add('radar-open');
+    resize();
+    t0 = performance.now(); beam = prevBeam = 0; rev = 0; polledRev = polledLast = 0;
+    controls();
+    if (S.st) build(S.st);
+    refresh();
+    clearInterval(timer);
+    timer = setInterval(() => { refresh(); clock(); }, 1500);
+    clock();
+    fullscreen(true);
+    raf = requestAnimationFrame(frame);
+  }
+  function close() {
+    if (!open) return;
+    open = false;
+    cancelAnimationFrame(raf); clearInterval(timer);
+    fullscreen(false);
+    el.style.display = 'none';
+    document.body.classList.remove('radar-open');
+    hover = null; tip(null);
+    queue = [];
+  }
+  window.addEventListener('resize', () => { if (open) resize(); });
+  document.addEventListener('keydown', onKey);
+  document.addEventListener('keydown', e => {
+    if (open || e.ctrlKey || e.altKey || e.metaKey) return;
+    const tg = e.target && e.target.tagName;
+    if (tg === 'INPUT' || tg === 'TEXTAREA' || tg === 'SELECT' || !$('#modal').classList.contains('hidden')) return;
+    if (e.key === 'r' || e.key === 'R' || e.key === 'к' || e.key === 'К') { e.preventDefault(); show(); }
+  });
+  return { show, close, get open() { return open; } };
+})();

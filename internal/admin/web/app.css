@@ -187,3 +187,50 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--card
 .ifs { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
 .errc { color: var(--err); } .warnc { color: var(--warn); }
 @media print { .sidebar, .toolbar .btn, #banner { display: none !important; } }
+
+/* radar */
+.radar-nav i { color: var(--accent); }
+.radar-btn { border-color: var(--accent); color: var(--link); }
+#radar { position: fixed; inset: 0; z-index: 1000; display: none; background: #020814; color: #d8fff1; overflow: hidden; user-select: none; font-family: 'Segoe UI', system-ui, sans-serif; }
+#radar canvas { position: absolute; inset: 0; display: block; }
+body.radar-open { overflow: hidden; }
+.rd-hud { position: absolute; z-index: 2; font-size: 12px; }
+.rd-hud.tl { left: 22px; top: 18px; }
+.rd-hud.tr { right: 18px; top: 16px; display: flex; flex-direction: column; gap: 6px; align-items: flex-end; }
+.rd-hud.bl { left: 22px; bottom: 18px; }
+.rd-hud.br { right: 22px; bottom: 18px; max-width: 330px; }
+.rd-title { display: flex; align-items: center; gap: 9px; font-size: 20px; font-weight: 700; letter-spacing: 4px; color: #2ee8a5; text-shadow: 0 0 14px rgba(46,232,165,.55); }
+.rd-title img { width: 28px; height: 28px; }
+.rd-title span { font-size: 12px; letter-spacing: 1px; color: rgba(216,255,241,.55); font-weight: 400; }
+.rd-clock { margin-top: 6px; font-size: 15px; font-variant-numeric: tabular-nums; color: rgba(216,255,241,.85); }
+.rd-rev { margin-top: 2px; color: rgba(216,255,241,.5); }
+.rd-row { display: flex; gap: 4px; }
+.rd-row button { background: rgba(10,34,74,.75); border: 1px solid rgba(46,232,165,.3); color: #cfeee3; padding: 5px 10px; border-radius: 6px; font: inherit; cursor: pointer; backdrop-filter: blur(4px); }
+.rd-row button:hover { border-color: #2ee8a5; color: #fff; }
+.rd-row button.on { background: #2ee8a5; border-color: #2ee8a5; color: #062a1d; font-weight: 600; }
+.rd-row button.x { border-color: rgba(255,77,94,.5); }
+.rd-row button.x:hover { background: #ff4d5e; color: #fff; }
+.rd-stats { display: flex; gap: 18px; flex-wrap: wrap; max-width: 460px; }
+.rd-stats div { display: flex; flex-direction: column; }
+.rd-stats b { font-size: 26px; font-weight: 600; line-height: 1.1; color: #e8fff6; font-variant-numeric: tabular-nums; }
+.rd-stats .ok b { color: #2ee8a5; }
+.rd-stats .bad b { color: #ff4d5e; text-shadow: 0 0 12px rgba(255,77,94,.6); }
+.rd-stats span { color: rgba(216,255,241,.5); font-size: 11px; }
+.rd-legend { display: flex; gap: 12px; margin-top: 10px; color: rgba(216,255,241,.55); font-size: 11px; flex-wrap: wrap; }
+.rd-legend i { display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 5px; }
+.rd-legend i.sq { border-radius: 1px; border: 1.5px solid #2ee8a5; width: 7px; height: 7px; }
+.rd-down { background: rgba(5,17,42,.72); border: 1px solid rgba(46,232,165,.18); border-radius: 10px; padding: 10px 12px; backdrop-filter: blur(4px); }
+.rd-down h4 { margin: 0 0 6px; font-size: 11px; letter-spacing: 1.5px; text-transform: uppercase; color: #ff4d5e; }
+.rd-down h4.okh { color: #2ee8a5; margin: 0; }
+.rd-down a { display: flex; align-items: center; gap: 7px; padding: 3px 0; color: #ffd0d5; cursor: pointer; font-size: 12px; }
+.rd-down a:hover { color: #fff; }
+.rd-down a i { width: 7px; height: 7px; border-radius: 50%; background: #ff4d5e; box-shadow: 0 0 8px #ff4d5e; flex: none; animation: rdblink 1s infinite; }
+.rd-down a span { margin-left: auto; padding-left: 10px; color: rgba(255,208,213,.6); }
+.rd-down .more { color: rgba(216,255,241,.5); margin-top: 4px; }
+@keyframes rdblink { 50% { opacity: .3; } }
+.rd-tip { position: absolute; z-index: 3; display: none; pointer-events: none; background: rgba(5,17,42,.94); border: 1px solid rgba(46,232,165,.45); border-radius: 8px; padding: 8px 11px; font-size: 12px; max-width: 300px; box-shadow: 0 6px 24px rgba(0,0,0,.5); }
+.rd-tip b { font-size: 13px; color: #fff; }
+.rd-tip .c { color: #2ee8a5; margin-bottom: 3px; }
+.rd-tip .m { color: rgba(216,255,241,.55); }
+.rd-tip .e { color: #ff8a95; margin-top: 3px; }
+@media (max-width: 900px) { .rd-hud.br { display: none; } .rd-stats b { font-size: 20px; } }

@@ -13,6 +13,7 @@
     <div class="brand"><img src="/favicon.png" alt=""><div><b>NetMonitor</b><small id="ver"></small></div></div>
     <nav id="nav">
       <a href="#/" data-r="dash"><i>▦</i>Обзор</a>
+      <a href="#" id="radar-nav" class="radar-nav" onclick="Radar.show();return false" title="Радар на весь экран (клавиша R)"><i>◎</i>Радар</a>
       <a href="#/alerts" data-r="alerts"><i>⚠</i>Тревоги <span class="count" id="nav-alerts"></span></a>
       <a href="#/agents" data-r="agents"><i>⛁</i>Агенты <span class="count muted" id="nav-agents"></span></a>
       <a href="#/incidents" data-r="incidents"><i>✎</i>Инциденты <span class="count warn" id="nav-incidents"></span></a>
@@ -37,5 +38,6 @@
 <div id="modal" class="modal hidden"><div class="modal-box"><div id="modal-body"></div></div></div>
 <div id="toasts"></div>
 <script src="/app.js"></script>
+<script src="/radar.js"></script>
 </body>
 </html>

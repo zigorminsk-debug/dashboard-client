@@ -188,6 +188,7 @@ views.dash = {
         <div class="chips" id="flt">
           <span class="chip" data-f="all">Все</span><span class="chip" data-f="problems">Проблемы</span><span class="chip" data-f="paused">Обслуживание</span>
         </div>
+        <button class="btn radar-btn" onclick="Radar.show()" title="Радар на весь экран: луч по кругу опрашивает все узлы (клавиша R)">◎ Радар</button>
         <button class="btn" id="chk-all" title="Проверить все узлы сейчас">⟳ Проверить</button>
         <a class="btn primary" href="#/new">＋ Клиент</a>
       </div><div id="live"></div>`;
