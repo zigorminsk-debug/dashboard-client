@@ -36,7 +36,7 @@ import (
 //go:embed web
 var webFS embed.FS
 
-var favicon = assets.PNG(64, assets.ColorBrand)
+var favicon = assets.PNG(64, assets.StyleApp)
 
 // ---------------------------------------------------------------- GUI server
 

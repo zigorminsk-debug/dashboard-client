@@ -28,6 +28,7 @@ var (
 	procGetCursorPos             = user32.NewProc("GetCursorPos")
 	procSetForegroundWindow      = user32.NewProc("SetForegroundWindow")
 	procCreateIconFromResourceEx = user32.NewProc("CreateIconFromResourceEx")
+	procGetSystemMetrics         = user32.NewProc("GetSystemMetrics")
 	procDestroyIcon              = user32.NewProc("DestroyIcon")
 	procShellNotifyIconW         = shell32.NewProc("Shell_NotifyIconW")
 )
@@ -346,25 +347,35 @@ func (t *Tray) showMenu() {
 	}
 }
 
-// iconFromICO creates an HICON from the first image of an ICO file.
+// iconFromICO creates an HICON from the ICO image that best matches the
+// system small-icon size (16 px at 100% DPI, 20 at 125%, 24 at 150%, ...).
 func iconFromICO(ico []byte) uintptr {
 	if len(ico) < 22 {
 		return 0
 	}
-	w := int(ico[6])
-	h := int(ico[7])
-	if w == 0 {
-		w = 256
+	want := 16
+	if m, _, _ := procGetSystemMetrics.Call(49); m > 0 { // SM_CXSMICON
+		want = int(m)
 	}
-	if h == 0 {
-		h = 256
+	n := int(ico[4]) | int(ico[5])<<8
+	best, bestDim := -1, 0
+	for i := 0; i < n && 6+16*i+16 <= len(ico); i++ {
+		dim := int(ico[6+16*i])
+		if dim == 0 {
+			dim = 256
+		}
+		// smallest image >= wanted size, otherwise the largest one
+		if best < 0 || (dim >= want && (bestDim < want || dim < bestDim)) || (bestDim < want && dim > bestDim) {
+			best, bestDim = i, dim
+		}
 	}
-	size := int(uint32(ico[14]) | uint32(ico[15])<<8 | uint32(ico[16])<<16 | uint32(ico[17])<<24)
-	off := int(uint32(ico[18]) | uint32(ico[19])<<8 | uint32(ico[20])<<16 | uint32(ico[21])<<24)
-	if off+size > len(ico) {
+	e := ico[6+16*best:]
+	size := int(uint32(e[8]) | uint32(e[9])<<8 | uint32(e[10])<<16 | uint32(e[11])<<24)
+	off := int(uint32(e[12]) | uint32(e[13])<<8 | uint32(e[14])<<16 | uint32(e[15])<<24)
+	if off+size > len(ico) || size == 0 {
 		return 0
 	}
 	data := ico[off : off+size]
-	r, _, _ := procCreateIconFromResourceEx.Call(uintptr(unsafe.Pointer(&data[0])), uintptr(size), 1, 0x00030000, uintptr(w), uintptr(h), 0)
+	r, _, _ := procCreateIconFromResourceEx.Call(uintptr(unsafe.Pointer(&data[0])), uintptr(size), 1, 0x00030000, uintptr(want), uintptr(want), 0)
 	return r
 }
