@@ -45,8 +45,14 @@ const Radar = (() => {
     const clients = [...(state.clients || [])].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
     const agentsBy = {};
     (state.agents || []).forEach(a => (agentsBy[a.clientId || ''] = agentsBy[a.clientId || ''] || []).push(a));
-    const groups = clients.map(c => ({ id: c.id, name: c.name, paused: c.paused, hosts: c.hosts || [], agents: agentsBy[c.id] || [] }));
-    if (agentsBy[''] && agentsBy[''].length) groups.push({ id: '', name: 'Без клиента', hosts: [], agents: agentsBy[''] });
+    // an agent installed on a monitored server is drawn as that server's node
+    // (hostId comes from the server: same address, VPN address or name)
+    const groups = clients.map(c => {
+      const hosts = c.hosts || [], hid = new Set(hosts.map(h => h.id)), on = {};
+      const agents = (agentsBy[c.id] || []).filter(ag => { if (ag.hostId && hid.has(ag.hostId) && !on[ag.hostId]) { on[ag.hostId] = ag; return false; } return true; });
+      return { id: c.id, name: c.name, paused: c.paused, hosts, agents, on };
+    });
+    if (agentsBy[''] && agentsBy[''].length) groups.push({ id: '', name: 'Без клиента', hosts: [], agents: agentsBy[''], on: {} });
     const list = groups.filter(g => g.hosts.length + g.agents.length);
     const total = list.reduce((s, g) => s + Math.max(1, g.hosts.length + g.agents.length), 0) || 1;
     const gap = list.length > 1 ? Math.min(0.06, 0.5 / list.length) : 0;
@@ -97,6 +103,8 @@ const Radar = (() => {
         }
         if (it.type === 'host') {
           nd.state = g.paused ? 'off' : nodeState(it.h);
+          nd.ag = g.on[it.h.id] || null;
+          if (nd.ag && nd.state === 'up' && (!nd.ag.online || nd.ag.problems)) nd.state = 'warn';
           nd.name = it.h.name || (KINDS[it.h.kind] || KINDS.other)[1];
           nd.icon = kindIcon(it.h.kind);
           nd.addr = addrOf(it.h);
@@ -352,7 +360,7 @@ const Radar = (() => {
       ctx.globalAlpha = ga;
       ctx.beginPath(); ctx.arc(x, y, dot * (n.type === 'agent' ? 0.7 : n.isRoot ? 1.3 : 1), 0, TAU);
       ctx.fillStyle = col; ctx.globalAlpha = Math.max(0.55, glow) * ga; ctx.fill(); ctx.globalAlpha = ga;
-      if (n.type === 'agent') { ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(x - dot * 1.25, y - dot * 1.25, dot * 2.5, dot * 2.5); }
+      if (n.type === 'agent' || n.ag) { ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(x - dot * 1.25, y - dot * 1.25, dot * 2.5, dot * 2.5); }
       // polling in progress
       if (n.pending && now - n.sentAt > 12000) n.pending = false;
       if (n.checking || n.pending) {
@@ -501,7 +509,7 @@ const Radar = (() => {
   // ---- HUD ---------------------------------------------------------------
   function hud() {
     if (!el) return;
-    const hosts = nodes.filter(n => n.type === 'host'), ags = nodes.filter(n => n.type === 'agent');
+    const hosts = nodes.filter(n => n.type === 'host'), ags = nodes.filter(n => n.type === 'agent' || n.ag);
     const cnt = s => hosts.filter(n => n.state === s).length;
     const down = nodes.filter(n => n.state === 'down');
     el.querySelector('.rd-stats').innerHTML = `
@@ -510,7 +518,7 @@ const Radar = (() => {
       <div class="${down.length ? 'bad' : ''}"><b>${down.length}</b><span>недоступно</span></div>
       <div><b>${cnt('dep')}</b><span>за упавшим роутером</span></div>
       <div><b>${cnt('off')}</b><span>обслуживание / откл.</span></div>
-      ${ags.length ? `<div><b>${ags.filter(n => n.state === 'up' || n.state === 'warn').length}/${ags.length}</b><span>агентов на связи</span></div>` : ''}`;
+      ${ags.length ? `<div><b>${ags.filter(n => (n.ag || {}).online).length}/${ags.length}</b><span>агентов на связи</span></div>` : ''}`;
     el.querySelector('.rd-down').innerHTML = down.length
       ? `<h4>Недоступны</h4>${down.slice(0, 14).map(n => `<a data-node="${esc(n.id)}"><i></i>${esc(n.client)} · ${esc(n.name)}${n.h && n.h.status && n.h.status.since ? `<span>${dur((Date.now() - new Date(n.h.status.since)) / 1000)}</span>` : ''}</a>`).join('')}${down.length > 14 ? `<div class="more">и ещё ${down.length - 14}</div>` : ''}`
       : `<h4 class="okh">Все узлы на связи</h4>`;
@@ -547,7 +555,8 @@ const Radar = (() => {
         ${n.h.address || n.h.vpnIp ? `<div class="m">${esc(n.h.conn === 'vpn' ? vpnHostLabel(n.h) + ' ' + n.h.vpnIp : n.h.address)}${s.via === 'vpn' && n.h.conn !== 'vpn' ? ' · через ' + esc(s.viaLabel || 'VPN') : ''}</div>` : ''}
         ${s.lastCheck && !s.lastCheck.startsWith('0001') ? `<div class="m">проверен ${fmtTime(s.lastCheck)}</div>` : ''}
         ${s.lastError && s.state === 'down' ? `<div class="e">${esc(s.lastError.slice(0, 140))}</div>` : ''}
-        <div class="m">щелчок — открыть карточку</div>`;
+        ${n.ag ? `<div>⛁ агент ${esc(n.ag.hostname)}: ${n.ag.online ? 'на связи' : '<span style="color:' + C.down + '">нет связи с ' + fmtTime(n.ag.lastSeen) + '</span>'}</div><div class="m">ЦП ${Math.round(n.ag.cpu || 0)}% · ОЗУ ${Math.round(n.ag.mem || 0)}%${n.ag.problems ? ' · проблем: ' + n.ag.problems : ''}</div>` : ''}
+        <div class="m">щелчок — открыть карточку${n.ag ? ', Shift+щелчок — страница агента' : ''}</div>`;
     } else {
       body = `<b>⛁ ${esc(n.name)}</b><div class="c">${esc(n.client)} · агент</div><div>${n.ag.online ? 'на связи' : 'нет связи с ' + fmtTime(n.ag.lastSeen)}</div>
         <div class="m">ЦП ${Math.round(n.ag.cpu || 0)}% · ОЗУ ${Math.round(n.ag.mem || 0)}%${n.ag.problems ? ' · проблем: ' + n.ag.problems : ''}</div>`;
@@ -562,10 +571,10 @@ const Radar = (() => {
     for (const n of nodes) { const d = (n.x - mx) ** 2 + (n.y - my) ** 2; if (d < bd) { bd = d; best = n; } }
     return best;
   }
-  function go(n) {
+  function go(n, shift) {
     if (!n) return;
     close();
-    if (n.type === 'agent') { location.hash = '#/agent/' + n.ag.id; return; }
+    if (n.type === 'agent' || (n.ag && shift)) { location.hash = '#/agent/' + n.ag.id; return; }
     location.hash = '#/client/' + n.clientId;
     setTimeout(() => { const h = n.h; if (h && typeof hostInfo === 'function') hostInfo(h); }, 700);
   }
@@ -581,7 +590,7 @@ const Radar = (() => {
         <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку каждого узла, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound" title="Сигнал, когда луч проходит над недоступным узлом">🔈 Звук</button></div>
         <div class="rd-row"><button data-t="full" title="Во весь экран (F)">⛶</button><button data-t="close" class="x" title="Закрыть (Esc)">✕ Закрыть</button></div>
       </div>
-      <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>в сети</span><span><i style="background:${C.down}"></i>недоступен</span><span><i style="background:${C.warn}"></i>проверка / предупр.</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>агент</span><span><i class="ring"></i>цвет кольца — сеть (роутер и всё за ним)</span></div></div>
+      <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>в сети</span><span><i style="background:${C.down}"></i>недоступен</span><span><i style="background:${C.warn}"></i>проверка / предупр.</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>агент / сервер с агентом</span><span><i class="ring"></i>цвет кольца — сеть (роутер и всё за ним)</span></div></div>
       <div class="rd-hud br rd-down"></div>
       <div class="rd-tip"></div>`;
     document.body.appendChild(el);
@@ -600,7 +609,7 @@ const Radar = (() => {
     el.querySelector('[data-t=close]').onclick = close;
     cv.onmousemove = e => { const r = cv.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; hover = pick(mx, my); cv.style.cursor = hover ? 'pointer' : 'default'; tip(hover, mx, my); };
     cv.onmouseleave = () => { hover = null; tip(null); };
-    cv.onclick = e => { const r = cv.getBoundingClientRect(); go(pick(e.clientX - r.left, e.clientY - r.top)); };
+    cv.onclick = e => { const r = cv.getBoundingClientRect(); go(pick(e.clientX - r.left, e.clientY - r.top), e.shiftKey); };
   }
   function fullscreen(on) {
     try {

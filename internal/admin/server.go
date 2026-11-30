@@ -367,6 +367,9 @@ type agentSummary struct {
 	Problems   int       `json:"problems"`
 	Reboot     bool      `json:"pendingReboot"`
 	Source     string    `json:"source,omitempty"` // "zabbix" = data of a Zabbix agent
+	// HostID is the monitored host of the client that is this same computer
+	// (agentHostLocked): the radar draws them as one node.
+	HostID string `json:"hostId,omitempty"`
 }
 
 type clientView struct {
@@ -399,7 +402,88 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 			v.Problems++
 		}
 	}
+	if h := a.agentHostLocked(r); h != nil {
+		v.HostID = h.ID
+	}
 	return v
+}
+
+// hostKey normalizes a host address for comparison: no scheme, path, port.
+func hostKey(s string) string {
+	s = strings.ToLower(strings.TrimSpace(s))
+	if i := strings.Index(s, "://"); i >= 0 {
+		s = s[i+3:]
+	}
+	if i := strings.IndexAny(s, "/?#"); i >= 0 {
+		s = s[:i]
+	}
+	if h, _, err := net.SplitHostPort(s); err == nil {
+		s = h
+	}
+	return strings.Trim(s, "[]")
+}
+
+// agentHostLocked finds the monitored host of the agent's client that is
+// the agent's own computer: one of its addresses (adapters, Radmin and other
+// VPNs) or its name. A Zabbix record knows its host. Routers are never
+// matched: an agent behind NAT reports from the router's address.
+func (a *App) agentHostLocked(r *AgentRec) *Host {
+	c := a.findClient(r.ClientID)
+	if c == nil {
+		return nil
+	}
+	if r.HostID != "" {
+		for _, h := range c.Hosts {
+			if h.ID == r.HostID {
+				return h
+			}
+		}
+	}
+	own := map[string]bool{}
+	if rep := r.Report; rep != nil {
+		for _, ip := range rep.IPs {
+			own[hostKey(ip)] = true
+		}
+		if rep.RadminIP != "" {
+			own[hostKey(rep.RadminIP)] = true
+		}
+		for _, v := range rep.VPNs {
+			own[hostKey(v.IP)] = true
+		}
+	}
+	delete(own, "")
+	name := strings.ToLower(strings.TrimSpace(r.Hostname))
+	remote := hostKey(r.RemoteAddr)
+	var byName, byRemote *Host
+	for _, h := range c.Hosts {
+		if h.Kind == "router" {
+			continue
+		}
+		addrs := []string{hostKey(h.Address), hostKey(h.VPNIP), hostKey(h.RadminIP)}
+		for _, ad := range addrs {
+			if ad != "" && own[ad] {
+				return h
+			}
+		}
+		for _, ad := range addrs {
+			if ad == "" {
+				continue
+			}
+			if byName == nil && name != "" && (ad == name || strings.HasPrefix(ad, name+".")) {
+				byName = h
+			}
+			if byRemote == nil && remote != "" && ad == remote && len(own) == 0 {
+				byRemote = h // an older report without the address list
+			}
+		}
+		if byName == nil && name != "" && strings.EqualFold(strings.TrimSpace(h.Name), name) {
+			byName = h
+		}
+	}
+	if byName != nil {
+		return byName
+	}
+	return byRemote
 }
 
 func (a *App) stateJSON() interface{} {
