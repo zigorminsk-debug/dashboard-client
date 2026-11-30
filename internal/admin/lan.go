@@ -197,6 +197,7 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 	}
 	st.agentNext = now.Add(15 * time.Second)
 	ag, online := a.probeAgentLocked(c, h, s, now)
+	st.AgentFix = nil
 	if online && now.Sub(st.lastProbe) < agentStale(s)+time.Duration(maxInt(h.Interval, s.DefaultInterval))*time.Second {
 		return
 	}
@@ -204,11 +205,17 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 	case ag == nil && strings.TrimSpace(h.Agent) != "":
 		st.LastError = "агент «" + h.Agent + "» не найден — проверьте имя сервера в настройках узла"
 	case ag == nil:
-		st.LastError = "у клиента нет агента — установите NetMonitor Agent на сервер в этой сети"
+		st.LastError = "у клиента нет агента"
+		fix, hint := a.agentFixLocked(c, h, now, s)
+		st.AgentFix = fix
+		st.LastError += ": " + hint
 	case !online:
 		st.LastError = "агент " + ag.Hostname + " не на связи с " + ag.LastSeen.Local().Format("02.01 15:04") + " — устройство проверить невозможно"
 		if hint := a.sameHostElsewhereLocked(ag, now, s); hint != "" {
 			st.LastError += ". Причина: " + hint
+		} else if fix, hint := a.agentFixLocked(c, h, now, s); fix != nil {
+			st.AgentFix = fix
+			st.LastError += ". " + hint
 		}
 	default:
 		if st.lastProbe.IsZero() {
