@@ -758,6 +758,9 @@ views.edit = {
       <div class="card section"><h2>🔒 SSL-сертификаты и домены</h2>
         <p class="small muted">Предупреждение за ${S.st?.settings?.certWarnDays || 30} и 14 дней, сбой — за ${S.st?.settings?.certCritDays || 7} дн. (меняется в настройках). Домены проверяются через RDAP/WHOIS раз в сутки (.by, .ru, .com и др.).</p>
         <div class="grid2">${ta('certHosts', 'Сайты/сервисы с HTTPS (адрес[:порт], через запятую или с новой строки)', 'mail.example.by\nvpn.example.by:4443\n93.84.1.2:8443')}${ta('domains', 'Домены (срок регистрации)', 'example.by\nexample.com')}</div></div>
+      <div class="card section"><h2>⚙ Службы на серверах (проверяет агент)</h2>
+        <p class="small muted">Автоматически контролируются: сервер 1С, RAS, хранилище конфигураций, сервер лицензий 1С, HASP, MS SQL, PostgreSQL, Kerio, IIS/Apache (веб-публикация 1С), лицензирование RDS, шлюз RD, AD, DNS, DHCP — если служба с автозапуском остановлена, будет сбой. Здесь можно добавить свои службы: по ним тревога будет, даже если у службы ручной запуск.</p>
+        <div class="grid2">${ta('watchServices', 'Дополнительные службы (имя или отображаемое имя, через запятую или с новой строки)', 'Kerio Operator\nVeeamBackupSvc\nMyAppService')}</div></div>
       <div class="card section"><h2>💾 Резервные копии (проверяет агент)</h2>
         <p class="small muted">Агент на сервере клиента находит самый свежий файл в папке (с подпапками) и сообщает, если копия старше нормы. Windows Server Backup и Veeam проверяются автоматически без настройки.</p>
         <div id="brules"></div><button class="btn sm" id="add-br">＋ Папка с бэкапами</button></div>
@@ -948,6 +951,7 @@ views.agent = {
               <td><span class="badge ${bad ? 'err' : 'ok'}">${esc(p.health || '—')}</span>${p.opStatus ? `<div class="small muted">${esc(p.opStatus)}</div>` : ''}</td><td>${p.temperature ? p.temperature + ' °C' : '—'}</td><td>${p.wear ? p.wear + '%' : '—'}</td>
               <td>${(p.readErrors || 0) + ' / ' + (p.writeErrors || 0)}</td><td>${p.powerOnHours || '—'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">Нет данных</td></tr>'}</table></div>
           <div class="card"><h2>Остановленные службы (автозапуск)</h2>${(r.stoppedServices || []).length ? `<table>${r.stoppedServices.map(sv => `<tr><td>${esc(sv.display)}</td><td class="mono small muted">${esc(sv.name)}</td><td>${esc(sv.state)}</td></tr>`).join('')}</table>` : '<div class="muted">Все службы с автозапуском работают</div>'}</div>
+          ${keyEventsCard(d.keyEvents)}
           <div class="card"><h2>Критические события и ошибки за 24 часа</h2>${(r.events || []).length ? `<table><tr><th style="width:110px">Время</th><th>Источник</th><th>Сообщение</th></tr>${r.events.map(e => `<tr><td class="small">${fmtTime(e.time)}<div><span class="sev ${e.level === 1 ? 'critical' : 'warning'}">${e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(e.source)}</b><div class="muted">${esc(e.log)} · ID ${e.id}</div></td><td class="small">${esc(e.message)}</td></tr>`).join('')}</table>` : '<div class="muted">Нет событий</div>'}</div>
         </div>
       </div>`;
@@ -1031,10 +1035,13 @@ const SETTINGS = [
     ['certCritDays', 'Сбой, когда осталось дней', 'number'],
     ['certCheckHours', 'Проверять сертификаты каждые N часов', 'number'],
   ]],
-  ['Резервные копии, 1С/SQL и прогнозы (данные агентов)', [
+  ['Резервные копии, службы, 1С/SQL и прогнозы (данные агентов)', [
     ['backupMaxAgeHours', 'Windows Server Backup / Veeam: копия должна быть не старше, ч', 'number'],
     ['backupTasksOff', 'Проверять задания Планировщика Windows, похожие на бэкапы (скрипты выгрузки 1С, SQL, архивации): ошибка запуска — тревога', 'boolinv'],
     ['ignoredBackups', 'Не отслеживать резервные копии (названия через запятую, * в конце — начало названия)', 'text'],
+    ['rphostWarnPct', 'Память 1С: все rphost вместе занимают больше N% ОЗУ (0 — 75%, 100 — не проверять)', 'number'],
+    ['rphostProcMB', 'Память 1С: один процесс rphost больше N МБ (0 — не проверять)', 'number'],
+    ['eventRulesOff', 'Важные события журнала Windows: неожиданная перезагрузка, синий экран, ошибки диска, падения служб и процессов 1С/SQL, ошибки SQL, удаление теневых копий', 'boolinv'],
     ['sqlBackupDays', 'MS SQL: полная резервная копия не старше, дней (0 — не проверять)', 'number'],
     ['diskForecastDays', 'Предупреждать, если по прогнозу диск заполнится раньше чем через N дней (0 — выкл.)', 'number'],
   ]],
@@ -1561,7 +1568,11 @@ views.reports = {
 
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные' };
-const APP_KIND = { '1c': '1С:Предприятие', '1c-rphost': '1С rphost', mssql: 'MS SQL Server', 'mssql-agent': 'SQL Agent', postgres: 'PostgreSQL' };
+const APP_KIND = { '1c': '1С:Предприятие', '1c-rphost': '1С rphost', '1c-ras': '1С: сервер администрирования (RAS)', '1c-crserver': '1С: хранилище конфигураций',
+  '1c-license': '1С: сервер лицензий', hasp: 'HASP (ключи 1С)', mssql: 'MS SQL Server', 'mssql-agent': 'SQL Agent', postgres: 'PostgreSQL',
+  'kerio-connect': 'Kerio Connect (почта)', 'kerio-vpn': 'Kerio VPN', kerio: 'Kerio', iis: 'IIS (веб-публикация)', apache: 'Apache (веб-публикация)',
+  'rds-license': 'Лицензирование RDS', rdgateway: 'Шлюз RD', ad: 'Active Directory', dns: 'DNS-сервер', dhcp: 'DHCP-сервер', custom: 'Служба' };
+const APP_STATE = { Running: 'работает', Stopped: 'остановлена', NotFound: 'не найдена', 'Start Pending': 'запускается', 'Stop Pending': 'останавливается', Paused: 'приостановлена' };
 async function agentCommand(agent, action, arg) {
   const host = agent.hostname;
   const title = CMD_TITLES[action] + (arg ? ' «' + arg + '»' : '');
@@ -1616,10 +1627,18 @@ function agentExtras(a, r, verdicts) {
   const s = S.st?.settings || {};
   const fc = Object.fromEntries((a.forecasts || []).map(f => [f.mount, f]));
   const backups = (r.backups || []).map(b => backupRow(b, verdicts?.[b.name], s)).join('');
-  const apps = (r.apps || []).map(ap => `<tr><td><b>${esc(APP_KIND[ap.kind] || ap.kind)}</b><div class="small muted">${esc(ap.display || ap.name)}</div></td>
-    <td><span class="badge ${/running/i.test(ap.state) ? 'ok' : 'err'}">${esc(ap.state || '')}</span>${ap.count ? ` <span class="small">процессов: ${ap.count}</span>` : ''}</td>
-    <td class="small">${ap.version ? esc(ap.version) : ''}</td><td class="small">${ap.memMB ? ap.memMB.toFixed(0) + ' МБ' : ''}</td>
-    <td>${ap.kind !== '1c-rphost' && r.commandsEnabled ? `<button class="btn sm" data-cmd="service-restart" data-arg="${esc(ap.name)}">⟳ Перезапустить</button>` : ''}</td></tr>`).join('');
+  const memTotalMB = (r.memTotal || 0) / 1048576;
+  const apps = (r.apps || []).map(ap => {
+    const run = /running/i.test(ap.state), auto = /auto/i.test(ap.startMode || '');
+    const bad = !run && (auto || ap.watched || ap.state === 'NotFound');
+    const mem = ap.memMB ? (ap.memMB >= 1024 ? (ap.memMB / 1024).toFixed(1) + ' ГБ' : ap.memMB.toFixed(0) + ' МБ') : '';
+    const share = ap.kind === '1c-rphost' && memTotalMB ? Math.round(ap.memMB * 100 / memTotalMB) : 0;
+    return `<tr><td><b>${esc(ap.kind === 'custom' ? ap.display || ap.name : APP_KIND[ap.kind] || ap.kind)}</b>${ap.watched ? ' <span class="badge" title="Из списка служб в карточке клиента">в списке</span>' : ''}<div class="small muted">${esc(ap.display || ap.name)}${ap.startMode && !auto ? ' · запуск: ' + esc({ Manual: 'вручную', Disabled: 'отключена' }[ap.startMode] || ap.startMode) : ''}</div></td>
+    <td><span class="badge ${run ? 'ok' : bad ? 'err' : 'warn'}">${esc(APP_STATE[ap.state] || ap.state || '')}</span>${ap.count ? ` <span class="small">процессов: ${ap.count}</span>` : ''}</td>
+    <td class="small">${ap.version ? esc(ap.version) : ''}</td>
+    <td class="small">${mem}${share ? ` <span class="${share >= (S.st?.settings?.rphostWarnPct || 75) ? 'warnc' : 'muted'}">(${share}% ОЗУ)</span>` : ''}${ap.maxMB ? `<div class="muted">самый большой: ${(ap.maxMB / 1024).toFixed(1)} ГБ</div>` : ''}</td>
+    <td>${ap.kind !== '1c-rphost' && ap.state !== 'NotFound' && r.commandsEnabled ? `<button class="btn sm" data-cmd="${run ? 'service-restart' : 'service-start'}" data-arg="${esc(ap.name)}">${run ? '⟳ Перезапустить' : '▶ Запустить'}</button>` : ''}</td></tr>`;
+  }).join('');
   const dbs = (r.databases || []).map(db => `<tr><td><b>${esc(db.name)}</b><div class="small muted">${esc(db.instance === '.' ? 'MSSQLSERVER' : db.instance)} · ${esc(db.recovery || '')}</div></td>
     <td><span class="badge ${!db.state || /online/i.test(db.state) ? 'ok' : 'err'}">${esc(db.state || '')}</span></td>
     <td>${(db.dataMB / 1024).toFixed(2)} ГБ</td><td class="${db.logMB > 1024 && db.logMB > db.dataMB ? 'warnc' : ''}">${(db.logMB / 1024).toFixed(2)} ГБ</td>
@@ -1632,7 +1651,7 @@ function agentExtras(a, r, verdicts) {
     fc,
     html: `
     ${backups || r.backupsChecked ? `<div class="card"><h2>Резервные копии</h2>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : '<div class="muted">Заданий нет. Папки с бэкапами задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>'}</div>` : ''}
-    ${apps || dbs || r.dbError ? `<div class="card"><h2>1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${apps}</table>` : ''}
+    ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${apps}</table>` : ''}
       ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${dbs}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
     <div class="card"><h2>Удалённые действия</h2>
@@ -1863,4 +1882,18 @@ async function watchBlock() {
       <li>${st.heartbeatUrl ? '✅ Внешний heartbeat настроен' : '○ Внешний heartbeat не настроен (самый надёжный вариант — бесплатный healthchecks.io)'}</li>
       <li>✅ Рабочие места администраторов предупреждают звуком, если сервер не отвечает минуту</li>
     </ul></div>`;
+}
+
+// important Windows events (server rules): reboot, BSOD, disk, crashes ...
+function keyEventsCard(list) {
+  if (!list || !list.length) return '';
+  const groups = {};
+  list.forEach(e => (groups[e.rule] = groups[e.rule] || []).push(e));
+  return `<div class="card"><h2>Важные события за 24 часа</h2>${Object.values(groups).map(g => {
+    const e = g[0];
+    return `<div class="kev ${e.sev}"><div class="row" style="gap:8px"><span class="sev ${e.sev}">${e.sev === 'critical' ? 'СБОЙ' : 'ВНИМАНИЕ'}</span><b>${esc(e.title)}</b>
+      <span class="grow"></span><span class="small muted">${g.length > 1 ? g.length + (g.length % 10 >= 2 && g.length % 10 <= 4 && (g.length % 100 < 12 || g.length % 100 > 14) ? ' раза' : ' раз') + ', последнее ' : ''}${fmtTime(e.time)}</span></div>
+      <div class="small">${esc(e.advice)}</div>
+      <details class="small"><summary class="muted">События (${g.length})</summary>${g.slice(0, 10).map(x => `<div class="kev-ev"><span class="muted">${fmtTime(x.time)} · ${esc(x.source)} ${x.id}</span> ${esc(x.message)}</div>`).join('')}</details></div>`;
+  }).join('')}</div>`;
 }

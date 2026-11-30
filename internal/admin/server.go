@@ -963,7 +963,7 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 		}
 	}
 	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
-		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings)})
+		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report)})
 }
 
 func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {

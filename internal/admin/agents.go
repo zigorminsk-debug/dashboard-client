@@ -24,6 +24,7 @@ type AgentRec struct {
 	FirstSeen     time.Time      `json:"firstSeen"`
 	LastSeen      time.Time      `json:"lastSeen"`
 	LastEventTime time.Time      `json:"lastEventTime"`
+	RuleEventTime time.Time      `json:"ruleEventTime,omitempty"` // cursor of the important-event rules
 	Report        *report.Report `json:"report"`
 	CPUHistory    []float64      `json:"cpuHistory"`
 	MemHistory    []float64      `json:"memHistory"`
@@ -152,6 +153,8 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 		reply.Client = client.Name
 		reply.TasksSet = true
 		reply.BackupTasks = backupTasksFor(client, host)
+		reply.ServicesSet = true
+		reply.Services = watchedServices(client)
 		reply.ProbesSet = true
 		reply.Probes = a.probesForLocked(client, rec, s, now)
 		if !client.LanScanOff {
@@ -303,17 +306,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	if s.MemWarnPct > 0 && sustained(rec.MemHistory, s.MemWarnPct, 5) {
 		raise("mem", "warning", "не хватает памяти", fmt.Sprintf("Занято %.0f%% ОЗУ (свободно %s из %s)", r.MemPct, gb(r.MemFree), gb(r.MemTotal)))
 	}
-	appSvc := map[string]bool{}
-	for _, ap := range r.Apps {
-		if ap.Kind == "1c-rphost" {
-			continue
-		}
-		appSvc[strings.ToLower(ap.Name)] = true
-		if !strings.EqualFold(ap.State, "Running") && strings.EqualFold(ap.StartMode, "Auto") && !matchIgnored(ap.Name, s.IgnoredServices) {
-			raise("app:"+ap.Name, "critical", appTitle(ap.Kind)+" остановлен(а)",
-				fmt.Sprintf("Служба «%s» (%s) в состоянии %s. Пользователи не могут работать — перезапустите службу.", ap.Display, ap.Name, ap.State))
-		}
-	}
+	appSvc := analyzeApps(r, s, raise)
 	a.analyzeBackupsLocked(rec, s, raise)
 	a.analyzeDatabasesLocked(rec, s, raise)
 	a.diskForecastsLocked(rec, time.Now())
@@ -346,13 +339,16 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	}
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
 
-	// new critical events -> one-shot alert
+	// important events (reboot, BSOD, disk, crashes ...) -> one alert per rule;
+	// before the generic block: it moves LastEventTime used as a start point
+	a.analyzeEventRulesLocked(rec, s, prefix, title, time.Now())
+	// other new critical events -> one-shot alert
 	if s.AlertCritEvents {
 		var fresh []report.Event
 		newest := rec.LastEventTime
 		for _, e := range r.Events {
 			if e.Time.After(rec.LastEventTime) {
-				if e.Level == 1 {
+				if e.Level == 1 && (s.EventRulesOff || matchEventRule(e) == nil) { // rule events get their own alert
 					fresh = append(fresh, e)
 				}
 				if e.Time.After(newest) {
@@ -371,18 +367,6 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 				Severity: "warning", Title: title + ": критические события в журнале", Message: msg, OneShot: true})
 		}
 	}
-}
-
-func appTitle(kind string) string {
-	switch kind {
-	case "mssql":
-		return "SQL Server"
-	case "mssql-agent":
-		return "агент SQL Server"
-	case "postgres":
-		return "PostgreSQL"
-	}
-	return "сервер 1С"
 }
 
 func fmtTime(t time.Time) string {

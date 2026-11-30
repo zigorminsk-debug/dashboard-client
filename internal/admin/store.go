@@ -69,6 +69,9 @@ type Settings struct {
 	BackupMaxAgeHours int    `json:"backupMaxAgeHours"` // Windows Server Backup / Veeam
 	BackupTasksOff    bool   `json:"backupTasksOff"`    // don't check Task Scheduler backup jobs
 	IgnoredBackups    string `json:"ignoredBackups"`    // names, comma-separated, * = prefix
+	RphostWarnPct     int    `json:"rphostWarnPct"`     // all rphost > N% of RAM (0 = 75, 100+ = off)
+	RphostProcMB      int    `json:"rphostProcMB"`      // one rphost > N MB (0 = off)
+	EventRulesOff     bool   `json:"eventRulesOff"`     // important Windows events: reboot, BSOD, disk ...
 	SQLBackupDays     int    `json:"sqlBackupDays"`
 	DiskForecastDays  int    `json:"diskForecastDays"`
 
@@ -245,6 +248,9 @@ type Client struct {
 	CertHosts string       `json:"certHosts"`
 	Domains   string       `json:"domains"`
 	Backups   []BackupRule `json:"backups"`
+	// WatchServices: extra Windows services to watch on the client's
+	// servers (names or display names, comma-separated).
+	WatchServices string `json:"watchServices,omitempty"`
 	// LanScanOff disables the local network scan by the client's agents;
 	// LanAlerts raises an alert for every new device found.
 	LanScanOff bool      `json:"lanScanOff,omitempty"`

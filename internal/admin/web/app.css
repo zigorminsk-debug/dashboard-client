@@ -378,3 +378,11 @@ td.acts { white-space: nowrap; }
 table.bk td { vertical-align: top; }
 table.bk td:last-child { max-width: 420px; }
 table.bk .mono { overflow-wrap: anywhere; }
+
+/* important Windows events */
+.kev { padding: 8px 10px; border-radius: 8px; border: 1px solid var(--line); border-left: 4px solid var(--warn); background: var(--card2); margin-bottom: 8px; }
+.kev.critical { border-left-color: var(--err); }
+.kev > .small { margin-top: 4px; }
+.kev details { margin-top: 4px; }
+.kev summary { cursor: pointer; }
+.kev-ev { padding: 3px 0; border-top: 1px dashed var(--line); overflow-wrap: anywhere; }

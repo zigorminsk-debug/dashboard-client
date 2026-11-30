@@ -215,6 +215,9 @@ func Run(stop <-chan struct{}) error {
 			if reply.TasksSet && SetBackupTasks(reply.BackupTasks) {
 				col.ForceHeavy() // new backup folders: check them with the next report
 			}
+			if reply.ServicesSet && SetWatchServices(reply.Services) {
+				col.ForceHeavy()
+			}
 			if reply.ProbesSet {
 				if n := len(reply.Probes); n != prober.Len() {
 					log.Printf("Проверка устройств локальной сети: %d", n)

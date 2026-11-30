@@ -174,7 +174,7 @@ type Backup struct {
 
 // AppService is a business-critical service (1C, SQL ...).
 type AppService struct {
-	Kind      string  `json:"kind"` // 1c, 1c-rphost, mssql, mssql-agent, postgres
+	Kind      string  `json:"kind"` // 1c, 1c-rphost, 1c-ras, 1c-crserver, 1c-license, hasp, mssql, mssql-agent, postgres, kerio*, iis, apache, rds-license, rdgateway, ad, dns, dhcp, custom
 	Name      string  `json:"name"`
 	Display   string  `json:"display,omitempty"`
 	State     string  `json:"state,omitempty"`
@@ -182,6 +182,8 @@ type AppService struct {
 	Version   string  `json:"version,omitempty"`
 	MemMB     float64 `json:"memMB,omitempty"`
 	Count     int     `json:"count,omitempty"`
+	MaxMB     float64 `json:"maxMB,omitempty"`   // rphost: the largest process
+	Watched   bool    `json:"watched,omitempty"` // from the client's list: alarm even if not auto-start
 }
 
 // Database is a Microsoft SQL Server database.
@@ -243,6 +245,10 @@ type Reply struct {
 	// (nil = this agent is not a watcher).
 	WatchSet bool   `json:"watchSet,omitempty"`
 	Watch    *Watch `json:"watch,omitempty"`
+	// ServicesSet is true when Services carries the client's extra services
+	// to watch (names or display names).
+	ServicesSet bool     `json:"servicesSet,omitempty"`
+	Services    []string `json:"services,omitempty"`
 }
 
 // Check is the outcome of a single probe (ping, tcp/3389, http).
