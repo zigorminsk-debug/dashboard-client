@@ -109,8 +109,8 @@ function exportDialog() {
   $('.modal-box').classList.add('wide');
   modal(`<h2>Выгрузка хостов</h2>
     <div class="tr-list" id="ex-list">
-      <label class="chk tr-all"><input type="checkbox" id="ex-all" checked> <b>Все клиенты</b> <span class="muted">(${plural(clients.length, 'клиент', 'клиента', 'клиентов')}, ${plural(clients.reduce((n, c) => n + c.hosts.length, 0), 'узел', 'узла', 'узлов')})</span></label>
-      ${clients.map(c => `<label class="chk"><input type="checkbox" data-ex="${esc(c.id)}" checked> ${esc(c.name)} <span class="muted">· ${c.hosts.length}</span></label>`).join('') || '<p class="muted">Клиентов нет</p>'}
+      <label class="chk tr-all"><input type="checkbox" id="ex-all" checked> <b>Все клиенты</b> <span class="muted">(${plural(clients.length, 'клиент', 'клиента', 'клиентов')}, ${plural(clients.reduce((n, c) => n + (c.hosts || []).length, 0), 'узел', 'узла', 'узлов')})</span></label>
+      ${clients.map(c => `<label class="chk"><input type="checkbox" data-ex="${esc(c.id)}" checked> ${esc(c.name)} <span class="muted">· ${(c.hosts || []).length}</span></label>`).join('') || '<p class="muted">Клиентов нет</p>'}
     </div>
     <div class="tr-opts">
       <label class="chk"><input type="checkbox" id="ex-sec" checked><span>Пароли узлов и заметки клиентов</span></label>

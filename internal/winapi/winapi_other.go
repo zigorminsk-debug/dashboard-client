@@ -42,6 +42,9 @@ var errUnsupported = errors.New("не поддерживается на этой
 
 func SingleInstance(name string) bool { return true }
 
+// ToANSI: UTF-8 as is outside Windows.
+func ToANSI(s string) []byte { return []byte(s) }
+
 func MessageBox(title, text string, flags uint32) { fmt.Fprintf(os.Stderr, "[%s] %s\n", title, text) }
 
 func ShellExecute(verb, file, args, dir string, show int) error {

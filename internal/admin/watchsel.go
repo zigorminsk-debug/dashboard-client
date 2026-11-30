@@ -328,6 +328,26 @@ func alertOfIgnoredService(al *Alert, prefix, ign string) bool {
 	return false
 }
 
+// describeChecks: the journal line about a choice.
+func describeChecks(off, svcOff []string) string {
+	var titles []string
+	for _, c := range checkCats {
+		for _, o := range off {
+			if o == c.ID {
+				titles = append(titles, c.Title)
+			}
+		}
+	}
+	msg := "Все группы проверок включены"
+	if len(titles) > 0 {
+		msg = "Не сообщать: " + strings.Join(titles, ", ")
+	}
+	if len(svcOff) > 0 {
+		msg += ". Не следить за службами: " + strings.Join(svcOff, ", ")
+	}
+	return msg
+}
+
 // apiAgentChecks: POST /api/agents/{id}/checks {checksOff, svcOff, sameClient}.
 func (a *App) apiAgentChecks(w http.ResponseWriter, r *http.Request, id string) {
 	var req struct {
@@ -358,21 +378,7 @@ func (a *App) apiAgentChecks(w http.ResponseWriter, r *http.Request, id string) 
 			n++
 		}
 	}
-	titles := []string{}
-	for _, c := range checkCats {
-		for _, o := range off {
-			if o == c.ID {
-				titles = append(titles, c.Title)
-			}
-		}
-	}
-	msg := "Все группы проверок включены"
-	if len(titles) > 0 {
-		msg = "Не сообщать: " + strings.Join(titles, ", ")
-	}
-	if len(svcOff) > 0 {
-		msg += ". Не следить за службами: " + strings.Join(svcOff, ", ")
-	}
+	msg := describeChecks(off, svcOff)
 	if n > 0 {
 		msg += ". Применено ещё к серверам клиента: " + strconv.Itoa(n)
 	}

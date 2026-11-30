@@ -40,6 +40,16 @@ type Event struct {
 	Message string    `json:"message"`
 }
 
+// InitChecks is the choice made on the «Что мониторить» pages of the agent
+// installer: switched-off groups of checks (IDs of admin.checkCats) and
+// services not to watch. The server applies it once per At (the time of the
+// installation); later the choice is changed in NetMonitor.
+type InitChecks struct {
+	At     int64    `json:"at"`
+	Off    []string `json:"off,omitempty"`
+	SvcOff []string `json:"svcOff,omitempty"`
+}
+
 // Service is a Windows service which should run but does not.
 type Service struct {
 	Name    string `json:"name"`
@@ -108,6 +118,8 @@ type Report struct {
 	// «key + computer name». HardwareUUID: the SMBIOS system UUID (shown).
 	MachineID    string `json:"machineId,omitempty"`
 	HardwareUUID string `json:"hwUuid,omitempty"`
+	// InitChecks: «Что мониторить» chosen in the agent installer (1.0.19+).
+	InitChecks *InitChecks `json:"initChecks,omitempty"`
 	// AutoSvcs: all services with automatic start (agent 1.0.18+) — the list
 	// to choose from in «Что мониторить» on the administrator's side.
 	AutoSvcs []Service `json:"autoServices,omitempty"`

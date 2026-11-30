@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/agent"
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
@@ -157,6 +158,10 @@ func main() {
 		agent.SetupLog(false)
 		log.Printf("Проверка связи с %s: %s", orDash(srv), hint)
 		fmt.Println(hint)
+		// the installer shows this exact reason under its advice (agent.iss
+		// reads the file in the ANSI code page)
+		os.MkdirAll(agent.Dir(), 0o755)
+		os.WriteFile(filepath.Join(agent.Dir(), "check.txt"), winapi.ToANSI(srv+": "+hint), 0o644)
 		os.Exit(code)
 	case "update":
 		agent.SetupLog(true)
@@ -186,7 +191,14 @@ func applyFlags(cmd string, cfg *agent.Config, args []string) {
 	interval := fs.Int("interval", 0, "интервал отчётов, секунд")
 	autoUpd := fs.String("autoupdate", "", "true/false")
 	cmds := fs.String("commands", "", "разрешить удалённые команды администратора: true/false")
+	checksOff := fs.String("checks-off", "", "группы проверок без тревог (выбор в установщике): disks,isp…")
+	svcOff := fs.String("svc-off", "", "службы, за которыми не следить (выбор в установщике)")
 	fs.Parse(args)
+	initSet := false
+	fs.Visit(func(f *flag.Flag) { initSet = initSet || f.Name == "checks-off" || f.Name == "svc-off" })
+	if initSet {
+		cfg.InitChecks = &report.InitChecks{At: time.Now().Unix(), Off: splitList(*checksOff), SvcOff: splitList(*svcOff)}
+	}
 	if *server != "" {
 		newSrv := agent.NormalizeServer(*server)
 		if newSrv != cfg.Server && *fp == "" {
@@ -212,6 +224,16 @@ func applyFlags(cmd string, cfg *agent.Config, args []string) {
 	if *cmds != "" {
 		cfg.AllowCommands = *cmds == "true" || *cmds == "1"
 	}
+}
+
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == ',' || r == ';' || r == '|' }) {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
 }
 
 func needAdmin(cmd string, args []string) {

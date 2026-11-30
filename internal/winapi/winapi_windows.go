@@ -33,6 +33,7 @@ var (
 	procGetVolumeInformationW  = kernel32.NewProc("GetVolumeInformationW")
 	procLocalFree              = kernel32.NewProc("LocalFree")
 	procGetConsoleWindow       = kernel32.NewProc("GetConsoleWindow")
+	procWideCharToMultiByte    = kernel32.NewProc("WideCharToMultiByte")
 
 	procMessageBoxW = user32.NewProc("MessageBoxW")
 
@@ -59,6 +60,25 @@ func u16(s string) *uint16 {
 		p, _ = syscall.UTF16PtrFromString("")
 	}
 	return p
+}
+
+// ToANSI converts text to the system ANSI code page (CP_ACP, e.g. 1251 on
+// Russian Windows) — for files read by Inno Setup's LoadStringFromFile.
+func ToANSI(s string) []byte {
+	if s == "" {
+		return nil
+	}
+	w, err := syscall.UTF16FromString(s)
+	if err != nil {
+		return []byte(s)
+	}
+	n, _, _ := procWideCharToMultiByte.Call(0, 0, uintptr(unsafe.Pointer(&w[0])), uintptr(len(w)-1), 0, 0, 0, 0)
+	if n == 0 {
+		return []byte(s)
+	}
+	buf := make([]byte, n)
+	procWideCharToMultiByte.Call(0, 0, uintptr(unsafe.Pointer(&w[0])), uintptr(len(w)-1), uintptr(unsafe.Pointer(&buf[0])), n, 0, 0)
+	return buf
 }
 
 func u16OrNil(s string) *uint16 {

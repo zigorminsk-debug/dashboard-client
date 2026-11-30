@@ -518,7 +518,8 @@ func (a *App) stateJSON() interface{} {
 	var clients []clientView
 	for _, c := range a.sortedClients() {
 		cv := clientView{ID: c.ID, Name: c.Name, Address: c.Address, Priority: c.Priority, Tags: c.Tags,
-			Paused: c.IsPaused(now), PausedTil: c.PausedUntil, State: "ok"}
+			Paused: c.IsPaused(now), PausedTil: c.PausedUntil, State: "ok",
+			Hosts: []hostView{}} // [] not null for a client without hosts (agents only): the UI reads hosts.length
 		if ok, desc := inWindows(c.Maintenance, now); ok {
 			cv.Maint = desc
 		}
@@ -624,9 +625,9 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 		"fingerprint": a.certFP,
 		"globalKey":   s.AgentKey,
 		"localIPs":    ips,
-		"downloadUrl": agentSetupURL(),
+		"downloadUrl": agentSetupURL(a.update.Latest),
 		"rejected":    a.rejectedListLocked(time.Now()),
-		"setupName":   agentSetupName(),
+		"setupName":   agentSetupName(a.update.Latest),
 		"addresses":   agentAddresses(s.PublicAddress, ips),
 	}
 }
@@ -1276,10 +1277,29 @@ func (a *App) apiFirewall(w http.ResponseWriter) {
 }
 
 // openFirewall adds the inbound rule for the agent port (asks for elevation).
+//
+// 1.0.19: the rule is for the port only, without program= — the rule tied to
+// the exe path stopped working when NetMonitor was started from another file
+// (portable NetMonitor-1.0.N.exe of the releases, a moved folder). Besides,
+// inbound rules of this exe are deleted first: when NetMonitor starts for the
+// first time Windows asks about network access, and a VPN adapter (Radmin
+// 26.x.x.x is an «unidentified», i.e. public network) left unticked gets a
+// BLOCK rule for the program, which beats any allow rule — ping works, but
+// agents get a timeout on the port.
 func openFirewall(port int) error {
 	exe, _ := os.Executable()
-	args := fmt.Sprintf(`/c netsh advfirewall firewall delete rule name="NetMonitor Agents" & netsh advfirewall firewall add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=%d program="%s" profile=any`, port, exe)
-	return winapi.ShellExecute("runas", "cmd.exe", args, "", 0)
+	return winapi.ShellExecute("runas", "cmd.exe", firewallArgs(port, exe), "", 0)
+}
+
+func firewallArgs(port int, exe string) string {
+	cmds := []string{}
+	if exe != "" {
+		cmds = append(cmds, fmt.Sprintf(`netsh advfirewall firewall delete rule name=all dir=in program="%s"`, exe))
+	}
+	cmds = append(cmds,
+		`netsh advfirewall firewall delete rule name="NetMonitor Agents"`,
+		fmt.Sprintf(`netsh advfirewall firewall add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=%d profile=any`, port))
+	return "/c " + strings.Join(cmds, " & ")
 }
 
 // ---------------------------------------------------------------- agent server

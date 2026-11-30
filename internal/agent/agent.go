@@ -102,6 +102,9 @@ func (c *Config) SendTo(base string, r *report.Report) (*report.Reply, error) {
 	if c.Server == "" || c.Key == "" {
 		return nil, errors.New("не настроены адрес сервера и ключ (выполните: NetMonitorAgent.exe config --server ... --key ...)")
 	}
+	if r.InitChecks == nil {
+		r.InitChecks = c.InitChecks
+	}
 	var buf bytes.Buffer
 	gz := gzip.NewWriter(&buf)
 	json.NewEncoder(gz).Encode(r)

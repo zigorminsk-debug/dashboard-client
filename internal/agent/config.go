@@ -9,6 +9,8 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
 // ServiceName is the Windows service name of the agent.
@@ -31,6 +33,9 @@ type Config struct {
 	// Failover is the ordered list of standby servers (administrator
 	// workstations) given by the main server; used when it does not answer.
 	Failover []string `json:"failover,omitempty"`
+	// InitChecks: «Что мониторить» chosen in the installer (--checks-off,
+	// --svc-off), sent with every report; the server applies it once.
+	InitChecks *report.InitChecks `json:"initChecks,omitempty"`
 
 	dryRun bool // «check»: do not save the trusted fingerprint
 }
