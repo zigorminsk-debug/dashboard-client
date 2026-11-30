@@ -337,6 +337,7 @@ type LanDevice struct {
 	Name   string  `json:"name,omitempty"`   // DNS or NetBIOS name
 	Vendor string  `json:"vendor,omitempty"` // by MAC prefix
 	Ms     float64 `json:"ms,omitempty"`     // ping time, 0 = answered ARP only
+	Zabbix bool    `json:"zabbix,omitempty"` // TCP 10050 is open: a Zabbix agent (agents 1.0.8+)
 }
 
 // VPNAddr is a VPN adapter of the agent's server.

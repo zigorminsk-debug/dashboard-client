@@ -450,7 +450,17 @@ func (a *App) stateJSON() interface{} {
 		"quiet":     quietNow(s, now),
 		"heartbeat": a.heartbeat,
 		"incidents": a.openIncidentCountLocked(),
+		"standby":   a.standbyCopyLocked(),
 	}
+}
+
+// standbyCopyLocked: the state of the standby server (nil on a normal server).
+func (a *App) standbyCopyLocked() *standbyInfo {
+	if a.standby == nil {
+		return nil
+	}
+	c := *a.standby
+	return &c
 }
 
 func (a *App) agentInfoLocked() map[string]interface{} {

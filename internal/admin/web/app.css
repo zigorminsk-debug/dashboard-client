@@ -102,7 +102,7 @@ label.chk { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .diff .mk { display: inline-block; width: 16px; text-align: center; font-weight: 700; }
 .badge.lan { background: rgba(46,232,165,.16); color: var(--accent); }
 tr.lan-new td { background: rgba(255,77,94,.07); }
-.badge.radmin, .badge.vpn { background: rgba(58,160,255,.18); color: var(--info); }
+.badge.radmin, .badge.vpn, .badge.info { background: rgba(58,160,255,.18); color: var(--info); }
 .pill.clickable { cursor: pointer; }
 .badge.vip { background: rgba(232,163,23,.2); color: var(--warn); }
 .badge.high { background: rgba(229,72,77,.15); color: var(--err); }
@@ -128,6 +128,9 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--card
 .alert .t { font-weight: 600; }
 .banner { background: var(--err); color: #fff; padding: 9px 22px; display: flex; gap: 12px; align-items: center; font-weight: 600; }
 .banner .btn { background: rgba(255,255,255,.15); border-color: rgba(255,255,255,.4); color: #fff; }
+.banner.fo { background: #b4232f; font-weight: 500; }
+.banner.fo.warn-b { background: #8a5a00; }
+.banner.fo.ok-b { background: #11795a; }
 .detail { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; align-items: start; }
 .detail > * { min-width: 0; }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; font-size: 13px; }

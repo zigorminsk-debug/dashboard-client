@@ -40,8 +40,9 @@ type LanDevice struct {
 	FirstSeen time.Time `json:"firstSeen"`
 	LastSeen  time.Time `json:"lastSeen"`
 	Ms        float64   `json:"ms,omitempty"`
-	New       bool      `json:"new,omitempty"`  // appeared after the first scan, not yet reviewed
-	Note      string    `json:"note,omitempty"` // administrator's note
+	Zabbix    bool      `json:"zabbix,omitempty"` // a Zabbix agent answers on TCP 10050
+	New       bool      `json:"new,omitempty"`    // appeared after the first scan, not yet reviewed
+	Note      string    `json:"note,omitempty"`   // administrator's note
 }
 
 // LanState is the device inventory of one client.
@@ -275,7 +276,7 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 				fresh = append(fresh, x)
 			}
 		}
-		x.IP, x.Ms, x.LastSeen, x.Agent = d.IP, d.Ms, now, rec.Hostname
+		x.IP, x.Ms, x.LastSeen, x.Agent, x.Zabbix = d.IP, d.Ms, now, rec.Hostname, d.Zabbix
 		if d.MAC != "" {
 			x.MAC = d.MAC
 		}
@@ -363,6 +364,7 @@ type lanView struct {
 	Alerts    bool     `json:"alerts"`
 	Agents    []string `json:"agents"`
 	Monitored []string `json:"monitored"` // addresses of the client's hosts
+	ZabbixOn  []string `json:"zabbixOn"`  // addresses of the hosts polled over Zabbix
 }
 
 func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
@@ -386,7 +388,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		return nil
 	}
 	if len(seg) == 2 && r.Method == "GET" {
-		v := lanView{LanState: *ls, ScanOn: !c.LanScanOff, Alerts: c.LanAlerts, Agents: []string{}, Monitored: []string{}}
+		v := lanView{LanState: *ls, ScanOn: !c.LanScanOff, Alerts: c.LanAlerts, Agents: []string{}, Monitored: []string{}, ZabbixOn: []string{}}
 		if v.Devices == nil {
 			v.Devices = []*LanDevice{}
 		}
@@ -396,16 +398,20 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		for _, h := range c.Hosts {
 			if ad := strings.TrimSpace(h.Address); ad != "" {
 				v.Monitored = append(v.Monitored, ad)
+				if h.Zabbix {
+					v.ZabbixOn = append(v.ZabbixOn, ad)
+				}
 			}
 		}
 		writeJSON(w, v)
 		return
 	}
 	var req struct {
-		Key  string `json:"key"`
-		Name string `json:"name"`
-		Kind string `json:"kind"`
-		Note string `json:"note"`
+		Key    string `json:"key"`
+		Name   string `json:"name"`
+		Kind   string `json:"kind"`
+		Note   string `json:"note"`
+		Zabbix bool   `json:"zabbix"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -431,6 +437,26 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 			}
 		}
 		a.resolveLocked("lan:"+c.ID+":"+d.Key, "", true)
+	case len(seg) == 3 && seg[2] == "zabbix" && r.Method == "POST":
+		// "a Zabbix agent was found — connect it": on the monitored host
+		var h *Host
+		for _, x := range c.Hosts {
+			if strings.TrimSpace(x.Address) == d.IP {
+				h = x
+				break
+			}
+		}
+		if h == nil {
+			writeErr(w, 404, "устройство не в мониторинге — сначала добавьте его")
+			return
+		}
+		h.Zabbix = true
+		c.UpdatedAt = time.Now()
+		a.logLocked("info", c.ID, "Подключён Zabbix-агент: "+h.Name, "Данные мониторинга будут получаться с Zabbix-агента "+d.IP+":10050")
+		a.requestSave()
+		a.wake()
+		writeJSON(w, h)
+		return
 	case len(seg) == 3 && seg[2] == "add" && r.Method == "POST":
 		name := strings.TrimSpace(req.Name)
 		if name == "" {
@@ -452,6 +478,9 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		}
 		h := &Host{ID: newID(), Name: name, Kind: kind, Conn: "agent", Address: d.IP, Agent: d.Agent, Ping: true,
 			Enabled: true, Model: d.Vendor, ParentID: parent, Notes: strings.TrimSpace("MAC: " + d.MAC)}
+		if req.Zabbix {
+			h.Zabbix = true // the client's agent polls the Zabbix agent (lan.go probesForLocked)
+		}
 		c.Hosts = append(c.Hosts, h)
 		c.UpdatedAt = time.Now()
 		d.New = false
