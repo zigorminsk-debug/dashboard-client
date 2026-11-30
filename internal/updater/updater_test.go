@@ -58,3 +58,19 @@ func TestBranchBuildVersions(t *testing.T) {
 		t.Error("1.0.3 must not replace test build 1.0.3.57")
 	}
 }
+
+func TestVersionedAssets(t *testing.T) {
+	if VersionedName("NetMonitor-Setup.exe", "1.0.13") != "NetMonitor-Setup-1.0.13.exe" || VersionedName("SHA256SUMS.txt", "1.0.13") != "SHA256SUMS.txt" {
+		t.Fatal("VersionedName")
+	}
+	r := &Release{Tag: "v1.0.13", Assets: []Asset{{Name: "NetMonitorAgent.exe"}, {Name: "NetMonitorAgent-1.0.13.exe"}, {Name: "NetMonitor.exe"}}}
+	if a := r.Asset("NetMonitorAgent.exe"); a == nil || a.Name != "NetMonitorAgent-1.0.13.exe" {
+		t.Fatalf("versioned name first: %+v", a)
+	}
+	if a := r.Asset("NetMonitor.exe"); a == nil || a.Name != "NetMonitor.exe" {
+		t.Fatalf("fallback to the plain name: %+v", a)
+	}
+	if r.Asset("NetMonitor-Setup.exe") != nil {
+		t.Fatal("missing asset")
+	}
+}

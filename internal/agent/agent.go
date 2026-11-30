@@ -155,7 +155,8 @@ func Run(stop <-chan struct{}) error {
 	nextUpdate := time.Now().Add(2 * time.Minute)
 	failures := 0
 	var pending []report.CommandResult // command results not yet delivered
-	restart := false                   // an update was installed by command: restart once its result is delivered
+	link := LinkState{Version: version.Version, Started: time.Now()}
+	restart := false // an update was installed by command: restart once its result is delivered
 	var firstFail time.Time
 	var lastErr string
 	watch := newWatcher()
@@ -205,6 +206,13 @@ func Run(stop <-chan struct{}) error {
 			standbys = cfg.Failover // only with the pinned certificate of the server
 		}
 		reply, err := fo.send(cfg.SendTo, NormalizeServer(cfg.Server), standbys, failures, rep)
+		link.LastTry, link.SentTo = time.Now(), NormalizeServer(cfg.Server)
+		if err != nil {
+			link.Failures, link.LastErr = failures+1, err.Error()
+		} else {
+			link.Failures, link.LastErr, link.LastOK = 0, "", link.LastTry
+		}
+		saveLink(link)
 		quick := false
 		if err != nil {
 			if failures == 0 {

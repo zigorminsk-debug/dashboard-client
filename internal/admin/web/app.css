@@ -408,3 +408,12 @@ table.bk .mono { overflow-wrap: anywhere; }
 .svc-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; max-height: 220px; overflow: auto; }
 .svc-pick .btn { flex-direction: column; align-items: flex-start; gap: 0; text-align: left; white-space: normal; max-width: 100%; line-height: 1.35; padding-top: 4px; padding-bottom: 4px; }
 .svc-pick .svc-n { color: var(--muted); font-size: 11px; }
+
+/* Hyper-V */
+table.hv tr.hv-row { cursor: pointer; }
+table.hv tr.hv-row:hover td { background: rgba(127,127,127,.06); }
+table.hv tr.hv-row.open td { border-bottom: none; }
+table.hv tr.hv-detail > td { background: rgba(127,127,127,.04); padding: 10px 14px 16px; }
+.hv-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(320px, 1.4fr); gap: 18px; }
+.hv-grid h3 { margin: 6px 0 6px; }
+@media (max-width: 1100px) { .hv-grid { grid-template-columns: 1fr; } }

@@ -38,6 +38,7 @@ type heavyData struct {
 	Apps          []report.AppService
 	Databases     []report.Database
 	DBError       string
+	HyperV        *report.HyperV
 
 	folderBackups []report.Backup
 	backupsOK     bool
@@ -178,6 +179,7 @@ func (c *Collector) Collect(heavyEvery time.Duration, displayName string) *repor
 	if needHeavy {
 		h := collectHeavy()
 		h.folderBackups, h.backupsOK = scanBackups()
+		h.HyperV = collectHyperV()
 		c.mu.Lock()
 		c.heavy, c.heavyAt = h, time.Now()
 		c.mu.Unlock()
@@ -194,6 +196,7 @@ func (c *Collector) Collect(heavyEvery time.Duration, displayName string) *repor
 		r.Backups = append(append([]report.Backup(nil), h.folderBackups...), h.Backups...)
 		r.BackupsChecked = h.backupsOK
 		r.Apps, r.Databases, r.DBError = h.Apps, h.Databases, h.DBError
+		r.HyperV = h.HyperV
 		if !h.BootTime.IsZero() {
 			r.BootTime = h.BootTime
 		}

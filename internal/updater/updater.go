@@ -43,14 +43,36 @@ type Release struct {
 // Version returns the release version without the leading "v".
 func (r *Release) Version() string { return strings.TrimPrefix(r.Tag, "v") }
 
-// Asset finds an asset by name (case-insensitive).
+// Asset finds an asset by its base name (case-insensitive). Since 1.0.13
+// the files carry the version ("NetMonitorAgent.exe" is published as
+// "NetMonitorAgent-1.0.13.exe"), so the versioned name is tried first; the
+// plain name is the fallback (older releases, and the copies kept for the
+// auto-update of installations up to 1.0.12).
 func (r *Release) Asset(name string) *Asset {
+	if v := VersionedName(name, r.Version()); v != name {
+		if a := r.exact(v); a != nil {
+			return a
+		}
+	}
+	return r.exact(name)
+}
+
+func (r *Release) exact(name string) *Asset {
 	for i := range r.Assets {
 		if strings.EqualFold(r.Assets[i].Name, name) {
 			return &r.Assets[i]
 		}
 	}
 	return nil
+}
+
+// VersionedName: "NetMonitor-Setup.exe", "1.0.13" -> "NetMonitor-Setup-1.0.13.exe".
+// Other names (SHA256SUMS.txt) are returned as is.
+func VersionedName(name, ver string) string {
+	if ver == "" || !strings.HasSuffix(strings.ToLower(name), ".exe") {
+		return name
+	}
+	return name[:len(name)-4] + "-" + ver + name[len(name)-4:]
 }
 
 var client = &http.Client{Timeout: 10 * time.Minute}
@@ -168,6 +190,7 @@ func Download(ctx context.Context, r *Release, assetName, dst string) error {
 	if a == nil {
 		return fmt.Errorf("в релизе %s нет файла %s", r.Tag, assetName)
 	}
+	assetName = a.Name // the versioned name when the release has it
 	sum, err := Checksum(ctx, r, assetName)
 	if err != nil {
 		return err

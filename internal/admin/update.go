@@ -140,3 +140,22 @@ func (a *App) InstallUpdate() {
 	}
 	a.Quit()
 }
+
+// agentSetupName is the agent installer file of this NetMonitor version
+// (releases carry the version in file names since 1.0.13).
+func agentSetupName() string {
+	if updater.IsDev() {
+		return "NetMonitorAgent-Setup.exe"
+	}
+	return updater.VersionedName("NetMonitorAgent-Setup.exe", version.Version)
+}
+
+// agentSetupURL: the agent installer of the same version as this NetMonitor
+// (a newer agent is installed by the agent's own auto-update). Development
+// builds link to the latest release.
+func agentSetupURL() string {
+	if updater.IsDev() {
+		return "https://github.com/" + version.Repo + "/releases/latest/download/NetMonitorAgent-Setup.exe"
+	}
+	return "https://github.com/" + version.Repo + "/releases/download/v" + version.Version + "/" + agentSetupName()
+}

@@ -77,6 +77,9 @@ type Settings struct {
 	// ISPLossPct: warning when the agent measures more than N% failed
 	// connections to the internet over 15 minutes (0 = 10%, 100+ = off).
 	ISPLossPct float64 `json:"ispLossPct"`
+	// HVSnapDays: warning about a Hyper-V checkpoint older than N days
+	// (0 = 7 days, 1000+ = off); hyperv.go
+	HVSnapDays int `json:"hvSnapDays"`
 
 	// Security (security.go): password guessing threshold (failed logons
 	// from one address per hour, 0 = 20), addresses that are never an

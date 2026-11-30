@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"os/signal"
+	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
@@ -213,6 +214,18 @@ func printStatus() {
 		fmt.Println("Интервал: ", cfg.Interval, "с")
 		fmt.Println("Команды:  ", map[bool]string{true: "разрешены", false: "запрещены"}[cfg.CommandsAllowed()])
 		fmt.Println("Данные:   ", agent.Dir())
+	}
+	if l := agent.LoadLink(); l != nil {
+		fmt.Println("Агент:    ", l.Version, "запущен", l.Started.Local().Format("02.01.2006 15:04:05"))
+		if l.LastOK.IsZero() {
+			fmt.Println("Связь:     ни одного отчёта не доставлено с момента запуска")
+		} else {
+			fmt.Println("Связь:     последний отчёт доставлен", l.LastOK.Local().Format("02.01.2006 15:04:05"))
+		}
+		if l.LastErr != "" {
+			fmt.Printf("Ошибка:    %s (неудачных попыток подряд: %d, последняя %s)\n", l.LastErr, l.Failures, l.LastTry.Local().Format("15:04:05"))
+			fmt.Println("           Журнал:", filepath.Join(agent.Dir(), "agent.log"))
+		}
 	}
 }
 

@@ -107,6 +107,8 @@ type Report struct {
 	Apps      []AppService `json:"apps,omitempty"`
 	Databases []Database   `json:"databases,omitempty"`
 	DBError   string       `json:"dbError,omitempty"`
+	// HyperV: the virtual machines when the server is a Hyper-V host (agents 1.0.13+)
+	HyperV *HyperV `json:"hyperv,omitempty"`
 	// Remote commands support and results of executed commands.
 	CommandsEnabled bool            `json:"commandsEnabled,omitempty"`
 	CommandResults  []CommandResult `json:"commandResults,omitempty"`
@@ -339,6 +341,83 @@ type Backup struct {
 	Missed int       `json:"missed,omitempty"`
 	Next   time.Time `json:"next,omitempty"`
 	NoAge  bool      `json:"noAge,omitempty"`
+}
+
+// HyperV is the state of a Hyper-V host and its virtual machines.
+type HyperV struct {
+	LogicalCPUs int    `json:"lcpu,omitempty"`
+	MemTotal    uint64 `json:"memTotal,omitempty"` // host RAM, bytes
+	VMPath      string `json:"vmPath,omitempty"`
+	VHDPath     string `json:"vhdPath,omitempty"`
+	// Basic: the Hyper-V PowerShell module is missing, the list is read over
+	// WMI (names and states only)
+	Basic bool   `json:"basic,omitempty"`
+	Error string `json:"error,omitempty"`
+	VMs   []VM   `json:"vms"`
+}
+
+// VM is a Hyper-V virtual machine.
+type VM struct {
+	ID         string       `json:"id"`
+	Name       string       `json:"name"`
+	State      string       `json:"state"`            // Running, Off, Saved, Paused, …, *Critical
+	Status     string       `json:"status,omitempty"` // "Работает нормально", "Недостаточно места…"
+	CPU        float64      `json:"cpu"`              // % of the VM's processors
+	VCPU       int          `json:"vcpu,omitempty"`
+	MemAssign  uint64       `json:"mem,omitempty"` // bytes
+	MemStartup uint64       `json:"memStartup,omitempty"`
+	MemMin     uint64       `json:"memMin,omitempty"`
+	MemMax     uint64       `json:"memMax,omitempty"`
+	MemDemand  uint64       `json:"memDemand,omitempty"`
+	DynMem     bool         `json:"dynMem,omitempty"`
+	MemStatus  string       `json:"memStatus,omitempty"` // OK, Low, Warning (dynamic memory pressure)
+	UptimeSec  int64        `json:"uptime,omitempty"`
+	Generation int          `json:"gen,omitempty"`
+	Version    string       `json:"ver,omitempty"`
+	Heartbeat  string       `json:"hb,omitempty"` // OkApplicationsHealthy, LostCommunication, NoContact, … "" = off
+	ISState    string       `json:"is,omitempty"` // integration services: UpToDate, UpdateRequired
+	GuestOS    string       `json:"os,omitempty"` // from the guest (KVP): OS name and version
+	GuestFQDN  string       `json:"fqdn,omitempty"`
+	ReplState  string       `json:"repl,omitempty"` // Replicating, Suspended, Error, … "" = no replication
+	ReplHealth string       `json:"replHealth,omitempty"`
+	ReplMode   string       `json:"replMode,omitempty"` // Primary, Replica
+	ReplLast   time.Time    `json:"replLast,omitempty"`
+	AutoStart  string       `json:"autoStart,omitempty"` // Nothing, StartIfRunning, Start
+	AutoStop   string       `json:"autoStop,omitempty"`  // TurnOff, Save, ShutDown
+	Created    time.Time    `json:"created,omitempty"`
+	Path       string       `json:"path,omitempty"`
+	Notes      string       `json:"notes,omitempty"`
+	NICs       []VMNIC      `json:"nics,omitempty"`
+	Disks      []VMDisk     `json:"disks,omitempty"`
+	Snapshots  []VMSnapshot `json:"snaps,omitempty"`
+}
+
+// VMNIC is a virtual network adapter.
+type VMNIC struct {
+	Name   string   `json:"name,omitempty"`
+	Switch string   `json:"switch,omitempty"`
+	MAC    string   `json:"mac,omitempty"`
+	IPs    []string `json:"ips,omitempty"`
+	VLAN   int      `json:"vlan,omitempty"`
+	Status string   `json:"status,omitempty"`
+}
+
+// VMDisk is a virtual hard disk.
+type VMDisk struct {
+	Path       string `json:"path"`
+	Controller string `json:"ctrl,omitempty"` // IDE 0:1, SCSI 0:0
+	Type       string `json:"type,omitempty"` // Fixed, Dynamic, Differencing; "" = pass-through or unknown
+	Size       uint64 `json:"size,omitempty"` // maximum size
+	File       uint64 `json:"file,omitempty"` // size of the file on the host disk
+	Parent     string `json:"parent,omitempty"`
+	Missing    bool   `json:"missing,omitempty"` // the file is not found
+}
+
+// VMSnapshot is a checkpoint.
+type VMSnapshot struct {
+	Name    string    `json:"name"`
+	Created time.Time `json:"created"`
+	Type    string    `json:"type,omitempty"` // Standard, Production, Recovery, Replica
 }
 
 // AppService is a business-critical service (1C, SQL ...).
