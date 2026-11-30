@@ -58,6 +58,7 @@ type HostStatus struct {
 	Zabbix    *ZabbixInfo `json:"zabbix,omitempty"`   // Zabbix agent polling (zabbix.go)
 	AgentFix  *AgentFix   `json:"agentFix,omitempty"` // «через агента»: agent to attach (agentfix.go)
 	HW        *HWInfo     `json:"hw,omitempty"`       // hardware polling (hardware.go)
+	Dev       *DevInfo    `json:"dev,omitempty"`      // UPS / printer over SNMP (devices.go)
 	zbxNext   time.Time
 	zbxBusy   bool
 	hwNext    time.Time
@@ -483,11 +484,15 @@ func (a *App) monitorLoop() {
 					st.hwBusy = true
 					hwJobs = append(hwJobs, job{c, *h})
 				}
-				if h.SNMP && !st.snmpBusy && !now.Before(st.snmpNext) {
+				if h.SNMP && h.Conn != "agent" && !st.snmpBusy && !now.Before(st.snmpNext) {
 					st.snmpBusy = true
 					snmpJobs = append(snmpJobs, job{c, *h})
 				} else if !h.SNMP && st.SNMP != nil {
 					st.SNMP = nil
+				}
+				if devKind(h) == "" && st.Dev != nil {
+					st.Dev = nil
+					a.resolvePrefixLocked("dev:"+h.ID+":", nil)
 				}
 				if st.Checking || now.Before(st.next) {
 					continue
@@ -518,7 +523,11 @@ func (a *App) monitorLoop() {
 			go a.runCheck(j.c, j.h, s)
 		}
 		for _, j := range snmpJobs {
-			go a.runSNMP(j.c, j.h, s)
+			if devKind(&j.h) != "" {
+				go a.runDevSNMP(j.c, j.h)
+			} else {
+				go a.runSNMP(j.c, j.h, s)
+			}
 		}
 		for _, j := range zbxJobs {
 			go a.runZabbix(j.c, j.h, s)
@@ -958,6 +967,10 @@ func kindName(k string) string {
 		return "Хост VMware ESXi"
 	case "bmc":
 		return "iDRAC / iLO (BMC)"
+	case "ups":
+		return "ИБП"
+	case "printer":
+		return "Принтер / МФУ"
 	}
 	return "Устройство"
 }

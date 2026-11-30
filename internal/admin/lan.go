@@ -43,8 +43,11 @@ type LanDevice struct {
 	Zabbix    bool      `json:"zabbix,omitempty"`    // a Zabbix agent answers on TCP 10050
 	HW        string    `json:"hw,omitempty"`        // "esxi" / "redfish": ESXi or iDRAC/iLO (hw.Discover)
 	HWProduct string    `json:"hwProduct,omitempty"` // "VMware ESXi 7.0.3 …", "Dell iDRAC (Redfish 1.11)"
-	New       bool      `json:"new,omitempty"`       // appeared after the first scan, not yet reviewed
-	Note      string    `json:"note,omitempty"`      // administrator's note
+	// SNMP: "ups" / "printer" answering SNMP «public» (devmon.Identify)
+	SNMP        string `json:"snmp,omitempty"`
+	SNMPProduct string `json:"snmpProduct,omitempty"` // "APC Smart-UPS 1500", "HP LaserJet MFP M428fdn"
+	New         bool   `json:"new,omitempty"`         // appeared after the first scan, not yet reviewed
+	Note        string `json:"note,omitempty"`        // administrator's note
 }
 
 // LanState is the device inventory of one client.
@@ -143,6 +146,7 @@ func (a *App) probesForLocked(c *Client, rec *AgentRec, s Settings, now time.Tim
 		if h.Zabbix {
 			pr.Zabbix = &report.ZabbixProbe{Address: zabbixAddr(h), Watch: watchedServices(c), Every: zabbixEvery(h, s)}
 		}
+		pr.SNMP = devProbe(h)
 		if h.HW && s.AgentTLS && h.Login != "" {
 			// the login and password travel only over TLS with the pinned
 			// certificate (the agent checks that too)
@@ -196,6 +200,9 @@ func (a *App) applyProbeResultsLocked(c *Client, rec *AgentRec, results []report
 		}
 		if h.HW && (r.HW != nil || r.HWErr != "") {
 			a.applyHWLocked(c, h, r.HW, r.HWErr, rec.Hostname, now)
+		}
+		if devKind(h) != "" && (r.UPS != nil || r.Printer != nil || r.SNMPErr != "") {
+			a.applyDevLocked(c, h, r.UPS, r.Printer, r.SNMPErr, "агент "+rec.Hostname, now)
 		}
 	}
 }
@@ -303,6 +310,11 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 			x.HW, x.HWProduct = d.HW, d.HWProduct // an older agent does not look: keep what was found
 		} else {
 			x.HW, x.HWProduct = "", ""
+		}
+		if d.SNMP != "" {
+			x.SNMP, x.SNMPProduct = d.SNMP, d.SNMPProduct
+		} else if agentKnowsHW(rec) {
+			x.SNMP, x.SNMPProduct = "", "" // a 1.0.20+ agent looked and found nothing
 		}
 		if d.MAC != "" {
 			x.MAC = d.MAC
@@ -605,6 +617,9 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 			name = d.Name
 		}
 		kind := req.Kind
+		if kind == "" && d.SNMP != "" {
+			kind = d.SNMP // a UPS / printer answered SNMP during the scan
+		}
 		if kind == "" {
 			kind = guessKind(d.Vendor)
 		}
@@ -622,6 +637,9 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 			Enabled: true, Model: d.Vendor, ParentID: parent, Notes: strings.TrimSpace("MAC: " + d.MAC)}
 		if req.Zabbix {
 			h.Zabbix = true // the client's agent polls the Zabbix agent (lan.go probesForLocked)
+		}
+		if (kind == "ups" || kind == "printer") && d.SNMP == kind {
+			h.SNMP, h.Model = true, d.SNMPProduct // the agent polls it over SNMP (devProbe)
 		}
 		c.Hosts = append(c.Hosts, h)
 		c.UpdatedAt = time.Now()

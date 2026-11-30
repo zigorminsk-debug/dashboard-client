@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/assets"
+	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
@@ -324,6 +325,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiBackups(w, r, strings.Join(seg[1:], "/"))
 	case seg[0] == "deadlines":
 		a.apiDeadlines(w, r, seg)
+	case p == "inventory" && m == "GET":
+		a.apiInventory(w, r)
+	case p == "inventory.csv" && m == "GET":
+		a.apiInventoryCSV(w, r)
 	case p == "deadlines.ics" && m == "GET":
 		a.apiDeadlinesICS(w, r)
 	case p == "expiry/check" && m == "POST":
@@ -851,6 +856,19 @@ func (a *App) apiSNMPTest(w http.ResponseWriter, r *http.Request) {
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 40*time.Second)
 	defer cancel()
+	if h.Kind == "ups" || h.Kind == "printer" {
+		if h.Conn == "agent" {
+			writeErr(w, 400, "устройство в локальной сети клиента опрашивает агент: сохраните карточку — данные появятся через минуту (если SNMP не отвечает, причина будет в карточке узла)")
+			return
+		}
+		u, p, err := devmon.Collect(ctx, h.Kind, snmpAddr(&h), devCommunity(&h))
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ups": u, "printer": p})
+		return
+	}
 	st := pollSNMP(ctx, &h, nil)
 	if st.Error != "" {
 		writeErr(w, 400, st.Error)
@@ -964,7 +982,9 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 				writeErr(w, 400, "узел «"+h.Name+"»: укажите IP-адрес устройства в локальной сети клиента")
 				return
 			}
-			h.SNMP = false // NetMonitor cannot reach the device directly
+			if devKind(h) == "" {
+				h.SNMP = false // a router: NetMonitor cannot reach it directly; UPSes / printers are polled by the agent
+			}
 			h.Cfg = false
 		case "vpn", "auto":
 			if h.VPN == "other" && h.VPNAdapter == "" {

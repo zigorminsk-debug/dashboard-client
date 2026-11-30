@@ -65,6 +65,9 @@ type Settings struct {
 	CertCritDays   int `json:"certCritDays"`
 	CertCheckHours int `json:"certCheckHours"`
 
+	// Printers: alert when a supply has ≤ PrinterLowPct percent left (0 = 10).
+	PrinterLowPct int `json:"printerLowPct"`
+
 	// Backups, SQL, disk forecast (agent data).
 	BackupMaxAgeHours int    `json:"backupMaxAgeHours"` // Windows Server Backup / Veeam
 	BackupTasksOff    bool   `json:"backupTasksOff"`    // don't check Task Scheduler backup jobs
@@ -156,7 +159,7 @@ func defaultSettings() Settings {
 		DiskWarnPct: 15, DiskCritPct: 5, CPUWarnPct: 90, MemWarnPct: 92, AgentOfflineMin: 10,
 		AlertStoppedSvc: true, AlertCritEvents: true,
 		QuietFrom: "23:00", QuietTo: "08:00", QuietVIPSound: true,
-		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12,
+		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12, PrinterLowPct: 10,
 		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14, SecFailsPerHour: defaultSecFails,
 		TelegramCommands:  true,
 		DataBackupEnabled: true, DataBackupHours: 24, DataBackupKeep: 30,
@@ -346,6 +349,9 @@ func fixSettings(s *Settings) {
 	}
 	if s.CertCritDays < 0 {
 		s.CertCritDays = 0
+	}
+	if s.PrinterLowPct <= 0 || s.PrinterLowPct > 50 {
+		s.PrinterLowPct = def.PrinterLowPct
 	}
 	if s.CertCheckHours < 1 {
 		s.CertCheckHours = def.CertCheckHours

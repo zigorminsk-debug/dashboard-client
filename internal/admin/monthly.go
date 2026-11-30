@@ -81,6 +81,7 @@ type reportClient struct {
 	Backups       []reportBackup
 	Databases     []reportDB
 	Hardware      []reportHW
+	Devices       []reportDev
 	Agents        []string
 	TotalDown     time.Duration
 	AvgUptime     float64
@@ -100,6 +101,12 @@ type reportHW struct {
 	Class                             string // good / warn / bad
 	Problems                          []string
 	Disks                             int
+}
+
+// reportDev is a UPS or a printer (devices.go) at the report time.
+type reportDev struct {
+	Name, Kind, Model, State, Details string
+	Class                             string // good / warn / bad
 }
 
 type reportDB struct {
@@ -279,7 +286,31 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 			rc.Databases = append(rc.Databases, rd)
 		}
 	}
+	rc.Devices = a.reportDevicesLocked(c, from, end)
 	return rc
+}
+
+// reportDevicesLocked: the UPSes and printers of the client for the report —
+// state, battery, pages printed during the period.
+func (a *App) reportDevicesLocked(c *Client, from, to time.Time) []reportDev {
+	var out []reportDev
+	cls := map[string]string{"ok": "good", "warn": "warn", "err": "bad", "": "warn"}
+	for _, it := range a.inventoryLocked(c.ID, false, to) {
+		if it.Type != "ups" && it.Type != "printer" {
+			continue
+		}
+		d := reportDev{Name: it.Name, Kind: it.TypeName, Model: vendorModel(it.Vendor, it.Model), Details: it.Details, Class: cls[it.State]}
+		d.State = map[string]string{"ok": "в порядке", "warn": "требует внимания", "err": "неисправность", "": "нет данных"}[it.State]
+		if it.Type == "printer" && it.HostID != "" {
+			if pts := a.history.Query("prn:"+it.HostID+":pages", from, to); len(pts) > 1 {
+				if n := pts[len(pts)-1].Max - pts[0].Avg; n > 0 {
+					d.Details = joinDot(d.Details, "за период: "+groupThousands(int64(n))+" стр.")
+				}
+			}
+		}
+		out = append(out, d)
+	}
+	return out
 }
 
 var reportFuncs = template.FuncMap{
@@ -373,6 +404,9 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <table><tr><th>Сервер</th><th>Модель</th><th>Состояние RAID</th><th class="n">Дисков</th><th>Данные на</th></tr>
 {{range .Hardware}}<tr><td>{{.Agent}}<div class="muted">{{.Source}}</div></td><td>{{.Model}}</td><td><span class="{{.Class}}">{{.State}}</span>{{range .Problems}}<div class="muted">{{.}}</div>{{end}}</td>
 <td class="n">{{.Disks}}</td><td>{{.Data}}</td></tr>{{end}}</table>{{end}}
+{{if .Devices}}<h3>ИБП и принтеры</h3>
+<table><tr><th>Устройство</th><th>Модель</th><th>Состояние</th><th>Подробности</th></tr>
+{{range .Devices}}<tr><td>{{.Name}}<div class="muted">{{.Kind}}</div></td><td>{{.Model}}</td><td class="{{.Class}}">{{.State}}</td><td>{{.Details}}</td></tr>{{end}}</table>{{end}}
 {{if .Backups}}<h3>Резервное копирование</h3>
 <table><tr><th>Сервер</th><th>Задание</th><th>Последняя копия</th><th>Состояние</th></tr>
 {{range .Backups}}<tr><td>{{.Agent}}</td><td>{{.Name}}</td><td>{{.Last}}</td><td class="{{if .OK}}good{{else}}bad{{end}}">{{.Status}}</td></tr>{{end}}</table>{{end}}
