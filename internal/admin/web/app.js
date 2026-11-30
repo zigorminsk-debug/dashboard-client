@@ -559,7 +559,7 @@ function lanHTML(v, c) {
   const devs = v.devices || [];
   const newN = devs.filter(d => d.new && !mon.has(d.ip)).length;
   let head = '';
-  if (!v.agents?.length) head = `<div class="alert warning"><div>ℹ</div><div><div class="t">У клиента нет агента</div><div class="small">Установите NetMonitor Agent на сервер или компьютер в офисе клиента (вкладка «Агент мониторинга») — он найдёт устройства сети и будет проверять принтеры, камеры и коммутаторы изнутри.</div></div></div>`;
+  if (!v.agents?.length) head = `<div class="alert warning"><div>ℹ</div><div><div class="t">У клиента нет агента — список устройств сети собирает агент</div><div class="small">${v.agentHint ? esc(v.agentHint.charAt(0).toUpperCase() + v.agentHint.slice(1)) + '.' : ''} Агент, установленный с ключом этого клиента, привязывается сам; агент с общим ключом привязывается автоматически, если его IP указан у узла этого клиента (и ни у кого больше), иначе — вручную (страница «Агенты», колонка «Клиент»). Если агента ещё нет — установите его на сервер или компьютер в офисе клиента (вкладка «Агент мониторинга»).</div>${agentFixBtn(v)}</div></div>`;
   else if (!v.scanOn) head = `<div class="alert warning"><div>⏸</div><div><div class="t">Сканирование сети выключено</div><div class="small">Включите его в настройках клиента («Изменить» → «Локальная сеть клиента»).</div></div></div>`;
   else if (!v.scans) {
     // why there is no scan yet: per agent — link, version

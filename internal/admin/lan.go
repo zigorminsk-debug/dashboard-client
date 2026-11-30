@@ -389,6 +389,9 @@ type lanView struct {
 	AgentInfo []lanAgentInfo `json:"agentInfo"`
 	Monitored []string       `json:"monitored"` // addresses of the client's hosts
 	ZabbixOn  []string       `json:"zabbixOn"`  // addresses of the hosts polled over Zabbix
+	// No agent: why, and an agent to attach (agentfix.go)
+	AgentHint string    `json:"agentHint,omitempty"`
+	AgentFix  *AgentFix `json:"agentFix,omitempty"`
 }
 
 func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
@@ -424,6 +427,20 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 				info.Version = ag.Report.AgentVersion
 			}
 			v.AgentInfo = append(v.AgentInfo, info)
+		}
+		if len(v.Agents) == 0 {
+			now := time.Now()
+			for _, h := range c.Hosts {
+				if h.Kind != "router" {
+					if fix, hint := a.agentFixLocked(c, h, now, a.data.Settings); fix != nil {
+						v.AgentFix, v.AgentHint = fix, hint
+						break
+					}
+				}
+			}
+			if v.AgentHint == "" {
+				_, v.AgentHint = a.agentFixLocked(c, &Host{}, now, a.data.Settings)
+			}
 		}
 		for _, h := range c.Hosts {
 			if ad := strings.TrimSpace(h.Address); ad != "" {

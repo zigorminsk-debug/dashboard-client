@@ -129,3 +129,47 @@ func (a *App) agentFixLocked(c *Client, h *Host, now time.Time, s Settings) (*Ag
 	}
 	return nil, "отчёты от агентов этого клиента не приходят. На сервере выполните NetMonitorAgent.exe status от имени администратора: строки «Сервер», «Ключ», «Связь» и «Ошибка» покажут причину (адрес NetMonitor, ключ, порт 8766, VPN)"
 }
+
+// autoAssignLocked attaches an agent that belongs to no client (installed with
+// the common key, or its client was deleted) to the client that has a
+// monitored host with one of the agent's own addresses (1.0.14). The owner
+// expected «IP агента указал в узле» to be enough. Only an unambiguous match
+// is used: if hosts of several clients carry the address (10.0.1.1 repeats
+// across offices), nothing is done and the card offers the button instead.
+// An agent the admin unassigned by hand (NoAutoAssign) is left alone.
+func (a *App) autoAssignLocked(rec *AgentRec) *Client {
+	if rec.isZabbix() || rec.NoAutoAssign || (rec.ClientID != "" && a.findClient(rec.ClientID) != nil) {
+		return nil
+	}
+	own := agentOwnAddrs(rec)
+	if len(own) == 0 {
+		return nil
+	}
+	var found *Client
+	var host *Host
+	for _, c := range a.data.Clients {
+		for _, h := range c.Hosts {
+			if h.Kind == "router" {
+				continue
+			}
+			if own[hostKey(h.Address)] || own[hostKey(h.VPNIP)] || own[hostKey(h.RadminIP)] {
+				if found != nil && found != c {
+					return nil // ambiguous
+				}
+				found, host = c, h
+			}
+		}
+	}
+	if found == nil {
+		return nil
+	}
+	rec.ClientID = found.ID
+	for _, al := range a.alerts {
+		if al.AgentID == rec.ID {
+			al.ClientID = found.ID
+		}
+	}
+	a.logLocked("info", found.ID, "Агент "+rec.Hostname+" привязан к клиенту «"+found.Name+"» автоматически",
+		"У компьютера агента есть адрес узла «"+host.Name+"» ("+strings.TrimSpace(host.Address)+"). Агент установлен с общим ключом; отвязать — страница «Агенты», колонка «Клиент».")
+	return found
+}

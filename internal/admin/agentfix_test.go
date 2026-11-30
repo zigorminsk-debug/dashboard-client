@@ -54,3 +54,56 @@ func TestAgentFixSuggestsUnassignedAgent(t *testing.T) {
 		t.Fatalf("stale: %+v", st.AgentFix)
 	}
 }
+
+func TestAutoAssignByHostAddress(t *testing.T) {
+	a := newTestApp(t)
+	c := &Client{ID: "c1", Name: "СМ", AgentKey: "k1", Hosts: []*Host{
+		{ID: "r", Name: "Kerio", Kind: "router", Address: "10.0.1.254", Enabled: true},
+		{ID: "h1", Name: "СМ HV agent", Kind: "server", Conn: "agent", Address: "10.0.1.1", Enabled: true}}}
+	other := &Client{ID: "c2", Name: "Альфа", AgentKey: "k2", Hosts: []*Host{{ID: "h2", Name: "DC", Kind: "server", Address: "192.168.7.10", Enabled: true}}}
+	a.mu.Lock()
+	a.data.Clients = []*Client{c, other}
+	gk := a.data.Settings.AgentKey
+	a.mu.Unlock()
+	rep := sampleReport()
+	rep.Hostname, rep.IPs = "SRV-HV01", []string{"10.0.1.1", "172.16.0.5"}
+	reply, err := a.handleReport(gk, "5.5.5.5", rep)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if reply.Client != "СМ" || reply.LanScanMin == 0 || !reply.ProbesSet {
+		t.Fatalf("the agent must get the client's settings in the same reply: %+v", reply)
+	}
+	a.mu.Lock()
+	var rec *AgentRec
+	for _, r := range a.agents {
+		if r.Hostname == "SRV-HV01" {
+			rec = r
+		}
+	}
+	if rec == nil || rec.ClientID != "c1" {
+		a.mu.Unlock()
+		t.Fatalf("not assigned: %+v", rec)
+	}
+	// unassigned by hand: stays unassigned
+	rec.ClientID, rec.NoAutoAssign = "", true
+	a.mu.Unlock()
+	if reply, _ := a.handleReport(gk, "5.5.5.5", rep); reply.Client != "" {
+		t.Fatal("NoAutoAssign must be respected")
+	}
+	// ambiguous address (two clients have 10.0.1.1): no auto assignment
+	a.mu.Lock()
+	rec.NoAutoAssign = false
+	other.Hosts = append(other.Hosts, &Host{ID: "h3", Name: "NAS", Kind: "nas", Address: "10.0.1.1", Enabled: true})
+	a.mu.Unlock()
+	if reply, _ := a.handleReport(gk, "5.5.5.5", rep); reply.Client != "" {
+		t.Fatal("ambiguous address must not assign")
+	}
+	// a router address never assigns (an agent behind NAT)
+	other.Hosts = other.Hosts[:1]
+	rep.IPs = []string{"10.0.1.254"}
+	c.Hosts = c.Hosts[:1]
+	if reply, _ := a.handleReport(gk, "5.5.5.5", rep); reply.Client != "" {
+		t.Fatal("router address must not assign")
+	}
+}

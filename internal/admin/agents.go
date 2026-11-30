@@ -36,10 +36,13 @@ type AgentRec struct {
 	NetOutages []report.NetOutage `json:"netOutages,omitempty"`
 	// Source "zabbix": the data is polled from a Zabbix agent of the host
 	// HostID (zabbix.go), not reported by NetMonitor Agent.
-	Source  string `json:"source,omitempty"`
-	HostID  string `json:"hostId,omitempty"`
-	PollErr string `json:"pollErr,omitempty"`
-	Via     string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
+	Source string `json:"source,omitempty"`
+	// NoAutoAssign: the admin chose «не назначен» by hand — autoAssignLocked
+	// (agentfix.go) does not attach the agent to a client by its addresses.
+	NoAutoAssign bool   `json:"noAutoAssign,omitempty"`
+	HostID       string `json:"hostId,omitempty"`
+	PollErr      string `json:"pollErr,omitempty"`
+	Via          string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
 	// Sec is the security state: the last data, baselines, journal (security.go).
 	Sec *SecState `json:"sec,omitempty"`
 	// VMExpect: Hyper-V virtual machines that must be running (seen running;
@@ -143,6 +146,9 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	rec.RemoteAddr = remote
 	rec.LastSeen = now
 	rec.Report = r
+	if client == nil {
+		client = a.autoAssignLocked(rec) // «IP агента указан в узле клиента»
+	}
 	rec.CPUHistory = appendCap(rec.CPUHistory, r.CPU, 120)
 	rec.MemHistory = appendCap(rec.MemHistory, r.MemPct, 120)
 	a.recordAgentHistoryLocked(rec, now)
