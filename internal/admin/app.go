@@ -104,8 +104,9 @@ type App struct {
 	lastSound  time.Time
 	saveCh     chan struct{}
 	agentSave  chan struct{}
-	lan        map[string]*LanState    // client ID -> devices found by agents
-	routers    map[string]*RouterState // host ID -> SSH state, config versions
+	lan        map[string]*LanState       // client ID -> devices found by agents
+	rejected   map[string]*rejectedReport // rejected agent reports (rejected.go)
+	routers    map[string]*RouterState    // host ID -> SSH state, config versions
 	routerWake chan struct{}
 	quit       chan struct{}
 	quitOnce   sync.Once

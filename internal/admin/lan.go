@@ -206,7 +206,10 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 	case ag == nil:
 		st.LastError = "у клиента нет агента — установите NetMonitor Agent на сервер в этой сети"
 	case !online:
-		st.LastError = "агент " + ag.Hostname + " не на связи — устройство проверить невозможно"
+		st.LastError = "агент " + ag.Hostname + " не на связи с " + ag.LastSeen.Local().Format("02.01 15:04") + " — устройство проверить невозможно"
+		if hint := a.sameHostElsewhereLocked(ag, now, s); hint != "" {
+			st.LastError += ". Причина: " + hint
+		}
 	default:
 		if st.lastProbe.IsZero() {
 			st.LastError = "ожидание первой проверки от агента " + ag.Hostname + " (обновите агент до версии 1.0.4, если ожидание затянулось)"

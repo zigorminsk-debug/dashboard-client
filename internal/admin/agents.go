@@ -41,7 +41,10 @@ type AgentRec struct {
 	PollErr string `json:"pollErr,omitempty"`
 	Via     string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
 	// Sec is the security state: the last data, baselines, journal (security.go).
-	Sec        *SecState `json:"sec,omitempty"`
+	Sec *SecState `json:"sec,omitempty"`
+	// VMExpect: Hyper-V virtual machines that must be running (seen running;
+	// removed by «Выключена намеренно»), VM ID -> name (hyperv.go)
+	VMExpect   map[string]string `json:"vmExpect,omitempty"`
 	forecastAt time.Time
 }
 
@@ -374,6 +377,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	if r.Antivirus != nil && r.Antivirus.Name != "" && (!r.Antivirus.Enabled || !r.Antivirus.RealTime) {
 		raise("av", "warning", "антивирус выключен", r.Antivirus.Name+": защита в реальном времени отключена")
 	}
+	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
 

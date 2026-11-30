@@ -366,6 +366,7 @@ const tgHelp = `<b>Команды NetMonitor</b>
 /client название — карточка клиента (контакты, провайдер, что делать)
 /backups — резервные копии: что устарело или сломано
 /disks — диски: что скоро заполнится, быстро растущие базы
+/vms [клиент] — виртуальные машины Hyper-V: что выключено или не отвечает
 /isp [клиент] — качество интернета за 7 дней
 /security — безопасность: подбор паролей, новые администраторы, шифровальщики
 /mute, /unmute — звук на компьютере администратора
@@ -612,6 +613,8 @@ func (a *App) tgCommand(text string) string {
 		return a.backupsText()
 	case "/disks", "/диски":
 		return a.disksText()
+	case "/vms", "/vm", "/вм":
+		return a.vmsText(strings.Join(args, " "))
 	case "/security", "/sec", "/безопасность":
 		return a.securityText()
 	case "/isp", "/интернет", "/канал":

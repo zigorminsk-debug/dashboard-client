@@ -248,6 +248,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiGetAgent(w, seg[1])
 	case len(seg) == 2 && seg[0] == "agents" && m == "DELETE":
 		a.apiDeleteAgent(w, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "vm-off" && m == "POST":
+		a.apiVMOff(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "assign" && m == "POST":
 		a.apiAssignAgent(w, r, seg[1])
 	case p == "update/check" && m == "POST":
@@ -372,6 +374,9 @@ type agentSummary struct {
 	// HostID is the monitored host of the client that is this same computer
 	// (agentHostLocked): the radar draws them as one node.
 	HostID string `json:"hostId,omitempty"`
+	// Hyper-V host: virtual machines, running
+	VMs   int `json:"vms,omitempty"`
+	VMsUp int `json:"vmsUp,omitempty"`
 }
 
 type clientView struct {
@@ -393,6 +398,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		Online: time.Since(r.LastSeen) < time.Duration(s.AgentOfflineMin)*time.Minute, DiskMinPct: 100}
 	if rep := r.Report; rep != nil {
 		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
+		v.VMs, v.VMsUp = vmSummary(rep.HyperV)
 		for _, d := range rep.Disks {
 			if d.FreePct < v.DiskMinPct {
 				v.DiskMinPct, v.DiskMin = d.FreePct, d.Mount
@@ -601,6 +607,7 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 		"globalKey":   s.AgentKey,
 		"localIPs":    ips,
 		"downloadUrl": agentSetupURL(),
+		"rejected":    a.rejectedListLocked(time.Now()),
 		"setupName":   agentSetupName(),
 	}
 }
@@ -1266,13 +1273,19 @@ func (a *App) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 		body = io.LimitReader(gz, 50<<20)
 	}
 	var rep report.Report
+	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
 	if err := json.NewDecoder(body).Decode(&rep); err != nil {
+		a.mu.Lock()
+		a.noteRejectedLocked(remote, rep.Hostname, rep.AgentVersion, "отчёт не прочитан ("+trimRunes(err.Error(), 120)+")", time.Now())
+		a.mu.Unlock()
 		writeErr(w, 400, "bad json: "+err.Error())
 		return
 	}
-	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
 	reply, err := a.handleReport(key, remote, &rep)
 	if err != nil {
+		a.mu.Lock()
+		a.noteRejectedLocked(remote, rep.Hostname, rep.AgentVersion, err.Error(), time.Now())
+		a.mu.Unlock()
 		time.Sleep(time.Second) // slow down key guessing
 		writeErr(w, 403, err.Error())
 		return

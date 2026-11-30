@@ -659,7 +659,7 @@ function installGuide(key, clientName, clientId) {
 function agentTable(agents, withClient) {
   return `<table><tr><th></th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
     ${agents.map(a => `<tr class="clickable" data-agent="${a.id}"><td>${stateDot(a.online ? 'up' : 'down')}</td>
-      <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}</td>
+      <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}</td>
       ${withClient ? `<td>${a.source === 'zabbix' ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
       <td><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
@@ -982,6 +982,7 @@ views.agent = {
         <div class="tile"><b>${(r.events || []).filter(e => e.level === 1).length}<small class="muted" style="font-size:15px"> / ${(r.events || []).length}</small></b><span>критических / ошибок за 24 ч</span></div>
       </div>
       ${agentCharts(a)}
+      ${hvCard(a, r)}
       <div class="detail" style="margin-top:14px">
         <div>
           <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('Процессор', r.cpuName)}
@@ -1011,6 +1012,7 @@ views.agent = {
     $('main').scrollTop = sc;
     bindAlerts('#view');
     bindAgentCommands(a);
+    bindHV(a, () => this.refresh());
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; this.refresh(); });
     $('#ag-del').onclick = async () => { if (await confirmBox('Удалить агента из списка?')) { await act(() => api('DELETE', 'agents/' + a.id), 'Удалено'); location.hash = '#/agents'; } };
   }
@@ -1038,7 +1040,11 @@ views.agents = {
     const ag = S.st?.agents || [];
     const old = ag.filter(a => a.source !== 'zabbix' && agentOld(a.version));
     $('#ag-old').textContent = old.length ? `устаревших агентов: ${old.length} (текущая версия ${S.st.version})` : '';
-    $('#live').innerHTML = `<div class="card">${ag.length ? agentTable(ag, true) : '<div class="muted">Агенты ещё не подключались. Установите агент на сервер клиента — инструкция ниже или в карточке клиента (вкладка «Агент мониторинга»).</div>'}</div>`;
+    const rej = S.st?.agentInfo?.rejected || [];
+    const rejHtml = rej.length ? `<div class="alert warning"><div>⚠</div><div><div class="t">Отклонённые подключения агентов за сутки: ${rej.length}</div>
+      <div class="small">Эти серверы пытаются отправить отчёт, но NetMonitor его не принимает — такие агенты «не на связи». Чаще всего ключ агента не совпадает ни с одним ключом клиента (ключ сменили кнопкой «Новый ключ», ввели с ошибкой или взяли из другой программы). Исправить на сервере клиента: <span class="mono">NetMonitorAgent.exe config --key КЛЮЧ</span> (ключ — в карточке клиента, вкладка «Агент мониторинга»).</div>
+      <table class="small" style="margin-top:6px"><tr><th>Сервер</th><th>Адрес</th><th>Версия</th><th>Причина</th><th>Последняя попытка</th><th>Попыток</th></tr>${rej.map(r => `<tr><td><b>${esc(r.host || '—')}</b></td><td class="mono">${esc(r.ip)}</td><td>${esc(r.version || '—')}</td><td>${esc(r.reason)}</td><td>${fmtTime(r.at)} (${ago(r.at)})</td><td>${r.count}</td></tr>`).join('')}</table></div></div>` : '';
+    $('#live').innerHTML = rejHtml + `<div class="card">${ag.length ? agentTable(ag, true) : '<div class="muted">Агенты ещё не подключались. Установите агент на сервер клиента — инструкция ниже или в карточке клиента (вкладка «Агент мониторинга»).</div>'}</div>`;
     bindAgentRows('#live');
     if (!$('#guide').innerHTML) $('#guide').innerHTML = installGuide(S.st?.agentInfo?.globalKey || '', '', '') + '<p class="small muted">Общий ключ подходит для любого клиента — такие агенты появятся как «не назначен», и их можно привязать к клиенту в таблице выше. Ключ клиента (в карточке клиента) привязывает агента автоматически.</p>';
   }
@@ -1111,6 +1117,7 @@ const SETTINGS = [
     ['sqlBackupDays', 'MS SQL: полная резервная копия не старше, дней (0 — не проверять)', 'number'],
     ['diskForecastDays', 'Предупреждать, если по прогнозу диск заполнится раньше чем через N дней (0 — выкл.)', 'number'],
     ['ispLossPct', 'Интернет у клиента: предупреждать, если за 15 минут не прошло больше N% соединений (агенты 1.0.9+; 0 — 10%, 100 — не проверять)', 'number'],
+    ['hvSnapDays', 'Hyper-V: предупреждать о контрольной точке ВМ старше N дней (агенты 1.0.13+; 0 — 7 дней, 1000 — не проверять)', 'number'],
   ]],
   ['Агенты на серверах клиентов', [
     ['agentListen', 'Принимать отчёты агентов', 'bool'],
@@ -1851,6 +1858,109 @@ function agentExtras(a, r, verdicts) {
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
       ${cmds ? `<h3>Последние команды</h3><table>${cmds}</table>` : ''}</div>`}`
   };
+}
+// ---------------------------------------------------------------- Hyper-V
+// Virtual machines of a Hyper-V host (agent 1.0.13+). Rows open a detail
+// panel; the open rows survive the periodic refresh (hvOpen).
+const hvOpen = new Set();
+const HV_HB = { OkApplicationsHealthy: ['OK', 'ok'], OkApplicationsUnknown: ['OK', 'ok'], LostCommunication: ['нет связи', 'err'], NoContact: ['нет контакта', 'err'], Paused: ['пауза', 'warn'], Error: ['ошибка', 'err'], ApplicationCritical: ['сбой приложения', 'err'] };
+const HV_ST = { Running: 'работает', Off: 'выключена', Saved: 'сохранена', Paused: 'приостановлена', Starting: 'запускается', Stopping: 'выключается', Saving: 'сохраняется', Pausing: 'приостанавливается', Resuming: 'возобновляется', FastSaved: 'сохранена', Reset: 'перезагружается', Hibernated: 'гибернация', Other: 'неизвестно' };
+const HV_AUTO = { Nothing: 'не запускать', StartIfRunning: 'если работала до выключения хоста', Start: 'всегда запускать', TurnOff: 'выключить', Save: 'сохранить состояние', ShutDown: 'завершить работу ОС' };
+const HV_DT = { Fixed: 'фиксированный', Dynamic: 'динамический', Differencing: 'разностный' };
+function hvState(vm) {
+  const crit = /Critical$/.test(vm.state), base = vm.state.replace(/Critical$/, '');
+  const cls = crit ? 'err' : base === 'Running' ? 'ok' : base === 'Paused' ? 'err' : base === 'Off' || base === 'Saved' ? 'warn' : 'info';
+  return `<span class="badge ${cls}">${esc(HV_ST[base] || base)}${crit ? ' — нет доступа к файлам' : ''}</span>`;
+}
+function hvVolumes(r) {
+  // per host volume: VM files, how much the dynamic disks may still grow, free space
+  const vol = {};
+  for (const vm of r.hyperv.vms || []) for (const d of vm.disks || []) {
+    const m = /^([A-Za-z]:)/.exec(d.path || ''); if (!m || !d.size) continue;
+    const k = m[1].toUpperCase(), v = vol[k] || (vol[k] = { file: 0, grow: 0 });
+    v.file += d.file || 0;
+    if (d.type === 'Dynamic' || d.type === 'Differencing') v.grow += Math.max(0, (d.size || 0) - (d.file || 0));
+  }
+  return Object.entries(vol).map(([k, v]) => { const dk = (r.disks || []).find(x => (x.mount || '').toUpperCase().startsWith(k)); return { mount: k, ...v, free: dk ? dk.free : null }; });
+}
+function hvCard(a, r) {
+  const hv = r.hyperv; if (!hv) return '';
+  const vms = hv.vms || [], up = vms.filter(v => v.state === 'Running');
+  const vcpu = up.reduce((n, v) => n + (v.vcpu || 0), 0), mem = up.reduce((n, v) => n + (v.mem || 0), 0);
+  const exp = a.vmExpect || {};
+  const hosts = []; for (const c of S.st?.clients || []) for (const h of c.hosts || []) if (h.address) hosts.push({ c, h });
+  const vols = hvVolumes(r);
+  const rows = vms.map(vm => {
+    const ips = (vm.nics || []).flatMap(n => n.ips || []).filter(ip => !ip.includes(':'));
+    const dfile = (vm.disks || []).reduce((n, d) => n + (d.file || 0), 0), dsize = (vm.disks || []).reduce((n, d) => n + (d.size || 0), 0);
+    const hb = HV_HB[vm.hb]; const snaps = vm.snaps || [];
+    const oldest = snaps.filter(x => x.type !== 'Replica').map(x => x.created).sort()[0];
+    const old = oldest && (Date.now() - new Date(oldest)) / 864e5 > ((S.st?.settings?.hvSnapDays || 0) > 0 ? S.st.settings.hvSnapDays : 7);
+    const repl = vm.repl ? `<span class="badge ${vm.replHealth === 'Critical' ? 'err' : vm.replHealth === 'Warning' ? 'warn' : 'ok'}" title="Репликация: ${esc(vm.repl)}${vm.replLast ? ', последняя ' + fmtTime(vm.replLast) : ''}">${vm.replMode === 'Replica' ? 'реплика' : esc(vm.replHealth || vm.repl)}</span>` : '<span class="muted">—</span>';
+    const watched = exp[vm.id] !== undefined;
+    const open = hvOpen.has(vm.id);
+    return `<tr class="hv-row${open ? ' open' : ''}" data-vm="${esc(vm.id)}" title="Щёлкните, чтобы показать все сведения о ВМ">
+      <td>${hvState(vm)}${vm.state !== 'Running' && watched ? `<div><button class="btn sm" data-vmoff="${esc(vm.id)}" title="ВМ выключена специально: закрыть тревогу и не следить, пока её снова не запустят">Выключена намеренно</button></div>` : ''}</td>
+      <td><b>${open ? '▾' : '▸'} ${esc(vm.name)}</b><div class="small muted">${esc(vm.os || '')}${vm.fqdn ? ' · ' + esc(vm.fqdn) : ''}</div></td>
+      <td class="small">${vm.state === 'Running' && vm.uptime ? dur(vm.uptime) : '—'}</td>
+      <td class="small">${vm.state === 'Running' ? pct(vm.cpu || 0) : '—'}<div class="muted">${vm.vcpu || '?'} vCPU</div></td>
+      <td class="small">${vm.mem ? gb(vm.mem) : '—'}${vm.dynMem ? `<div class="muted" title="Динамическая память: сколько просит гостевая ОС">${vm.memDemand && vm.state === 'Running' ? 'нужно ' + gb(vm.memDemand) : 'динамическая'}</div>` : ''}</td>
+      <td class="small">${dsize ? gb(dfile) + ' / ' + gb(dsize) : (vm.disks || []).length ? (vm.disks || []).length + ' шт.' : '—'}${(vm.disks || []).some(d => d.missing) ? '<div><span class="badge err">файл не найден</span></div>' : ''}</td>
+      <td class="small mono">${esc(ips.slice(0, 2).join(', ')) || '<span class="muted">—</span>'}${ips.length > 2 ? ` <span class="muted">+${ips.length - 2}</span>` : ''}</td>
+      <td>${vm.state === 'Running' ? (hb ? `<span class="badge ${hb[1]}" title="Heartbeat: ${esc(vm.hb)}">${hb[0]}</span>` : '<span class="muted small" title="Сигнал Heartbeat выключен или службы интеграции не установлены">—</span>') : ''}</td>
+      <td>${repl}</td>
+      <td class="small">${snaps.length ? `<span class="${old ? 'badge warn' : ''}" title="Самая старая: ${fmtTime(oldest)}">${snaps.length}${oldest ? ' · ' + ago(oldest) : ''}</span>` : '<span class="muted">—</span>'}</td>
+    </tr>${open ? `<tr class="hv-detail"><td colspan="10">${hvDetail(vm, hosts)}</td></tr>` : ''}`;
+  }).join('');
+  return `<div class="card" style="margin-top:14px"><h2>Виртуальные машины Hyper-V <span class="muted small">${vms.length} ВМ, работают ${up.length}</span></h2>
+    ${hv.error ? `<div class="alert warning"><div>⚠</div><div><div class="t">Нет полных данных Hyper-V</div><div class="small">${esc(hv.error)}</div></div></div>` : ''}
+    ${hv.basic ? '<div class="small" style="color:var(--warn);margin-bottom:8px">На сервере нет модуля Hyper-V для PowerShell — видны только имена и состояния ВМ. Установите его: <span class="mono">Install-WindowsFeature RSAT-Hyper-V-Tools</span> (Windows Server) или компонент «Модуль Hyper-V для Windows PowerShell».</div>' : ''}
+    ${hv.lcpu || hv.memTotal ? `<div class="kv" style="margin-bottom:8px">
+      ${hv.lcpu ? `<div>Процессоры</div><div>работающим ВМ выделено <b>${vcpu}</b> vCPU на ${hv.lcpu} логических процессоров хоста${vcpu > hv.lcpu * 2 ? ' <span class="badge warn">большая переподписка</span>' : ''}</div>` : ''}
+      ${hv.memTotal ? `<div>Память</div><div>работающим ВМ выделено <b>${gb(mem)}</b> из ${gb(hv.memTotal)} ОЗУ хоста (${pct(mem * 100 / hv.memTotal)})</div>` : ''}
+      ${vols.map(v => `<div>Диск ${esc(v.mount)}</div><div>файлы ВМ ${gb(v.file)}${v.grow ? `, динамические диски могут вырасти ещё на <b>${gb(v.grow)}</b>` : ''}${v.free != null ? `, свободно ${gb(v.free)}` : ''}${v.free != null && v.grow > v.free ? ' <span class="badge warn" title="Если динамические диски ВМ заполнятся, места на хосте не хватит — Hyper-V приостановит ВМ">места может не хватить</span>' : ''}</div>`).join('')}
+      ${hv.vmPath ? `<div>Папки</div><div class="small mono">ВМ: ${esc(hv.vmPath)}${hv.vhdPath ? '<br>диски: ' + esc(hv.vhdPath) : ''}</div>` : ''}
+    </div>` : ''}
+    ${vms.length ? `<div class="tw"><table class="hv"><tr><th>Состояние</th><th>ВМ</th><th>Работает</th><th>ЦП</th><th>Память</th><th>Диски (занято / макс.)</th><th>IP</th><th>Отклик</th><th>Репликация</th><th>Контр. точки</th></tr>${rows}</table></div>` : '<div class="muted">Виртуальных машин нет.</div>'}
+    <p class="small muted">Тревоги: работавшая ВМ выключилась или приостановилась, нет доступа к файлам ВМ, гостевая ОС не отвечает, ошибка репликации, контрольная точка старше ${(S.st?.settings?.hvSnapDays || 0) > 0 ? S.st.settings.hvSnapDays : 7} дн., не найден файл диска. Сведения о ВМ обновляются примерно раз в 5 минут.</p></div>`;
+}
+function hvDetail(vm, hosts) {
+  const kv = (k, v) => v ? `<div>${k}</div><div>${v}</div>` : '';
+  const ips = (vm.nics || []).flatMap(n => n.ips || []);
+  const mon = hosts.filter(x => ips.includes(x.h.address) || (vm.fqdn && x.h.address.toLowerCase() === vm.fqdn.toLowerCase()) || x.h.address.toLowerCase() === vm.name.toLowerCase());
+  const mem = vm.dynMem ? `динамическая: при запуске ${gb(vm.memStartup || 0)}, от ${gb(vm.memMin || 0)} до ${gb(vm.memMax || 0)}${vm.memDemand && vm.state === 'Running' ? ', запрос ОС ' + gb(vm.memDemand) : ''}${vm.memStatus && vm.memStatus !== 'OK' ? ' — ' + esc(vm.memStatus) : ''}` : vm.memStartup ? 'статическая ' + gb(vm.memStartup) : '';
+  return `<div class="hv-grid">
+    <div><h3>Общие сведения</h3><div class="kv">
+      ${kv('Состояние', hvState(vm) + (vm.status ? ' <span class="small muted">' + esc(vm.status) + '</span>' : ''))}
+      ${kv('Гостевая ОС', esc(vm.os || ''))}${kv('Имя в сети', esc(vm.fqdn || ''))}
+      ${kv('В мониторинге', mon.map(x => `<a href="#/client/${x.c.id}">${esc(x.c.name)} → ${esc(x.h.name)}</a>`).join(', '))}
+      ${kv('Процессоры', vm.vcpu ? vm.vcpu + ' vCPU' + (vm.state === 'Running' ? ', загрузка ' + pct(vm.cpu || 0) : '') : '')}
+      ${kv('Память', mem + (vm.mem ? ` (выделено ${gb(vm.mem)})` : ''))}
+      ${kv('Работает', vm.state === 'Running' && vm.uptime ? dur(vm.uptime) : '')}
+      ${kv('Поколение, версия', [vm.gen ? vm.gen + '-е поколение' : '', vm.ver ? 'версия конфигурации ' + esc(vm.ver) : ''].filter(Boolean).join(', '))}
+      ${kv('Службы интеграции', vm.is === 'UpdateRequired' ? '<span class="badge warn">требуется обновление</span>' : esc(vm.is === 'UpToDate' ? 'актуальны' : vm.is || ''))}
+      ${kv('Heartbeat', esc(vm.hb || ''))}
+      ${kv('Репликация', vm.repl ? esc(`${vm.repl}, ${vm.replHealth || ''}${vm.replMode ? ', ' + (vm.replMode === 'Replica' ? 'это реплика' : 'основная') : ''}${vm.replLast ? ', последняя ' + fmtTime(vm.replLast) : ''}`) : '')}
+      ${kv('При запуске хоста', esc(HV_AUTO[vm.autoStart] || vm.autoStart || ''))}${kv('При выключении хоста', esc(HV_AUTO[vm.autoStop] || vm.autoStop || ''))}
+      ${kv('Создана', vm.created ? fmtTime(vm.created) : '')}${kv('Папка', vm.path ? '<span class="mono small">' + esc(vm.path) + '</span>' : '')}
+      ${kv('Заметки', esc(vm.notes || ''))}${kv('ID', '<span class="mono small">' + esc(vm.id) + '</span>')}
+    </div></div>
+    <div>
+      <h3>Виртуальные диски</h3>${(vm.disks || []).length ? `<table><tr><th>Контроллер</th><th>Файл</th><th>Тип</th><th>Занято / макс.</th></tr>${vm.disks.map(d => `<tr><td class="small">${esc(d.ctrl || '')}</td><td class="small mono">${esc(d.path)}${d.parent ? `<div class="muted">родитель: ${esc(d.parent)}</div>` : ''}${d.missing ? ' <span class="badge err">файл не найден</span>' : ''}</td><td class="small">${esc(HV_DT[d.type] || d.type || '')}</td><td class="small">${d.size ? gb(d.file || 0) + ' / ' + gb(d.size) : '—'}</td></tr>`).join('')}</table>` : '<div class="muted small">нет</div>'}
+      <h3>Сетевые адаптеры</h3>${(vm.nics || []).length ? `<table><tr><th>Адаптер</th><th>Коммутатор</th><th>MAC</th><th>IP</th><th>VLAN</th></tr>${vm.nics.map(n => `<tr><td class="small">${esc(n.name || '')}${n.status && !/^ok$/i.test(n.status) ? ` <span class="muted">${esc(n.status)}</span>` : ''}</td><td class="small">${esc(n.switch || 'не подключён')}</td><td class="small mono">${esc(n.mac || '')}</td><td class="small mono">${esc((n.ips || []).join(', ')) || '—'}</td><td class="small">${n.vlan || '—'}</td></tr>`).join('')}</table>` : '<div class="muted small">нет</div>'}
+      <h3>Контрольные точки</h3>${(vm.snaps || []).length ? `<table><tr><th>Название</th><th>Создана</th><th>Тип</th></tr>${vm.snaps.map(x => `<tr><td class="small">${esc(x.name)}</td><td class="small">${fmtTime(x.created)} <span class="muted">(${ago(x.created)})</span></td><td class="small">${esc(x.type || '')}</td></tr>`).join('')}</table>` : '<div class="muted small">нет</div>'}
+    </div></div>`;
+}
+function bindHV(a, refresh) {
+  $$('#view .hv-row').forEach(tr => tr.onclick = e => {
+    if (e.target.closest('button, a')) return;
+    const id = tr.dataset.vm; hvOpen.has(id) ? hvOpen.delete(id) : hvOpen.add(id); refresh();
+  });
+  $$('#view [data-vmoff]').forEach(b => b.onclick = async () => {
+    if (!(await confirmBox('ВМ выключена намеренно? Тревога закроется; NetMonitor снова начнёт следить за ВМ, когда её запустят.', 'Да, намеренно'))) return;
+    await act(() => api('POST', `agents/${a.id}/vm-off`, { vm: b.dataset.vmoff }), 'Тревога закрыта');
+    refresh();
+  });
 }
 // agentServiceList: services known from the report (1С, SQL, watched, stopped) for the restart dialog
 function agentServiceList(r) {
