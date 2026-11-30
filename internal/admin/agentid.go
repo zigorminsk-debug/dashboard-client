@@ -99,6 +99,9 @@ type agentPeer struct {
 	host              string
 	boot, first, last time.Time
 	n                 int
+	// order of first/last report: a counter, not the clock (the Windows clock
+	// tick is coarse, several reports may share a timestamp)
+	firstSeq, lastSeq uint64
 }
 
 func absDur(d time.Duration) time.Duration {
@@ -131,19 +134,21 @@ func notePeer(rec *AgentRec, host string, boot, now time.Time) (dup, owner bool)
 		}
 	}
 	if cur == nil {
-		cur = &agentPeer{host: host, boot: boot, first: now}
+		rec.peerSeq++
+		cur = &agentPeer{host: host, boot: boot, first: now, firstSeq: rec.peerSeq}
 		rec.peers = append(rec.peers, cur)
 	}
-	cur.last, cur.boot = now, boot
+	rec.peerSeq++
+	cur.last, cur.boot, cur.lastSeq = now, boot, rec.peerSeq
 	cur.n++
 	var first *agentPeer
 	for _, p := range rec.peers {
-		if first == nil || p.first.Before(first.first) {
+		if first == nil || p.firstSeq < first.firstSeq {
 			first = p
 		}
 	}
 	for _, p := range rec.peers {
-		if p != first && p.n >= 3 && first.last.After(p.first) && now.Sub(first.last) < 10*time.Minute && now.Sub(p.last) < 10*time.Minute {
+		if p != first && p.n >= 3 && first.lastSeq > p.firstSeq && now.Sub(first.last) < 10*time.Minute && now.Sub(p.last) < 10*time.Minute {
 			dup = true
 			rec.DupInfo = fmt.Sprintf("%s (запущен %s) и %s (запущен %s)", first.host, first.boot.Local().Format("02.01.2006 15:04"),
 				p.host, p.boot.Local().Format("02.01.2006 15:04"))

@@ -44,6 +44,7 @@ type AgentRec struct {
 	DupAt     time.Time `json:"dupAt,omitempty"`
 	DupInfo   string    `json:"dupInfo,omitempty"`
 	peers     []*agentPeer
+	peerSeq   uint64
 	dupLogged time.Time
 	HostID    string `json:"hostId,omitempty"`
 	PollErr   string `json:"pollErr,omitempty"`
