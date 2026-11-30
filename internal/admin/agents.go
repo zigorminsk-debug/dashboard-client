@@ -527,9 +527,16 @@ func (a *App) checkAgentsOfflineLocked() {
 			continue
 		}
 		if time.Since(rec.LastSeen) > limit {
+			why := "Сервер выключен, завис или пропала связь."
+			if rec.Report != nil && rec.Report.Partial {
+				// only the quick report of `check` / the installer arrived:
+				// the service itself never reported
+				why = "От агента пришёл только проверочный отчёт (установщик или команда «NetMonitorAgent.exe check»), а сама служба так и не прислала данные. " +
+					"Проверьте на сервере, что служба «NetMonitor Agent» запущена (services.msc), и журнал %ProgramData%\\NetMonitorAgent\\agent.log."
+			}
 			a.raiseLocked(alertSpec{Key: "agent:" + rec.ID + ":offline", ClientID: rec.ClientID, AgentID: rec.ID, Severity: "critical",
 				Title:   a.agentTitle(rec) + ": агент не выходит на связь",
-				Message: fmt.Sprintf("Последний отчёт: %s (%s назад). Сервер выключен, завис или пропала связь.", rec.LastSeen.Local().Format("02.01.2006 15:04"), humanDuration(time.Since(rec.LastSeen)))})
+				Message: fmt.Sprintf("Последний отчёт: %s (%s назад). %s", rec.LastSeen.Local().Format("02.01.2006 15:04"), humanDuration(time.Since(rec.LastSeen)), why)})
 		}
 	}
 }
