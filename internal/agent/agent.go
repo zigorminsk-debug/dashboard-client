@@ -155,6 +155,7 @@ func Run(stop <-chan struct{}) error {
 	nextUpdate := time.Now().Add(2 * time.Minute)
 	failures := 0
 	var pending []report.CommandResult // command results not yet delivered
+	restart := false                   // an update was installed by command: restart once its result is delivered
 	var firstFail time.Time
 	var lastErr string
 	watch := newWatcher()
@@ -221,6 +222,10 @@ func Run(stop <-chan struct{}) error {
 			}
 			failures = 0
 			pending = nil
+			if restart {
+				log.Printf("Перезапуск после обновления")
+				return ErrRestart
+			}
 			meter.delivered()
 			watch.ok(rep.Hostname, time.Now())
 			if reply.WatchSet {
@@ -268,7 +273,14 @@ func Run(stop <-chan struct{}) error {
 						Output: "Удалённые команды отключены на этом сервере (allowCommands=false или нет TLS)"}
 				} else {
 					log.Printf("Команда администратора: %s %s", c.Action, c.Arg)
-					res = Execute(c, col)
+					if c.Action == "update-agent" {
+						// "Обновить агент" from NetMonitor: check GitHub right now
+						// (even with autoupdate off); restart after the result is sent
+						res = updateNow(c)
+						restart = restart || res.OK && strings.HasPrefix(res.Output, "Агент обновлён")
+					} else {
+						res = Execute(c, col)
+					}
 					log.Printf("Результат: ok=%v %s", res.OK, res.Output)
 				}
 				pending = append(pending, res)
@@ -295,32 +307,55 @@ func Run(stop <-chan struct{}) error {
 	}
 }
 
+// updateNow runs the "update-agent" command.
+func updateNow(c report.Command) report.CommandResult {
+	res := report.CommandResult{ID: c.ID, Action: c.Action}
+	ver, updated, err := selfUpdate()
+	res.Time = time.Now().UTC()
+	switch {
+	case err != nil:
+		res.Output = "Ошибка обновления: " + err.Error() + ". Нужен доступ сервера к github.com по HTTPS."
+	case updated:
+		res.OK, res.Output = true, "Агент обновлён с "+version.Version+" до "+ver+", перезапуск службы"
+	case updater.IsDev():
+		res.OK, res.Output = true, "Отладочная сборка "+version.Version+" — не обновляется"
+	default:
+		res.OK, res.Output = true, "Установлена последняя версия "+version.Version
+	}
+	return res
+}
+
 // SelfUpdate downloads and installs a newer agent from GitHub Releases.
 func SelfUpdate() (bool, error) {
+	_, ok, err := selfUpdate()
+	return ok, err
+}
+
+func selfUpdate() (string, bool, error) {
 	if updater.IsDev() {
-		return false, nil
+		return "", false, nil
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	rel, err := updater.Latest(ctx)
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	if !updater.Newer(rel.Version(), version.Version) {
-		return false, nil
+		return rel.Version(), false, nil
 	}
 	log.Printf("Найдена новая версия %s, загрузка %s…", rel.Version(), AssetName())
 	exe, err := os.Executable()
 	if err != nil {
-		return false, err
+		return "", false, err
 	}
 	newExe := filepath.Join(filepath.Dir(exe), "NetMonitorAgent.new.exe")
 	if err := updater.Download(ctx, rel, AssetName(), newExe); err != nil {
-		return false, err
+		return "", false, err
 	}
 	if err := updater.ReplaceExecutable(newExe); err != nil {
-		return false, err
+		return "", false, err
 	}
 	log.Printf("Агент обновлён до версии %s, перезапуск", rel.Version())
-	return true, nil
+	return rel.Version(), true, nil
 }

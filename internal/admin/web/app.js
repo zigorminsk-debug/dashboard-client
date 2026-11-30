@@ -527,7 +527,13 @@ function lanHTML(v, c) {
   let head = '';
   if (!v.agents?.length) head = `<div class="alert warning"><div>ℹ</div><div><div class="t">У клиента нет агента</div><div class="small">Установите NetMonitor Agent на сервер или компьютер в офисе клиента (вкладка «Агент мониторинга») — он найдёт устройства сети и будет проверять принтеры, камеры и коммутаторы изнутри.</div></div></div>`;
   else if (!v.scanOn) head = `<div class="alert warning"><div>⏸</div><div><div class="t">Сканирование сети выключено</div><div class="small">Включите его в настройках клиента («Изменить» → «Локальная сеть клиента»).</div></div></div>`;
-  else if (!v.scans) head = `<div class="alert warning" style="border-left-color:var(--info)"><div>⟳</div><div><div class="t">Ожидание первого сканирования</div><div class="small">Агент сканирует сеть примерно через минуту после подключения и затем раз в час. Нужен агент версии 1.0.4 или новее.</div></div></div>`;
+  else if (!v.scans) {
+    // why there is no scan yet: per agent — link, version
+    const old = ver => { const p = String(ver || '0').split('.').map(Number); return (p[0] || 0) < 1 || (p[0] === 1 && (p[1] || 0) === 0 && (p[2] || 0) < 4); };
+    const rows = (v.agentInfo || []).map(ag => `<li><a href="#/agent/${ag.id}"><b>${esc(ag.name)}</b></a> — ${ag.online ? 'на связи' : `<span style="color:var(--err)">нет связи с ${fmtTime(ag.lastSeen)}</span>`}, версия ${esc(ag.version || '?')}${old(ag.version) ? ' <span style="color:var(--warn)">— слишком старая, сканирование появилось в 1.0.4 (агент обновится сам в течение 6 ч или переустановите его)</span>' : ''}</li>`).join('');
+    const anyOn = (v.agentInfo || []).some(ag => ag.online && !old(ag.version));
+    head = `<div class="alert warning" style="border-left-color:var(--info)"><div>⟳</div><div><div class="t">Ожидание первого сканирования</div><div class="small">${anyOn ? 'Агент сканирует сеть примерно через минуту после очередного отчёта и затем раз в час; сканирование занимает до 5 минут. Если ожидание длится дольше 10 минут — откройте журнал агента на сервере (%ProgramData%\\NetMonitorAgent\\agent.log) или перезапустите службу NetMonitorAgent.' : 'Сканирование начнётся, когда подходящий агент выйдет на связь.'}</div>${rows ? `<ul class="small" style="margin:6px 0 0;padding-left:18px">${rows}</ul>` : ''}</div></div>`;
+  }
   const rows = devs.map(d => {
     const isMon = mon.has(d.ip);
     const st = (isMon ? '<span class="badge ok">в мониторинге</span>' : d.new ? '<span class="badge err">новое</span>' : '') +
@@ -1009,10 +1015,16 @@ views.alerts = {
   }
 };
 views.agents = {
-  mount() { $('#view').innerHTML = `<div class="toolbar"><h1>Агенты на серверах клиентов</h1></div><div id="live"></div><div id="guide"></div>`; this.refresh(); },
+  mount() {
+    $('#view').innerHTML = `<div class="toolbar"><h1>Агенты на серверах клиентов</h1><span class="grow"></span><span id="ag-old" class="small muted"></span><button class="btn sm" id="ag-upd" title="Поставить команду «Обновить агент» всем устаревшим агентам">⬆ Обновить все агенты</button></div><div id="live"></div><div id="guide"></div>`;
+    $('#ag-upd').onclick = () => updateAllAgents();
+    this.refresh();
+  },
   refresh() {
     if (document.activeElement && document.activeElement.tagName === 'SELECT') return;
     const ag = S.st?.agents || [];
+    const old = ag.filter(a => a.source !== 'zabbix' && agentOld(a.version));
+    $('#ag-old').textContent = old.length ? `устаревших агентов: ${old.length} (текущая версия ${S.st.version})` : '';
     $('#live').innerHTML = `<div class="card">${ag.length ? agentTable(ag, true) : '<div class="muted">Агенты ещё не подключались. Установите агент на сервер клиента — инструкция ниже или в карточке клиента (вкладка «Агент мониторинга»).</div>'}</div>`;
     bindAgentRows('#live');
     if (!$('#guide').innerHTML) $('#guide').innerHTML = installGuide(S.st?.agentInfo?.globalKey || '', '', '') + '<p class="small muted">Общий ключ подходит для любого клиента — такие агенты появятся как «не назначен», и их можно привязать к клиенту в таблице выше. Ключ клиента (в карточке клиента) привязывает агента автоматически.</p>';
@@ -1708,12 +1720,28 @@ views.reports = {
 };
 
 // ---------------------------------------------------------------- agent extras
-const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные' };
+const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента' };
+// agents run "update-agent" since 1.0.12; verLess is defined above
+const devBuild = () => String(S.st?.version || '').startsWith('0.0.0');
+const agentOld = v => !!v && !devBuild() && verLess(String(v), String(S.st?.version || ''));
 const APP_KIND = { '1c': '1С:Предприятие', '1c-rphost': '1С rphost', '1c-ras': '1С: сервер администрирования (RAS)', '1c-crserver': '1С: хранилище конфигураций',
   '1c-license': '1С: сервер лицензий', hasp: 'HASP (ключи 1С)', mssql: 'MS SQL Server', 'mssql-agent': 'SQL Agent', postgres: 'PostgreSQL',
   'kerio-connect': 'Kerio Connect (почта)', 'kerio-vpn': 'Kerio VPN', kerio: 'Kerio', iis: 'IIS (веб-публикация)', apache: 'Apache (веб-публикация)',
   'rds-license': 'Лицензирование RDS', rdgateway: 'Шлюз RD', ad: 'Active Directory', dns: 'DNS-сервер', dhcp: 'DHCP-сервер', custom: 'Служба' };
 const APP_STATE = { Running: 'работает', Stopped: 'остановлена', NotFound: 'не найдена', 'Start Pending': 'запускается', 'Stop Pending': 'останавливается', Paused: 'приостановлена' };
+async function updateAllAgents() {
+  if (!(await confirmBox(`Обновить все агенты старше ${S.st?.version || ''}? Каждый агент при следующем отчёте скачает новую версию с GitHub и перезапустит службу (перерыв около минуты).`, 'Обновить'))) return;
+  const r = await act(() => api('POST', 'agents/update-all'));
+  const li = (t, l) => l.length ? `<h3>${t}: ${l.length}</h3><ul class="small">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
+  modal(`<h2>Обновление агентов до ${esc(r.target)}</h2>
+    ${r.queued.length + r.old.length + r.noCmd.length ? '' : '<p>Все агенты уже последней версии.</p>'}
+    ${li('Команда поставлена в очередь', r.queued)}${r.offline.length ? `<p class="small muted">Из них сейчас не на связи: ${r.offline.length} — обновятся, когда выйдут на связь.</p>` : ''}
+    ${li('Старше 1.0.12 — обновятся сами (через 2 минуты после запуска службы и каждые 6 часов) или после перезапуска службы NetMonitorAgent', r.old)}
+    ${li('Удалённые команды запрещены или нет TLS — обновите вручную: NetMonitorAgent.exe update', r.noCmd)}
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" id="au-ok">OK</button></div>`);
+  $('#au-ok').onclick = closeModal;
+  views.agents.refresh();
+}
 async function agentCommand(agent, action, arg) {
   const host = agent.hostname;
   const title = CMD_TITLES[action] + (arg ? ' «' + arg + '»' : '');
@@ -1727,6 +1755,8 @@ async function agentCommand(agent, action, arg) {
       $('#rb-yes').onclick = () => { closeModal(); res(true); };
     });
     if (!ok) return;
+  } else if (action === 'update-agent') {
+    if (!(await confirmBox(`Обновить агент на сервере ${host}? Агент скачает новую версию с GitHub (нужен доступ сервера к github.com), заменит себя и перезапустит службу — перерыв в мониторинге около минуты.`, 'Обновить'))) return;
   } else if (action !== 'refresh' && !(await confirmBox(`${title} на сервере ${host}?`, 'Выполнить'))) return;
   const r = await act(() => api('POST', `agents/${agent.id}/command`, { action, arg }));
   toast(`Команда поставлена в очередь — агент выполнит её при следующем отчёте (до ${r.waitSec} с)`, 'ok');
@@ -1798,10 +1828,12 @@ function agentExtras(a, r, verdicts) {
     ${a.source === 'zabbix' ? '' : `<div class="card"><h2>Удалённые действия</h2>
       ${r.commandsEnabled ? `<div class="row">
         <button class="btn sm" data-cmd="refresh">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns">Сброс DNS</button>
+        ${verLess(r.agentVersion || '', '1.0.12') ? '' : `<button class="btn sm${agentOld(r.agentVersion) ? ' primary' : ''}" data-cmd="update-agent" title="Агент сразу проверит GitHub и, если есть новая версия, обновится и перезапустится">⬆ Обновить агент${agentOld(r.agentVersion) ? ' до ' + esc(S.st.version) : ''}</button>`}
         <button class="btn sm" data-cmd="clean-temp">🧹 Очистить TEMP (старше суток)</button>
         <button class="btn sm" data-cmd="service-restart" data-ask="1">⟳ Перезапустить службу…</button>
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
+        ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
         <p class="small muted">Только фиксированный набор безопасных действий; произвольные команды агент не выполняет. Команда выполняется при следующем отчёте агента.</p>`
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
       ${cmds ? `<h3>Последние команды</h3><table>${cmds}</table>` : ''}</div>`}`

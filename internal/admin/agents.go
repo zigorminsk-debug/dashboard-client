@@ -128,6 +128,12 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	}
 	if client != nil {
 		rec.ClientID = client.ID
+	} else if rec.ClientID != "" {
+		// an agent with the common key assigned to a client by hand ("Агенты"
+		// → client): it works for that client — network scan, checks of local
+		// devices, backup folders, services (before, these settings were only
+		// sent to agents installed with the client's own key)
+		client = a.findClient(rec.ClientID)
 	}
 	rec.ViaGlobalKey = global
 	rec.Hostname = host

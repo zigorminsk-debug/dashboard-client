@@ -242,6 +242,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiRouterCfg(w, r, seg)
 	case len(seg) >= 2 && len(seg) <= 3 && seg[0] == "lan":
 		a.apiLan(w, r, seg)
+	case p == "agents/update-all" && m == "POST":
+		a.apiUpdateAgents(w)
 	case len(seg) == 2 && seg[0] == "agents" && m == "GET":
 		a.apiGetAgent(w, seg[1])
 	case len(seg) == 2 && seg[0] == "agents" && m == "DELETE":

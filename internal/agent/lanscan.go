@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/binary"
+	"log"
 	"math/rand"
 	"net"
 	"sort"
@@ -324,6 +325,11 @@ func (s *Scanner) run() {
 	var names []string
 	for _, n := range nets {
 		names = append(names, n.String())
+	}
+	if len(nets) == 0 {
+		log.Printf("Сканирование сети: не найдено подходящих сетей (только VPN или адаптеры без IPv4)")
+	} else {
+		log.Printf("Сканирование сети %s: найдено устройств %d", strings.Join(names, ", "), len(devs))
 	}
 	s.mu.Lock()
 	s.devices, s.nets, s.last, s.pending, s.running = devs, names, time.Now().UTC(), true, false
