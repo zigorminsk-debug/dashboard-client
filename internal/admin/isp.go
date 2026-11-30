@@ -247,7 +247,7 @@ func (a *App) ispStatsLocked(c *Client, from, to time.Time, detail bool) []ispSt
 	var out []ispStats
 	var recs []*AgentRec
 	for _, r := range a.agents {
-		if r.ClientID == c.ID && !r.isZabbix() && r.Net != nil {
+		if r.ClientID == c.ID && !r.isVirtual() && r.Net != nil {
 			recs = append(recs, r)
 		}
 	}

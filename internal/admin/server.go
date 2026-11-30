@@ -256,6 +256,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAssignAgent(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "checks" && m == "POST":
 		a.apiAgentChecks(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "hw-resetpin" && m == "POST":
+		a.apiHWResetPin(w, seg[1])
 	case p == "update/check" && m == "POST":
 		a.CheckUpdate()
 		a.mu.RLock()
@@ -327,6 +329,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiSNMPTest(w, r)
 	case p == "zabbix/test" && m == "POST":
 		a.apiZabbixTest(w, r)
+	case p == "hw/test" && m == "POST":
+		a.apiHWTest(w, r)
 	case p == "export" && m == "GET":
 		a.mu.RLock()
 		es := a.data.Settings
@@ -387,6 +391,11 @@ type agentSummary struct {
 	// Dup: two different computers reported under this record in the last
 	// hour (agentid.go)
 	Dup bool `json:"dup,omitempty"`
+	// HWState: the worst RAID status of a hardware record; RunsOn: the
+	// server a VM with this agent runs on (hardware.go)
+	HWState string  `json:"hwState,omitempty"`
+	HWText  string  `json:"hwText,omitempty"`
+	RunsOn  *VMHost `json:"runsOn,omitempty"`
 	// ChecksTodo: a new agent (first seen within 3 days) whose checks have
 	// not been chosen yet — the list shows «выберите, что мониторить».
 	ChecksTodo bool `json:"checksTodo,omitempty"`
@@ -429,6 +438,10 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	if h := a.agentHostLocked(r); h != nil {
 		v.HostID = h.ID
 	}
+	if r.isHW() && r.Report != nil {
+		v.HWState, v.HWText = hwWorst(r.Report.Hardware), hwStateText(r.Report.Hardware)
+	}
+	v.RunsOn = a.vmHostLocked(r)
 	return v
 }
 
@@ -887,6 +900,30 @@ func cleanHost(h *Host) {
 	if !h.Zabbix {
 		h.ZabbixPort, h.ZabbixAddr = 0, ""
 	}
+	h.HWAddr = strings.TrimSpace(h.HWAddr)
+	switch h.HWKind {
+	case "esxi", "redfish", "ssh":
+	default:
+		h.HWKind = ""
+	}
+	if h.HW && h.HWKind == "" {
+		h.HWKind = hwKind(h)
+	}
+	if h.HWPort < 0 || h.HWPort > 65535 {
+		h.HWPort = 0
+	}
+	if h.HWPort == 443 && h.HWKind != "ssh" || h.HWPort == 22 && h.HWKind == "ssh" {
+		h.HWPort = 0
+	}
+	if h.HWEvery < 0 || h.HWEvery > 1440 {
+		h.HWEvery = 0
+	}
+	if h.HWEvery != 0 && h.HWEvery < 2 {
+		h.HWEvery = 2
+	}
+	if !h.HW {
+		h.HWKind, h.HWAddr, h.HWPort, h.HWEvery = "", "", 0, 0
+	}
 }
 
 func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
@@ -1180,6 +1217,7 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 		}
 	}
 	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
+		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r),
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
 		"security":  a.secViewLocked(r, a.data.Settings, time.Now()),
 		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings)})

@@ -57,8 +57,11 @@ type HostStatus struct {
 	Diag      string      `json:"diag,omitempty"`     // verdict of the diagnostics of the current outage
 	Zabbix    *ZabbixInfo `json:"zabbix,omitempty"`   // Zabbix agent polling (zabbix.go)
 	AgentFix  *AgentFix   `json:"agentFix,omitempty"` // «через агента»: agent to attach (agentfix.go)
+	HW        *HWInfo     `json:"hw,omitempty"`       // hardware polling (hardware.go)
 	zbxNext   time.Time
 	zbxBusy   bool
+	hwNext    time.Time
+	hwBusy    bool
 	next      time.Time
 	snmpNext  time.Time
 	snmpBusy  bool
@@ -437,7 +440,7 @@ func (a *App) monitorLoop() {
 			c *Client
 			h Host
 		}
-		var jobs, snmpJobs, zbxJobs []job
+		var jobs, snmpJobs, zbxJobs, hwJobs []job
 		a.mu.Lock()
 		a.lastTick = now
 		s := a.data.Settings
@@ -475,6 +478,10 @@ func (a *App) monitorLoop() {
 					st.zbxBusy = true
 					zbxJobs = append(zbxJobs, job{c, *h})
 				}
+				if h.HW && !st.hwBusy && !now.Before(st.hwNext) {
+					st.hwBusy = true
+					hwJobs = append(hwJobs, job{c, *h})
+				}
 				if h.SNMP && !st.snmpBusy && !now.Before(st.snmpNext) {
 					st.snmpBusy = true
 					snmpJobs = append(snmpJobs, job{c, *h})
@@ -497,6 +504,7 @@ func (a *App) monitorLoop() {
 			}
 		}
 		a.dropZabbixRecsLocked()
+		a.dropHWRecsLocked()
 		for id := range a.status {
 			if !seen[id] {
 				delete(a.status, id)
@@ -513,6 +521,9 @@ func (a *App) monitorLoop() {
 		}
 		for _, j := range zbxJobs {
 			go a.runZabbix(j.c, j.h, s)
+		}
+		for _, j := range hwJobs {
+			go a.runHW(j.c, j.h)
 		}
 	}
 }
@@ -942,6 +953,10 @@ func kindName(k string) string {
 		return "Камера/видеорегистратор"
 	case "pc":
 		return "Компьютер"
+	case "esxi":
+		return "Хост VMware ESXi"
+	case "bmc":
+		return "iDRAC / iLO (BMC)"
 	}
 	return "Устройство"
 }

@@ -242,8 +242,8 @@ func (a *App) queueCommandLocked(agentID, action, arg string) (*CommandLog, erro
 	if rec == nil {
 		return nil, fmt.Errorf("агент не найден")
 	}
-	if rec.isZabbix() {
-		return nil, fmt.Errorf("данные этого сервера получены от Zabbix-агента — удалённые команды доступны только с агентом NetMonitor")
+	if rec.isVirtual() {
+		return nil, fmt.Errorf("данные этого сервера получены не от агента NetMonitor (Zabbix-агент или опрос оборудования) — удалённые команды доступны только с агентом NetMonitor")
 	}
 	title, ok := allowedCommands[action]
 	if !ok {
@@ -356,7 +356,7 @@ func (a *App) apiUpdateAgents(w http.ResponseWriter) {
 	a.mu.Lock()
 	stale := agentStale(a.data.Settings)
 	for _, rec := range a.agents {
-		if rec.isZabbix() || rec.Report == nil || !agentOutdated(rec.Report.AgentVersion) {
+		if rec.isVirtual() || rec.Report == nil || !agentOutdated(rec.Report.AgentVersion) {
 			continue
 		}
 		name := rec.Hostname + " (" + rec.Report.AgentVersion + ")"

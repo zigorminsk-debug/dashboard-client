@@ -2,11 +2,13 @@ package agent
 
 import (
 	"context"
+	"errors"
 	"sort"
 	"strings"
 	"sync"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/hw"
 	"github.com/zigorminsk-debug/dashboard-client/internal/probe"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/zabbix"
@@ -24,6 +26,8 @@ type Prober struct {
 	runner func(ctx context.Context, p report.Probe) report.ProbeResult // replaced in tests
 	// zabbix polls a Zabbix agent of a device (report.Probe.Zabbix)
 	zabbix func(ctx context.Context, z report.ZabbixProbe) (*report.Report, error)
+	// hw polls the hardware of a device: ESXi, BMC, SSH (report.Probe.HW)
+	hw func(ctx context.Context, h report.HWProbe) (*report.Hardware, error)
 }
 
 type probeItem struct {
@@ -35,11 +39,17 @@ type probeItem struct {
 	zbxNext time.Time
 	zbx     *report.Report
 	zbxErr  string
+	// hardware data: polled in its own goroutine (a poll takes up to two
+	// minutes) and attached to every result
+	hwNext time.Time
+	hwBusy bool
+	hw     *report.Hardware
+	hwErr  string
 }
 
 // NewProber creates an empty prober.
 func NewProber() *Prober {
-	return &Prober{items: map[string]*probeItem{}, Wake: make(chan struct{}, 1), runner: runProbe, zabbix: pollZabbix}
+	return &Prober{items: map[string]*probeItem{}, Wake: make(chan struct{}, 1), runner: runProbe, zabbix: pollZabbix, hw: pollHW}
 }
 
 // Set replaces the list of devices; results of unchanged devices are kept.
@@ -58,8 +68,12 @@ func (p *Prober) Set(list []report.Probe) {
 			continue
 		}
 		if !sameProbe(it.def, d) {
-			it.def, it.res, it.next = d, report.ProbeResult{}, time.Time{}
+			it.res, it.next = report.ProbeResult{}, time.Time{}
 		}
+		if !sameHW(it.def.HW, d.HW, it.hw) {
+			it.hw, it.hwErr, it.hwNext = nil, "", time.Time{}
+		}
+		it.def = d
 	}
 	for id := range p.items {
 		if !keep[id] {
@@ -68,6 +82,19 @@ func (p *Prober) Set(list []report.Probe) {
 	}
 }
 
+// sameHW compares the hardware polls; a pin that NetMonitor learned from
+// our own result (it.hw.Pin) is not a change.
+func sameHW(a, b *report.HWProbe, got *report.Hardware) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	if a.Kind != b.Kind || a.Address != b.Address || a.Port != b.Port || a.User != b.User || a.Password != b.Password || a.Every != b.Every {
+		return false
+	}
+	return a.Pin == b.Pin || a.Pin == "" && got != nil && got.Pin == b.Pin
+}
+
+// sameProbe compares the checks of a device (the hardware poll apart).
 func sameProbe(a, b report.Probe) bool {
 	if a.Address != b.Address || a.Ping != b.Ping || a.HTTPURL != b.HTTPURL || a.Interval != b.Interval ||
 		a.Timeout != b.Timeout || len(a.Ports) != len(b.Ports) || (a.Zabbix == nil) != (b.Zabbix == nil) {
@@ -99,7 +126,14 @@ func (p *Prober) Results() []report.ProbeResult {
 	var out []report.ProbeResult
 	for _, it := range p.items {
 		if !it.res.At.IsZero() {
-			out = append(out, it.res)
+			r := it.res
+			if it.def.HW != nil {
+				r.HW, r.HWErr = it.hw, it.hwErr
+				if it.hwErr != "" {
+					r.HW = nil
+				}
+			}
+			out = append(out, r)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
@@ -124,14 +158,21 @@ func (p *Prober) Loop(stop <-chan struct{}) {
 // Tick starts the checks that are due.
 func (p *Prober) Tick(now time.Time, sem chan struct{}) {
 	p.mu.Lock()
-	var due []*probeItem
+	var due, hwDue []*probeItem
 	for _, it := range p.items {
 		if !it.busy && !now.Before(it.next) {
 			it.busy = true
 			due = append(due, it)
 		}
+		if it.def.HW != nil && !it.hwBusy && !now.Before(it.hwNext) {
+			it.hwBusy = true
+			hwDue = append(hwDue, it)
+		}
 	}
 	p.mu.Unlock()
+	for _, it := range hwDue {
+		go p.pollHW(it)
+	}
 	for _, it := range due {
 		sem <- struct{}{}
 		go func(it *probeItem) {
@@ -233,6 +274,48 @@ func (p *Prober) pollZabbix(it *probeItem, def report.Probe, res *report.ProbeRe
 		res.Zabbix = nil
 	}
 	p.mu.Unlock()
+}
+
+// pollHW polls the hardware of a device (RAID, disks, sensors).
+func (p *Prober) pollHW(it *probeItem) {
+	p.mu.Lock()
+	def := *it.def.HW
+	p.mu.Unlock()
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+	x, err := p.hw(ctx, def)
+	cancel()
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	it.hwBusy = false
+	if p.items[it.def.ID] != it || !sameHW(&def, it.def.HW, x) {
+		return // changed meanwhile: Set has scheduled a new poll
+	}
+	every := time.Duration(def.Every) * time.Second
+	if every < 2*time.Minute {
+		every = 5 * time.Minute
+	}
+	it.hwNext = time.Now().Add(every)
+	if err != nil {
+		it.hwErr = err.Error()
+		var pe *hw.PinError
+		if err != hw.ErrAuth && !errors.As(err, &pe) {
+			it.hwNext = time.Now().Add(time.Minute) // network error: retry soon
+		} else if every < 30*time.Minute {
+			// a rejected password is not retried often: ESXi and BMCs lock
+			// the account
+			it.hwNext = time.Now().Add(30 * time.Minute)
+		}
+	} else {
+		it.hw, it.hwErr = x, ""
+	}
+	select {
+	case p.Wake <- struct{}{}: // deliver the new state with the next report
+	default:
+	}
+}
+
+func pollHW(ctx context.Context, h report.HWProbe) (*report.Hardware, error) {
+	return hw.Collect(ctx, hw.Target{Kind: h.Kind, Address: h.Address, Port: h.Port, User: h.User, Password: h.Password, Pin: h.Pin})
 }
 
 func pollZabbix(ctx context.Context, z report.ZabbixProbe) (*report.Report, error) {

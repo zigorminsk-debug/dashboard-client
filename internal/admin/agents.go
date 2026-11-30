@@ -33,7 +33,8 @@ type AgentRec struct {
 	Net        *NetNow            `json:"net,omitempty"`
 	NetOutages []report.NetOutage `json:"netOutages,omitempty"`
 	// Source "zabbix": the data is polled from a Zabbix agent of the host
-	// HostID (zabbix.go), not reported by NetMonitor Agent.
+	// HostID (zabbix.go), not reported by NetMonitor Agent; "hardware": the
+	// RAID / disks / sensors of the server HostID (hardware.go).
 	Source string `json:"source,omitempty"`
 	// NoAutoAssign: the admin chose «не назначен» by hand — autoAssignLocked
 	// (agentfix.go) does not attach the agent to a client by its addresses.
@@ -48,7 +49,11 @@ type AgentRec struct {
 	dupLogged time.Time
 	HostID    string `json:"hostId,omitempty"`
 	PollErr   string `json:"pollErr,omitempty"`
-	Via       string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
+	Via       string `json:"via,omitempty"` // who polls the Zabbix agent / hardware: "" = this computer, else agent name
+	// HWPin: the certificate / SSH host key of the device of a hardware
+	// record, remembered on the first poll for HWPinKey (hardware.go).
+	HWPin    string `json:"hwPin,omitempty"`
+	HWPinKey string `json:"hwPinKey,omitempty"`
 	// Sec is the security state: the last data, baselines, journal (security.go).
 	Sec *SecState `json:"sec,omitempty"`
 	// VMExpect: Hyper-V virtual machines that must be running (seen running;
@@ -416,6 +421,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	if r.Antivirus != nil && r.Antivirus.Name != "" && (!r.Antivirus.Enabled || !r.Antivirus.RealTime) {
 		raise("av", "warning", "антивирус выключен", r.Antivirus.Name+": защита в реальном времени отключена")
 	}
+	analyzeHardwareLocked(r, s, raise)
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
@@ -514,6 +520,10 @@ func (a *App) checkAgentsOfflineLocked() {
 	for _, rec := range a.agents {
 		if rec.isZabbix() {
 			a.checkZabbixOfflineLocked(rec, limit)
+			continue
+		}
+		if rec.isHW() {
+			a.checkHWOfflineLocked(rec, limit)
 			continue
 		}
 		if time.Since(rec.LastSeen) > limit {

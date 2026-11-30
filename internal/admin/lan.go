@@ -80,7 +80,7 @@ func (a *App) saveLan() {
 func (a *App) clientAgentsLocked(clientID string) []*AgentRec {
 	var out []*AgentRec
 	for _, r := range a.agents {
-		if r.ClientID == clientID && !r.isZabbix() {
+		if r.ClientID == clientID && !r.isVirtual() {
 			out = append(out, r)
 		}
 	}
@@ -141,6 +141,12 @@ func (a *App) probesForLocked(c *Client, rec *AgentRec, s Settings, now time.Tim
 		if h.Zabbix {
 			pr.Zabbix = &report.ZabbixProbe{Address: zabbixAddr(h), Watch: watchedServices(c), Every: zabbixEvery(h, s)}
 		}
+		if h.HW && s.AgentTLS && h.Login != "" {
+			// the login and password travel only over TLS with the pinned
+			// certificate (the agent checks that too)
+			pr.HW = &report.HWProbe{Kind: hwKind(h), Address: hwAddr(h), Port: h.HWPort, User: h.Login, Password: h.Password,
+				Pin: a.hwPinLocked(c, h), Every: hwEvery(h)}
+		}
 		out = append(out, pr)
 	}
 	return out
@@ -186,6 +192,9 @@ func (a *App) applyProbeResultsLocked(c *Client, rec *AgentRec, results []report
 		if h.Zabbix && (r.Zabbix != nil || r.ZabbixErr != "") {
 			a.applyZabbixLocked(c, h, r.Zabbix, r.ZabbixErr, rec.Hostname, now)
 		}
+		if h.HW && (r.HW != nil || r.HWErr != "") {
+			a.applyHWLocked(c, h, r.HW, r.HWErr, rec.Hostname, now)
+		}
 	}
 }
 
@@ -198,6 +207,7 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 	st.agentNext = now.Add(15 * time.Second)
 	ag, online := a.probeAgentLocked(c, h, s, now)
 	st.AgentFix = nil
+	a.hwAgentHintLocked(h, st, ag, now, s)
 	if online && now.Sub(st.lastProbe) < agentStale(s)+time.Duration(maxInt(h.Interval, s.DefaultInterval))*time.Second {
 		return
 	}

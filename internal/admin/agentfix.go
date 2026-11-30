@@ -57,7 +57,7 @@ func (a *App) agentFixLocked(c *Client, h *Host, now time.Time, s Settings) (*Ag
 	var cands []cand
 	var unassigned []string
 	for _, r := range a.agents {
-		if r.isZabbix() || r.ClientID == c.ID || now.Sub(r.LastSeen) >= agentStale(s) {
+		if r.isVirtual() || r.ClientID == c.ID || now.Sub(r.LastSeen) >= agentStale(s) {
 			continue
 		}
 		free := r.ClientID == "" || a.findClient(r.ClientID) == nil // a deleted client counts as none
@@ -89,7 +89,7 @@ func (a *App) agentFixLocked(c *Client, h *Host, now time.Time, s Settings) (*Ag
 	sort.Strings(unassigned)
 	if len(cands) == 0 && len(unassigned) == 1 {
 		for _, r := range a.agents {
-			if (r.ClientID == "" || a.findClient(r.ClientID) == nil) && r.ClientID != c.ID && !r.isZabbix() && r.Hostname == unassigned[0] && now.Sub(r.LastSeen) < agentStale(s) {
+			if (r.ClientID == "" || a.findClient(r.ClientID) == nil) && r.ClientID != c.ID && !r.isVirtual() && r.Hostname == unassigned[0] && now.Sub(r.LastSeen) < agentStale(s) {
 				cands = append(cands, cand{r, 0, "это единственный неназначенный агент на связи"})
 			}
 		}
@@ -138,7 +138,7 @@ func (a *App) agentFixLocked(c *Client, h *Host, now time.Time, s Settings) (*Ag
 // across offices), nothing is done and the card offers the button instead.
 // An agent the admin unassigned by hand (NoAutoAssign) is left alone.
 func (a *App) autoAssignLocked(rec *AgentRec) *Client {
-	if rec.isZabbix() || rec.NoAutoAssign || (rec.ClientID != "" && a.findClient(rec.ClientID) != nil) {
+	if rec.isVirtual() || rec.NoAutoAssign || (rec.ClientID != "" && a.findClient(rec.ClientID) != nil) {
 		return nil
 	}
 	own := agentOwnAddrs(rec)

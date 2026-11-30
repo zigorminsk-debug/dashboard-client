@@ -242,3 +242,78 @@ func TestProberZabbix(t *testing.T) {
 		t.Fatal("changed device keeps the old result")
 	}
 }
+
+func TestProberHW(t *testing.T) {
+	p := NewProber()
+	p.runner = func(ctx context.Context, d report.Probe) report.ProbeResult {
+		return report.ProbeResult{ID: d.ID, OK: true}
+	}
+	var calls atomic.Int32
+	var fail atomic.Bool
+	release := make(chan struct{}, 10)
+	p.hw = func(ctx context.Context, h report.HWProbe) (*report.Hardware, error) {
+		calls.Add(1)
+		<-release
+		if fail.Load() {
+			return nil, errors.New("connection refused")
+		}
+		return &report.Hardware{Source: h.Kind, Host: h.Address, Pin: "pin1", CollectedAt: time.Now()}, nil
+	}
+	def := report.Probe{ID: "e", Address: "192.168.1.10", Interval: 60, HW: &report.HWProbe{Kind: "esxi", Address: "192.168.1.10", User: "m", Password: "p", Every: 300}}
+	p.Set([]report.Probe{def})
+	sem := make(chan struct{}, 4)
+	wait := func(cond func(it *probeItem) bool) {
+		for i := 0; i < 400; i++ {
+			p.mu.Lock()
+			ok := cond(p.items["e"])
+			p.mu.Unlock()
+			if ok {
+				return
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		t.Fatal("timeout")
+	}
+	p.Tick(time.Now(), sem)
+	wait(func(it *probeItem) bool { return !it.busy && !it.res.At.IsZero() })
+	// the slow hardware poll does not hold the check result back
+	if r := p.Results(); len(r) != 1 || r[0].HW != nil || r[0].HWErr != "" {
+		t.Fatalf("before the poll ends: %+v", r)
+	}
+	release <- struct{}{}
+	wait(func(it *probeItem) bool { return !it.hwBusy })
+	if r := p.Results(); r[0].HW == nil || r[0].HW.Host != "192.168.1.10" {
+		t.Fatalf("hw: %+v", r)
+	}
+	// NetMonitor learned the pin from our result: no new poll, data kept
+	def2 := def
+	h2 := *def.HW
+	h2.Pin = "pin1"
+	def2.HW = &h2
+	p.Set([]report.Probe{def2})
+	p.Tick(time.Now(), sem)
+	if r := p.Results(); r[0].HW == nil || calls.Load() != 1 {
+		t.Fatalf("pin learned: %+v calls %d", r, calls.Load())
+	}
+	// a new password: polled again; an error replaces the data
+	fail.Store(true)
+	h3 := h2
+	h3.Password = "new"
+	def3 := def
+	def3.HW = &h3
+	p.Set([]report.Probe{def3})
+	if r := p.Results(); len(r) != 0 && r[0].HW != nil {
+		t.Fatalf("changed: %+v", r)
+	}
+	release <- struct{}{}
+	p.Tick(time.Now(), sem)
+	wait(func(it *probeItem) bool { return !it.hwBusy && it.hwErr != "" && !it.busy })
+	if r := p.Results(); r[0].HW != nil || r[0].HWErr != "connection refused" || calls.Load() != 2 {
+		t.Fatalf("error: %+v", r)
+	}
+	// switched off
+	p.Set([]report.Probe{{ID: "e", Address: "192.168.1.10", Interval: 60}})
+	if r := p.Results(); len(r) == 1 && (r[0].HW != nil || r[0].HWErr != "") {
+		t.Fatalf("off: %+v", r)
+	}
+}
