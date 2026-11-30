@@ -46,7 +46,16 @@ foreach ($p in @(Get-WmiObject -Namespace root\wmi -Class MSStorageDriver_Failur
 $since = (Get-Date).AddHours(-24)
 $ev = @()
 try { $ev = @(Get-WinEvent -FilterHashtable @{LogName='System','Application'; Level=1,2; StartTime=$since} -MaxEvents 60 -ErrorAction Stop) } catch { $ev = @() }
-foreach ($e in $ev) { $m = [string]$e.Message; if ($m.Length -gt 400) { $m = $m.Substring(0,400) }; O 'EVT' @{time=$e.TimeCreated.ToUniversalTime().ToString('o'); log=$e.LogName; level=$e.Level; id=$e.Id; src=$e.ProviderName; msg=$m} }
+# important events of any level: unexpected reboot, BSOD, disk errors, service crashes,
+# 1C/SQL process crashes, SQL I/O errors and full log, deleted shadow copies
+try { $ev += @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=41,6008,1001,7,11,51,153,55,98,129,7031,7034,25,33,36; StartTime=$since} -MaxEvents 80 -ErrorAction Stop) } catch {}
+try { $ev += @(Get-WinEvent -FilterHashtable @{LogName='Application'; Id=1000,823,824,825,9002,1105; StartTime=$since} -MaxEvents 60 -ErrorAction Stop) } catch {}
+$seen = @{}
+foreach ($e in $ev) {
+  $k = [string]$e.RecordId + '|' + $e.LogName; if ($seen[$k]) { continue }; $seen[$k] = 1
+  $m = [string]$e.Message; if ($m.Length -gt 400) { $m = $m.Substring(0,400) }
+  O 'EVT' @{time=$e.TimeCreated.ToUniversalTime().ToString('o'); log=$e.LogName; level=$e.Level; id=$e.Id; src=$e.ProviderName; msg=$m}
+}
 
 foreach ($s in @(Get-WmiObject Win32_Service -Filter "StartMode='Auto' AND State<>'Running'")) { if ($s) { O 'SVC' @{name=$s.Name; display=$s.DisplayName; state=$s.State} } }
 
@@ -115,15 +124,27 @@ function TF($f) {
   foreach ($sf in @($f.GetFolders(0))) { if ($sf -and $sf.Path -notlike '\Microsoft*') { TF $sf } }
 }
 try { $sch = New-Object -ComObject Schedule.Service; $sch.Connect(); TF $sch.GetFolder('\') } catch {}
-# ---- 1C:Enterprise, MS SQL Server, PostgreSQL
-$apps = @(Get-WmiObject Win32_Service | Where-Object { ($_.Name -like 'MSSQL*' -and $_.Name -notlike 'MSSQLFDLauncher*' -and $_.Name -notlike 'MSSQLLaunchpad*') -or $_.Name -like 'SQLAgent*' -or $_.Name -eq 'SQLSERVERAGENT' -or $_.Name -like 'postgresql*' -or $_.Name -like '1C:Enterprise*' -or $_.PathName -like '*ragent.exe*' })
+# ---- business services: 1C (server, RAS, repository, licences, HASP), SQL, PostgreSQL,
+# Kerio, IIS/Apache (1C web publishing), RDS licensing / gateway, AD, DNS, DHCP + the client's list
+if (-not $NMWatch) { $NMWatch = @() }
+$wl = @($NMWatch | ForEach-Object { ([string]$_).ToLower() })
+$apps = @(Get-WmiObject Win32_Service | Where-Object {
+  $n = [string]$_.Name; $pn = [string]$_.PathName; $dn = [string]$_.DisplayName
+  ($n -like 'MSSQL*' -and $n -notlike 'MSSQLFDLauncher*' -and $n -notlike 'MSSQLLaunchpad*') -or $n -like 'SQLAgent*' -or $n -eq 'SQLSERVERAGENT' -or $n -like 'postgresql*' -or
+  $n -like '1C:*' -or $pn -match '(?i)\\(ragent|ras|crserver)\.exe|hasplms' -or (($dn + ' ' + $pn) -match '(?i)1C|1С' -and ($dn + ' ' + $pn) -match '(?i)licen|лиценз') -or
+  ($dn + ' ' + $n) -match '(?i)kerio' -or $n -eq 'W3SVC' -or $n -like 'Apache*' -or $n -eq 'TermServLicensing' -or $n -eq 'TSGateway' -or $n -eq 'NTDS' -or $n -eq 'DNS' -or $n -eq 'DHCPServer' -or
+  $wl -contains $n.ToLower() -or $wl -contains $dn.ToLower()
+})
+$found = @{}
 foreach ($s in $apps) {
   $mem = 0
   if ($s.ProcessId) { try { $mem = [math]::Round((Get-Process -Id $s.ProcessId -ErrorAction Stop).WorkingSet64 / 1MB, 0) } catch {} }
-  O 'APP' @{name=$s.Name; display=$s.DisplayName; state=$s.State; mode=$s.StartMode; path=$s.PathName; mem=$mem}
+  $w = 0; if ($wl -contains ([string]$s.Name).ToLower() -or $wl -contains ([string]$s.DisplayName).ToLower()) { $w = 1; $found[([string]$s.Name).ToLower()] = 1; $found[([string]$s.DisplayName).ToLower()] = 1 }
+  O 'APP' @{name=$s.Name; display=$s.DisplayName; state=$s.State; mode=$s.StartMode; path=$s.PathName; mem=$mem; w=$w}
 }
+foreach ($n in $NMWatch) { if (-not $found[([string]$n).ToLower()]) { O 'APP' @{name=$n; display=$n; state='NotFound'; mode=''; path=''; mem=0; w=1} } }
 $rp = @(Get-Process rphost -ErrorAction SilentlyContinue)
-if ($rp.Count -gt 0) { $sum = 0; foreach ($p in $rp) { $sum += $p.WorkingSet64 }; O 'RPHOST' @{count=$rp.Count; mem=[math]::Round($sum / 1MB, 0)} }
+if ($rp.Count -gt 0) { $sum = 0; $mx = 0; foreach ($p in $rp) { $sum += $p.WorkingSet64; if ($p.WorkingSet64 -gt $mx) { $mx = $p.WorkingSet64 } }; O 'RPHOST' @{count=$rp.Count; mem=[math]::Round($sum / 1MB, 0); max=[math]::Round($mx / 1MB, 0)} }
 function SD($v) { if ($v -is [DateTime]) { return $v.ToUniversalTime().ToString('o') }; return '' }
 foreach ($s in $apps) {
   if ($s.State -ne 'Running') { continue }
@@ -190,7 +211,7 @@ var (
 
 func collectHeavy() *heavyData {
 	h := &heavyData{}
-	out, err := runPowerShell(psScript, 120*time.Second)
+	out, err := runPowerShell(psWatchPrefix(watchServices())+psScript, 120*time.Second)
 	if err != nil && len(out) == 0 {
 		h.Errors = append(h.Errors, "PowerShell: "+err.Error())
 		return h
@@ -269,11 +290,11 @@ func collectHeavy() *heavyData {
 		case "TASK":
 			h.Backups = append(h.Backups, taskBackup(kv))
 		case "APP":
-			h.Apps = append(h.Apps, report.AppService{Kind: appKind(kv["name"]), Name: kv["name"], Display: kv["display"], State: kv["state"],
-				StartMode: kv["mode"], Version: versionRe.FindString(kv["path"]), MemMB: num(kv["mem"])})
+			h.Apps = append(h.Apps, report.AppService{Kind: appKind(kv["name"], kv["path"], kv["display"]), Name: kv["name"], Display: kv["display"], State: kv["state"],
+				StartMode: kv["mode"], Version: versionRe.FindString(kv["path"]), MemMB: num(kv["mem"]), Watched: kv["w"] == "1"})
 		case "RPHOST":
 			h.Apps = append(h.Apps, report.AppService{Kind: "1c-rphost", Name: "rphost", Display: "Рабочие процессы 1С (rphost)", State: "Running",
-				Count: int(inum(kv["count"])), MemMB: num(kv["mem"])})
+				Count: int(inum(kv["count"])), MemMB: num(kv["mem"]), MaxMB: num(kv["max"])})
 		case "DB":
 			h.Databases = append(h.Databases, report.Database{Instance: kv["inst"], Name: kv["name"], State: kv["state"], Recovery: kv["rec"],
 				DataMB: num(kv["data"]), LogMB: num(kv["log"]), LastFull: ptime(kv["full"]), LastLog: ptime(kv["lg"]), BackupKnown: kv["bk"] == "1"})

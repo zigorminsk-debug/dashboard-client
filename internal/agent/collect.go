@@ -215,17 +215,3 @@ func ptime(s string) time.Time {
 }
 
 // appKind classifies a business-critical service by its name.
-func appKind(name string) string {
-	n := strings.ToUpper(name)
-	switch {
-	case n == "MSSQLSERVER" || strings.HasPrefix(n, "MSSQL$"):
-		return "mssql"
-	case n == "SQLSERVERAGENT" || strings.HasPrefix(n, "SQLAGENT"):
-		return "mssql-agent"
-	case strings.HasPrefix(n, "POSTGRESQL"):
-		return "postgres"
-	case strings.HasPrefix(n, "MSSQL"):
-		return "mssql"
-	}
-	return "1c"
-}
