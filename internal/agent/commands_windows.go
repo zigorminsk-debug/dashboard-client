@@ -14,7 +14,7 @@ import (
 )
 
 func serviceAction(action, name string) (string, error) {
-	q := "'" + strings.ReplaceAll(name, "'", "''") + "'"
+	q := psQuote(name)
 	var script string
 	switch action {
 	case "restart":

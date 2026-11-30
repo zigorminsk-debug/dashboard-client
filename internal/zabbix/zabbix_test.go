@@ -36,6 +36,13 @@ func newFake(t *testing.T, values map[string]string) *fakeAgent {
 	return f
 }
 
+// set changes the behaviour under the lock (connections are served concurrently).
+func (f *fakeAgent) set(fn func()) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	fn()
+}
+
 func (f *fakeAgent) addr() string { return f.ln.Addr().String() }
 
 func (f *fakeAgent) serve() {
@@ -175,7 +182,7 @@ func TestCollectLinuxLegacyDisks(t *testing.T) {
 		"vfs.fs.size[/srv/data,free]":  "10",
 	}
 	f := newFake(t, v)
-	f.compress = true
+	f.set(func() { f.compress = true })
 	r, err := Collect(context.Background(), f.addr(), Options{Timeout: 2 * time.Second})
 	if err != nil {
 		t.Fatal(err)
@@ -195,17 +202,17 @@ func TestCollectLinuxLegacyDisks(t *testing.T) {
 
 func TestDeniedAndNotSupported(t *testing.T) {
 	f := newFake(t, map[string]string{"agent.ping": "1"})
-	f.deny = true
+	f.set(func() { f.deny = true })
 	_, err := Collect(context.Background(), f.addr(), Options{Timeout: time.Second})
 	if err == nil || !strings.Contains(err.Error(), "Server=") {
 		t.Fatalf("expected a hint about Server=, got %v", err)
 	}
-	f.deny = false
+	f.set(func() { f.deny = false })
 	_, err = Get(context.Background(), f.addr(), "no.such.key", time.Second)
 	if !errors.Is(err, ErrNotSupported) || !strings.Contains(err.Error(), "Unsupported item key") {
 		t.Fatalf("not supported: %v", err)
 	}
-	f.legacy = true
+	f.set(func() { f.legacy = true })
 	if v, err := Get(context.Background(), f.addr(), "agent.ping", time.Second); err != nil || v != "1" {
 		t.Fatalf("legacy answer: %q %v", v, err)
 	}

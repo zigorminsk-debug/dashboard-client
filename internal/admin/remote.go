@@ -104,7 +104,7 @@ func (a *App) remoteUser(token string) *RemoteUser {
 // remoteForbidden returns why a remote user may not call an API endpoint.
 func remoteForbidden(p, method, role string) string {
 	switch {
-	case p == "quit" || p == "opendata" || p == "firewall" || p == "test/sound" || p == "test/notify" || p == "backups/open",
+	case p == "quit" || p == "opendata" || p == "firewall" || p == "test/sound" || p == "test/notify" || p == "backups/open" || p == "action",
 		p == "remote" || strings.HasPrefix(p, "remote/"), strings.HasPrefix(p, "local/"):
 		return "это действие доступно только на самом сервере NetMonitor"
 	}
@@ -145,6 +145,7 @@ func (a *App) remoteHandler() http.Handler {
 		r.Header.Del("X-NM-UID")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
+		securityHeaders(w)
 		w.Header().Set("X-NetMonitor-Version", version.Version)
 		s := a.Settings()
 		isAPI := strings.HasPrefix(r.URL.Path, "/api/")

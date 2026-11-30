@@ -743,6 +743,7 @@ function installGuide(key, clientName, clientId) {
   const cur = agentAddrChosen();
   const srv = agentUrl(cur);
   const warn = !ai.listen ? '<div class="alert warning"><div>⚠</div><div>Приём отчётов агентов выключен в настройках.</div></div>' : '';
+  if (!key) return `<div class="card ig"><h2>Установка агента${clientName ? ' для «' + esc(clientName) + '»' : ''}</h2><p class="muted">Ключ агента скрыт: у этого рабочего места права «только просмотр». Команду установки выдаёт администратор с полным доступом.</p></div>`;
   const sel = addrs.length > 1 ? `<select class="ig-addr" style="max-width:460px;margin-bottom:4px;display:block" title="Адрес этого компьютера, по которому сервер клиента будет отправлять отчёты">${addrs.map(x => `<option value="${esc(x.ip)}" ${x.ip === cur ? 'selected' : ''}>${esc(x.ip)}${x.title ? ' — ' + esc(x.title) : ''}</option>`).join('')}</select> ` : '';
   return `<div class="card ig" data-key="${esc(key)}"><h2>Установка агента${clientName ? ' для «' + esc(clientName) + '»' : ''}</h2>${warn}
     <p class="muted small">Агент работает как служба Windows на сервере клиента и каждые ${S.st?.settings?.agentInterval || 60} секунд отправляет сюда: загрузку ЦП и памяти, свободное место и здоровье дисков (S.M.A.R.T.), критические события журналов, остановленные службы, необходимость перезагрузки, состояние антивируса и др. Агент сам обновляется с GitHub.</p>
@@ -1358,7 +1359,7 @@ views.settings = {
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
         ${title === 'Резервная копия базы NetMonitor' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Контроль работы NetMonitor' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
-        ${title.startsWith('Агенты') && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button><span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span></div>` : ''}
+        ${title.startsWith('Агенты') && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button>${s.agentKey ? `<span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span>` : ''}</div>` : ''}
       </div>`).join('')}
       <div class="card section"><h2>Данные: перенос и выгрузка</h2><div id="tr-block"></div><div class="row">
         ${isBrowserRemote() ? '' : '<button class="btn" id="od">📁 Открыть папку данных</button>'}

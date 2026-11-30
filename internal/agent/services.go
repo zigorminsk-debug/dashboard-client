@@ -83,7 +83,7 @@ func watchServices() []string {
 func psWatchPrefix(names []string) string {
 	q := make([]string, 0, len(names))
 	for _, n := range names {
-		q = append(q, "'"+strings.ReplaceAll(n, "'", "''")+"'")
+		q = append(q, psQuote(n))
 	}
 	return "$NMWatch = @(" + strings.Join(q, ",") + ")\n"
 }

@@ -48,6 +48,14 @@ func (a *App) agentIDLocked(scope, host, remote string, r *report.Report, now ti
 		}
 	} else {
 		id = a.machineRecIDLocked(mid, legacy)
+		if rec := a.agents[id]; rec != nil && !mayAdopt(rec, scope) {
+			// security audit A-06: MachineID is looked up across all keys, so
+			// a holder of another key who learned the MachineID (it is shown
+			// in the GUI) could take over the record of an agent installed
+			// with a client's own key and receive its probes with device
+			// passwords. A different key gets a record of its own.
+			id = shortHash("mid|" + scope + "|" + mid)
+		}
 	}
 	rec := a.agents[id]
 	if rec == nil {
@@ -74,6 +82,17 @@ func (a *App) agentIDLocked(scope, host, remote string, r *report.Report, now ti
 		return id, true
 	}
 	return shortHash("dup|" + scope + "|" + lhost + "|" + remote), false
+}
+
+// mayAdopt: may a report sent with the key of scope ("global" or a client
+// ID) continue the record rec found by MachineID? Records of agents installed
+// with a client's own key belong to that key only; records of agents with the
+// common key may move to a client key (the agent was reinstalled with it).
+func mayAdopt(rec *AgentRec, scope string) bool {
+	if rec.ViaGlobalKey || rec.ClientID == "" {
+		return true
+	}
+	return rec.ClientID == scope
 }
 
 func (a *App) machineRecIDLocked(mid, legacy string) string {

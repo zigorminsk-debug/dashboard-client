@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -75,6 +76,8 @@ func (a *App) findHostLocked(id string) (*Client, *Host) {
 
 // rdpFile renders an .rdp connection file.
 func rdpFile(addr string, port int, user string) string {
+	// audit: a line break in the address or login would add settings to the file
+	addr, user = oneLine(addr), oneLine(user)
 	full := addr
 	if port > 0 && port != 3389 {
 		full = net.JoinHostPort(addr, strconv.Itoa(port))
@@ -105,32 +108,123 @@ func rdpFile(addr string, port int, user string) string {
 
 var safeFileRe = regexp.MustCompile(`[^\p{L}\p{N}._-]+`)
 
-func (a *App) apiAction(w http.ResponseWriter, r *http.Request) {
-	var req struct {
-		Host   string `json:"host"`
-		Action string `json:"action"` // rdp, web, winbox, rdpfile
+func oneLine(s string) string {
+	return strings.NewReplacer("\r", " ", "\n", " ").Replace(s)
+}
+
+type actionReq struct {
+	Host   string `json:"host"`
+	Action string `json:"action"` // rdp, web, winbox, rdpfile
+}
+
+// actionTarget is what a quick action needs to know about a host; a
+// workstation asks the server for it (GET actiontarget/<host>) and starts
+// RDP / Winbox / the browser on its own desktop.
+type actionTarget struct {
+	Host   Host   `json:"host"`
+	Addr   string `json:"addr"`
+	Client string `json:"client"`
+}
+
+func (a *App) actionTargetFor(hostID string, withPassword bool) (*actionTarget, bool) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	c, h := a.findHostLocked(hostID)
+	if h == nil {
+		return nil, false
 	}
+	t := &actionTarget{Host: *h, Addr: a.hostTargetLocked(h), Client: c.Name}
+	t.Host.PasswordEnc, t.Host.SNMPCommunity = "", ""
+	if !withPassword {
+		t.Host.Password = ""
+	}
+	return t, true
+}
+
+func (a *App) apiActionTarget(w http.ResponseWriter, r *http.Request, hostID string) {
+	t, ok := a.actionTargetFor(hostID, r.Header.Get("X-NM-Role") != "view")
+	if !ok {
+		writeErr(w, 404, "узел не найден")
+		return
+	}
+	writeJSON(w, t)
+}
+
+func (a *App) apiAction(w http.ResponseWriter, r *http.Request) {
+	var req actionReq
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	a.mu.RLock()
-	c, h := a.findHostLocked(req.Host)
-	if h == nil {
-		a.mu.RUnlock()
+	t, ok := a.actionTargetFor(req.Host, true)
+	if !ok {
 		writeErr(w, 404, "узел не найден")
 		return
 	}
-	hc := *h
-	addr := a.hostTargetLocked(h)
-	cname := c.Name
-	winbox := a.data.Settings.WinboxPath
-	a.mu.RUnlock()
+	a.runAction(w, req.Action, t, a.Settings().WinboxPath)
+}
+
+// apiActionWorkstation: before 1.0.22 a workstation forwarded quick actions
+// to the server, which started mstsc / Winbox on the server's desktop and put
+// the password into the server's Credential Manager (security audit A-07).
+func (a *App) apiActionWorkstation(w http.ResponseWriter, r *http.Request) {
+	var req actionReq
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	var t actionTarget
+	if err := a.conn().do(r.Context(), "GET", "actiontarget/"+url.PathEscape(req.Host), nil, &t); err != nil {
+		writeErr(w, 502, err.Error())
+		return
+	}
+	// the workstation's own path to winbox.exe; the server's one only when
+	// the same file exists here (the server's settings are not trusted to
+	// name a program to start on this computer)
+	winbox := a.Settings().WinboxPath
+	if winbox == "" {
+		var s struct {
+			WinboxPath string `json:"winboxPath"`
+		}
+		if a.conn().do(r.Context(), "GET", "settings", nil, &s) == nil && localWinbox(s.WinboxPath) {
+			winbox = s.WinboxPath
+		}
+	}
+	a.runAction(w, req.Action, &t, winbox)
+}
+
+// localWinbox: a local (not network) path to an existing winbox*.exe.
+func localWinbox(p string) bool {
+	p = strings.TrimSpace(p)
+	base := strings.ToLower(filepath.Base(strings.ReplaceAll(p, "\\", "/")))
+	if p == "" || strings.HasPrefix(p, `\\`) || strings.HasPrefix(p, "//") || !strings.HasPrefix(base, "winbox") || !strings.HasSuffix(base, ".exe") {
+		return false
+	}
+	st, err := os.Stat(p)
+	return err == nil && !st.IsDir()
+}
+
+// webURL: the address opened by the «web» quick action — http(s) only
+// (ShellExecute would start a program for file://, UNC paths and the like).
+func webURL(u string) (string, bool) {
+	u = strings.TrimSpace(u)
+	if !strings.Contains(u, "://") {
+		u = "http://" + u
+	}
+	p, err := url.Parse(u)
+	if err != nil || (p.Scheme != "http" && p.Scheme != "https") || p.Host == "" || strings.ContainsAny(u, "\"\r\n") {
+		return "", false
+	}
+	return p.String(), true
+}
+
+func (a *App) runAction(w http.ResponseWriter, action string, t *actionTarget, winbox string) {
+	hc, addr, cname := &t.Host, t.Addr, t.Client
 	if addr == "" {
 		writeErr(w, 400, "у узла не указан адрес")
 		return
 	}
-	switch req.Action {
+	switch action {
 	case "rdp", "rdpfile":
 		port := hc.RDPPort
 		dir := filepath.Join(a.dir, "rdp")
@@ -141,7 +235,7 @@ func (a *App) apiAction(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 500, err.Error())
 			return
 		}
-		if req.Action == "rdpfile" {
+		if action == "rdpfile" {
 			openPath(dir)
 			writeJSON(w, map[string]string{"path": path})
 			return
@@ -175,6 +269,11 @@ func (a *App) apiAction(w http.ResponseWriter, r *http.Request) {
 		if hc.WebURL != "" && hc.Conn != "direct" && addr != hc.Address && hc.Address != "" {
 			// the configured URL uses the public address; use the VPN address instead
 			u = strings.Replace(u, hc.Address, addr, 1)
+		}
+		u, ok := webURL(u)
+		if !ok {
+			writeErr(w, 400, "веб-адрес узла должен начинаться с http:// или https://")
+			return
 		}
 		openPath(u)
 		writeJSON(w, map[string]string{"url": u})

@@ -492,3 +492,19 @@ TestHyperVAlerts, TestVMsText.
 - [ ] Проверить на реальных APC (NMC2/NMC3), Eaton Network-M2, Ippon, принтерах HP/Kyocera/Canon и USB-ИБП
       (что отдаёт Win32_Battery у Back-UPS / Ippon Back Basic).
 - [ ] Аудит безопасности по плану `docs/SECURITY-AUDIT.md` (этапы 0–5, предварительные пункты A-01…A-04).
+
+Выпущено v1.0.21. Ветка после 1.0.21 (будет 1.0.22): аудит безопасности, этапы 0–2 (журнал — `docs/SECURITY-FINDINGS.md`).
+- [x] Этап 0–1: `go vet`, `go test -race` (гонка в тестовом Zabbix-агенте → `fakeAgent.set`); `govulncheck` недоступен
+      офлайн — Go 1.20 разобран вручную (A-02).
+- [x] A-05: роль «просмотр» не получает `agentKey`, `globalKey`, `snmpCommunity` (`stateJSONFor`, `agentInfoForLocked`,
+      `apiGetClient`). Охранный тест `TestViewerSeesNoSecrets` перебирает 23 GET-эндпоинта — новые добавлять туда.
+- [x] A-06: `mayAdopt` — запись агента, установленного с ключом клиента, по MachineID продолжает только тот же ключ.
+- [x] A-07: `action` выполняется на компьютере пользователя: на рабочем месте `apiActionWorkstation` берёт
+      `GET /api/actiontarget/<узел>` и запускает RDP/Winbox локально; сервер отказывает удалённым; `winboxPath`
+      не меняется удалённо; `webURL` — только http(s); `oneLine` в `.rdp`.
+- [x] A-08: `agent.psQuote` (типографские кавычки PowerShell). A-09: лимиты чтения ответов. A-10: `fpShort`.
+- [x] A-03 частично: `securityHeaders` (nosniff, Referrer-Policy). Дальше — CSP после замены 23 inline `onclick`.
+- [ ] A-01: подпись обновлений Ed25519 + запрет отката (с переходным выпуском).
+- [ ] Этап 2 (остаток): `internal/sshc`, разбор SNMP/Zabbix/отчётов, перенос данных, XSS в интерфейсе.
+- [ ] Этап 3: фаззинг (`FuzzSNMPDecode`, Zabbix-ответ, SSH-пакеты, JSON отчёта, CSV-импорт) + запуск в CI.
+- [ ] Этап 4: сценарии проникновения из `SECURITY-AUDIT.md`.
