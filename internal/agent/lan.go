@@ -9,6 +9,7 @@ import (
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/probe"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/zabbix"
 )
 
 // Prober checks devices of the client's local network (printers, cameras,
@@ -21,6 +22,8 @@ type Prober struct {
 	items  map[string]*probeItem
 	Wake   chan struct{}
 	runner func(ctx context.Context, p report.Probe) report.ProbeResult // replaced in tests
+	// zabbix polls a Zabbix agent of a device (report.Probe.Zabbix)
+	zabbix func(ctx context.Context, z report.ZabbixProbe) (*report.Report, error)
 }
 
 type probeItem struct {
@@ -28,11 +31,15 @@ type probeItem struct {
 	res  report.ProbeResult
 	next time.Time
 	busy bool
+	// Zabbix agent data is polled at its own pace and attached to every result
+	zbxNext time.Time
+	zbx     *report.Report
+	zbxErr  string
 }
 
 // NewProber creates an empty prober.
 func NewProber() *Prober {
-	return &Prober{items: map[string]*probeItem{}, Wake: make(chan struct{}, 1), runner: runProbe}
+	return &Prober{items: map[string]*probeItem{}, Wake: make(chan struct{}, 1), runner: runProbe, zabbix: pollZabbix}
 }
 
 // Set replaces the list of devices; results of unchanged devices are kept.
@@ -63,7 +70,11 @@ func (p *Prober) Set(list []report.Probe) {
 
 func sameProbe(a, b report.Probe) bool {
 	if a.Address != b.Address || a.Ping != b.Ping || a.HTTPURL != b.HTTPURL || a.Interval != b.Interval ||
-		a.Timeout != b.Timeout || len(a.Ports) != len(b.Ports) {
+		a.Timeout != b.Timeout || len(a.Ports) != len(b.Ports) || (a.Zabbix == nil) != (b.Zabbix == nil) {
+		return false
+	}
+	if a.Zabbix != nil && (a.Zabbix.Address != b.Zabbix.Address || a.Zabbix.Every != b.Zabbix.Every ||
+		strings.Join(a.Zabbix.Watch, "\n") != strings.Join(b.Zabbix.Watch, "\n")) {
 		return false
 	}
 	for i := range a.Ports {
@@ -131,6 +142,7 @@ func (p *Prober) Tick(now time.Time, sem chan struct{}) {
 			ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
 			res := p.runner(ctx, def)
 			cancel()
+			p.pollZabbix(it, def, &res)
 			p.finish(it, def, res)
 		}(it)
 	}
@@ -186,4 +198,43 @@ func runProbe(ctx context.Context, d report.Probe) report.ProbeResult {
 		r.Error = strings.Join(errs, "; ")
 	}
 	return r
+}
+
+// pollZabbix polls the Zabbix agent of a device when it is due and attaches
+// the latest data to the result.
+func (p *Prober) pollZabbix(it *probeItem, def report.Probe, res *report.ProbeResult) {
+	if def.Zabbix == nil {
+		return
+	}
+	p.mu.Lock()
+	due := !time.Now().Before(it.zbxNext)
+	p.mu.Unlock()
+	if due {
+		every := time.Duration(def.Zabbix.Every) * time.Second
+		if every < time.Minute {
+			every = time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+		r, err := p.zabbix(ctx, *def.Zabbix)
+		cancel()
+		p.mu.Lock()
+		it.zbxNext = time.Now().Add(every)
+		if err != nil {
+			it.zbxErr = err.Error()
+			it.zbxNext = time.Now().Add(30 * time.Second)
+		} else {
+			it.zbx, it.zbxErr = r, ""
+		}
+		p.mu.Unlock()
+	}
+	p.mu.Lock()
+	res.Zabbix, res.ZabbixErr = it.zbx, it.zbxErr
+	if it.zbxErr != "" {
+		res.Zabbix = nil
+	}
+	p.mu.Unlock()
+}
+
+func pollZabbix(ctx context.Context, z report.ZabbixProbe) (*report.Report, error) {
+	return zabbix.Collect(ctx, z.Address, zabbix.Options{Timeout: 5 * time.Second, Watch: z.Watch})
 }

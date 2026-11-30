@@ -64,7 +64,10 @@ type Antivirus struct {
 
 // Report is the full snapshot sent by the agent.
 type Report struct {
-	AgentVersion  string     `json:"agentVersion"`
+	AgentVersion string `json:"agentVersion"`
+	// Source is empty for NetMonitor Agent and "zabbix" for data polled from
+	// a Zabbix agent (see package zabbix).
+	Source        string     `json:"source,omitempty"`
 	Hostname      string     `json:"hostname"`
 	Domain        string     `json:"domain,omitempty"`
 	OS            string     `json:"os"`
@@ -269,6 +272,15 @@ type Probe struct {
 	HTTPURL  string `json:"httpUrl,omitempty"`
 	Interval int    `json:"interval"` // seconds
 	Timeout  int    `json:"timeout"`  // milliseconds
+	// Zabbix: also poll the Zabbix agent of the device (agents 1.0.8+).
+	Zabbix *ZabbixProbe `json:"zabbix,omitempty"`
+}
+
+// ZabbixProbe asks the agent to poll a Zabbix agent in the local network.
+type ZabbixProbe struct {
+	Address string   `json:"address"` // host:port
+	Watch   []string `json:"watch,omitempty"`
+	Every   int      `json:"every,omitempty"` // seconds between polls, default 60
 }
 
 // ProbeResult is the latest outcome of a Probe.
@@ -280,6 +292,9 @@ type ProbeResult struct {
 	Error  string    `json:"error,omitempty"`
 	Fails  int       `json:"fails,omitempty"` // consecutive failures
 	At     time.Time `json:"at"`
+	// Zabbix agent data (Probe.Zabbix): a report or the error of the poll.
+	Zabbix    *Report `json:"zabbix,omitempty"`
+	ZabbixErr string  `json:"zabbixErr,omitempty"`
 }
 
 // LanDevice is a device found in the local network by the agent.

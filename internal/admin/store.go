@@ -187,6 +187,12 @@ type Host struct {
 	CfgPort int    `json:"cfgPort,omitempty"`
 	CfgCmd  string `json:"cfgCmd,omitempty"`
 	TempMax int    `json:"tempMax,omitempty"` // °C, 0 = 75
+	// Zabbix agent of the host polled in passive mode (zabbix.go): CPU,
+	// memory, disks, services, 1C processes — like NetMonitor Agent. Hosts
+	// with conn "agent" are polled by the client's NetMonitor Agent.
+	Zabbix     bool   `json:"zabbix,omitempty"`
+	ZabbixPort int    `json:"zabbixPort,omitempty"` // 0 = 10050
+	ZabbixAddr string `json:"zabbixAddr,omitempty"` // empty = address of the host
 }
 
 // MaintWindow is a recurring maintenance window (no alerts).

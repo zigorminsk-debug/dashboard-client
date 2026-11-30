@@ -470,7 +470,7 @@ function hostTile(h, hosts, nc) {
     ${vpnOff ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}
     ${checks ? `<div class="nt-c">${checks}</div>` : ''}
     ${st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : ''}
-    ${snmpHTML(st.snmp)}${routerBadges(st.router)}
+    ${snmpHTML(st.snmp)}${routerBadges(st.router)}${zabbixBadge(h)}
     <div class="nt-f">${spark(st.history, 200, 22)}<span title="Доступность">${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</span><span class="muted" title="Последняя проверка">${fmtTime(st.lastCheck, true)}</span></div>
     ${down && st.diag ? `<div class="small nt-diag" title="Вывод автоматической диагностики">🔎 ${esc(st.diag)}</div>` : ''}
     <div class="nt-act">${quickActions(h)}<span class="grow"></span>${down || st.fails ? `<button class="btn sm" data-diag="${h.id}" data-name="${esc(h.name)}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}<button class="btn sm" data-host="${h.id}" title="Сведения и история">Подробнее</button></div>
@@ -586,6 +586,7 @@ function hostInfo(h) {
   </div>${h.password ? `<button class="btn sm" style="margin-top:8px" data-copy="${esc(h.password)}">Копировать пароль</button>` : ''}
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
   ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>` : ''}
+  ${zabbixHTML(h)}
   ${h.status.snmp ? `<h3>SNMP</h3>${snmpHTML(h.status.snmp)}${h.status.snmp.sysDescr ? `<div class="small muted">${esc(h.status.snmp.sysDescr)}</div>` : ''}` : ''}
   ${h.cfg && h.conn !== 'agent' ? '<div id="hi-router"><h3>Состояние и копии конфигурации</h3><div class="muted small">Загрузка…</div></div>' : ''}
   <div class="row" style="margin-top:12px"><h3 class="grow" style="margin:0">История</h3><span id="hi-period">${periodChips(7)}</span></div><div id="hi-hist"></div>
@@ -633,14 +634,14 @@ function agentTable(agents, withClient) {
   return `<table><tr><th></th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
     ${agents.map(a => `<tr class="clickable" data-agent="${a.id}"><td>${stateDot(a.online ? 'up' : 'down')}</td>
       <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}</td>
-      ${withClient ? `<td>${clientSelect(a)}</td>` : ''}
+      ${withClient ? `<td>${a.source === 'zabbix' ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
       <td><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
       <td><div class="metric"><b>${pct(a.mem)}</b>${bar(a.mem, 80, 92)}</div></td>
       <td><div class="metric">${esc(a.diskMin)}<b>${pct(a.diskMinPct)}</b>${bar(a.diskMinPct, 15, 5, true)}</div></td>
-      <td class="small">${a.uptime ? dur(a.uptime) : '—'}</td><td class="small">${esc(a.version)}</td>
+      <td class="small">${a.uptime ? dur(a.uptime) : '—'}</td><td class="small">${a.source === 'zabbix' ? '<span class="badge info">Zabbix</span> ' : ''}${esc(String(a.version || '').replace(/^Zabbix /, ''))}</td>
       <td class="small">${ago(a.lastSeen)}</td>
-      <td>${withClient ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`).join('')}</table>`;
+      <td>${withClient && a.source !== 'zabbix' ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`).join('')}</table>`;
 }
 function clientSelect(a) {
   return `<select data-assign="${a.id}" style="min-width:150px"><option value="">— не назначен —</option>${(S.st?.clients || []).map(c => `<option value="${c.id}" ${c.id === a.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
@@ -818,6 +819,10 @@ views.edit = {
         <label class="f c-snmp"><span>SNMP community</span><input data-h="snmpCommunity" value="${esc(h.snmpCommunity || '')}" placeholder="public" autocomplete="off"></label>
         <label class="f c-snmp"><span>SNMP порт (0 = 161)</span><input data-h="snmpPort" type="number" min="0" value="${h.snmpPort || 0}"></label>
         <label class="f c-snmp" style="grid-column:span 2"><span>Контролируемые интерфейсы (WAN1, резервный провайдер…)</span><input data-h="snmpIfs" value="${esc(h.snmpIfs || '')}" placeholder="ether1-isp1, ether2-isp2 или lte1 — тревога, если линк упал"></label>
+        <label class="chk" style="align-self:end" title="Если на сервере уже настроен Zabbix-агент — NetMonitor будет брать с него загрузку ЦП, память, диски, службы (1С, SQL…) без установки своего агента"><input type="checkbox" data-h="zabbix" ${h.zabbix ? 'checked' : ''}> Данные с Zabbix-агента</label>
+        <label class="f c-zbx"><span>Порт Zabbix-агента (0 = 10050)</span><input data-h="zabbixPort" type="number" min="0" value="${h.zabbixPort || 0}"></label>
+        <label class="f c-zbx"><span>Адрес Zabbix-агента <span class="muted">(пусто — адрес узла)</span></span><input data-h="zabbixAddr" value="${esc(h.zabbixAddr || '')}" placeholder="адрес узла"></label>
+        <div class="small muted c-zbx" style="grid-column:span 2">В конфигурации агента (zabbix_agentd.conf / zabbix_agent2.conf) в строку <span class="mono">Server=</span> добавьте IP этого компьютера (для узлов «через агента» IP сервера клиента с агентом NetMonitor) и перезапустите службу Zabbix Agent. Шифрование PSK не поддерживается: нужен <span class="mono">TLSAccept=unencrypted</span> (или <span class="mono">unencrypted,psk</span>).</div>
         <label class="chk c-noagent" style="align-self:end"><input type="checkbox" data-h="cfg" ${h.cfg ? 'checked' : ''}> Копии конфигурации и состояние (SSH)</label>
         <label class="f c-cfg"><span>Устройство</span><select data-h="cfgType">${Object.entries(CFG_TYPES).map(([k, t]) => `<option value="${k}" ${(h.cfgType || 'mikrotik') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="f c-cfg"><span>Порт SSH (0 = 22)</span><input data-h="cfgPort" type="number" min="0" value="${h.cfgPort || 0}"></label>
@@ -828,7 +833,7 @@ views.edit = {
       <div class="row" style="margin-top:10px">
         <label class="chk"><input type="checkbox" data-h="ping" ${h.ping ? 'checked' : ''}> Ping (ICMP)</label>
         <label class="chk"><input type="checkbox" data-h="enabled" ${h.enabled !== false ? 'checked' : ''}> Мониторинг включён</label>
-        <span class="grow"></span><button class="btn sm c-cfg" data-ssh-test="${i}">Проверить SSH</button><button class="btn sm c-snmp" data-snmp-test="${i}">Проверить SNMP</button><button class="btn sm danger" data-rm-host="${i}">Удалить узел</button></div>
+        <span class="grow"></span><button class="btn sm c-cfg" data-ssh-test="${i}">Проверить SSH</button><button class="btn sm c-snmp" data-snmp-test="${i}">Проверить SNMP</button><button class="btn sm c-zbx" data-zbx-test="${i}">Проверить Zabbix</button><button class="btn sm danger" data-rm-host="${i}">Удалить узел</button></div>
     </div>`).join('') || '<div class="muted" style="margin-bottom:10px">Узлов нет — добавьте сервер или роутер клиента.</div>';
     $('#hosts').insertAdjacentHTML('beforeend', `<datalist id="vpn-adapters">${(S.st?.vpn?.adapters || []).map(a => `<option value="${esc(a.name)}">${esc((a.title || 'не VPN') + ' · ' + a.ip)}</option>`).join('')}</datalist>`);
     const sync = el => {
@@ -844,12 +849,14 @@ views.edit = {
       $('[data-h=vpnAdapter]', el).placeholder = kind === 'other' ? 'имя адаптера (обязательно)' : 'любой адаптер этого VPN';
       const sn = $('[data-h=snmp]', el).checked;
       $$('.c-snmp', el).forEach(x => x.style.display = sn ? '' : 'none');
+      const zb = $('[data-h=zabbix]', el).checked;
+      $$('.c-zbx', el).forEach(x => x.style.display = zb ? '' : 'none');
       $$('.c-noagent', el).forEach(x => x.style.display = conn === 'agent' ? 'none' : '');
       const cfg = $('[data-h=cfg]', el).checked && conn !== 'agent';
       $$('.c-cfg', el).forEach(x => x.style.display = cfg ? '' : 'none');
       $$('.c-cfgcmd', el).forEach(x => x.style.display = cfg && $('[data-h=cfgType]', el).value === 'cmd' ? '' : 'none');
     };
-    $$('.hostedit').forEach(el => { sync(el); ['conn', 'snmp', 'vpn', 'cfg', 'cfgType'].forEach(k => $(`[data-h=${k}]`, el).onchange = () => sync(el)); });
+    $$('.hostedit').forEach(el => { sync(el); ['conn', 'snmp', 'zabbix', 'vpn', 'cfg', 'cfgType'].forEach(k => $(`[data-h=${k}]`, el).onchange = () => sync(el)); });
     $$('[data-ssh-test]').forEach(b => b.onclick = async () => {
       this.collect();
       const h = this.c.hosts[+b.dataset.sshTest];
@@ -874,6 +881,20 @@ views.edit = {
           <p class="small muted">Впишите нужные имена в поле «Контролируемые интерфейсы».</p><div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
       } catch (e) { toast(e.message, 'err'); }
       b.disabled = false; b.textContent = 'Проверить SNMP';
+    });
+    $$('[data-zbx-test]').forEach(b => b.onclick = async () => {
+      this.collect();
+      const h = this.c.hosts[+b.dataset.zbxTest];
+      b.disabled = true; b.textContent = 'Опрос…';
+      try {
+        const r = await api('POST', 'zabbix/test', h);
+        const i = r.info || {};
+        modal(`<h2>Zabbix-агент: ${esc(i.hostname || h.name)}</h2><p style="color:var(--ok)">✔ Агент отвечает (${esc(r.address)}, ${Math.round(i.ms || 0)} мс)</p>
+          <div class="kv"><div>Версия агента</div><div>${esc(i.version || '—')}</div><div>Имя хоста</div><div>${esc(i.hostname || '—')}</div><div>ОС</div><div>${esc(i.os || '—')}</div></div>
+          <p class="small muted">После сохранения карточки данные (ЦП, память, диски, службы) появятся на странице «Агенты» в течение минуты.</p>
+          <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
+      } catch (e) { toast(e.message, 'err'); }
+      b.disabled = false; b.textContent = 'Проверить Zabbix';
     });
     $$('[data-rm-host]').forEach(b => b.onclick = () => { this.collect(); this.c.hosts.splice(+b.dataset.rmHost, 1); this.renderHosts(); });
   },
@@ -923,6 +944,7 @@ views.agent = {
     $('#view').innerHTML = `
       <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
+        ${a.source === 'zabbix' ? `<span class="badge info" title="Данные получены от Zabbix-агента сервера${a.via ? ' (опрашивает агент ' + esc(a.via) + ')' : ''}">Zabbix</span>` : ''}
         <span class="grow"></span><span class="muted small">Отчёт: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span></div>
       ${(d.alerts || []).map(alertHTML).join('')}
       <div class="tiles">
@@ -951,6 +973,7 @@ views.agent = {
               <td><span class="badge ${bad ? 'err' : 'ok'}">${esc(p.health || '—')}</span>${p.opStatus ? `<div class="small muted">${esc(p.opStatus)}</div>` : ''}</td><td>${p.temperature ? p.temperature + ' °C' : '—'}</td><td>${p.wear ? p.wear + '%' : '—'}</td>
               <td>${(p.readErrors || 0) + ' / ' + (p.writeErrors || 0)}</td><td>${p.powerOnHours || '—'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">Нет данных</td></tr>'}</table></div>
           <div class="card"><h2>Остановленные службы (автозапуск)</h2>${(r.stoppedServices || []).length ? `<table>${r.stoppedServices.map(sv => `<tr><td>${esc(sv.display)}</td><td class="mono small muted">${esc(sv.name)}</td><td>${esc(sv.state)}</td></tr>`).join('')}</table>` : '<div class="muted">Все службы с автозапуском работают</div>'}</div>
+          ${a.source === 'zabbix' ? `<div class="card"><h2>Источник данных — Zabbix-агент</h2><div class="small muted">Опрос ${a.via ? 'выполняет агент NetMonitor «' + esc(a.via) + '»' : 'выполняет этот компьютер'} по адресу <span class="mono">${esc(a.remoteAddr)}</span>.${a.pollErr ? ` <span style="color:var(--err)">Последняя ошибка: ${esc(a.pollErr)}</span>` : ''}<br>Журнал событий Windows, S.M.A.R.T., резервные копии, базы SQL и удалённые команды Zabbix-агент в пассивном режиме не отдаёт — для них установите агент NetMonitor.</div></div>` : ''}
           ${keyEventsCard(d.keyEvents)}
           <div class="card"><h2>Критические события и ошибки за 24 часа</h2>${(r.events || []).length ? `<table><tr><th style="width:110px">Время</th><th>Источник</th><th>Сообщение</th></tr>${r.events.map(e => `<tr><td class="small">${fmtTime(e.time)}<div><span class="sev ${e.level === 1 ? 'critical' : 'warning'}">${e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(e.source)}</b><div class="muted">${esc(e.log)} · ID ${e.id}</div></td><td class="small">${esc(e.message)}</td></tr>`).join('')}</table>` : '<div class="muted">Нет событий</div>'}</div>
         </div>
@@ -1365,6 +1388,20 @@ async function showDiff(h, file) {
   $('.modal-box').classList.add('wide');
   $('#df-back').onclick = () => hostInfo(S.st.clients.flatMap(c => c.hosts).find(x => x.id === h.id) || h);
 }
+function zabbixBadge(h) {
+  const z = h.status?.zabbix;
+  if (!h.zabbix || !z) return '';
+  return `<div class="small">${z.ok ? `<a class="badge ok" href="#/agent/${esc(z.agentId)}" title="Данные Zabbix-агента: ЦП, память, диски, службы">Zabbix ✓</a>` : `<span class="badge err" title="${esc(z.error || '')}">Zabbix: нет данных</span>`}</div>`;
+}
+function zabbixHTML(h) {
+  const z = h.status?.zabbix;
+  if (!h.zabbix) return '';
+  if (!z) return '<h3>Zabbix-агент</h3><div class="muted small">Опрос ещё не выполнялся</div>';
+  return `<h3>Zabbix-агент</h3><div class="kv"><div>Состояние</div><div>${z.ok ? '<span class="badge ok">данные поступают</span>' : '<span class="badge err">ошибка</span>'} ${z.version ? esc(z.version) : ''}</div>
+    <div>Опрос</div><div>${z.via ? 'агентом ' + esc(z.via) : 'с этого компьютера'}, ${fmtTime(z.at, true)}</div></div>
+    ${z.error ? `<div class="pre small" style="color:var(--err)">${esc(z.error)}</div>` : ''}
+    ${z.agentId ? `<a class="btn sm" href="#/agent/${esc(z.agentId)}" onclick="closeModal()" style="margin-top:6px">ЦП, память, диски, службы →</a>` : ''}`;
+}
 function snmpHTML(sn) {
   if (!sn) return '';
   if (sn.error && !sn.ifs?.length) return `<div class="small" style="color:var(--warn)">SNMP: ${esc(sn.error)}</div>`;
@@ -1654,7 +1691,7 @@ function agentExtras(a, r, verdicts) {
     ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${apps}</table>` : ''}
       ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${dbs}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
-    <div class="card"><h2>Удалённые действия</h2>
+    ${a.source === 'zabbix' ? '' : `<div class="card"><h2>Удалённые действия</h2>
       ${r.commandsEnabled ? `<div class="row">
         <button class="btn sm" data-cmd="refresh">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns">Сброс DNS</button>
         <button class="btn sm" data-cmd="clean-temp">🧹 Очистить TEMP (старше суток)</button>
@@ -1663,7 +1700,7 @@ function agentExtras(a, r, verdicts) {
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
         <p class="small muted">Только фиксированный набор безопасных действий; произвольные команды агент не выполняет. Команда выполняется при следующем отчёте агента.</p>`
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
-      ${cmds ? `<h3>Последние команды</h3><table>${cmds}</table>` : ''}</div>`
+      ${cmds ? `<h3>Последние команды</h3><table>${cmds}</table>` : ''}</div>`}`
   };
 }
 function bindAgentCommands(a) {

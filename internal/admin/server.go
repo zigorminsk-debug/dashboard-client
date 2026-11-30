@@ -303,6 +303,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]bool{"ok": true})
 	case p == "snmp/test" && m == "POST":
 		a.apiSNMPTest(w, r)
+	case p == "zabbix/test" && m == "POST":
+		a.apiZabbixTest(w, r)
 	case p == "export" && m == "GET":
 		a.mu.RLock()
 		es := a.data.Settings
@@ -350,6 +352,7 @@ type agentSummary struct {
 	Uptime     int64     `json:"uptime"`
 	Problems   int       `json:"problems"`
 	Reboot     bool      `json:"pendingReboot"`
+	Source     string    `json:"source,omitempty"` // "zabbix" = data of a Zabbix agent
 }
 
 type clientView struct {
@@ -367,7 +370,7 @@ type clientView struct {
 }
 
 func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
-	v := agentSummary{ID: r.ID, Hostname: r.Hostname, ClientID: r.ClientID, RemoteAddr: r.RemoteAddr, LastSeen: r.LastSeen,
+	v := agentSummary{ID: r.ID, Hostname: r.Hostname, ClientID: r.ClientID, RemoteAddr: r.RemoteAddr, LastSeen: r.LastSeen, Source: r.Source,
 		Online: time.Since(r.LastSeen) < time.Duration(s.AgentOfflineMin)*time.Minute, DiskMinPct: 100}
 	if rep := r.Report; rep != nil {
 		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
@@ -673,6 +676,13 @@ func cleanHost(h *Host) {
 	}
 	if !h.Cfg {
 		h.CfgType, h.CfgPort, h.CfgCmd, h.TempMax = "", 0, "", 0
+	}
+	h.ZabbixAddr = strings.TrimSpace(h.ZabbixAddr)
+	if h.ZabbixPort < 0 || h.ZabbixPort > 65535 || h.ZabbixPort == 10050 {
+		h.ZabbixPort = 0
+	}
+	if !h.Zabbix {
+		h.ZabbixPort, h.ZabbixAddr = 0, ""
 	}
 }
 

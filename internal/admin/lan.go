@@ -79,7 +79,7 @@ func (a *App) saveLan() {
 func (a *App) clientAgentsLocked(clientID string) []*AgentRec {
 	var out []*AgentRec
 	for _, r := range a.agents {
-		if r.ClientID == clientID {
+		if r.ClientID == clientID && !r.isZabbix() {
 			out = append(out, r)
 		}
 	}
@@ -135,8 +135,12 @@ func (a *App) probesForLocked(c *Client, rec *AgentRec, s Settings, now time.Tim
 		if timeout <= 0 {
 			timeout = s.DefaultTimeout
 		}
-		out = append(out, report.Probe{ID: h.ID, Address: strings.TrimSpace(h.Address), Ping: h.Ping,
-			Ports: parsePorts(h.TCPPorts), HTTPURL: strings.TrimSpace(h.HTTPURL), Interval: interval, Timeout: timeout})
+		pr := report.Probe{ID: h.ID, Address: strings.TrimSpace(h.Address), Ping: h.Ping,
+			Ports: parsePorts(h.TCPPorts), HTTPURL: strings.TrimSpace(h.HTTPURL), Interval: interval, Timeout: timeout}
+		if h.Zabbix {
+			pr.Zabbix = &report.ZabbixProbe{Address: zabbixAddr(h), Watch: watchedServices(c), Every: zabbixEvery(h, s)}
+		}
+		out = append(out, pr)
 	}
 	return out
 }
@@ -178,6 +182,9 @@ func (a *App) applyProbeResultsLocked(c *Client, rec *AgentRec, results []report
 			}
 		}
 		a.applyCheckLocked(c, *h, res, s, now, true, false)
+		if h.Zabbix && (r.Zabbix != nil || r.ZabbixErr != "") {
+			a.applyZabbixLocked(c, h, r.Zabbix, r.ZabbixErr, rec.Hostname, now)
+		}
 	}
 }
 

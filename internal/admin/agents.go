@@ -30,7 +30,13 @@ type AgentRec struct {
 	MemHistory    []float64      `json:"memHistory"`
 	Commands      []*CommandLog  `json:"commands,omitempty"`
 	Forecasts     []DiskForecast `json:"forecasts,omitempty"`
-	forecastAt    time.Time
+	// Source "zabbix": the data is polled from a Zabbix agent of the host
+	// HostID (zabbix.go), not reported by NetMonitor Agent.
+	Source     string `json:"source,omitempty"`
+	HostID     string `json:"hostId,omitempty"`
+	PollErr    string `json:"pollErr,omitempty"`
+	Via        string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
+	forecastAt time.Time
 }
 
 // DiskForecast predicts when a volume will be full.
@@ -427,6 +433,10 @@ func (a *App) checkAgentsOfflineLocked() {
 	s := a.data.Settings
 	limit := time.Duration(s.AgentOfflineMin) * time.Minute
 	for _, rec := range a.agents {
+		if rec.isZabbix() {
+			a.checkZabbixOfflineLocked(rec, limit)
+			continue
+		}
 		if time.Since(rec.LastSeen) > limit {
 			a.raiseLocked(alertSpec{Key: "agent:" + rec.ID + ":offline", ClientID: rec.ClientID, AgentID: rec.ID, Severity: "critical",
 				Title:   a.agentTitle(rec) + ": агент не выходит на связь",

@@ -54,6 +54,9 @@ type HostStatus struct {
 	SNMP      *SNMPStatus `json:"snmp,omitempty"`
 	Router    *RouterInfo `json:"router,omitempty"` // SSH: state and config backups
 	Diag      string      `json:"diag,omitempty"`   // verdict of the diagnostics of the current outage
+	Zabbix    *ZabbixInfo `json:"zabbix,omitempty"` // Zabbix agent polling (zabbix.go)
+	zbxNext   time.Time
+	zbxBusy   bool
 	next      time.Time
 	snmpNext  time.Time
 	snmpBusy  bool
@@ -411,7 +414,7 @@ func (a *App) monitorLoop() {
 			c *Client
 			h Host
 		}
-		var jobs, snmpJobs []job
+		var jobs, snmpJobs, zbxJobs []job
 		a.mu.Lock()
 		a.lastTick = now
 		s := a.data.Settings
@@ -445,6 +448,10 @@ func (a *App) monitorLoop() {
 					a.agentHostTickLocked(c, h, st, now, s)
 					continue
 				}
+				if h.Zabbix && !st.zbxBusy && !now.Before(st.zbxNext) {
+					st.zbxBusy = true
+					zbxJobs = append(zbxJobs, job{c, *h})
+				}
 				if h.SNMP && !st.snmpBusy && !now.Before(st.snmpNext) {
 					st.snmpBusy = true
 					snmpJobs = append(snmpJobs, job{c, *h})
@@ -466,6 +473,7 @@ func (a *App) monitorLoop() {
 				jobs = append(jobs, job{c, *h})
 			}
 		}
+		a.dropZabbixRecsLocked()
 		for id := range a.status {
 			if !seen[id] {
 				delete(a.status, id)
@@ -479,6 +487,9 @@ func (a *App) monitorLoop() {
 		}
 		for _, j := range snmpJobs {
 			go a.runSNMP(j.c, j.h, s)
+		}
+		for _, j := range zbxJobs {
+			go a.runZabbix(j.c, j.h, s)
 		}
 	}
 }

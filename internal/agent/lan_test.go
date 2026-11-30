@@ -189,3 +189,56 @@ func TestScannerDelivery(t *testing.T) {
 		t.Fatal("delivered scan must not be resent")
 	}
 }
+
+func TestProberZabbix(t *testing.T) {
+	p := NewProber()
+	p.runner = func(ctx context.Context, d report.Probe) report.ProbeResult {
+		return report.ProbeResult{ID: d.ID, OK: true}
+	}
+	var calls atomic.Int32
+	var fail atomic.Bool
+	p.zabbix = func(ctx context.Context, z report.ZabbixProbe) (*report.Report, error) {
+		calls.Add(1)
+		if fail.Load() {
+			return nil, errors.New("закрыл соединение")
+		}
+		return &report.Report{Source: "zabbix", Hostname: z.Address}, nil
+	}
+	p.Set([]report.Probe{{ID: "z", Address: "192.168.1.20", Interval: 60, Zabbix: &report.ZabbixProbe{Address: "192.168.1.20:10050", Every: 60}}})
+	sem := make(chan struct{}, 2)
+	run := func() report.ProbeResult {
+		p.mu.Lock()
+		p.items["z"].next = time.Time{}
+		p.mu.Unlock()
+		p.Tick(time.Now(), sem)
+		for i := 0; i < 200; i++ {
+			p.mu.Lock()
+			busy := p.items["z"].busy
+			p.mu.Unlock()
+			if !busy {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		return p.Results()[0]
+	}
+	if r := run(); r.Zabbix == nil || r.Zabbix.Hostname != "192.168.1.20:10050" || calls.Load() != 1 {
+		t.Fatalf("first poll: %+v calls %d", r, calls.Load())
+	}
+	// not due yet: the previous data is attached without a new poll
+	if r := run(); r.Zabbix == nil || calls.Load() != 1 {
+		t.Fatalf("cached: %+v calls %d", r, calls.Load())
+	}
+	fail.Store(true)
+	p.mu.Lock()
+	p.items["z"].zbxNext = time.Time{}
+	p.mu.Unlock()
+	if r := run(); r.Zabbix != nil || r.ZabbixErr == "" {
+		t.Fatalf("error: %+v", r)
+	}
+	// switching Zabbix off is a change of the device
+	p.Set([]report.Probe{{ID: "z", Address: "192.168.1.20", Interval: 60}})
+	if len(p.Results()) != 0 {
+		t.Fatal("changed device keeps the old result")
+	}
+}
