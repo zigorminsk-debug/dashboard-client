@@ -94,7 +94,7 @@ func (a *App) rejectedListLocked(now time.Time) []rejectedReport {
 // explain «агент не на связи» on the client card.
 func (a *App) sameHostElsewhereLocked(ag *AgentRec, now time.Time, s Settings) string {
 	for _, r := range a.agents {
-		if r == ag || r.isZabbix() || !strings.EqualFold(r.Hostname, ag.Hostname) || now.Sub(r.LastSeen) >= agentStale(s) {
+		if r == ag || r.isVirtual() || !strings.EqualFold(r.Hostname, ag.Hostname) || now.Sub(r.LastSeen) >= agentStale(s) {
 			continue
 		}
 		if r.ClientID == "" {

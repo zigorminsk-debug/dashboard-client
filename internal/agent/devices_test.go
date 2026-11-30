@@ -1,0 +1,86 @@
+package agent
+
+import (
+	"context"
+	"testing"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/snmp"
+	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
+)
+
+func TestParseUSBUPS(t *testing.T) {
+	u := parseUSBUPS("Back-UPS ES 700G FW:871.O4 .I USB FW:O4", "3B1234X12345  American Power Conversion Back-UPS ES 700G FW:871.O4 .I USB FW:O4 ")
+	if u.Model != "Back-UPS ES 700G" || u.Firmware != "871.O4 .I USB FW:O4" || u.Serial != "3B1234X12345" || u.Manufacturer != "APC" || u.Source != "usb" {
+		t.Fatalf("%+v", u)
+	}
+	u = parseUSBUPS("Ippon Back Basic 850", "Ippon Back Basic 850")
+	if u.Model != "Ippon Back Basic 850" || u.Serial != "" || u.Manufacturer != "Ippon" {
+		t.Fatalf("%+v", u)
+	}
+}
+
+func TestUSBUPSState(t *testing.T) {
+	old := powerStatus
+	defer func() { powerStatus = old }()
+	powerStatus = func() (winapi.Power, bool) {
+		return winapi.Power{ACKnown: true, OnAC: false, Percent: 64, Seconds: 1260, Low: false}, true
+	}
+	list := usbUPSState([]report.UPS{parseUSBUPS("Back-UPS ES 700G FW:871.O4", "")})
+	if len(list) != 1 || !list[0].OnBattery || list[0].BatteryPct != 64 || list[0].RuntimeMin != 21 || list[0].BatteryStatus != "normal" {
+		t.Fatalf("%+v", list)
+	}
+	powerStatus = func() (winapi.Power, bool) {
+		return winapi.Power{ACKnown: true, OnAC: true, Percent: 100, Seconds: -1}, true
+	}
+	if l := usbUPSState(list); l[0].OnBattery || l[0].RuntimeMin != -1 || l[0].BatteryPct != 100 {
+		t.Fatalf("%+v", l)
+	}
+	if usbUPSState(nil) != nil {
+		t.Fatal("no UPS → nil")
+	}
+}
+
+func TestProberSNMP(t *testing.T) {
+	f, err := snmp.NewFake("office", devmon.SampleUPS())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	p := NewProber()
+	p.runner = func(ctx context.Context, d report.Probe) report.ProbeResult {
+		return report.ProbeResult{ID: d.ID, OK: true}
+	}
+	p.Set([]report.Probe{{ID: "ups", Address: "127.0.0.1", Interval: 60, SNMP: &report.SNMPProbe{Kind: "ups", Address: f.Addr(), Community: "office"}}})
+	sem := make(chan struct{}, 4)
+	wait := func() report.ProbeResult {
+		for i := 0; i < 400; i++ {
+			p.mu.Lock()
+			busy := p.items["ups"].busy
+			p.mu.Unlock()
+			if !busy {
+				break
+			}
+			time.Sleep(5 * time.Millisecond)
+		}
+		r := p.Results()
+		if len(r) != 1 {
+			t.Fatalf("results: %+v", r)
+		}
+		return r[0]
+	}
+	p.Tick(time.Now(), sem)
+	r := wait()
+	if r.UPS == nil || r.UPS.Model != "Smart-UPS 1500" || r.SNMPErr != "" {
+		t.Fatalf("%+v", r)
+	}
+	// the community changed: the old data is dropped, the error is reported
+	p.Set([]report.Probe{{ID: "ups", Address: "127.0.0.1", Interval: 60, SNMP: &report.SNMPProbe{Kind: "printer", Address: f.Addr(), Community: "office"}}})
+	p.Tick(time.Now(), sem)
+	r = wait()
+	if r.UPS != nil || r.Printer != nil || r.SNMPErr != devmon.ErrNotPrinter.Error() {
+		t.Fatalf("%+v", r)
+	}
+}

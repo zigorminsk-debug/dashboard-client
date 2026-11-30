@@ -566,7 +566,7 @@ func installCert(dir, certPEM, keyPEM string) error {
 var csvHeader = []string{"Клиент", "Узел", "Тип", "Адрес", "Подключение", "VPN", "VPN IP", "Агент", "Зависит от",
 	"Ping", "TCP порты", "HTTP URL", "Интервал, с", "Важный", "Включён", "Модель", "Логин", "Пароль", "Веб-интерфейс", "Примечание"}
 
-var kindCodes = []string{"server", "router", "switch", "nas", "camera", "pc", "other"}
+var kindCodes = []string{"server", "router", "switch", "nas", "camera", "pc", "other", "esxi", "bmc"}
 
 func yesNo(b bool) string {
 	if b {
@@ -746,6 +746,10 @@ func kindCode(s string) string {
 		return "router"
 	case strings.Contains(l, "коммутатор"):
 		return "switch"
+	case strings.Contains(l, "esxi") || strings.Contains(l, "vmware"):
+		return "esxi"
+	case strings.Contains(l, "idrac") || strings.Contains(l, "ilo") || strings.Contains(l, "bmc"):
+		return "bmc"
 	case strings.Contains(l, "сервер"):
 		return "server"
 	case strings.Contains(l, "камер") || strings.Contains(l, "регистратор"):

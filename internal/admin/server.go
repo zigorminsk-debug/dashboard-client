@@ -256,6 +256,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAssignAgent(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "checks" && m == "POST":
 		a.apiAgentChecks(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "hw-resetpin" && m == "POST":
+		a.apiHWResetPin(w, seg[1])
 	case p == "update/check" && m == "POST":
 		a.CheckUpdate()
 		a.mu.RLock()
@@ -320,6 +322,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAgentCommand(w, r, seg[1])
 	case seg[0] == "backups":
 		a.apiBackups(w, r, strings.Join(seg[1:], "/"))
+	case seg[0] == "deadlines":
+		a.apiDeadlines(w, r, seg)
+	case p == "deadlines.ics" && m == "GET":
+		a.apiDeadlinesICS(w, r)
 	case p == "expiry/check" && m == "POST":
 		go a.runExpiryChecks(true)
 		writeJSON(w, map[string]bool{"ok": true})
@@ -327,6 +333,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiSNMPTest(w, r)
 	case p == "zabbix/test" && m == "POST":
 		a.apiZabbixTest(w, r)
+	case p == "hw/test" && m == "POST":
+		a.apiHWTest(w, r)
 	case p == "export" && m == "GET":
 		a.mu.RLock()
 		es := a.data.Settings
@@ -387,6 +395,11 @@ type agentSummary struct {
 	// Dup: two different computers reported under this record in the last
 	// hour (agentid.go)
 	Dup bool `json:"dup,omitempty"`
+	// HWState: the worst RAID status of a hardware record; RunsOn: the
+	// server a VM with this agent runs on (hardware.go)
+	HWState string  `json:"hwState,omitempty"`
+	HWText  string  `json:"hwText,omitempty"`
+	RunsOn  *VMHost `json:"runsOn,omitempty"`
 	// ChecksTodo: a new agent (first seen within 3 days) whose checks have
 	// not been chosen yet — the list shows «выберите, что мониторить».
 	ChecksTodo bool `json:"checksTodo,omitempty"`
@@ -412,7 +425,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	if rep := r.Report; rep != nil {
 		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
 		v.VMs, v.VMsUp = vmSummary(rep.HyperV)
-		v.Partial = rep.Partial
+		v.Partial = rep.Partial && v.Online // offline: the alert explains (only `check` arrived)
 		v.Dup = !r.DupAt.IsZero() && time.Since(r.DupAt) < time.Hour
 		v.ChecksTodo = !r.ChecksSet && r.Source == "" && time.Since(r.FirstSeen) < 72*time.Hour
 		for _, d := range rep.Disks {
@@ -429,6 +442,10 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	if h := a.agentHostLocked(r); h != nil {
 		v.HostID = h.ID
 	}
+	if r.isHW() && r.Report != nil {
+		v.HWState, v.HWText = hwWorst(r.Report.Hardware), hwStateText(r.Report.Hardware)
+	}
+	v.RunsOn = a.vmHostLocked(r)
 	return v
 }
 
@@ -569,6 +586,7 @@ func (a *App) stateJSON() interface{} {
 		"onCall":    a.onCallSummaryLocked(now),
 		"heartbeat": a.heartbeat,
 		"incidents": a.openIncidentCountLocked(),
+		"deadlines": a.deadlinesDueLocked(now),
 		"standby":   a.standbyCopyLocked(),
 	}
 }
@@ -761,7 +779,8 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 		desc = ""
 	}
 	writeJSON(w, map[string]interface{}{"client": c, "hosts": hosts, "agents": agents, "events": events,
-		"incidents": incidents, "expiry": a.clientExpiryLocked(id), "maintenance": maint, "maintActive": desc})
+		"incidents": incidents, "expiry": a.clientExpiryLocked(id),
+		"deadlines": a.calendarLocked(id, time.Now()), "maintenance": maint, "maintActive": desc})
 }
 
 func (a *App) openIncidentCountLocked() int {
@@ -887,6 +906,30 @@ func cleanHost(h *Host) {
 	if !h.Zabbix {
 		h.ZabbixPort, h.ZabbixAddr = 0, ""
 	}
+	h.HWAddr = strings.TrimSpace(h.HWAddr)
+	switch h.HWKind {
+	case "esxi", "redfish", "ssh":
+	default:
+		h.HWKind = ""
+	}
+	if h.HW && h.HWKind == "" {
+		h.HWKind = hwKind(h)
+	}
+	if h.HWPort < 0 || h.HWPort > 65535 {
+		h.HWPort = 0
+	}
+	if h.HWPort == 443 && h.HWKind != "ssh" || h.HWPort == 22 && h.HWKind == "ssh" {
+		h.HWPort = 0
+	}
+	if h.HWEvery < 0 || h.HWEvery > 1440 {
+		h.HWEvery = 0
+	}
+	if h.HWEvery != 0 && h.HWEvery < 2 {
+		h.HWEvery = 2
+	}
+	if !h.HW {
+		h.HWKind, h.HWAddr, h.HWPort, h.HWEvery = "", "", 0, 0
+	}
 }
 
 func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
@@ -941,6 +984,10 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "узел «"+h.Name+"»: для резервных копий конфигурации укажите логин и пароль SSH")
 			return
 		}
+		if h.HW && h.Login == "" {
+			writeErr(w, 400, "узел «"+h.Name+"»: для опроса оборудования (RAID) укажите логин и пароль пользователя только для чтения")
+			return
+		}
 		if h.Cfg && h.CfgType == "cmd" && h.CfgCmd == "" {
 			writeErr(w, 400, "узел «"+h.Name+"»: укажите команду, которая выводит конфигурацию")
 			return
@@ -963,11 +1010,15 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		c.CreatedAt = old.CreatedAt
 		c.AgentKey = old.AgentKey
 		c.Paused, c.PausedUntil = old.Paused, old.PausedUntil
+		c.Deadlines = old.Deadlines // edited in «Сроки», not in the client form
 		*old = c
 		// reset schedule so that changes take effect immediately
 		for _, h := range c.Hosts {
 			if st := a.status[h.ID]; st != nil {
 				st.next = time.Time{}
+				if h.HW && (st.HW == nil || !st.HW.OK) {
+					st.hwNext = time.Time{} // e.g. the password was fixed: poll now
+				}
 			}
 		}
 	}
@@ -1180,6 +1231,7 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 		}
 	}
 	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
+		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r),
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
 		"security":  a.secViewLocked(r, a.data.Settings, time.Now()),
 		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings)})

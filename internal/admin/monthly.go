@@ -9,6 +9,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/hw"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 )
 
@@ -79,6 +80,7 @@ type reportClient struct {
 	Disks         []reportDisk
 	Backups       []reportBackup
 	Databases     []reportDB
+	Hardware      []reportHW
 	Agents        []string
 	TotalDown     time.Duration
 	AvgUptime     float64
@@ -90,6 +92,14 @@ type reportClient struct {
 type reportBackup struct {
 	Agent, Name, Last, Status string
 	OK                        bool
+}
+
+// reportHW is the RAID state of a server (hardware.go) at the report time.
+type reportHW struct {
+	Agent, Source, Model, State, Data string
+	Class                             string // good / warn / bad
+	Problems                          []string
+	Disks                             int
 }
 
 type reportDB struct {
@@ -199,6 +209,35 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 	}
 	sort.Slice(agents, func(i, j int) bool { return agents[i].Hostname < agents[j].Hostname })
 	for _, r := range agents {
+		if x := r.Report.Hardware; r.isHW() && x != nil {
+			rh := reportHW{Agent: r.Hostname, Source: hw.Kinds[x.Source], Model: strings.TrimSpace(x.Vendor + " " + x.Model),
+				State: hwStateText(x), Disks: len(x.Disks), Data: fmtTime(r.LastSeen), Class: "good"}
+			switch hwWorst(x) {
+			case "critical":
+				rh.Class = "bad"
+			case "warning", "unknown":
+				rh.Class = "warn"
+			}
+			for _, v := range x.Volumes {
+				if v.Status == "critical" || v.Status == "warning" {
+					rh.Problems = append(rh.Problems, "массив "+v.Name+": "+stateOf(v.State, v.Status))
+				}
+			}
+			for _, d := range x.Disks {
+				if d.Status == "critical" || d.Status == "warning" || d.Predicted {
+					rh.Problems = append(rh.Problems, "диск "+d.Name+": "+stateOf(d.State, d.Status))
+				}
+			}
+			for _, c := range x.Controllers {
+				if c.BatteryStatus == "critical" || c.BatteryStatus == "warning" {
+					rh.Problems = append(rh.Problems, "батарея кэша "+c.Name+": "+stateOf("", c.BatteryStatus))
+				}
+			}
+			if r.PollErr != "" {
+				rh.Problems = append(rh.Problems, "последний опрос не удался: "+trimRunes(r.PollErr, 120))
+			}
+			rc.Hardware = append(rc.Hardware, rh)
+		}
 		rc.Agents = append(rc.Agents, r.Hostname)
 		fc := map[string]DiskForecast{}
 		for _, f := range r.Forecasts {
@@ -330,6 +369,10 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <table><tr><th>Сервер</th><th>Диск</th><th class="n">Свободно</th><th class="n">Объём</th><th class="n">Рост в сутки</th><th class="n">Заполнится через</th></tr>
 {{range .Disks}}<tr><td>{{.Agent}}</td><td>{{.Mount}}</td><td class="n {{if .Crit}}bad{{else if .Warn}}warn{{end}}">{{f1 .FreeGB}} ГБ ({{f1 .FreePct}}%)</td>
 <td class="n">{{f1 .TotalGB}} ГБ</td><td class="n">{{if gt .GrowthGB 0.0}}+{{f1 .GrowthGB}} ГБ{{else}}—{{end}}</td><td class="n">{{days .ForecastDays}}</td></tr>{{end}}</table>{{end}}
+{{if .Hardware}}<h3>RAID и диски серверов</h3>
+<table><tr><th>Сервер</th><th>Модель</th><th>Состояние RAID</th><th class="n">Дисков</th><th>Данные на</th></tr>
+{{range .Hardware}}<tr><td>{{.Agent}}<div class="muted">{{.Source}}</div></td><td>{{.Model}}</td><td><span class="{{.Class}}">{{.State}}</span>{{range .Problems}}<div class="muted">{{.}}</div>{{end}}</td>
+<td class="n">{{.Disks}}</td><td>{{.Data}}</td></tr>{{end}}</table>{{end}}
 {{if .Backups}}<h3>Резервное копирование</h3>
 <table><tr><th>Сервер</th><th>Задание</th><th>Последняя копия</th><th>Состояние</th></tr>
 {{range .Backups}}<tr><td>{{.Agent}}</td><td>{{.Name}}</td><td>{{.Last}}</td><td class="{{if .OK}}good{{else}}bad{{end}}">{{.Status}}</td></tr>{{end}}</table>{{end}}

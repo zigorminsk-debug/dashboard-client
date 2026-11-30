@@ -35,8 +35,8 @@ type checkCat struct {
 }
 
 var checkCats = []checkCat{
-	{"disks", "Место на дисках", "мало места, прогноз заполнения", []string{"disk:", "forecast:"}},
-	{"smart", "Здоровье дисков", "S.M.A.R.T., Storage Spaces, перегрев", []string{"smart:", "temp:"}},
+	{"disks", "Место на дисках", "мало места, прогноз заполнения; хранилища и снимки VMware", []string{"disk:", "forecast:", "snapshot:"}},
+	{"smart", "Здоровье дисков", "S.M.A.R.T., Storage Spaces, перегрев; RAID и датчики сервера (ESXi, iDRAC/iLO)", []string{"smart:", "temp:", "raid:", "hwsensor:"}},
 	{"load", "Загрузка ЦП и памяти", "долгая высокая загрузка", []string{"cpu", "mem"}},
 	{"services", "Службы Windows", "остановленные службы с автозапуском и падения служб (список служб — ниже)", []string{"services", "evt:svc-crash:"}},
 	{"apps", "1С и SQL", "службы 1С, SQL, лицензий; базы, журналы, бэкапы SQL; память rphost", []string{"app:", "rphost", "rphost:", "db:", "dblog:", "sqlbackup"}},

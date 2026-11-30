@@ -222,6 +222,15 @@ type Host struct {
 	Zabbix     bool   `json:"zabbix,omitempty"`
 	ZabbixPort int    `json:"zabbixPort,omitempty"` // 0 = 10050
 	ZabbixAddr string `json:"zabbixAddr,omitempty"` // empty = address of the host
+	// Hardware of the server (hardware.go, package hw): RAID, disks, sensors
+	// over the vSphere API of ESXi, Redfish of the BMC or SSH with the RAID
+	// utilities; Login / Password above. Hosts with conn "agent" are polled
+	// by the client's NetMonitor Agent (1.0.20+, over TLS only).
+	HW      bool   `json:"hw,omitempty"`
+	HWKind  string `json:"hwKind,omitempty"`  // esxi | redfish | ssh
+	HWAddr  string `json:"hwAddr,omitempty"`  // empty = address of the host
+	HWPort  int    `json:"hwPort,omitempty"`  // 0 = 443 / 22
+	HWEvery int    `json:"hwEvery,omitempty"` // minutes, 0 = 5
 }
 
 // MaintWindow is a recurring maintenance window (no alerts).
@@ -297,10 +306,12 @@ type Client struct {
 	// ChecksOff: groups of checks switched off by default for the client's
 	// servers (watchsel.go); IgnoreServices: services not to alert about on
 	// any server of the client (comma or new line separated).
-	ChecksOff      []string  `json:"checksOff,omitempty"`
-	IgnoreServices string    `json:"ignoreServices,omitempty"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ChecksOff      []string `json:"checksOff,omitempty"`
+	IgnoreServices string   `json:"ignoreServices,omitempty"`
+	// Deadlines: licences, contracts, warranties… with reminders (deadlines.go)
+	Deadlines []Deadline `json:"deadlines,omitempty"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual

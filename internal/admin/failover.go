@@ -176,7 +176,7 @@ func (a *App) computePlanLocked(now time.Time) {
 		addrs := map[string]int{}
 		var ms float64
 		for _, r := range a.agents {
-			if r.isZabbix() || r.Report == nil || now.Sub(r.LastSeen) > time.Duration(s.AgentOfflineMin)*time.Minute {
+			if r.isVirtual() || r.Report == nil || now.Sub(r.LastSeen) > time.Duration(s.AgentOfflineMin)*time.Minute {
 				continue
 			}
 			for _, cr := range r.Report.CandResults {
@@ -752,7 +752,7 @@ func (a *App) failoverViewLocked() map[string]interface{} {
 	})
 	capable, total := 0, 0
 	for _, r := range a.agents {
-		if r.isZabbix() || r.Report == nil || time.Since(r.LastSeen) > time.Duration(s.AgentOfflineMin)*time.Minute {
+		if r.isVirtual() || r.Report == nil || time.Since(r.LastSeen) > time.Duration(s.AgentOfflineMin)*time.Minute {
 			continue
 		}
 		total++

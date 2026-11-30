@@ -6,6 +6,7 @@ import (
 	"log"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -117,5 +118,32 @@ func TestAgentAddresses(t *testing.T) {
 	}
 	if !found {
 		t.Fatalf("LAN address with adapter name: %+v", got)
+	}
+}
+
+// Only the report of `check` / the installer arrived and the service never
+// reported: no endless «сбор данных…», the offline alert tells why.
+func TestOnlyCheckReport(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Settings.AgentKey = "common-key"
+	if _, err := a.handleReport("common-key", "10.0.0.9", &report.Report{Hostname: "SRV-CHK", AgentVersion: "1.0.20", OS: "windows", Partial: true}); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.Lock()
+	var rec *AgentRec
+	for _, r := range a.agents {
+		if r.Hostname == "SRV-CHK" {
+			rec = r
+		}
+	}
+	rec.LastSeen = time.Now().Add(-2 * time.Hour)
+	if s := a.summarizeAgent(rec, a.data.Settings); s.Partial {
+		t.Fatal("an offline agent is not «collecting data»")
+	}
+	a.checkAgentsOfflineLocked()
+	a.mu.Unlock()
+	al := activeAlert(a, "agent:"+rec.ID+":offline")
+	if al == nil || !strings.Contains(al.Message, "только проверочный отчёт") || strings.Contains(al.Message, `\\`) {
+		t.Fatalf("offline alert: %+v", al)
 	}
 }

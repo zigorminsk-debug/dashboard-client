@@ -1,0 +1,510 @@
+package hw
+
+import (
+	"bytes"
+	"context"
+	"errors"
+	"fmt"
+	"io"
+	"math"
+	"net/http"
+	"regexp"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+// VMware ESXi / vCenter over the vSphere API (SOAP, https://host/sdk).
+//
+// One poll: RetrieveServiceContent → Login → CreateContainerView(root,
+// HostSystem + VirtualMachine + Datastore) → RetrieveProperties → Logout.
+// Reading properties works with the free ESXi license and with an account
+// that has the «Read-only» role.
+//
+// RAID details come from runtime.healthSystemRuntime.hardwareStatusInfo.
+// storageStatusInfo — the CIM provider of the server vendor fills it (Dell,
+// HPE, Lenovo images of ESXi or the LSI/Broadcom provider VIB). Without the
+// provider the list is empty: the poll still returns datastores, VMs and
+// sensors and explains it in Notes.
+
+type esxi struct {
+	c       *pinClient
+	url     string
+	version string // SOAPAction urn:vim25/<version>
+}
+
+const soapHead = `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>`
+const soapTail = `</soapenv:Body></soapenv:Envelope>`
+
+// call sends one SOAP request and returns the <returnval> elements' parent.
+func (e *esxi) call(ctx context.Context, body string) (*xnode, error) {
+	req, err := http.NewRequestWithContext(ctx, "POST", e.url, strings.NewReader(soapHead+body+soapTail))
+	if err != nil {
+		return nil, err
+	}
+	req.Header.Set("Content-Type", "text/xml; charset=utf-8")
+	req.Header.Set("SOAPAction", "urn:vim25/"+e.version)
+	resp, err := e.c.Do(req)
+	if err != nil {
+		return nil, netErr(err)
+	}
+	defer resp.Body.Close()
+	data, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<20))
+	root, perr := parseXML(bytes.NewReader(data))
+	if perr != nil || root.find("Envelope") == nil {
+		if resp.StatusCode == 404 {
+			return nil, errors.New("по этому адресу нет vSphere API (/sdk не найден) — это не ESXi/vCenter или указан неверный порт")
+		}
+		return nil, fmt.Errorf("ответ не похож на vSphere API (HTTP %d)", resp.StatusCode)
+	}
+	if f := root.find("Fault"); f != nil {
+		msg := strings.TrimSpace(f.path("faultstring"))
+		if d := f.kid("detail"); d != nil && (d.find("InvalidLoginFault") != nil || d.find("InvalidLogin") != nil) ||
+			strings.Contains(strings.ToLower(msg), "incorrect user name or password") {
+			return nil, ErrAuth
+		}
+		if d := f.kid("detail"); d != nil && (d.find("NoPermissionFault") != nil || d.find("NoPermission") != nil) {
+			return nil, errors.New("у учётной записи нет прав на чтение (назначьте роль «Read-only» на уровне хоста): " + msg)
+		}
+		if msg == "" {
+			msg = "ошибка vSphere API"
+		}
+		return nil, errors.New(msg)
+	}
+	return root.find("Body"), nil
+}
+
+var vimVersionRe = regexp.MustCompile(`^\d+\.\d+`)
+
+// apiVersion reads the newest vim25 version from /sdk/vimServiceVersions.xml.
+func (e *esxi) apiVersion(ctx context.Context, base string) string {
+	req, _ := http.NewRequestWithContext(ctx, "GET", base+"/sdk/vimServiceVersions.xml", nil)
+	resp, err := e.c.Do(req)
+	if err != nil {
+		return ""
+	}
+	defer resp.Body.Close()
+	root, err := parseXML(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return ""
+	}
+	for _, ns := range root.findAll("namespace") {
+		if ns.path("name") == "urn:vim25" {
+			if v := ns.path("version"); vimVersionRe.MatchString(v) {
+				return v
+			}
+		}
+	}
+	return ""
+}
+
+type moref struct{ typ, val string }
+
+func refOf(n *xnode) moref {
+	if n == nil {
+		return moref{}
+	}
+	return moref{typ: n.Attrs["type"], val: strings.TrimSpace(n.Text)}
+}
+
+func (m moref) xml(tag string) string {
+	return `<` + tag + ` type="` + xmlEsc(m.typ) + `">` + xmlEsc(m.val) + `</` + tag + `>`
+}
+
+func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
+	pc := newPinClient(t)
+	base := "https://" + hostPort(t, 443)
+	e := &esxi{c: pc, url: base + "/sdk", version: "6.0"}
+	if v := e.apiVersion(ctx, base); v != "" {
+		e.version = v
+	} else if pe := pinErr(pc, t); pe != nil {
+		return nil, pe
+	}
+	body, err := e.call(ctx, `<RetrieveServiceContent xmlns="urn:vim25"><_this type="ServiceInstance">ServiceInstance</_this></RetrieveServiceContent>`)
+	if err != nil {
+		return nil, err
+	}
+	sc := body.find("returnval")
+	root, pcol, sm, vm := refOf(sc.kid("rootFolder")), refOf(sc.kid("propertyCollector")), refOf(sc.kid("sessionManager")), refOf(sc.kid("viewManager"))
+	if root.val == "" || pcol.val == "" || sm.val == "" {
+		return nil, errors.New("vSphere API: неполный ServiceContent")
+	}
+	if vm.val == "" {
+		return nil, errors.New("vSphere API слишком старый (нет ViewManager, нужен ESXi 4.0 и новее)")
+	}
+	hw := &report.Hardware{Product: sc.path("about", "fullName"), Pin: pc.seen}
+	apiType := sc.path("about", "apiType") // HostAgent | VirtualCenter
+	if _, err := e.call(ctx, `<Login xmlns="urn:vim25">`+sm.xml("_this")+`<userName>`+xmlEsc(t.User)+`</userName><password>`+xmlEsc(t.Password)+`</password></Login>`); err != nil {
+		return nil, err
+	}
+	defer func() {
+		lctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		e.call(lctx, `<Logout xmlns="urn:vim25">`+sm.xml("_this")+`</Logout>`)
+	}()
+	body, err = e.call(ctx, `<CreateContainerView xmlns="urn:vim25">`+vm.xml("_this")+root.xml("container")+
+		`<type>HostSystem</type><type>VirtualMachine</type><type>Datastore</type><recursive>true</recursive></CreateContainerView>`)
+	if err != nil {
+		return nil, err
+	}
+	view := refOf(body.find("returnval"))
+	defer func() {
+		lctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+		e.call(lctx, `<DestroyView xmlns="urn:vim25">`+view.xml("_this")+`</DestroyView>`)
+	}()
+	props := func(typ string, paths ...string) string {
+		s := `<propSet><type>` + typ + `</type><all>false</all>`
+		for _, p := range paths {
+			s += `<pathSet>` + p + `</pathSet>`
+		}
+		return s + `</propSet>`
+	}
+	spec := `<RetrieveProperties xmlns="urn:vim25">` + pcol.xml("_this") + `<specSet>` +
+		props("HostSystem", "name", "summary.hardware", "summary.config.product.fullName", "summary.overallStatus", "runtime.healthSystemRuntime") +
+		props("VirtualMachine", "name", "config.uuid", "config.template", "runtime.powerState", "runtime.host", "snapshot") +
+		props("Datastore", "summary.name", "summary.type", "summary.capacity", "summary.freeSpace", "summary.accessible") +
+		`<objectSet>` + view.xml("obj") + `<skip>true</skip><selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet>` +
+		`</specSet></RetrieveProperties>`
+	body, err = e.call(ctx, spec)
+	if err != nil {
+		return nil, err
+	}
+	parseESXiObjects(hw, body.kid("RetrievePropertiesResponse").kids("returnval"), apiType)
+	if pe := pinErr(pc, t); pe != nil {
+		return nil, pe
+	}
+	return hw, nil
+}
+
+// pinErr: the certificate check failed silently (vimServiceVersions is
+// optional) — report it.
+func pinErr(pc *pinClient, t Target) error {
+	want := strings.ToLower(strings.ReplaceAll(t.Pin, ":", ""))
+	if want != "" && pc.seen != "" && pc.seen != want {
+		return &PinError{Want: want, Got: pc.seen}
+	}
+	return nil
+}
+
+type esxiHost struct {
+	name, product, overall, vendor, model, serial string
+	health                                        *xnode
+}
+
+// parseESXiObjects turns RetrieveProperties results into Hardware.
+func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
+	hosts := map[string]*esxiHost{}
+	var hostOrder []string
+	type vmObj struct {
+		name, uuid, power, host string
+		template                bool
+		snap                    time.Time
+	}
+	var vms []vmObj
+	seenDS := map[string]bool{}
+	for _, o := range objs {
+		ref := refOf(o.kid("obj"))
+		vals := map[string]*xnode{}
+		for _, ps := range o.kids("propSet") {
+			vals[ps.path("name")] = ps.kid("val")
+		}
+		txt := func(k string) string {
+			if v := vals[k]; v != nil {
+				return strings.TrimSpace(v.Text)
+			}
+			return ""
+		}
+		switch ref.typ {
+		case "HostSystem":
+			h := &esxiHost{name: txt("name"), product: txt("summary.config.product.fullName"), overall: txt("summary.overallStatus"),
+				health: vals["runtime.healthSystemRuntime"]}
+			if sh := vals["summary.hardware"]; sh != nil {
+				h.vendor, h.model = sh.path("vendor"), sh.path("model")
+				for _, oi := range sh.kids("otherIdentifyingInfo") {
+					switch oi.path("identifierType", "key") {
+					case "SerialNumberTag", "ServiceTag", "EnclosureSerialNumberTag":
+						if h.serial == "" && strings.TrimSpace(oi.path("identifierValue")) != "" && !strings.EqualFold(oi.path("identifierValue"), "unknown") {
+							h.serial = oi.path("identifierValue")
+						}
+					}
+				}
+			}
+			hosts[ref.val] = h
+			hostOrder = append(hostOrder, ref.val)
+		case "VirtualMachine":
+			v := vmObj{name: txt("name"), uuid: strings.ToLower(txt("config.uuid")), power: txt("runtime.powerState"),
+				template: txt("config.template") == "true", host: refOf(vals["runtime.host"]).val}
+			if s := vals["snapshot"]; s != nil {
+				for _, ct := range s.findAll("createTime") {
+					if tm, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(ct.Text)); err == nil && (v.snap.IsZero() || tm.Before(v.snap)) {
+						v.snap = tm
+					}
+				}
+			}
+			vms = append(vms, v)
+		case "Datastore":
+			name := txt("summary.name")
+			if name == "" || seenDS[name] {
+				continue
+			}
+			seenDS[name] = true
+			capB, _ := strconv.ParseUint(txt("summary.capacity"), 10, 64)
+			freeB, _ := strconv.ParseUint(txt("summary.freeSpace"), 10, 64)
+			hw.Datastores = append(hw.Datastores, report.HWDatastore{Name: name, Type: txt("summary.type"), Capacity: capB, Free: freeB,
+				OK: txt("summary.accessible") != "false"})
+		}
+	}
+	multi := len(hostOrder) > 1
+	for _, id := range hostOrder {
+		h := hosts[id]
+		prefix := ""
+		if multi {
+			prefix = h.name + ": "
+		}
+		hw.Overall = Worse(hw.Overall, Status(h.overall))
+		storage := parseESXiHealth(hw, h.health, prefix)
+		if !storage && h.health != nil {
+			hw.Notes = append(hw.Notes, strings.TrimSpace(prefix+" ESXi не отдаёт состояние RAID и дисков: не установлен CIM-провайдер производителя сервера "+
+				"(есть в образах ESXi от Dell, HPE, Lenovo; для LSI/Broadcom — отдельный VIB) или выключена служба CIM: "+
+				"esxcli system wbem set --enable true. Проверьте в веб-интерфейсе ESXi: Monitor → Hardware → Storage. "+
+				"Без провайдера используйте источник «iDRAC / iLO (Redfish)» или «SSH»."))
+		}
+	}
+	if len(hostOrder) == 1 {
+		h := hosts[hostOrder[0]]
+		hw.Host, hw.Vendor, hw.Model, hw.Serial = h.name, h.vendor, h.model, h.serial
+		if h.product != "" {
+			hw.Product = h.product
+		}
+	} else if multi {
+		hw.Host = fmt.Sprintf("%d хостов", len(hostOrder))
+	}
+	if apiType == "VirtualCenter" && len(hostOrder) == 0 {
+		hw.Notes = append(hw.Notes, "vCenter не вернул ни одного хоста — проверьте права учётной записи (роль «Read-only» на уровне vCenter с распространением на дочерние объекты).")
+	}
+	for _, v := range vms {
+		if v.template {
+			continue
+		}
+		x := report.HWVM{Name: v.name, UUID: v.uuid, Power: v.power, Snapshot: v.snap}
+		if h := hosts[v.host]; h != nil && multi {
+			x.Host = h.name
+		}
+		hw.VMs = append(hw.VMs, x)
+	}
+}
+
+// parseESXiHealth reads sensors and hardware status; returns true when there
+// are storage elements.
+func parseESXiHealth(hw *report.Hardware, hs *xnode, prefix string) bool {
+	if hs == nil {
+		return false
+	}
+	storage := false
+	var storageEls []storageEl
+	for _, s := range hs.find("systemHealthInfo").kids("numericSensorInfo") {
+		name := s.path("name")
+		typ := strings.ToLower(s.path("sensorType"))
+		st := Status(s.path("healthState", "key"))
+		kind := ""
+		switch {
+		case strings.Contains(typ, "temp"):
+			kind = "temperature"
+		case strings.Contains(typ, "fan"):
+			kind = "fan"
+		case strings.Contains(typ, "power"):
+			kind = "power"
+		case strings.Contains(typ, "volt"):
+			kind = "voltage"
+		case strings.Contains(typ, "battery"):
+			kind = "battery"
+		case strings.Contains(typ, "processor"):
+			kind = "cpu"
+		case strings.Contains(typ, "memory"):
+			kind = "memory"
+		case strings.Contains(typ, "storage"):
+			storageEls = append(storageEls, storageEl{name: name, status: st})
+			continue
+		case strings.Contains(typ, "software"):
+			continue // the list of installed VIBs
+		default:
+			if st == "ok" || st == "unknown" {
+				continue
+			}
+			kind = "other"
+		}
+		hw.Sensors = append(hw.Sensors, report.HWSensor{Name: prefix + name, Kind: kind, Status: st, Value: sensorValue(s)})
+	}
+	hsi := hs.find("hardwareStatusInfo")
+	for _, m := range hsi.kids("memoryStatusInfo") {
+		if st := Status(m.path("status", "key")); st != "ok" && st != "unknown" {
+			hw.Sensors = append(hw.Sensors, report.HWSensor{Name: prefix + m.path("name"), Kind: "memory", Status: st})
+		}
+	}
+	for _, c := range hsi.kids("cpuStatusInfo") {
+		if st := Status(c.path("status", "key")); st != "ok" && st != "unknown" {
+			hw.Sensors = append(hw.Sensors, report.HWSensor{Name: prefix + c.path("name"), Kind: "cpu", Status: st})
+		}
+	}
+	for _, s := range hsi.kids("storageStatusInfo") {
+		el := storageEl{name: s.path("name"), status: Status(s.path("status", "key"))}
+		for _, op := range s.kids("operationalInfo") {
+			p, v := strings.ToLower(op.path("property")), op.path("value")
+			if v != "" && (strings.Contains(p, "status") || strings.Contains(p, "state")) && el.state == "" {
+				el.state = v
+			}
+		}
+		storageEls = append(storageEls, el)
+	}
+	for _, el := range storageEls {
+		el.name = prefix + el.name
+		addStorageEl(hw, el)
+		storage = true
+	}
+	return storage
+}
+
+func sensorValue(s *xnode) string {
+	r, err := strconv.ParseFloat(s.path("currentReading"), 64)
+	if err != nil {
+		return ""
+	}
+	mod, _ := strconv.Atoi(s.path("unitModifier"))
+	v := r * math.Pow(10, float64(mod))
+	unit := s.path("baseUnits")
+	switch strings.ToLower(unit) {
+	case "degrees c":
+		unit = "°C"
+	case "rpm":
+		unit = "об/мин"
+	case "watts":
+		unit = "Вт"
+	case "volts":
+		unit = "В"
+	case "amps":
+		unit = "А"
+	}
+	if unit == "" {
+		return ""
+	}
+	return strings.TrimSuffix(strings.TrimRight(strconv.FormatFloat(v, 'f', 1, 64), "0"), ".") + " " + unit
+}
+
+type storageEl struct{ name, status, state string }
+
+var (
+	raidRe   = regexp.MustCompile(`(?i)\bRAID[ -]?(\d+|ADG|1ADM|10ADM|50|60)\b`)
+	sizeRe   = regexp.MustCompile(`(?i)\b(\d+(?:[.,]\d+)?)\s?(TB|GB|MB|TiB|GiB)\b`)
+	slotRe   = regexp.MustCompile(`(?i)\b(?:bay|slot|drive)\s*(\d+)\b|\b(\d+[IE]:\d+:\d+)\b|\b(\d+:\d+)\b`)
+	ctrlNoRe = regexp.MustCompile(`(?i)\b(?:controller|hba|adapter|ctrl)\s*#?(\d+)`)
+)
+
+// addStorageEl classifies a storage element of the vendor CIM provider by
+// its name: «Controller 0 (PERC H730P Mini)», «Battery on Controller 0»,
+// «Logical Volume 0 on Controller 0 : RAID 5 : 1.6TB : Optimal»,
+// «Disk 3 on Controller 0 - Drive Bay 3 … : Online», «Smart Array P440ar»,
+// «Port 1I Box 1 Bay 2 : 600GB 12G SAS HDD : OK».
+func addStorageEl(hw *report.Hardware, el storageEl) {
+	l := strings.ToLower(el.name)
+	state := el.state
+	if state == "" {
+		state = trailingState(el.name)
+	}
+	// «Disk 1 on Controller 0 - Drive Bay 1 : 600GB SAS HDD : Online»:
+	// the name is the first part, the details follow, the state is last
+	id := StableKey(el.name)
+	short, details := el.name, []string(nil)
+	if parts := strings.Split(el.name, " : "); len(parts) > 1 {
+		short = strings.TrimSpace(parts[0])
+		for _, p := range parts[1:] {
+			p = strings.TrimSpace(p)
+			if p == "" || strings.EqualFold(p, state) || trailingState(": "+p) == p && Status(p) != "unknown" {
+				continue // the state, not a detail
+			}
+			details = append(details, p)
+		}
+	}
+	switch {
+	case strings.Contains(l, "battery") || strings.Contains(l, "bbu") || strings.Contains(l, "cachevault") ||
+		strings.Contains(l, "capacitor") || strings.Contains(l, "cache module") || strings.Contains(l, "supercap"):
+		no := ctrlNoRe.FindStringSubmatch(el.name)
+		for i := len(hw.Controllers) - 1; i >= 0; i-- {
+			c := &hw.Controllers[i]
+			if c.Battery != "" {
+				continue
+			}
+			if no == nil || ctrlNoRe.FindStringSubmatch(c.Name) == nil || ctrlNoRe.FindStringSubmatch(c.Name)[1] == no[1] {
+				c.Battery, c.BatteryStatus = el.name, el.status
+				return
+			}
+		}
+		hw.Sensors = append(hw.Sensors, report.HWSensor{Name: el.name, Kind: "battery", Status: el.status, Value: state})
+	case strings.Contains(l, "logical") || strings.Contains(l, "virtual disk") || strings.Contains(l, "virtual drive") ||
+		strings.Contains(l, "volume") || strings.HasPrefix(l, "vd ") || strings.HasPrefix(l, "array "):
+		v := report.HWVolume{ID: id, Name: short, Status: el.status, State: state}
+		if m := raidRe.FindStringSubmatch(el.name); m != nil {
+			v.RAID = "RAID" + strings.ToUpper(m[1])
+		}
+		v.Size = parseSize(el.name)
+		hw.Volumes = append(hw.Volumes, v)
+	case strings.Contains(l, "disk") || strings.Contains(l, "drive") || strings.Contains(l, "bay") || strings.Contains(l, "physical") ||
+		strings.Contains(l, " hdd") || strings.Contains(l, " ssd") || strings.Contains(l, "nvme"):
+		d := report.HWDisk{ID: id, Name: short, Model: strings.Join(details, " · "), Status: el.status, State: state, LifeLeft: -1}
+		if m := slotRe.FindStringSubmatch(el.name); m != nil {
+			d.Slot = firstNonEmpty(m[1:]...)
+		}
+		switch {
+		case strings.Contains(l, "ssd") || strings.Contains(l, "solid state") || strings.Contains(l, "nvme"):
+			d.Media = "SSD"
+		case strings.Contains(l, "hdd"):
+			d.Media = "HDD"
+		}
+		d.Size = parseSize(el.name)
+		d.Predicted = strings.Contains(l, "predictive") || strings.Contains(strings.ToLower(state), "predictive")
+		hw.Disks = append(hw.Disks, d)
+	case strings.Contains(l, "controller") || strings.Contains(l, "adapter") || strings.Contains(l, "hba") ||
+		strings.Contains(l, "smart array") || strings.Contains(l, "perc") || strings.Contains(l, "megaraid") || strings.Contains(l, "raid"):
+		hw.Controllers = append(hw.Controllers, report.HWController{ID: id, Name: short, Status: el.status, State: state})
+	default:
+		hw.Sensors = append(hw.Sensors, report.HWSensor{Name: el.name, Kind: "storage", Status: el.status, Value: state})
+	}
+}
+
+// trailingState returns the last « : » / « - » part of a name when it is a
+// state word («… : Online», «… - DEGRADED»).
+func trailingState(name string) string {
+	i := strings.LastIndexAny(name, ":-")
+	if i < 0 || i == len(name)-1 {
+		return ""
+	}
+	tail := strings.TrimSpace(name[i+1:])
+	if tail == "" || len(tail) > 40 || !stateWords.MatchString(tail) {
+		return ""
+	}
+	return tail
+}
+
+func parseSize(s string) uint64 {
+	m := sizeRe.FindStringSubmatch(s)
+	if m == nil {
+		return 0
+	}
+	f, err := strconv.ParseFloat(strings.ReplaceAll(m[1], ",", "."), 64)
+	if err != nil {
+		return 0
+	}
+	mul := map[string]float64{"TB": 1e12, "GB": 1e9, "MB": 1e6, "TIB": 1 << 40, "GIB": 1 << 30}[strings.ToUpper(m[2])]
+	return uint64(f * mul)
+}
+
+func firstNonEmpty(l ...string) string {
+	for _, s := range l {
+		if s != "" {
+			return s
+		}
+	}
+	return ""
+}

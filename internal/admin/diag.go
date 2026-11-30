@@ -112,7 +112,7 @@ func (a *App) startDiagLocked(c *Client, h Host, auto, tg bool) bool {
 	}
 	now := time.Now()
 	for _, r := range a.agents {
-		if r.ClientID != c.ID || r.isZabbix() {
+		if r.ClientID != c.ID || r.isVirtual() {
 			continue
 		}
 		if h.Agent != "" && h.Conn == "agent" && !strings.EqualFold(h.Agent, r.Hostname) {

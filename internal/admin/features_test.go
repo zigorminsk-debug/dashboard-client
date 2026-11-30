@@ -13,10 +13,10 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/snmp"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 )
 
@@ -416,53 +416,19 @@ func TestParseWhoisAndRDAP(t *testing.T) {
 
 // ---------------------------------------------------------------- SNMP
 
-// fakeSNMP answers GET/GETNEXT from a static MIB.
-var fakeMu sync.Mutex
+// fakeSNMP answers GET/GETNEXT from a static MIB (snmp.Fake); change
+// values with fakeSet.
+var fakes = map[string]*snmp.Fake{}
 
 func fakeSNMP(t *testing.T, community string, mib map[string]SNMPValue) string {
 	t.Helper()
-	pc, err := net.ListenPacket("udp", "127.0.0.1:0")
+	f, err := snmp.NewFake(community, mib)
 	if err != nil {
 		t.Fatal(err)
 	}
-	t.Cleanup(func() { pc.Close() })
-	keys := sortedOIDs(mib)
-	go func() {
-		buf := make([]byte, 65535)
-		for {
-			n, addr, err := pc.ReadFrom(buf)
-			if err != nil {
-				return
-			}
-			comm, pdu, reqID, oids, err := parseRequest(buf[:n])
-			if err != nil || comm != community {
-				continue
-			}
-			var vals []SNMPValue
-			fakeMu.Lock()
-			for _, o := range oids {
-				if pdu == pduGetNext {
-					v := SNMPValue{OID: o, Type: berEndOfMib}
-					for _, k := range keys {
-						if oidLess(o, k) {
-							v = mib[k]
-							v.OID = k
-							break
-						}
-					}
-					vals = append(vals, v)
-				} else if v, ok := mib[o]; ok {
-					v.OID = o
-					vals = append(vals, v)
-				} else {
-					vals = append(vals, SNMPValue{OID: o, Type: berNoSuchInst})
-				}
-			}
-			fakeMu.Unlock()
-			pc.WriteTo(buildResponse(comm, reqID, vals), addr)
-		}
-	}()
-	return pc.LocalAddr().String()
+	t.Cleanup(f.Close)
+	fakes[f.Addr()] = f
+	return f.Addr()
 }
 
 func TestSNMPPoll(t *testing.T) {
@@ -502,9 +468,7 @@ func TestSNMPPoll(t *testing.T) {
 		t.Fatalf("ifs: %+v", st.Ifs)
 	}
 	// rate on the second poll
-	fakeMu.Lock()
-	mib[oidIfIn64+".1"] = c64(1000000 + 125000*10)
-	fakeMu.Unlock()
+	fakes[addr].Set(oidIfIn64+".1", c64(1000000+125000*10))
 	prev := *st
 	prev.At = time.Now().Add(-10 * time.Second)
 	st2 := pollSNMP(context.Background(), h, &prev)
@@ -519,25 +483,6 @@ func TestSNMPPoll(t *testing.T) {
 	}
 	if counterRate(0xfffffff0, 0x10, false, 1) != 0x20*8 {
 		t.Fatal("32-bit wrap")
-	}
-}
-
-func TestOIDCodec(t *testing.T) {
-	for _, o := range []string{"1.3.6.1.2.1.1.3.0", "1.3.6.1.4.1.14988.1.1.1.3.1.4.200", "1.3.6.1.2.1.31.1.1.1.6.4294967295"} {
-		b, err := encodeOID(o)
-		if err != nil {
-			t.Fatal(err)
-		}
-		_, val, _, _ := berRead(b)
-		if got := decodeOID(val); got != o {
-			t.Fatalf("oid %s -> %s", o, got)
-		}
-	}
-	for _, v := range []int64{0, 1, 127, 128, 255, 256, -1, -129, 1 << 30} {
-		_, val, _, _ := berRead(berInt(v))
-		if got := berSigned(val); got != v {
-			t.Fatalf("int %d -> %d", v, got)
-		}
 	}
 }
 

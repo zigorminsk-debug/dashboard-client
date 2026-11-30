@@ -1287,7 +1287,7 @@ func (f *foWorkstation) view() map[string]interface{} {
 		info := *f.sb.standby
 		agents := 0
 		for _, r := range f.sb.agents {
-			if !r.isZabbix() && r.LastSeen.After(info.From) {
+			if !r.isVirtual() && r.LastSeen.After(info.From) {
 				agents++
 			}
 		}

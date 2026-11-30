@@ -40,9 +40,11 @@ type LanDevice struct {
 	FirstSeen time.Time `json:"firstSeen"`
 	LastSeen  time.Time `json:"lastSeen"`
 	Ms        float64   `json:"ms,omitempty"`
-	Zabbix    bool      `json:"zabbix,omitempty"` // a Zabbix agent answers on TCP 10050
-	New       bool      `json:"new,omitempty"`    // appeared after the first scan, not yet reviewed
-	Note      string    `json:"note,omitempty"`   // administrator's note
+	Zabbix    bool      `json:"zabbix,omitempty"`    // a Zabbix agent answers on TCP 10050
+	HW        string    `json:"hw,omitempty"`        // "esxi" / "redfish": ESXi or iDRAC/iLO (hw.Discover)
+	HWProduct string    `json:"hwProduct,omitempty"` // "VMware ESXi 7.0.3 …", "Dell iDRAC (Redfish 1.11)"
+	New       bool      `json:"new,omitempty"`       // appeared after the first scan, not yet reviewed
+	Note      string    `json:"note,omitempty"`      // administrator's note
 }
 
 // LanState is the device inventory of one client.
@@ -80,7 +82,7 @@ func (a *App) saveLan() {
 func (a *App) clientAgentsLocked(clientID string) []*AgentRec {
 	var out []*AgentRec
 	for _, r := range a.agents {
-		if r.ClientID == clientID && !r.isZabbix() {
+		if r.ClientID == clientID && !r.isVirtual() {
 			out = append(out, r)
 		}
 	}
@@ -141,6 +143,12 @@ func (a *App) probesForLocked(c *Client, rec *AgentRec, s Settings, now time.Tim
 		if h.Zabbix {
 			pr.Zabbix = &report.ZabbixProbe{Address: zabbixAddr(h), Watch: watchedServices(c), Every: zabbixEvery(h, s)}
 		}
+		if h.HW && s.AgentTLS && h.Login != "" {
+			// the login and password travel only over TLS with the pinned
+			// certificate (the agent checks that too)
+			pr.HW = &report.HWProbe{Kind: hwKind(h), Address: hwAddr(h), Port: h.HWPort, User: h.Login, Password: h.Password,
+				Pin: a.hwPinLocked(c, h), Every: hwEvery(h)}
+		}
 		out = append(out, pr)
 	}
 	return out
@@ -186,6 +194,9 @@ func (a *App) applyProbeResultsLocked(c *Client, rec *AgentRec, results []report
 		if h.Zabbix && (r.Zabbix != nil || r.ZabbixErr != "") {
 			a.applyZabbixLocked(c, h, r.Zabbix, r.ZabbixErr, rec.Hostname, now)
 		}
+		if h.HW && (r.HW != nil || r.HWErr != "") {
+			a.applyHWLocked(c, h, r.HW, r.HWErr, rec.Hostname, now)
+		}
 	}
 }
 
@@ -198,6 +209,7 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 	st.agentNext = now.Add(15 * time.Second)
 	ag, online := a.probeAgentLocked(c, h, s, now)
 	st.AgentFix = nil
+	a.hwAgentHintLocked(h, st, ag, now, s)
 	if online && now.Sub(st.lastProbe) < agentStale(s)+time.Duration(maxInt(h.Interval, s.DefaultInterval))*time.Second {
 		return
 	}
@@ -287,6 +299,11 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 			}
 		}
 		x.IP, x.Ms, x.LastSeen, x.Agent, x.Zabbix = d.IP, d.Ms, now, rec.Hostname, d.Zabbix
+		if d.HW != "" || !agentKnowsHW(rec) {
+			x.HW, x.HWProduct = d.HW, d.HWProduct // an older agent does not look: keep what was found
+		} else {
+			x.HW, x.HWProduct = "", ""
+		}
 		if d.MAC != "" {
 			x.MAC = d.MAC
 		}
@@ -389,6 +406,7 @@ type lanView struct {
 	AgentInfo []lanAgentInfo `json:"agentInfo"`
 	Monitored []string       `json:"monitored"` // addresses of the client's hosts
 	ZabbixOn  []string       `json:"zabbixOn"`  // addresses of the hosts polled over Zabbix
+	HWOn      []string       `json:"hwOn"`      // addresses of the hosts with the RAID monitoring
 	// No agent: why, and an agent to attach (agentfix.go)
 	AgentHint string    `json:"agentHint,omitempty"`
 	AgentFix  *AgentFix `json:"agentFix,omitempty"`
@@ -415,7 +433,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		return nil
 	}
 	if len(seg) == 2 && r.Method == "GET" {
-		v := lanView{LanState: *ls, ScanOn: !c.LanScanOff, Alerts: c.LanAlerts, Agents: []string{}, Monitored: []string{}, ZabbixOn: []string{}}
+		v := lanView{LanState: *ls, ScanOn: !c.LanScanOff, Alerts: c.LanAlerts, Agents: []string{}, Monitored: []string{}, ZabbixOn: []string{}, HWOn: []string{}}
 		if v.Devices == nil {
 			v.Devices = []*LanDevice{}
 		}
@@ -448,6 +466,12 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 				if h.Zabbix {
 					v.ZabbixOn = append(v.ZabbixOn, ad)
 				}
+				if h.HW {
+					v.HWOn = append(v.HWOn, ad)
+					if h.HWAddr != "" {
+						v.HWOn = append(v.HWOn, strings.TrimSpace(h.HWAddr))
+					}
+				}
 			}
 		}
 		writeJSON(w, v)
@@ -459,6 +483,9 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		Kind   string `json:"kind"`
 		Note   string `json:"note"`
 		Zabbix bool   `json:"zabbix"`
+		// "hw": the login of the ESXi / iDRAC found (read-only user)
+		Login    string `json:"login"`
+		Password string `json:"password"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, err.Error())
@@ -503,6 +530,74 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		a.requestSave()
 		a.wake()
 		writeJSON(w, h)
+		return
+	case len(seg) == 3 && seg[2] == "hw" && r.Method == "POST":
+		// "ESXi / iDRAC found — monitor the RAID": on the monitored host with
+		// this address, or a new host polled by the client's agent
+		if d.HW == "" {
+			writeErr(w, 400, "на этом устройстве не найден ESXi или iDRAC/iLO")
+			return
+		}
+		login := strings.TrimSpace(req.Login)
+		if login == "" {
+			writeErr(w, 400, "укажите логин пользователя только для чтения")
+			return
+		}
+		var h *Host
+		for _, x := range c.Hosts {
+			if strings.TrimSpace(x.Address) == d.IP || strings.TrimSpace(x.HWAddr) == d.IP {
+				h = x
+				break
+			}
+		}
+		kind := map[string]string{"esxi": "esxi", "redfish": "bmc"}[d.HW]
+		if h == nil {
+			name := strings.TrimSpace(req.Name)
+			if name == "" {
+				name = d.Name
+			}
+			if name == "" {
+				name = kindName(kind) + " " + d.IP
+			}
+			var parent string
+			for _, x := range c.Hosts {
+				if x.Kind == "router" {
+					parent = x.ID
+					break
+				}
+			}
+			h = &Host{ID: newID(), Name: name, Kind: kind, Conn: "agent", Address: d.IP, Agent: d.Agent, Ping: true, TCPPorts: "443",
+				Enabled: true, Model: d.HWProduct, ParentID: parent, Notes: strings.TrimSpace("MAC: " + d.MAC)}
+			c.Hosts = append(c.Hosts, h)
+			d.New = false
+			a.resolveLocked("lan:"+c.ID+":"+d.Key, "", true)
+		} else if h.Address != d.IP && h.HWAddr == "" {
+			h.HWAddr = d.IP // e.g. the server itself is monitored, the iDRAC has its own address
+		}
+		if h.HW && h.Login != "" && h.Login != login && req.Password == "" {
+			writeErr(w, 400, "укажите пароль")
+			return
+		}
+		h.HW, h.HWKind, h.Login = true, d.HW, login
+		if req.Password != "" {
+			h.Password = req.Password
+		}
+		if h.Password == "" {
+			writeErr(w, 400, "укажите пароль")
+			return
+		}
+		if st := a.status[h.ID]; st != nil {
+			st.hwNext = time.Time{}
+		}
+		c.UpdatedAt = time.Now()
+		a.logLocked("info", c.ID, "Подключён мониторинг RAID: "+h.Name, d.HWProduct+", "+d.IP+" — опрашивает агент "+d.Agent)
+		a.requestSave()
+		a.wake()
+		writeJSON(w, map[string]interface{}{"host": h.Name, "tls": a.data.Settings.AgentTLS})
+		select {
+		case a.agentSave <- struct{}{}:
+		default:
+		}
 		return
 	case len(seg) == 3 && seg[2] == "add" && r.Method == "POST":
 		name := strings.TrimSpace(req.Name)

@@ -134,6 +134,12 @@ type Report struct {
 	DBError   string       `json:"dbError,omitempty"`
 	// HyperV: the virtual machines when the server is a Hyper-V host (agents 1.0.13+)
 	HyperV *HyperV `json:"hyperv,omitempty"`
+	// Hardware: RAID, disks and sensors of a physical server read from ESXi,
+	// a BMC (Redfish) or over SSH — the report of a «hardware» virtual agent.
+	Hardware *Hardware `json:"hardware,omitempty"`
+	// UPS: UPSes connected to the server over USB (agent 1.0.20+, Windows
+	// sees them as a battery; laptops are skipped).
+	UPS []UPS `json:"ups,omitempty"`
 	// Remote commands support and results of executed commands.
 	CommandsEnabled bool            `json:"commandsEnabled,omitempty"`
 	CommandResults  []CommandResult `json:"commandResults,omitempty"`
@@ -559,6 +565,11 @@ type Probe struct {
 	Timeout  int    `json:"timeout"`  // milliseconds
 	// Zabbix: also poll the Zabbix agent of the device (agents 1.0.8+).
 	Zabbix *ZabbixProbe `json:"zabbix,omitempty"`
+	// HW: also poll the hardware (RAID, disks, sensors) of the device:
+	// ESXi, iDRAC / iLO, SSH (agents 1.0.20+).
+	HW *HWProbe `json:"hw,omitempty"`
+	// SNMP: also poll a UPS or a printer over SNMP (agents 1.0.20+).
+	SNMP *SNMPProbe `json:"snmp,omitempty"`
 }
 
 // ZabbixProbe asks the agent to poll a Zabbix agent in the local network.
@@ -580,6 +591,13 @@ type ProbeResult struct {
 	// Zabbix agent data (Probe.Zabbix): a report or the error of the poll.
 	Zabbix    *Report `json:"zabbix,omitempty"`
 	ZabbixErr string  `json:"zabbixErr,omitempty"`
+	// Hardware data (Probe.HW): the state or the error of the poll.
+	HW    *Hardware `json:"hw,omitempty"`
+	HWErr string    `json:"hwErr,omitempty"`
+	// UPS / printer data (Probe.SNMP): the state or the error of the poll.
+	UPS     *UPS     `json:"ups,omitempty"`
+	Printer *Printer `json:"printer,omitempty"`
+	SNMPErr string   `json:"snmpErr,omitempty"`
 }
 
 // LanDevice is a device found in the local network by the agent.
@@ -590,6 +608,14 @@ type LanDevice struct {
 	Vendor string  `json:"vendor,omitempty"` // by MAC prefix
 	Ms     float64 `json:"ms,omitempty"`     // ping time, 0 = answered ARP only
 	Zabbix bool    `json:"zabbix,omitempty"` // TCP 10050 is open: a Zabbix agent (agents 1.0.8+)
+	// HW: an ESXi / vCenter ("esxi") or a Redfish BMC — iDRAC, iLO ("redfish"),
+	// found without a login (agents 1.0.20+, hw.Discover)
+	HW        string `json:"hw,omitempty"`
+	HWProduct string `json:"hwProduct,omitempty"`
+	// SNMP: a UPS ("ups") or a printer ("printer") answering SNMP with the
+	// community «public» (agents 1.0.20+, devmon.Identify)
+	SNMP        string `json:"snmp,omitempty"`
+	SNMPProduct string `json:"snmpProduct,omitempty"`
 }
 
 // VPNAddr is a VPN adapter of the agent's server.

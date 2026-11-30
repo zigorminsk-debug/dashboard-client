@@ -48,6 +48,7 @@ internal/admin          всё серверное: мониторинг, тре�
 internal/agent          агент: сбор данных, отправка, LAN-проверки, Zabbix-опрос, failover
 internal/report         формат Report (агент → сервер) и Reply (сервер → агент), каталог служб AppKind
 internal/zabbix         клиент пассивного Zabbix-агента (ZBXD), Collect → report.Report
+internal/hw             оборудование серверов: ESXi (vSphere SOAP), Redfish (iDRAC/iLO/XCC), SSH (storcli/ssacli/mdadm)
 internal/probe          ping/TCP/HTTP-проверки
 internal/winapi         Win32: трей, toast, звук, ICMP, DPAPI (на других ОС — заглушки winapi_other.go)
 internal/updater        автообновление с GitHub Releases
@@ -193,6 +194,32 @@ TestHyperVAlerts, TestVMsText.
 или агент клиента (`Probe.Zabbix` → `ProbeResult.Zabbix`) для узлов «через агента». Удалённые команды и
 диагностика для таких записей отключены. Сканирование сети отмечает открытый 10050 (`LanDevice.Zabbix`).
 
+### Оборудование и RAID (ESXi, iDRAC/iLO) — как устроено
+
+- `internal/hw.Collect(ctx, Target)` → `report.Hardware` (контроллеры, массивы, диски, датчики, хранилища, ВМ).
+  Источники: `esxi.go` — vSphere SOAP (`RetrieveServiceContent` → `Login` → `RetrievePropertiesEx`, RAID из
+  `runtime.healthSystemRuntime` — нужен CIM-провайдер производителя, иначе `Notes` с подсказкой); `redfish.go` —
+  `/redfish/v1/Systems/*/Storage`, `Chassis/*/Thermal|Power`; `ssh.go` — storcli/perccli JSON, ssacli, mdadm.
+  Статусы: ok / warning / critical / unknown (`Worse`). Неверный пароль → `ErrAuth`; сертификат не совпал с
+  `Target.Pin` → `*PinError` (TOFU, SHA-256 TLS или отпечаток SSH).
+- Сервер (`admin/hardware.go`): узел с `Host.HW` (типы узлов `esxi`/`bmc`) → виртуальный `AgentRec`
+  (`Source: "hardware"`, ID = `hwRecID`), хранилища — как диски `[ds]`. Опрос с этого ПК (`runHW`, раз в
+  `HWEvery` мин, после ошибки входа — не чаще 30 мин) или агентом клиента для узлов «через агента»
+  (`Probe.HW` → `ProbeResult.HW`; пароль уходит в пробе **только при AgentTLS**, агент сам отбрасывает `HW` без
+  https+отпечатка). Тревоги `agent:<id>:raid:*` (предупреждения — отдельные ключи `raid:*w:`, т. к. тревога не
+  понижает важность), `hwsensor:`, `temp:hw:`, `snapshot:` (снимки старше 7 дней); категории в `watchsel.go`.
+- Связь ВМ ↔ хост: `Report.HardwareUUID` агента сравнивается с BIOS UUID ВМ из ESXi в обоих порядках байтов
+  (`uuidForms`), `vmHostLocked` → «Работает на …» (`agentSummary.RunsOn`, `vmHost` в карточке агента).
+- Поиск в сети: `hw.Discover` (без логина: `RetrieveServiceContent` на /sdk, корень `/redfish/v1/`) из
+  `agent/lanscan.go` → `LanDevice.HW/HWProduct` → вкладка «Устройства», «Подключить RAID» = `POST /api/lan/{c}/hw`
+  {key, name, login, password} (`TestLanHardware`). Без закреплённого TLS агент оставляет пробу без пароля и
+  отвечает `ErrHWInsecure` (не стучится на устройство). Смена сертификата — сразу тревога `agent:<id>:hwpin`.
+  Месячный отчёт — `reportHW`. Записи оборудования не попадают в «Безопасность» (`isVirtual`).
+  Инструкция для пользователя — docs/RAID.md (держать в согласии с guide.js «raid»).
+- API: `POST /api/hw/test`, `POST /api/agents/{id}/hw-resetpin`. UI: `hwAgentPage`, `hwHTML`, `hwBadge`.
+  Тесты: hw_test.go, admin/hardware_test.go, agent TestProberHW. Для ручной проверки удобно поднять поддельный
+  ESXi из `esxiProps` в hw_test.go на `httptest` TLS-сервере.
+
 ## Подводные камни
 
 - Секреты в `data.json` шифруются DPAPI и привязаны к пользователю Windows; в копии для резерва они
@@ -300,7 +327,10 @@ TestHyperVAlerts, TestVMsText.
       клиента; css `.wm-cats/.wm-list`. Тесты: watchsel_test.go.
 - [x] Хвост 1.0.17: `cmd.WaitDelay = 5 s` для PowerShell (collect_windows.go) и команд (commands_windows.go).
 - [ ] Проверить на реальном железе/ВМ, что UUID читается, и что дубль SRV-DC01 у владельца разошёлся.
-- [ ] Хвост: запуск `check` создаёт запись с Partial=true, если полного отчёта так и не было.
+- [x] Хвост: запуск `check` создаёт запись с Partial=true, если полного отчёта так и не было. 1.0.20: `summarizeAgent`
+      показывает Partial только у агента на связи; тревога «не выходит на связь» у такой записи объясняет, что пришёл
+      только проверочный отчёт, и называет службу «NetMonitor Agent» и `%ProgramData%\NetMonitorAgent\agent.log`
+      (`TestOnlyCheckReport`).
 - [ ] Далее — пункт 8 плана (календарь сроков: лицензии, домены, сертификаты, договоры).
 
 Выпущено v1.0.16. Ветка после 1.0.16 (будет 1.0.17):
@@ -413,11 +443,29 @@ TestHyperVAlerts, TestVMsText.
 4, 6 — сделано (Telegram-бот, качество интернета и прогнозы).
 9 — сделано вне очереди (безопасность, 1.0.10).
 7 — сделано (эскалация и график дежурств, 1.0.16).
-8. Календарь сроков (лицензии, домены, сертификаты, договоры). ← следующий
+8 — сделано (раздел «Сроки», 1.0.20).
 9. Безопасность: перебор паролей RDP, признаки шифровальщика, новые администраторы, неизвестные MAC.
-10. Оборудование: RAID, ИБП, SNMP-принтеры, инвентаризация.
+10. Оборудование: ИБП, SNMP-принтеры, инвентаризация (RAID — сделано в 1.0.20). ← следующий
 11. Клиенты: заявки, страница статуса, учёт времени, SLA.
 12. Уведомления: Viber, e-mail, звонки, журнал действий, кнопки AnyDesk/RustDesk.
 13. Обслуживание: скрипты PowerShell, обновления Windows, недельный дайджест.
 14. Интерфейс: Ctrl+K, режим ТВ, светлая тема, экспорт в Excel, шаблоны, иконки вместо эмодзи.
 15. Надёжность релизов: автотест установщика, откат, бета-канал.
+
+Выпущено v1.0.19. Ветка после 1.0.19 (будет 1.0.20):
+- [x] Владелец: «мониторинг RAID-дисков ESXi через агентов… реализуй все механизмы». Пакет `internal/hw`
+      (ESXi vSphere API, Redfish, SSH), узлы «Хост VMware ESXi» / «iDRAC / iLO», опрос с ПК или агентом клиента
+      (только по TLS), страница сервера на «Агенты», тревоги «Здоровье дисков», «Работает на …» у ВМ, раздел
+      руководства «RAID и диски серверов». Подробности — «Оборудование и RAID — как устроено».
+- [ ] Проверить на реальных ESXi (с CIM-провайдером Dell/HPE и без), iDRAC 9, iLO 5; формат имён элементов
+      `healthSystemRuntime` у разных производителей (разбор в `addStorageEl`).
+- [x] Пункт 8 плана: раздел «Сроки» (`deadlines.go`, `web/deadlines.js`). `Client.Deadlines []Deadline` (вид, название,
+      дата YYYY-MM-DD, повтор month/quarter/year, `WarnDays`, заметка); правится только через `/api/deadlines`
+      (сохранение формы клиента сохраняет старый список). Тревоги `deadline:<клиент>:<id>:<этап>` по этапам
+      `deadlineStages` (настройки сертификатов или свой WarnDays → 14 → крит.), пересчёт раз в 10 мин из
+      `runExpiryChecks` и сразу после изменений; удалённые и продлённые закрываются молча. Календарь
+      (`calendarLocked`) = ручные сроки + `a.expiry` (сертификаты, домены). «Продлено» без даты у повторяющегося
+      срока — `addMonths` с прижатием к концу месяца (31.01 → 28.02). Выгрузка `.ics` (RFC 5545: складывание строк
+      по 75 байт, VALARM за N дней, RRULE), `/сроки [дней]`, строка в ежедневной сводке, счётчик в меню
+      (`state.deadlines` — просрочено + критично). Тесты: `TestDaysUntil`, `TestDeadlineStages`, `TestDeadlinesAPI`.
+- [ ] Идея: срок лицензии ESXi (LicenseManager в vSphere API, особенно Evaluation 60 дней) — автоматически в «Сроки».

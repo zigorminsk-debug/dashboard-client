@@ -305,6 +305,15 @@ func Run(stop <-chan struct{}) error {
 				if n := len(reply.Probes); n != prober.Len() {
 					log.Printf("Проверка устройств локальной сети: %d", n)
 				}
+				if !(strings.HasPrefix(NormalizeServer(cfg.Server), "https://") && cfg.Fingerprint != "") {
+					for i := range reply.Probes {
+						if h := reply.Probes[i].HW; h != nil {
+							// passwords of devices only over the pinned TLS channel:
+							// keep the task without them — the prober reports why
+							reply.Probes[i].HW = &report.HWProbe{Kind: h.Kind, Address: h.Address, Port: h.Port, Every: h.Every}
+						}
+					}
+				}
 				prober.Set(reply.Probes)
 				scanner.SetEvery(reply.LanScanMin)
 			}

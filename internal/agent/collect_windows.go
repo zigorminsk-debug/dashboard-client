@@ -29,6 +29,8 @@ $os = Get-WmiObject Win32_OperatingSystem
 $cs = Get-WmiObject Win32_ComputerSystem
 $cpu = @(Get-WmiObject Win32_Processor)[0]
 $bios = Get-WmiObject Win32_BIOS
+# a UPS connected over USB is a battery for Windows (laptops are skipped)
+if ($cs.PCSystemType -ne 2) { foreach ($b in @(Get-WmiObject Win32_Battery)) { if ($b) { O 'UPS' @{name=$b.Name; id=$b.DeviceID; charge=$b.EstimatedChargeRemaining; st=$b.BatteryStatus} } } }
 O 'OS' @{caption=$os.Caption; version=$os.Version; build=$os.BuildNumber; sp=$os.CSDVersion; boot=(D $os.LastBootUpTime); manufacturer=$cs.Manufacturer; model=$cs.Model; domain=$cs.Domain; cpu=$cpu.Name; serial=$bios.SerialNumber}
 
 if (Get-Command Get-PhysicalDisk -ErrorAction SilentlyContinue) {
@@ -231,6 +233,8 @@ func collectHeavy() *heavyData {
 			if t, err := time.Parse(time.RFC3339Nano, kv["boot"]); err == nil {
 				h.BootTime = t
 			}
+		case "UPS":
+			h.USBUPS = append(h.USBUPS, parseUSBUPS(kv["name"], kv["id"]))
 		case "PDISK":
 			ops := strings.Split(kv["op"], ",")
 			for i := range ops {

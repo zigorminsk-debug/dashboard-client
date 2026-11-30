@@ -33,7 +33,8 @@ type AgentRec struct {
 	Net        *NetNow            `json:"net,omitempty"`
 	NetOutages []report.NetOutage `json:"netOutages,omitempty"`
 	// Source "zabbix": the data is polled from a Zabbix agent of the host
-	// HostID (zabbix.go), not reported by NetMonitor Agent.
+	// HostID (zabbix.go), not reported by NetMonitor Agent; "hardware": the
+	// RAID / disks / sensors of the server HostID (hardware.go).
 	Source string `json:"source,omitempty"`
 	// NoAutoAssign: the admin chose «не назначен» by hand — autoAssignLocked
 	// (agentfix.go) does not attach the agent to a client by its addresses.
@@ -48,7 +49,11 @@ type AgentRec struct {
 	dupLogged time.Time
 	HostID    string `json:"hostId,omitempty"`
 	PollErr   string `json:"pollErr,omitempty"`
-	Via       string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
+	Via       string `json:"via,omitempty"` // who polls the Zabbix agent / hardware: "" = this computer, else agent name
+	// HWPin: the certificate / SSH host key of the device of a hardware
+	// record, remembered on the first poll for HWPinKey (hardware.go).
+	HWPin    string `json:"hwPin,omitempty"`
+	HWPinKey string `json:"hwPinKey,omitempty"`
 	// Sec is the security state: the last data, baselines, journal (security.go).
 	Sec *SecState `json:"sec,omitempty"`
 	// VMExpect: Hyper-V virtual machines that must be running (seen running;
@@ -416,6 +421,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	if r.Antivirus != nil && r.Antivirus.Name != "" && (!r.Antivirus.Enabled || !r.Antivirus.RealTime) {
 		raise("av", "warning", "антивирус выключен", r.Antivirus.Name+": защита в реальном времени отключена")
 	}
+	analyzeHardwareLocked(r, s, raise)
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
@@ -516,10 +522,21 @@ func (a *App) checkAgentsOfflineLocked() {
 			a.checkZabbixOfflineLocked(rec, limit)
 			continue
 		}
+		if rec.isHW() {
+			a.checkHWOfflineLocked(rec, limit)
+			continue
+		}
 		if time.Since(rec.LastSeen) > limit {
+			why := "Сервер выключен, завис или пропала связь."
+			if rec.Report != nil && rec.Report.Partial {
+				// only the quick report of `check` / the installer arrived:
+				// the service itself never reported
+				why = "От агента пришёл только проверочный отчёт (установщик или команда «NetMonitorAgent.exe check»), а сама служба так и не прислала данные. " +
+					"Проверьте на сервере, что служба «NetMonitor Agent» запущена (services.msc), и журнал %ProgramData%\\NetMonitorAgent\\agent.log."
+			}
 			a.raiseLocked(alertSpec{Key: "agent:" + rec.ID + ":offline", ClientID: rec.ClientID, AgentID: rec.ID, Severity: "critical",
 				Title:   a.agentTitle(rec) + ": агент не выходит на связь",
-				Message: fmt.Sprintf("Последний отчёт: %s (%s назад). Сервер выключен, завис или пропала связь.", rec.LastSeen.Local().Format("02.01.2006 15:04"), humanDuration(time.Since(rec.LastSeen)))})
+				Message: fmt.Sprintf("Последний отчёт: %s (%s назад). %s", rec.LastSeen.Local().Format("02.01.2006 15:04"), humanDuration(time.Since(rec.LastSeen)), why)})
 		}
 	}
 }

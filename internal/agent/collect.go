@@ -40,6 +40,7 @@ type heavyData struct {
 	Databases     []report.Database
 	DBError       string
 	HyperV        *report.HyperV
+	USBUPS        []report.UPS // identity of USB UPSes (Win32_Battery); the state is read on every report
 
 	folderBackups []report.Backup
 	backupsOK     bool
@@ -186,6 +187,11 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 		}
 	}
 
+	c.mu.Lock()
+	if c.heavy != nil {
+		r.UPS = usbUPSState(c.heavy.USBUPS)
+	}
+	c.mu.Unlock()
 	if light {
 		r.Partial = true
 		if r.OS == "" {
@@ -219,6 +225,7 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 		r.BackupsChecked = h.backupsOK
 		r.Apps, r.Databases, r.DBError = h.Apps, h.Databases, h.DBError
 		r.HyperV = h.HyperV
+		r.UPS = usbUPSState(h.USBUPS)
 		if !h.BootTime.IsZero() {
 			r.BootTime = h.BootTime
 		}
@@ -230,6 +237,66 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 		r.Events = []report.Event{}
 	}
 	return r
+}
+
+// parseUSBUPS makes the identity of a USB UPS from Win32_Battery: the name is
+// like «Back-UPS ES 700G FW:871.O4 .I USB FW:O4», the device ID of APC starts
+// with the serial number: «3B1234X12345  American Power Conversion Back-UPS…».
+func parseUSBUPS(name, id string) report.UPS {
+	u := report.UPS{Source: "usb", Name: strings.TrimSpace(name), BatteryPct: -1, RuntimeMin: -1, LoadPct: -1}
+	model := u.Name
+	if i := strings.Index(model, " FW:"); i > 0 {
+		u.Firmware = strings.TrimSpace(model[i+4:])
+		model = strings.TrimSpace(model[:i])
+	}
+	u.Model = model
+	id = strings.TrimSpace(id)
+	if f := strings.Fields(id); len(f) > 1 && !strings.HasPrefix(u.Name, f[0]) && strings.Contains(id, "  ") && len(f[0]) >= 6 {
+		u.Serial = f[0]
+	}
+	all := strings.ToLower(name + " " + id)
+	for _, v := range []struct{ key, name string }{{"american power", "APC"}, {"back-ups", "APC"}, {"smart-ups", "APC"}, {"apc", "APC"},
+		{"cyberpower", "CyberPower"}, {"ippon", "Ippon"}, {"powercom", "Powercom"}, {"eaton", "Eaton"}, {"powerman", "Powerman"}} {
+		if strings.Contains(all, v.key) {
+			u.Manufacturer = v.name
+			break
+		}
+	}
+	return u
+}
+
+// powerStatus: a variable for the tests.
+var powerStatus = winapi.PowerStatus
+
+// usbUPSState adds the current power state (GetSystemPowerStatus, cheap —
+// every report) to the USB UPSes found by the heavy collection.
+func usbUPSState(list []report.UPS) []report.UPS {
+	if len(list) == 0 {
+		return nil
+	}
+	p, ok := powerStatus()
+	out := make([]report.UPS, len(list))
+	for i, u := range list {
+		u.At = time.Now().UTC()
+		u.BatteryStatus, u.OnBattery, u.BatteryPct, u.RuntimeMin = "unknown", false, -1, -1
+		if ok && !p.NoBattery {
+			u.OnBattery = p.ACKnown && !p.OnAC
+			u.BatteryPct = p.Percent
+			if p.Seconds >= 0 {
+				u.RuntimeMin = p.Seconds / 60
+			}
+			switch {
+			case p.Critical:
+				u.BatteryStatus = "depleted"
+			case p.Low:
+				u.BatteryStatus = "low"
+			default:
+				u.BatteryStatus = "normal"
+			}
+		}
+		out[i] = u
+	}
+	return out
 }
 
 var versionRe = regexp.MustCompile(`\d+\.\d+\.\d+\.\d+`)

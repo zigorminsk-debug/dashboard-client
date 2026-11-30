@@ -1,0 +1,122 @@
+package report
+
+import "time"
+
+// Hardware is the state of a physical server read from outside the
+// operating system (1.0.20, package hw): VMware ESXi (vSphere API), a BMC
+// over Redfish (iDRAC, iLO, XCC, Supermicro) or SSH with the RAID utilities
+// of the vendor (storcli / perccli / ssacli, mdadm). A Windows VM does not
+// see the physical disks behind the RAID controller of its host — this does.
+//
+// Status of every element: "ok", "warning", "critical" or "unknown".
+type Hardware struct {
+	Source  string `json:"source"`            // esxi | redfish | ssh
+	Product string `json:"product,omitempty"` // «VMware ESXi 7.0.3 build-…», «iDRAC 9 6.10», «storcli 007.2310»
+	Host    string `json:"host,omitempty"`    // host name reported by the device
+	Vendor  string `json:"vendor,omitempty"`
+	Model   string `json:"model,omitempty"`
+	Serial  string `json:"serial,omitempty"`
+	// Overall: the device's own summary (ESXi overallStatus, Redfish
+	// Status.HealthRollup).
+	Overall     string         `json:"overall,omitempty"`
+	Controllers []HWController `json:"controllers,omitempty"`
+	Volumes     []HWVolume     `json:"volumes,omitempty"`
+	Disks       []HWDisk       `json:"disks,omitempty"`
+	Sensors     []HWSensor     `json:"sensors,omitempty"`
+	Datastores  []HWDatastore  `json:"datastores,omitempty"`
+	VMs         []HWVM         `json:"vms,omitempty"`
+	// Notes explain missing data («ESXi does not report the RAID: no CIM
+	// provider of the vendor …»).
+	Notes []string `json:"notes,omitempty"`
+	// Pin: the TLS certificate fingerprint (SHA-256, hex) or the SSH host
+	// key seen — remembered on the first poll, then required.
+	Pin         string    `json:"pin,omitempty"`
+	CollectedAt time.Time `json:"collectedAt"`
+}
+
+// HWController is a RAID / storage controller (with its cache battery).
+type HWController struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Model    string `json:"model,omitempty"`
+	Firmware string `json:"firmware,omitempty"`
+	Status   string `json:"status"`
+	State    string `json:"state,omitempty"`
+	// Battery: the cache battery / capacitor (BBU, CacheVault, Smart
+	// Storage Battery); empty = not reported.
+	Battery       string `json:"battery,omitempty"`
+	BatteryStatus string `json:"batteryStatus,omitempty"`
+}
+
+// HWVolume is a logical drive (RAID array).
+type HWVolume struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	RAID   string `json:"raid,omitempty"` // RAID1, RAID5, RAID10 …
+	Size   uint64 `json:"size,omitempty"` // bytes
+	Status string `json:"status"`
+	State  string `json:"state,omitempty"` // Optimal, Degraded, Rebuilding …
+}
+
+// HWDisk is a physical drive.
+type HWDisk struct {
+	ID       string `json:"id"`
+	Name     string `json:"name"`
+	Slot     string `json:"slot,omitempty"`
+	Model    string `json:"model,omitempty"`
+	Serial   string `json:"serial,omitempty"`
+	Size     uint64 `json:"size,omitempty"`
+	Media    string `json:"media,omitempty"` // HDD | SSD
+	Status   string `json:"status"`
+	State    string `json:"state,omitempty"` // Online, Failed, Rebuilding, Hot spare …
+	LifeLeft int    `json:"lifeLeft"`        // SSD resource left, %; -1 = unknown
+	// Predicted: the drive itself predicts a failure (S.M.A.R.T. trip,
+	// «Predictive Failure»).
+	Predicted bool `json:"predicted,omitempty"`
+	TempC     int  `json:"tempC,omitempty"`
+}
+
+// HWSensor is a temperature, fan, power supply, memory or CPU element.
+type HWSensor struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Kind   string `json:"kind"` // temperature | fan | power | voltage | memory | cpu | other
+	Value  string `json:"value,omitempty"`
+	Status string `json:"status"`
+}
+
+// HWDatastore is a VMware datastore (also turned into a disk of the report:
+// free space alerts and the fill forecast work for it as for a volume).
+type HWDatastore struct {
+	Name     string `json:"name"`
+	Type     string `json:"type,omitempty"`
+	Capacity uint64 `json:"capacity"`
+	Free     uint64 `json:"free"`
+	OK       bool   `json:"ok"` // accessible
+}
+
+// HWVM is a virtual machine on the ESXi host. UUID is the BIOS UUID — the
+// same value the NetMonitor agent inside the VM reports as HardwareUUID, so
+// the VM is linked to its agent.
+type HWVM struct {
+	Name     string    `json:"name"`
+	UUID     string    `json:"uuid,omitempty"`
+	Power    string    `json:"power,omitempty"` // poweredOn | poweredOff | suspended
+	Host     string    `json:"host,omitempty"`  // ESXi host (vCenter)
+	Snapshot time.Time `json:"snapshot,omitempty"`
+	// Snapshot: the time of the oldest snapshot (old snapshots grow and fill
+	// the datastore).
+}
+
+// HWProbe asks the agent to poll the hardware of a device in the local
+// network (agents 1.0.20+). It carries the login, so the server sends it
+// only to agents connected over TLS.
+type HWProbe struct {
+	Kind     string `json:"kind"` // esxi | redfish | ssh
+	Address  string `json:"address"`
+	Port     int    `json:"port,omitempty"`
+	User     string `json:"user"`
+	Password string `json:"password"`
+	Pin      string `json:"pin,omitempty"`
+	Every    int    `json:"every,omitempty"` // seconds between polls
+}
