@@ -253,6 +253,9 @@ TestHyperVAlerts, TestVMsText.
         `install --checks-off … --svc-off …` → `Config.InitChecks{At,Off,SvcOff}` → `Report.InitChecks` с каждым
         отчётом → handleReport применяет один раз на `At` (`AgentRec.InitChecksAt`), запись в журнал,
         из сохранённого отчёта поле убирается. Тихая установка страниц не показывает.
+- [x] Владелец: «кнопка Выгрузить хосты не работает». `/api/state` отдавал `"hosts": null` у клиента без узлов
+      (только агенты) — `exportDialog` (remote.js) читал `c.hosts.length` и падал до открытия окна. Теперь
+      `clientView.Hosts` всегда `[]` (тест `TestStateClientWithoutHosts`), в remote.js — `(c.hosts || [])`.
 - [ ] Далее — пункт 8 плана (календарь сроков: лицензии, домены, сертификаты, договоры).
 
 Выпущено v1.0.17. Ветка после 1.0.17 (будет 1.0.18):

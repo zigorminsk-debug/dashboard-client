@@ -518,7 +518,8 @@ func (a *App) stateJSON() interface{} {
 	var clients []clientView
 	for _, c := range a.sortedClients() {
 		cv := clientView{ID: c.ID, Name: c.Name, Address: c.Address, Priority: c.Priority, Tags: c.Tags,
-			Paused: c.IsPaused(now), PausedTil: c.PausedUntil, State: "ok"}
+			Paused: c.IsPaused(now), PausedTil: c.PausedUntil, State: "ok",
+			Hosts: []hostView{}} // [] not null for a client without hosts (agents only): the UI reads hosts.length
 		if ok, desc := inWindows(c.Maintenance, now); ok {
 			cv.Maint = desc
 		}
