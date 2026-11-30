@@ -118,6 +118,18 @@ function md(text) {
   }
   return out + (inList ? '</ul>' : '');
 }
+// text cut by CSS (ellipsis, narrow buttons): show the full text on hover
+document.addEventListener('mouseover', e => {
+  const el = e.target.closest && e.target.closest('button, .btn, .chip, td, th, a, span, b, div');
+  if (!el || el.hasAttribute('title') || el.dataset.autoTitle === '0') return;
+  if (!el.clientWidth) return; // inline elements have no box to overflow
+  const cs = getComputedStyle(el);
+  if (/auto|scroll/.test(cs.overflowX + cs.overflowY)) return; // scrollable boxes are not "cut"
+  if (el.scrollWidth > el.clientWidth + 1 || el.scrollHeight > el.clientHeight + 2 && cs.overflowY === 'hidden') {
+    const t = el.innerText.trim();
+    if (t && t.length < 500) { el.title = t; el.dataset.autoTitle = '1'; }
+  }
+}, true);
 function modal(html) { $('#modal-body').innerHTML = html; $('#modal').classList.remove('hidden'); }
 function closeModal() { $('#modal').classList.add('hidden'); $('.modal-box').classList.remove('wide'); }
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
@@ -1808,7 +1820,7 @@ function agentExtras(a, r, verdicts) {
     <td><span class="badge ${run ? 'ok' : bad ? 'err' : 'warn'}">${esc(APP_STATE[ap.state] || ap.state || '')}</span>${ap.count ? ` <span class="small">процессов: ${ap.count}</span>` : ''}</td>
     <td class="small">${ap.version ? esc(ap.version) : ''}</td>
     <td class="small">${mem}${share ? ` <span class="${share >= (S.st?.settings?.rphostWarnPct || 75) ? 'warnc' : 'muted'}">(${share}% ОЗУ)</span>` : ''}${ap.maxMB ? `<div class="muted">самый большой: ${(ap.maxMB / 1024).toFixed(1)} ГБ</div>` : ''}</td>
-    <td>${ap.kind !== '1c-rphost' && ap.state !== 'NotFound' && r.commandsEnabled ? `<button class="btn sm" data-cmd="${run ? 'service-restart' : 'service-start'}" data-arg="${esc(ap.name)}">${run ? '⟳ Перезапустить' : '▶ Запустить'}</button>` : ''}</td></tr>`;
+    <td>${ap.kind !== '1c-rphost' && ap.state !== 'NotFound' && r.commandsEnabled ? `<button class="btn sm" data-cmd="${run ? 'service-restart' : 'service-start'}" data-arg="${esc(ap.name)}" title="${run ? 'Перезапустить' : 'Запустить'} службу «${esc(ap.display || ap.name)}» (имя службы: ${esc(ap.name)})">${run ? '⟳ Перезапустить' : '▶ Запустить'}</button>` : ''}</td></tr>`;
   }).join('');
   const dbs = (r.databases || []).map(db => `<tr><td><b>${esc(db.name)}</b><div class="small muted">${esc(db.instance === '.' ? 'MSSQLSERVER' : db.instance)} · ${esc(db.recovery || '')}</div></td>
     <td><span class="badge ${!db.state || /online/i.test(db.state) ? 'ok' : 'err'}">${esc(db.state || '')}</span></td>
@@ -1817,7 +1829,7 @@ function agentExtras(a, r, verdicts) {
   const cmds = (a.commands || []).slice().reverse().slice(0, 12).map(c => `<tr><td class="small">${fmtTime(c.created, true)}</td><td><b>${esc(CMD_TITLES[c.action] || c.action)}</b>${c.arg ? ' <span class="mono small">' + esc(c.arg) + '</span>' : ''}</td>
     <td><span class="badge ${c.status === 'done' ? (c.ok ? 'ok' : 'err') : c.status === 'expired' ? 'err' : 'warn'}">${{ pending: 'в очереди', sent: 'выполняется', done: c.ok ? 'выполнено' : 'ошибка', expired: 'агент не забрал' }[c.status] || c.status}</span></td>
     <td class="small pre">${esc(c.output || '')}</td></tr>`).join('');
-  const stoppedBtns = r.commandsEnabled ? (r.stoppedServices || []).slice(0, 8).map(sv => `<button class="btn sm" data-cmd="service-start" data-arg="${esc(sv.name)}">▶ ${esc(sv.display)}</button>`).join(' ') : '';
+  const stoppedBtns = r.commandsEnabled ? (r.stoppedServices || []).slice(0, 8).map(sv => `<button class="btn sm" data-cmd="service-start" data-arg="${esc(sv.name)}" title="Запустить службу «${esc(sv.display)}» (имя службы: ${esc(sv.name)})">▶ ${esc(sv.display)}</button>`).join(' ') : '';
   return {
     fc,
     html: `
@@ -1827,11 +1839,11 @@ function agentExtras(a, r, verdicts) {
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
     ${a.source === 'zabbix' ? '' : `<div class="card"><h2>Удалённые действия</h2>
       ${r.commandsEnabled ? `<div class="row">
-        <button class="btn sm" data-cmd="refresh">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns">Сброс DNS</button>
+        <button class="btn sm" data-cmd="refresh" title="Агент сразу соберёт полные данные (диски, службы, бэкапы, обновления) и пришлёт их со следующим отчётом">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns" title="Очистить кэш DNS на сервере (ipconfig /flushdns) — если сервер «не видит» сайт или компьютер после смены адреса">Сброс DNS</button>
         ${verLess(r.agentVersion || '', '1.0.12') ? '' : `<button class="btn sm${agentOld(r.agentVersion) ? ' primary' : ''}" data-cmd="update-agent" title="Агент сразу проверит GitHub и, если есть новая версия, обновится и перезапустится">⬆ Обновить агент${agentOld(r.agentVersion) ? ' до ' + esc(S.st.version) : ''}</button>`}
-        <button class="btn sm" data-cmd="clean-temp">🧹 Очистить TEMP (старше суток)</button>
-        <button class="btn sm" data-cmd="service-restart" data-ask="1">⟳ Перезапустить службу…</button>
-        <span class="grow"></span><button class="btn sm danger" data-cmd="reboot">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel">Отменить перезагрузку</button></div>
+        <button class="btn sm" data-cmd="clean-temp" title="Удалить временные файлы старше суток из папок TEMP Windows и пользователей — освобождает место на диске C:">🧹 Очистить TEMP (старше суток)</button>
+        <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
+        <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
         <p class="small muted">Только фиксированный набор безопасных действий; произвольные команды агент не выполняет. Команда выполняется при следующем отчёте агента.</p>`
@@ -1839,13 +1851,26 @@ function agentExtras(a, r, verdicts) {
       ${cmds ? `<h3>Последние команды</h3><table>${cmds}</table>` : ''}</div>`}`
   };
 }
+// agentServiceList: services known from the report (1С, SQL, watched, stopped) for the restart dialog
+function agentServiceList(r) {
+  const m = new Map();
+  for (const x of r.apps || []) if (x.name) m.set(x.name.toLowerCase(), { name: x.name, display: x.display || x.name, state: x.state || '' });
+  for (const x of r.stoppedServices || []) if (x.name && !m.has(x.name.toLowerCase())) m.set(x.name.toLowerCase(), { name: x.name, display: x.display || x.name, state: x.state || 'Stopped' });
+  return [...m.values()].sort((x, y) => x.display.localeCompare(y.display));
+}
 function bindAgentCommands(a) {
   $$('#view [data-cmd]').forEach(b => b.onclick = async () => {
     let arg = b.dataset.arg || '';
     if (b.dataset.ask) {
+      const list = agentServiceList(a.report || {});
+      const st = x => /run/i.test(x.state) ? 'работает' : /stop/i.test(x.state) ? 'остановлена' : x.state;
       arg = await new Promise(res => {
-        modal(`<h2>Перезапуск службы</h2><label class="f"><span>Имя службы (не отображаемое имя), например MSSQLSERVER, Spooler, «1C:Enterprise 8.3 Server Agent (x86-64)»</span><input id="svc-name" autocomplete="off"></label>
+        modal(`<h2>Перезапуск службы на ${esc(a.hostname || '')}</h2>
+          ${list.length ? `<div class="small muted">Известные службы этого сервера — щелчок подставит имя:</div>
+          <div class="svc-pick">${list.map(x => `<button class="btn sm" data-svc="${esc(x.name)}" title="Имя службы: ${esc(x.name)}${x.state ? ' — ' + esc(st(x)) : ''}"><span class="svc-d">${esc(x.display)}</span><span class="svc-n">${x.display !== x.name ? esc(x.name) : ''}${x.state ? (x.display !== x.name ? ' · ' : '') + esc(st(x)) : ''}</span></button>`).join('')}</div>` : ''}
+          <label class="f"><span>Имя службы (не отображаемое имя), например MSSQLSERVER, Spooler, «1C:Enterprise 8.3 Server Agent (x86-64)». Имя видно в «Службы» Windows → свойства службы → «Имя службы».</span><input id="svc-name" autocomplete="off"></label>
           <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="svc-no">Отмена</button><button class="btn primary" id="svc-ok">Далее</button></div>`);
+        $$('#modal [data-svc]').forEach(x => x.onclick = () => { $('#svc-name').value = x.dataset.svc; $('#svc-name').focus(); });
         $('#svc-no').onclick = () => { closeModal(); res(''); };
         $('#svc-ok').onclick = () => { const v = $('#svc-name').value.trim(); closeModal(); res(v); };
       });
