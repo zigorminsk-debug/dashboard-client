@@ -11,10 +11,20 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
+// hwSeq makes every test result newer than the previous one: on Windows two
+// time.Now() calls in a row can return the same value, and applyHWLocked
+// ignores a result that is not newer (the agent repeats it).
+var hwSeq int64
+
+func hwSeqTime() time.Time {
+	hwSeq++
+	return time.Now().UTC().Add(time.Duration(hwSeq) * time.Millisecond)
+}
+
 func hwState(volState string) *report.Hardware {
 	vs := map[string]string{"Optimal": "ok", "Degraded": "critical", "Rebuilding": "warning"}[volState]
 	ds := map[string]string{"Optimal": "ok", "Degraded": "critical", "Rebuilding": "warning"}[volState]
-	return &report.Hardware{Source: "esxi", Product: "VMware ESXi 7.0.3", Host: "esx01.local", Model: "PowerEdge R730", CollectedAt: time.Now().UTC(), Pin: "aa11",
+	return &report.Hardware{Source: "esxi", Product: "VMware ESXi 7.0.3", Host: "esx01.local", Model: "PowerEdge R730", CollectedAt: hwSeqTime(), Pin: "aa11",
 		Controllers: []report.HWController{{ID: "c0", Name: "PERC H730P", Status: "ok", Battery: "BBU", BatteryStatus: "ok"}},
 		Volumes:     []report.HWVolume{{ID: "v0", Name: "VD0", RAID: "RAID5", Status: vs, State: volState}},
 		Disks: []report.HWDisk{{ID: "d0", Name: "Disk 0", Status: "ok", State: "Online", LifeLeft: -1},
