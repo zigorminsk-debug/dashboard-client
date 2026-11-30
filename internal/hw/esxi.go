@@ -413,6 +413,20 @@ func addStorageEl(hw *report.Hardware, el storageEl) {
 	if state == "" {
 		state = trailingState(el.name)
 	}
+	// «Disk 1 on Controller 0 - Drive Bay 1 : 600GB SAS HDD : Online»:
+	// the name is the first part, the details follow, the state is last
+	id := StableKey(el.name)
+	short, details := el.name, []string(nil)
+	if parts := strings.Split(el.name, " : "); len(parts) > 1 {
+		short = strings.TrimSpace(parts[0])
+		for _, p := range parts[1:] {
+			p = strings.TrimSpace(p)
+			if p == "" || strings.EqualFold(p, state) || trailingState(": "+p) == p && Status(p) != "unknown" {
+				continue // the state, not a detail
+			}
+			details = append(details, p)
+		}
+	}
 	switch {
 	case strings.Contains(l, "battery") || strings.Contains(l, "bbu") || strings.Contains(l, "cachevault") ||
 		strings.Contains(l, "capacitor") || strings.Contains(l, "cache module") || strings.Contains(l, "supercap"):
@@ -430,7 +444,7 @@ func addStorageEl(hw *report.Hardware, el storageEl) {
 		hw.Sensors = append(hw.Sensors, report.HWSensor{Name: el.name, Kind: "battery", Status: el.status, Value: state})
 	case strings.Contains(l, "logical") || strings.Contains(l, "virtual disk") || strings.Contains(l, "virtual drive") ||
 		strings.Contains(l, "volume") || strings.HasPrefix(l, "vd ") || strings.HasPrefix(l, "array "):
-		v := report.HWVolume{Name: el.name, Status: el.status, State: state}
+		v := report.HWVolume{ID: id, Name: short, Status: el.status, State: state}
 		if m := raidRe.FindStringSubmatch(el.name); m != nil {
 			v.RAID = "RAID" + strings.ToUpper(m[1])
 		}
@@ -438,7 +452,7 @@ func addStorageEl(hw *report.Hardware, el storageEl) {
 		hw.Volumes = append(hw.Volumes, v)
 	case strings.Contains(l, "disk") || strings.Contains(l, "drive") || strings.Contains(l, "bay") || strings.Contains(l, "physical") ||
 		strings.Contains(l, " hdd") || strings.Contains(l, " ssd") || strings.Contains(l, "nvme"):
-		d := report.HWDisk{Name: el.name, Status: el.status, State: state, LifeLeft: -1}
+		d := report.HWDisk{ID: id, Name: short, Model: strings.Join(details, " · "), Status: el.status, State: state, LifeLeft: -1}
 		if m := slotRe.FindStringSubmatch(el.name); m != nil {
 			d.Slot = firstNonEmpty(m[1:]...)
 		}
@@ -453,7 +467,7 @@ func addStorageEl(hw *report.Hardware, el storageEl) {
 		hw.Disks = append(hw.Disks, d)
 	case strings.Contains(l, "controller") || strings.Contains(l, "adapter") || strings.Contains(l, "hba") ||
 		strings.Contains(l, "smart array") || strings.Contains(l, "perc") || strings.Contains(l, "megaraid") || strings.Contains(l, "raid"):
-		hw.Controllers = append(hw.Controllers, report.HWController{Name: el.name, Status: el.status, State: state})
+		hw.Controllers = append(hw.Controllers, report.HWController{ID: id, Name: short, Status: el.status, State: state})
 	default:
 		hw.Sensors = append(hw.Sensors, report.HWSensor{Name: el.name, Kind: "storage", Status: el.status, Value: state})
 	}

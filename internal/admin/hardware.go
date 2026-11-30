@@ -330,7 +330,7 @@ func analyzeHardwareLocked(r *report.Report, s Settings, raise func(kind, sev, t
 		if c.BatteryStatus == "critical" || c.BatteryStatus == "warning" {
 			raise("raid:bat:"+c.ID, "warning", "батарея кэша RAID-контроллера",
 				fmt.Sprintf("%s (%s): состояние «%s». Без батареи контроллер отключает кэш записи — диски работают медленнее, при пропадании питания возможна потеря данных из кэша%s.",
-					orDef(c.Battery, "Батарея"), c.Name, c.BatteryStatus, where))
+					orDef(c.Battery, "Батарея"), c.Name, stateOf("", c.BatteryStatus), where))
 		}
 	}
 	for _, v := range x.Volumes {

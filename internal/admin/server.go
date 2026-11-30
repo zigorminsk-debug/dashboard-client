@@ -978,6 +978,10 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 			writeErr(w, 400, "узел «"+h.Name+"»: для резервных копий конфигурации укажите логин и пароль SSH")
 			return
 		}
+		if h.HW && h.Login == "" {
+			writeErr(w, 400, "узел «"+h.Name+"»: для опроса оборудования (RAID) укажите логин и пароль пользователя только для чтения")
+			return
+		}
 		if h.Cfg && h.CfgType == "cmd" && h.CfgCmd == "" {
 			writeErr(w, 400, "узел «"+h.Name+"»: укажите команду, которая выводит конфигурацию")
 			return
@@ -1005,6 +1009,9 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		for _, h := range c.Hosts {
 			if st := a.status[h.ID]; st != nil {
 				st.next = time.Time{}
+				if h.HW && (st.HW == nil || !st.HW.OK) {
+					st.hwNext = time.Time{} // e.g. the password was fixed: poll now
+				}
 			}
 		}
 	}

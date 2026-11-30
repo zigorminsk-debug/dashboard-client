@@ -48,6 +48,7 @@ internal/admin          всё серверное: мониторинг, тре�
 internal/agent          агент: сбор данных, отправка, LAN-проверки, Zabbix-опрос, failover
 internal/report         формат Report (агент → сервер) и Reply (сервер → агент), каталог служб AppKind
 internal/zabbix         клиент пассивного Zabbix-агента (ZBXD), Collect → report.Report
+internal/hw             оборудование серверов: ESXi (vSphere SOAP), Redfish (iDRAC/iLO/XCC), SSH (storcli/ssacli/mdadm)
 internal/probe          ping/TCP/HTTP-проверки
 internal/winapi         Win32: трей, toast, звук, ICMP, DPAPI (на других ОС — заглушки winapi_other.go)
 internal/updater        автообновление с GitHub Releases
@@ -192,6 +193,26 @@ TestHyperVAlerts, TestVMsText.
 поэтому работают страница «Агенты», анализ и тревоги `agent:<id>:…`. Опрашивает этот ПК (`runZabbix`)
 или агент клиента (`Probe.Zabbix` → `ProbeResult.Zabbix`) для узлов «через агента». Удалённые команды и
 диагностика для таких записей отключены. Сканирование сети отмечает открытый 10050 (`LanDevice.Zabbix`).
+
+### Оборудование и RAID (ESXi, iDRAC/iLO) — как устроено
+
+- `internal/hw.Collect(ctx, Target)` → `report.Hardware` (контроллеры, массивы, диски, датчики, хранилища, ВМ).
+  Источники: `esxi.go` — vSphere SOAP (`RetrieveServiceContent` → `Login` → `RetrievePropertiesEx`, RAID из
+  `runtime.healthSystemRuntime` — нужен CIM-провайдер производителя, иначе `Notes` с подсказкой); `redfish.go` —
+  `/redfish/v1/Systems/*/Storage`, `Chassis/*/Thermal|Power`; `ssh.go` — storcli/perccli JSON, ssacli, mdadm.
+  Статусы: ok / warning / critical / unknown (`Worse`). Неверный пароль → `ErrAuth`; сертификат не совпал с
+  `Target.Pin` → `*PinError` (TOFU, SHA-256 TLS или отпечаток SSH).
+- Сервер (`admin/hardware.go`): узел с `Host.HW` (типы узлов `esxi`/`bmc`) → виртуальный `AgentRec`
+  (`Source: "hardware"`, ID = `hwRecID`), хранилища — как диски `[ds]`. Опрос с этого ПК (`runHW`, раз в
+  `HWEvery` мин, после ошибки входа — не чаще 30 мин) или агентом клиента для узлов «через агента»
+  (`Probe.HW` → `ProbeResult.HW`; пароль уходит в пробе **только при AgentTLS**, агент сам отбрасывает `HW` без
+  https+отпечатка). Тревоги `agent:<id>:raid:*` (предупреждения — отдельные ключи `raid:*w:`, т. к. тревога не
+  понижает важность), `hwsensor:`, `temp:hw:`, `snapshot:` (снимки старше 7 дней); категории в `watchsel.go`.
+- Связь ВМ ↔ хост: `Report.HardwareUUID` агента сравнивается с BIOS UUID ВМ из ESXi в обоих порядках байтов
+  (`uuidForms`), `vmHostLocked` → «Работает на …» (`agentSummary.RunsOn`, `vmHost` в карточке агента).
+- API: `POST /api/hw/test`, `POST /api/agents/{id}/hw-resetpin`. UI: `hwAgentPage`, `hwHTML`, `hwBadge`.
+  Тесты: hw_test.go, admin/hardware_test.go, agent TestProberHW. Для ручной проверки удобно поднять поддельный
+  ESXi из `esxiProps` в hw_test.go на `httptest` TLS-сервере.
 
 ## Подводные камни
 
@@ -421,3 +442,11 @@ TestHyperVAlerts, TestVMsText.
 13. Обслуживание: скрипты PowerShell, обновления Windows, недельный дайджест.
 14. Интерфейс: Ctrl+K, режим ТВ, светлая тема, экспорт в Excel, шаблоны, иконки вместо эмодзи.
 15. Надёжность релизов: автотест установщика, откат, бета-канал.
+
+Выпущено v1.0.19. Ветка после 1.0.19 (будет 1.0.20):
+- [x] Владелец: «мониторинг RAID-дисков ESXi через агентов… реализуй все механизмы». Пакет `internal/hw`
+      (ESXi vSphere API, Redfish, SSH), узлы «Хост VMware ESXi» / «iDRAC / iLO», опрос с ПК или агентом клиента
+      (только по TLS), страница сервера на «Агенты», тревоги «Здоровье дисков», «Работает на …» у ВМ, раздел
+      руководства «RAID и диски серверов». Подробности — «Оборудование и RAID — как устроено».
+- [ ] Проверить на реальных ESXi (с CIM-провайдером Dell/HPE и без), iDRAC 9, iLO 5; формат имён элементов
+      `healthSystemRuntime` у разных производителей (разбор в `addStorageEl`).

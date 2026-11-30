@@ -155,7 +155,8 @@ func TestESXi(t *testing.T) {
 	}
 	d1 := byName(t, hw.Disks, func(d report.HWDisk) string { return d.Name }, "Disk 1 ")
 	d2 := byName(t, hw.Disks, func(d report.HWDisk) string { return d.Name }, "Disk 2 ")
-	if d1.Status != "critical" || d1.State != "Failed" || d1.Slot != "1" || d1.Media != "HDD" || d2.Media != "SSD" {
+	if d1.Status != "critical" || d1.State != "Failed" || d1.Slot != "1" || d1.Media != "HDD" || d2.Media != "SSD" ||
+		d1.Name != "Disk 1 on Controller 0 - Drive Bay 1" || d1.Model != "600GB SAS HDD" || hw.Volumes[0].Name != "Logical Volume 0 on Controller 0" {
 		t.Fatalf("disks: %+v / %+v", d1, d2)
 	}
 	// the ID does not depend on the state: Disk 1 Failed / Online is one disk
