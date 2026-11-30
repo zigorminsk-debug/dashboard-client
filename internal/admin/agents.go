@@ -1,9 +1,7 @@
 package admin
 
 import (
-	"crypto/sha1"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -39,10 +37,17 @@ type AgentRec struct {
 	Source string `json:"source,omitempty"`
 	// NoAutoAssign: the admin chose «не назначен» by hand — autoAssignLocked
 	// (agentfix.go) does not attach the agent to a client by its addresses.
-	NoAutoAssign bool   `json:"noAutoAssign,omitempty"`
-	HostID       string `json:"hostId,omitempty"`
-	PollErr      string `json:"pollErr,omitempty"`
-	Via          string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
+	NoAutoAssign bool `json:"noAutoAssign,omitempty"`
+	// MachineID: the identity sent by agents 1.0.18+ (agentid.go). DupAt:
+	// the last time two different computers reported under this record.
+	MachineID string    `json:"machineId,omitempty"`
+	DupAt     time.Time `json:"dupAt,omitempty"`
+	DupInfo   string    `json:"dupInfo,omitempty"`
+	peers     []*agentPeer
+	dupLogged time.Time
+	HostID    string `json:"hostId,omitempty"`
+	PollErr   string `json:"pollErr,omitempty"`
+	Via       string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
 	// Sec is the security state: the last data, baselines, journal (security.go).
 	Sec *SecState `json:"sec,omitempty"`
 	// VMExpect: Hyper-V virtual machines that must be running (seen running;
@@ -118,9 +123,11 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	if client != nil {
 		scope = client.ID
 	}
-	sum := sha1.Sum([]byte(scope + "|" + strings.ToLower(host)))
-	id := hex.EncodeToString(sum[:8])
 	now := time.Now()
+	id, reset := a.agentIDLocked(scope, host, remote, r, now)
+	if reset {
+		return report.Reply{OK: true, ResetID: true, Interval: s.AgentInterval}, nil
+	}
 	rec := a.agents[id]
 	if rec == nil {
 		rec = &AgentRec{ID: id, Hostname: host, FirstSeen: now, LastEventTime: now.Add(-24 * time.Hour)}
@@ -140,6 +147,9 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 		// devices, backup folders, services (before, these settings were only
 		// sent to agents installed with the client's own key)
 		client = a.findClient(rec.ClientID)
+	}
+	if mid := strings.TrimSpace(r.MachineID); mid != "" {
+		rec.MachineID = mid
 	}
 	rec.ViaGlobalKey = global
 	rec.Hostname = host

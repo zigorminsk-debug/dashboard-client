@@ -20,18 +20,19 @@ var (
 	iphlpapi = syscall.NewLazyDLL("iphlpapi.dll")
 	crypt32  = syscall.NewLazyDLL("crypt32.dll")
 
-	procCreateMutexW          = kernel32.NewProc("CreateMutexW")
-	procBeep                  = kernel32.NewProc("Beep")
-	procGetModuleHandleW      = kernel32.NewProc("GetModuleHandleW")
-	procGetSystemTimes        = kernel32.NewProc("GetSystemTimes")
-	procGlobalMemoryStatusEx  = kernel32.NewProc("GlobalMemoryStatusEx")
-	procGetTickCount64        = kernel32.NewProc("GetTickCount64")
-	procGetLogicalDrives      = kernel32.NewProc("GetLogicalDrives")
-	procGetDriveTypeW         = kernel32.NewProc("GetDriveTypeW")
-	procGetDiskFreeSpaceExW   = kernel32.NewProc("GetDiskFreeSpaceExW")
-	procGetVolumeInformationW = kernel32.NewProc("GetVolumeInformationW")
-	procLocalFree             = kernel32.NewProc("LocalFree")
-	procGetConsoleWindow      = kernel32.NewProc("GetConsoleWindow")
+	procCreateMutexW           = kernel32.NewProc("CreateMutexW")
+	procBeep                   = kernel32.NewProc("Beep")
+	procGetModuleHandleW       = kernel32.NewProc("GetModuleHandleW")
+	procGetSystemTimes         = kernel32.NewProc("GetSystemTimes")
+	procGlobalMemoryStatusEx   = kernel32.NewProc("GlobalMemoryStatusEx")
+	procGetTickCount64         = kernel32.NewProc("GetTickCount64")
+	procGetSystemFirmwareTable = kernel32.NewProc("GetSystemFirmwareTable")
+	procGetLogicalDrives       = kernel32.NewProc("GetLogicalDrives")
+	procGetDriveTypeW          = kernel32.NewProc("GetDriveTypeW")
+	procGetDiskFreeSpaceExW    = kernel32.NewProc("GetDiskFreeSpaceExW")
+	procGetVolumeInformationW  = kernel32.NewProc("GetVolumeInformationW")
+	procLocalFree              = kernel32.NewProc("LocalFree")
+	procGetConsoleWindow       = kernel32.NewProc("GetConsoleWindow")
 
 	procMessageBoxW = user32.NewProc("MessageBoxW")
 
@@ -294,4 +295,23 @@ func Unprotect(enc []byte) ([]byte, error) {
 	}
 	defer procLocalFree.Call(uintptr(unsafe.Pointer(out.pbData)))
 	return out.bytes(), nil
+}
+
+// SystemUUID returns the SMBIOS system UUID (motherboard / VM BIOS UUID) or
+// "" when unavailable or a placeholder.
+func SystemUUID() string {
+	const rsmb = 0x52534D42 // 'RSMB'
+	if procGetSystemFirmwareTable.Find() != nil {
+		return ""
+	}
+	n, _, _ := procGetSystemFirmwareTable.Call(rsmb, 0, 0, 0)
+	if n == 0 || n > 1<<20 {
+		return ""
+	}
+	buf := make([]byte, n)
+	r, _, _ := procGetSystemFirmwareTable.Call(rsmb, 0, uintptr(unsafe.Pointer(&buf[0])), n)
+	if r == 0 || r > n {
+		return ""
+	}
+	return ParseSMBIOSUUID(buf[:r])
 }

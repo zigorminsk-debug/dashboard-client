@@ -207,3 +207,16 @@ func ServiceState(name string) string                                 { return "
 func RunService(name string, run func(stop <-chan struct{})) error {
 	return errUnsupported
 }
+
+// SystemUUID: Linux (development) — the DMI product UUID when readable.
+func SystemUUID() string {
+	b, err := os.ReadFile("/sys/class/dmi/id/product_uuid")
+	if err != nil {
+		return ""
+	}
+	s := strings.ToUpper(strings.TrimSpace(string(b)))
+	if !ValidHardwareUUID(s) {
+		return ""
+	}
+	return s
+}

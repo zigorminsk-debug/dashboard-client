@@ -382,6 +382,9 @@ type agentSummary struct {
 	// Partial: only the quick first report so far (agent 1.0.17+): the full
 	// data (OS, disks' health, services…) arrives within a few minutes
 	Partial bool `json:"partial,omitempty"`
+	// Dup: two different computers reported under this record in the last
+	// hour (agentid.go)
+	Dup bool `json:"dup,omitempty"`
 }
 
 type clientView struct {
@@ -405,6 +408,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
 		v.VMs, v.VMsUp = vmSummary(rep.HyperV)
 		v.Partial = rep.Partial
+		v.Dup = !r.DupAt.IsZero() && time.Since(r.DupAt) < time.Hour
 		for _, d := range rep.Disks {
 			if d.FreePct < v.DiskMinPct {
 				v.DiskMinPct, v.DiskMin = d.FreePct, d.Mount

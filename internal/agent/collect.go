@@ -146,6 +146,8 @@ func (c *Collector) CollectLight(displayName string) *report.Report {
 func (c *Collector) collect(heavyEvery time.Duration, displayName string, light bool) *report.Report {
 	r := &report.Report{AgentVersion: version.Version, CollectedAt: time.Now().UTC(), Cores: runtime.NumCPU()}
 	r.Hostname, _ = os.Hostname()
+	id := EnsureIdentity()
+	r.MachineID, r.HardwareUUID = id.MachineID, id.HardwareUUID
 	if displayName != "" {
 		r.Hostname = displayName
 	}

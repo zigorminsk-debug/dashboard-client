@@ -181,6 +181,8 @@ func runPowerShell(script string, timeout time.Duration) ([]byte, error) {
 		ps = "powershell.exe"
 	}
 	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc)
+	// do not hang on pipes held open by child processes after the timeout
+	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	var out bytes.Buffer
 	cmd.Stdout = &out
