@@ -238,6 +238,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s)
 	case p == "settings" && m == "POST":
 		a.apiSaveSettings(w, r)
+	case p == "oncall" && (m == "GET" || m == "POST"):
+		a.apiOnCall(w, r, seg)
 	case len(seg) >= 2 && len(seg) <= 4 && seg[0] == "router":
 		a.apiRouterCfg(w, r, seg)
 	case len(seg) >= 2 && len(seg) <= 3 && seg[0] == "lan":
@@ -548,6 +550,7 @@ func (a *App) stateJSON() interface{} {
 		"dev":       a.opt.Dev,
 		"agentInfo": a.agentInfoLocked(),
 		"quiet":     quietNow(s, now),
+		"onCall":    a.onCallSummaryLocked(now),
 		"heartbeat": a.heartbeat,
 		"incidents": a.openIncidentCountLocked(),
 		"standby":   a.standbyCopyLocked(),
@@ -1025,6 +1028,7 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	s.RemoteServer, s.RemoteFP, s.RemoteToken, s.RemoteTokenEnc = old.RemoteServer, old.RemoteFP, old.RemoteToken, ""
 	// failover settings are changed on remote/failover and local/failover
 	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = old.FailoverKey, old.StandbyOff, old.FailoverOff, old.FailoverAfterSec
+	s.OnCall = old.OnCall // changed on /api/oncall
 	if s.AgentKey == "" {
 		s.AgentKey = old.AgentKey
 	}

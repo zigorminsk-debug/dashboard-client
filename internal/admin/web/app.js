@@ -186,6 +186,12 @@ function renderShell() {
   rb.title = (ads.length ? 'Подключены:\n' + ads.map(a => `${a.title}${a.name && a.name !== a.title ? ' (' + a.name + ')' : ''} — ${a.ip}`).join('\n') : 'VPN-адаптеры на этом компьютере не найдены') +
     (missing.length ? '\n\nНе подключены (узлы через них не проверяются): ' + missing.join(', ') : '') + '\n\nЩелчок — список сетевых адаптеров';
   rb.onclick = vpnAdaptersModal;
+  const ob = $('#oncall-badge');
+  if (ob) {
+    const oc = st.onCall;
+    ob.style.display = oc ? '' : 'none';
+    if (oc) { ob.textContent = '⛨ Дежурит: ' + oc.name; ob.title = `Дежурный до ${fmtTime(oc.until)}${oc.phone ? '\nТелефон: ' + oc.phone : ''}\nЭскалация: ${oc.esc ? 'включена' : 'выключена'}\nЩелчок — график дежурств`; }
+  }
   const qp = $('#quiet-badge');
   if (qp) { qp.style.display = st.quiet ? '' : 'none'; qp.title = 'Тихие часы: звук выключен, Telegram без звука (кроме VIP, если включено)'; }
   const hb = $('#hb-badge');

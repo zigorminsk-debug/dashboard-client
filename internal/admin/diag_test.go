@@ -2,12 +2,15 @@ package admin
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -18,9 +21,37 @@ import (
 // before any test starts, so no goroutine reads tgAPI while it changes).
 func init() {
 	tg := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var m map[string]interface{}
+		json.NewDecoder(r.Body).Decode(&m)
+		if strings.HasSuffix(r.URL.Path, "/sendMessage") {
+			tgSentMu.Lock()
+			tgSent = append(tgSent, tgSentMsg{Chat: fmt.Sprint(m["chat_id"]), Text: fmt.Sprint(m["text"]), Silent: m["disable_notification"] == true})
+			tgSentMu.Unlock()
+		}
 		w.Write([]byte(`{"ok":true,"result":{"message_id":1}}`))
 	}))
 	tgAPI = tg.URL
+}
+
+// tgSent records the messages sent to the fake Telegram (oncall_test.go).
+type tgSentMsg struct {
+	Chat, Text string
+	Silent     bool
+}
+
+var (
+	tgSentMu sync.Mutex
+	tgSent   []tgSentMsg
+)
+
+// tgTake waits briefly for the sending goroutines and returns the messages.
+func tgTake(wait time.Duration) []tgSentMsg {
+	time.Sleep(wait)
+	tgSentMu.Lock()
+	defer tgSentMu.Unlock()
+	out := tgSent
+	tgSent = nil
+	return out
 }
 
 // fakeNet simulates the network: which addresses answer ping, which ports
