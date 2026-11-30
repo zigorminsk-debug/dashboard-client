@@ -55,6 +55,13 @@ type AgentRec struct {
 	// removed by «Выключена намеренно»), VM ID -> name (hyperv.go)
 	VMExpect   map[string]string `json:"vmExpect,omitempty"`
 	forecastAt time.Time
+	// «Что мониторить» (watchsel.go): ChecksSet — the administrator has made
+	// the choice (until then the client's defaults apply and the agent page
+	// asks for it); ChecksOff — switched-off groups; SvcOff — services of
+	// this server that are not watched.
+	ChecksSet bool     `json:"checksSet,omitempty"`
+	ChecksOff []string `json:"checksOff,omitempty"`
+	SvcOff    []string `json:"svcOff,omitempty"`
 }
 
 // DiskForecast predicts when a volume will be full.
@@ -312,6 +319,7 @@ func matchIgnored(name, list string) bool {
 // analyzeLocked turns a report into alerts.
 func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	r := rec.Report
+	s.IgnoredServices = a.svcIgnoreListLocked(rec, s.IgnoredServices) // + client's and server's (watchsel.go)
 	prefix := "agent:" + rec.ID + ":"
 	title := a.agentTitle(rec)
 	keep := map[string]bool{}
@@ -400,6 +408,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
+	a.dropOffAlertsLocked(rec) // groups switched off since (client defaults)
 
 	// important events (reboot, BSOD, disk, crashes ...) -> one alert per rule;
 	// before the generic block: it moves LastEventTime used as a start point
@@ -512,6 +521,7 @@ func keepHeavy(r, old *report.Report) {
 	r.Domain, r.OS, r.OSVersion, r.Manufacturer, r.Model, r.Serial, r.CPUName =
 		old.Domain, old.OS, old.OSVersion, old.Manufacturer, old.Model, old.Serial, old.CPUName
 	r.PhysDisks, r.StoppedSvcs, r.PendingReboot, r.LastUpdate = old.PhysDisks, old.StoppedSvcs, old.PendingReboot, old.LastUpdate
+	r.AutoSvcs = old.AutoSvcs
 	r.Antivirus, r.TopProcs, r.Temps, r.Errors = old.Antivirus, old.TopProcs, old.Temps, old.Errors
 	r.Backups, r.BackupsChecked, r.Apps, r.Databases, r.DBError, r.HyperV =
 		old.Backups, old.BackupsChecked, old.Apps, old.Databases, old.DBError, old.HyperV

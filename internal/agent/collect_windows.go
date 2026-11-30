@@ -56,7 +56,7 @@ foreach ($e in $ev) {
   O 'EVT' @{time=$e.TimeCreated.ToUniversalTime().ToString('o'); log=$e.LogName; level=$e.Level; id=$e.Id; src=$e.ProviderName; msg=$m}
 }
 
-foreach ($s in @(Get-WmiObject Win32_Service -Filter "StartMode='Auto' AND State<>'Running'")) { if ($s) { O 'SVC' @{name=$s.Name; display=$s.DisplayName; state=$s.State} } }
+foreach ($s in @(Get-WmiObject Win32_Service -Filter "StartMode='Auto'")) { if ($s) { O 'ASVC' @{name=$s.Name; display=$s.DisplayName; state=$s.State} } }
 
 $rb = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
 O 'REBOOT' @{pending=$rb}
@@ -251,6 +251,12 @@ func collectHeavy() *heavyData {
 			h.Events = append(h.Events, report.Event{Time: t, Log: kv["log"], Level: int(inum(kv["level"])), ID: int(inum(kv["id"])), Source: kv["src"], Message: kv["msg"]})
 		case "SVC":
 			h.StoppedSvcs = append(h.StoppedSvcs, report.Service{Name: kv["name"], Display: kv["display"], State: kv["state"]})
+		case "ASVC": // all auto-start services; the stopped ones are also StoppedSvcs
+			sv := report.Service{Name: kv["name"], Display: kv["display"], State: kv["state"]}
+			h.AutoSvcs = append(h.AutoSvcs, sv)
+			if !strings.EqualFold(sv.State, "Running") {
+				h.StoppedSvcs = append(h.StoppedSvcs, sv)
+			}
 		case "REBOOT":
 			h.PendingReboot = strings.EqualFold(kv["pending"], "True")
 		case "UPD":

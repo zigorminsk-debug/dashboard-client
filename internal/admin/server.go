@@ -254,6 +254,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiVMOff(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "assign" && m == "POST":
 		a.apiAssignAgent(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "checks" && m == "POST":
+		a.apiAgentChecks(w, r, seg[1])
 	case p == "update/check" && m == "POST":
 		a.CheckUpdate()
 		a.mu.RLock()
@@ -385,6 +387,9 @@ type agentSummary struct {
 	// Dup: two different computers reported under this record in the last
 	// hour (agentid.go)
 	Dup bool `json:"dup,omitempty"`
+	// ChecksTodo: a new agent (first seen within 3 days) whose checks have
+	// not been chosen yet — the list shows «выберите, что мониторить».
+	ChecksTodo bool `json:"checksTodo,omitempty"`
 }
 
 type clientView struct {
@@ -409,6 +414,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		v.VMs, v.VMsUp = vmSummary(rep.HyperV)
 		v.Partial = rep.Partial
 		v.Dup = !r.DupAt.IsZero() && time.Since(r.DupAt) < time.Hour
+		v.ChecksTodo = !r.ChecksSet && r.Source == "" && time.Since(r.FirstSeen) < 72*time.Hour
 		for _, d := range rep.Disks {
 			if d.FreePct < v.DiskMinPct {
 				v.DiskMinPct, v.DiskMin = d.FreePct, d.Mount
@@ -557,6 +563,7 @@ func (a *App) stateJSON() interface{} {
 		"soundOff":  a.soundOff,
 		"dev":       a.opt.Dev,
 		"agentInfo": a.agentInfoLocked(),
+		"checkCats": checkCats,
 		"quiet":     quietNow(s, now),
 		"onCall":    a.onCallSummaryLocked(now),
 		"heartbeat": a.heartbeat,
@@ -896,6 +903,7 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 	c.Backups = cleanBackupRules(c.Backups)
 	c.CertHosts = strings.Join(splitList(c.CertHosts), ", ")
 	c.Domains = strings.Join(splitList(c.Domains), ", ")
+	c.ChecksOff = cleanChecks(c.ChecksOff)
 	for _, h := range c.Hosts {
 		cleanHost(h)
 		if h.ID == "" {
@@ -1172,7 +1180,8 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 	}
 	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
-		"security": a.secViewLocked(r, a.data.Settings, time.Now())})
+		"security":  a.secViewLocked(r, a.data.Settings, time.Now()),
+		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings)})
 }
 
 func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {

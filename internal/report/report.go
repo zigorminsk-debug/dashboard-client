@@ -108,6 +108,9 @@ type Report struct {
 	// «key + computer name». HardwareUUID: the SMBIOS system UUID (shown).
 	MachineID    string `json:"machineId,omitempty"`
 	HardwareUUID string `json:"hwUuid,omitempty"`
+	// AutoSvcs: all services with automatic start (agent 1.0.18+) — the list
+	// to choose from in «Что мониторить» on the administrator's side.
+	AutoSvcs []Service `json:"autoServices,omitempty"`
 
 	// Backups lists folder backups (tasks from the administrator) and
 	// auto-detected backup software (Windows Server Backup, Veeam).

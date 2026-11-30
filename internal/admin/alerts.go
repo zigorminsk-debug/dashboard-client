@@ -72,6 +72,9 @@ func (a *App) logLocked(sev, clientID, title, msg string) {
 
 // raiseLocked creates or updates an alert (a.mu must be held).
 func (a *App) raiseLocked(sp alertSpec) {
+	if sp.AgentID != "" && a.alertOffLocked(sp.AgentID, sp.Key) {
+		return // the group is switched off in «Что мониторить» (watchsel.go)
+	}
 	if sp.ClientID != "" {
 		if c := a.findClient(sp.ClientID); c != nil && c.IsPaused(time.Now()) {
 			return
