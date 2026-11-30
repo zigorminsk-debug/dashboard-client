@@ -148,6 +148,8 @@ func Run(stop <-chan struct{}) error {
 	go scanner.Loop(stop)
 	meter := newNetMeter()
 	go meter.Loop(stop)
+	sec := newSecMonitor()
+	go sec.Loop(stop)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
@@ -168,6 +170,7 @@ func Run(stop <-chan struct{}) error {
 		case <-timer.C:
 		case <-prober.Wake:
 		case <-scanner.Wake:
+		case <-sec.Wake:
 		}
 		if !timer.Stop() {
 			select {
@@ -192,6 +195,7 @@ func Run(stop <-chan struct{}) error {
 		rep.FailoverCapable = true
 		cands.attach(rep)
 		meter.attach(rep, time.Now())
+		sec.attach(rep)
 		if failures > 0 {
 			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
 		}
@@ -221,6 +225,9 @@ func Run(stop <-chan struct{}) error {
 			watch.ok(rep.Hostname, time.Now())
 			if reply.WatchSet {
 				watch.apply(reply.Watch)
+			}
+			if reply.SecuritySet {
+				sec.apply(reply.Security)
 			}
 			if reply.Client != "" {
 				client = reply.Client

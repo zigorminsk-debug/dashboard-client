@@ -1,0 +1,741 @@
+package admin
+
+import (
+	"fmt"
+	"html"
+	"net"
+	"net/http"
+	"sort"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+// Security of the client servers (agents 1.0.10+, see agent/security*.go):
+//   - password guessing: failed logons of the last hour grouped by address
+//     (Security log 4625, RDP log 140); an address with at least
+//     Settings.SecFailsPerHour failures is an attack, except addresses in
+//     the local network that try one or two accounts over the network —
+//     that is usually a saved old password (a mapped drive, a phone);
+//   - a successful logon from an attacking address — critical;
+//   - new administrators: the members of the administrator groups are
+//     compared with the list of the previous report (the first report is
+//     the baseline), plus the events "member added to a group";
+//   - new accounts, cleared logs, antivirus detections, mass lockouts;
+//   - ransomware: a tripped bait file, ransom notes / encrypted files in the
+//     shared folders, all shadow copies deleted;
+//   - new devices in the network (lan.go), optionally for all clients.
+
+const defaultSecFails = 20
+
+// SecState is the security state of an agent kept by the server.
+type SecState struct {
+	Last        *report.SecReport  `json:"last,omitempty"`
+	Admins      []report.SecMember `json:"admins,omitempty"` // members of the admin groups seen last time
+	AdminsBase  bool               `json:"adminsBase,omitempty"`
+	EventCursor time.Time          `json:"eventCursor,omitempty"`
+	LogonCursor time.Time          `json:"logonCursor,omitempty"`
+	// CanaryCursor: bait file events arrive in seconds, the Security log
+	// every few minutes — separate cursors, so that one does not skip the other.
+	CanaryCursor time.Time `json:"canaryCursor,omitempty"`
+	Shadows      int       `json:"shadows"`
+	Journal      []SecNote `json:"journal,omitempty"` // the last 30 days
+}
+
+// SecNote is an entry of the security journal of an agent.
+type SecNote struct {
+	Time time.Time `json:"time"`
+	Sev  string    `json:"sev"` // info | warning | critical
+	Kind string    `json:"kind"`
+	Text string    `json:"text"`
+}
+
+func secFailThreshold(s Settings) int {
+	if s.SecFailsPerHour <= 0 {
+		return defaultSecFails
+	}
+	return s.SecFailsPerHour
+}
+
+// secPrivileged: SIDs of the groups whose new members get an alert;
+// critical = full control of the server or domain.
+func secPrivileged(sid, group string) (bool, bool) {
+	sid = strings.ToUpper(strings.TrimSpace(sid))
+	switch sid {
+	case "S-1-5-32-544", "S-1-5-32-548", "S-1-5-32-549", "S-1-5-32-551":
+		return true, true // Administrators, Account/Server/Backup Operators
+	case "S-1-5-32-555", "S-1-5-32-578":
+		return true, false // Remote Desktop Users, Hyper-V Administrators
+	}
+	for _, rid := range []string{"-512", "-518", "-519", "-520"} {
+		if strings.HasPrefix(sid, "S-1-5-21-") && strings.HasSuffix(sid, rid) {
+			return true, true // Domain/Schema/Enterprise Admins, Group Policy Creator Owners
+		}
+	}
+	if sid == "" { // older systems: by name
+		g := strings.ToLower(group)
+		for _, w := range []string{"administrators", "администраторы", "domain admins", "администраторы домена", "enterprise admins"} {
+			if strings.HasSuffix(g, w) {
+				return true, true
+			}
+		}
+	}
+	return false, false
+}
+
+// isPrivateIP: local network addresses (also link-local and CGNAT).
+func isPrivateIP(s string) bool {
+	ip := net.ParseIP(strings.TrimSpace(s))
+	if ip == nil {
+		return false
+	}
+	if ip.IsPrivate() || ip.IsLoopback() || ip.IsLinkLocalUnicast() {
+		return true
+	}
+	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1]&0xC0 == 64 {
+		return true
+	}
+	return false
+}
+
+// secAttackKind classifies failures from one address: "" — below the
+// threshold or ignored, "stale" — probably a saved old password, "attack".
+func secAttackKind(f report.SecFail, thr int, ignore string) string {
+	if f.Count < thr {
+		return ""
+	}
+	if f.IP != "" && matchIgnored(f.IP, ignore) {
+		return ""
+	}
+	rdp := false
+	for _, t := range f.Types {
+		if t == 10 {
+			rdp = true
+		}
+	}
+	local := f.IP == "" || isPrivateIP(f.IP)
+	if local && !rdp && len(f.Users) <= 2 {
+		return "stale"
+	}
+	return "attack"
+}
+
+func secTypes(types []int) string {
+	var out []string
+	for _, t := range types {
+		switch t {
+		case 10:
+			out = append(out, "RDP")
+		case 3:
+			out = append(out, "сеть/NLA")
+		case 8:
+			out = append(out, "открытый пароль")
+		}
+	}
+	return strings.Join(out, ", ")
+}
+
+func secSource(f report.SecFail) string {
+	s := f.IP
+	if s == "" {
+		s = "адрес не записан"
+	}
+	if f.Workstation != "" {
+		s += " (" + f.Workstation + ")"
+	}
+	return s
+}
+
+func (st *SecState) note(now time.Time, sev, kind, text string) {
+	st.Journal = append(st.Journal, SecNote{Time: now, Sev: sev, Kind: kind, Text: text})
+	keep := st.Journal[:0]
+	for _, n := range st.Journal {
+		if now.Sub(n.Time) < 30*24*time.Hour {
+			keep = append(keep, n)
+		}
+	}
+	st.Journal = keep
+	if len(st.Journal) > 300 {
+		st.Journal = st.Journal[len(st.Journal)-300:]
+	}
+}
+
+func (a *App) secOffFor(clientID string, s Settings) bool {
+	if s.SecOff {
+		return true
+	}
+	c := a.findClient(clientID)
+	return c != nil && c.SecOff
+}
+
+// secSettingsFor are the options sent to the agent.
+func (a *App) secSettingsFor(c *Client, s Settings) *report.SecSettings {
+	o := &report.SecSettings{Off: s.SecOff, CanaryOff: s.SecCanaryOff}
+	if c != nil {
+		o.Off = o.Off || c.SecOff
+		o.CanaryOff = o.CanaryOff || c.SecCanaryOff
+	}
+	return o
+}
+
+// analyzeSecurityLocked turns the security part of a report into alerts.
+// Non-one-shot alert keys are added to keep (analyzeLocked resolves the rest).
+func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title string, keep map[string]bool, now time.Time) {
+	if a.secOffFor(rec.ClientID, s) {
+		return
+	}
+	r := rec.Report.Security
+	st := rec.Sec
+	if r == nil {
+		// a report without the security part (agent just started or old):
+		// keep the alerts of the previous data for a while
+		if st != nil && st.Last != nil && now.Sub(st.Last.At) < 20*time.Minute {
+			keep[prefix+"brute"], keep[prefix+"ransom"] = true, true
+		}
+		return
+	}
+	rec.Report.Security = nil // kept in rec.Sec.Last
+	if st == nil {
+		st = &SecState{Shadows: -1}
+		rec.Sec = st
+	}
+	first := st.Last == nil
+	st.Last = r
+	raise := func(key, sev, t, msg string, oneShot bool) {
+		if !oneShot {
+			keep[key] = true
+		}
+		a.raiseLocked(alertSpec{Key: key, ClientID: rec.ClientID, AgentID: rec.ID, Severity: sev, Title: title + ": " + t, Message: msg, OneShot: oneShot})
+	}
+
+	// 1. password guessing
+	thr := secFailThreshold(s)
+	var attacks []report.SecFail
+	total := 0
+	for _, f := range r.Attacks {
+		if secAttackKind(f, thr, s.SecIgnoreIPs) == "attack" {
+			attacks = append(attacks, f)
+			total += f.Count
+		}
+	}
+	if len(attacks) > 0 {
+		sort.Slice(attacks, func(i, j int) bool { return attacks[i].Count > attacks[j].Count })
+		var parts []string
+		for i, f := range attacks {
+			if i == 5 {
+				parts = append(parts, fmt.Sprintf("и ещё адресов: %d", len(attacks)-5))
+				break
+			}
+			p := fmt.Sprintf("%s — %d (%s", secSource(f), f.Count, secTypes(f.Types))
+			if len(f.Users) > 0 {
+				p += "; учётные записи: " + strings.Join(f.Users, ", ")
+			}
+			parts = append(parts, p+")")
+		}
+		sev := "warning"
+		if total >= 10*thr {
+			sev = "critical"
+		}
+		raise(prefix+"brute", sev, fmt.Sprintf("подбор паролей (%d попыток за час)", total),
+			"Неудачные входы за последний час: "+strings.Join(parts, "; ")+
+				". Что сделать: не публикуйте RDP в интернет (только через VPN), заблокируйте адреса на роутере, включите политику блокировки учётных записей, проверьте сложность паролей.", false)
+	}
+
+	// 2. a successful logon from an attacking address
+	attackIP := map[string]report.SecFail{}
+	for _, f := range attacks {
+		if f.IP != "" {
+			attackIP[f.IP] = f
+		}
+	}
+	newestLogon := st.LogonCursor
+	for _, l := range r.Logons {
+		if !l.Time.After(st.LogonCursor) {
+			continue
+		}
+		if l.Time.After(newestLogon) {
+			newestLogon = l.Time
+		}
+		f, ok := attackIP[l.IP]
+		if !ok || l.AfterFails == 0 {
+			continue
+		}
+		msg := fmt.Sprintf("%s: вход пользователя %s с адреса %s (%s) после %d неудачных попыток с этого адреса за час. Возможно, пароль подобран! Немедленно смените пароль %s, завершите его сеансы, заблокируйте адрес и проверьте сервер.",
+			l.Time.Local().Format("02.01 15:04"), l.User, l.IP, logonTypeText(l.Type), f.Count, l.User)
+		st.note(now, "critical", "breach", msg)
+		raise(prefix+"breach:"+l.IP+":"+strings.ToLower(l.User), "critical", "успешный вход после подбора пароля", msg, true)
+	}
+	st.LogonCursor = newestLogon
+
+	// 3. discrete events (once each)
+	newest, newestCanary := st.EventCursor, st.CanaryCursor
+	var canary, cleared, av, lockouts []report.SecEvent
+	for _, e := range r.Events {
+		if e.Kind == "canary" {
+			if e.Time.After(st.CanaryCursor) {
+				canary = append(canary, e)
+				if e.Time.After(newestCanary) {
+					newestCanary = e.Time
+				}
+			}
+			continue
+		}
+		if !e.Time.After(st.EventCursor) {
+			continue
+		}
+		if e.Time.After(newest) {
+			newest = e.Time
+		}
+		when := e.Time.Local().Format("02.01 15:04")
+		switch e.Kind {
+		case "log-cleared":
+			cleared = append(cleared, e)
+		case "av":
+			av = append(av, e)
+		case "lockout":
+			lockouts = append(lockouts, e)
+			st.note(now, "info", e.Kind, fmt.Sprintf("%s: заблокирована учётная запись %s (компьютер, откуда входили: %s)", when, e.User, orDash(e.Detail)))
+		case "service":
+			st.note(now, "info", e.Kind, fmt.Sprintf("%s: установлена служба %s (учётная запись %s)", when, trimRunes(e.Detail, 200), orDash(e.User)))
+		case "user-created":
+			msg := fmt.Sprintf("%s: создана учётная запись %s, кем: %s", when, e.User, orDash(e.By))
+			st.note(now, "warning", e.Kind, msg)
+			if !first && !strings.HasSuffix(e.User, "$") {
+				raise(prefix+"newuser:"+strings.ToLower(e.User), "warning", "создана учётная запись "+e.User, msg+". Если это не вы и не коллеги — учётную запись мог создать злоумышленник.", true)
+			}
+		case "group-add":
+			priv, crit := secPrivileged(e.SID, e.Group)
+			msg := fmt.Sprintf("%s: %s добавлен в группу %s, кем: %s", when, e.User, e.Group, orDash(e.By))
+			sev := "info"
+			if priv {
+				sev = "warning"
+				if crit {
+					sev = "critical"
+				}
+			}
+			st.note(now, sev, e.Kind, msg)
+			if priv && !first {
+				raise(prefix+"newadmin:"+strings.ToLower(e.User), sev, "новый член группы "+e.Group+": "+e.User, msg+". Если это не плановое изменение — немедленно проверьте сервер.", true)
+			}
+		}
+	}
+	st.EventCursor, st.CanaryCursor = newest, newestCanary
+	if len(canary) > 0 {
+		var files []string
+		for _, e := range canary {
+			files = append(files, e.Detail)
+		}
+		msg := "Контрольные файлы-приманки: " + strings.Join(files, "; ") +
+			". Так ведут себя программы-шифровальщики. Немедленно отключите сервер от сети (или остановите общий доступ к папкам), найдите процесс/пользователя, изменяющего файлы, проверьте резервные копии."
+		st.note(now, "critical", "canary", msg)
+		raise(prefix+"canary:"+newestCanary.Format(time.RFC3339Nano), "critical", "ПРИЗНАКИ ШИФРОВАЛЬЩИКА — изменён контрольный файл", msg, true)
+	}
+	if len(cleared) > 0 && !first {
+		var logs []string
+		for _, e := range cleared {
+			logs = append(logs, fmt.Sprintf("%s (%s, кем: %s)", orDash(e.Detail), e.Time.Local().Format("02.01 15:04"), orDash(e.By)))
+		}
+		msg := "Очищены журналы Windows: " + strings.Join(logs, "; ") + ". Злоумышленники стирают журналы, чтобы скрыть следы. Если это делал не администратор — проверьте сервер."
+		sev := "warning"
+		for _, e := range cleared {
+			if e.ID == 1102 {
+				sev = "critical"
+			}
+		}
+		st.note(now, sev, "log-cleared", msg)
+		raise(prefix+"logclear:"+newest.Format(time.RFC3339Nano), sev, "очищен журнал событий", msg, true)
+	} else if len(cleared) > 0 {
+		st.note(now, "warning", "log-cleared", fmt.Sprintf("За сутки до подключения очищались журналы: %d", len(cleared)))
+	}
+	if len(av) > 0 {
+		var th []string
+		for i, e := range av {
+			if i == 5 {
+				th = append(th, fmt.Sprintf("и ещё %d", len(av)-5))
+				break
+			}
+			th = append(th, trimRunes(e.Detail, 160))
+		}
+		msg := "Антивирус обнаружил угрозы: " + strings.Join(th, "; ")
+		st.note(now, "warning", "av", msg)
+		if !first {
+			raise(prefix+"avthreat:"+newest.Format(time.RFC3339Nano), "warning", "антивирус обнаружил угрозу", msg+". Проверьте, удалена ли угроза, и откуда она появилась.", true)
+		}
+	}
+	if users := uniqueUsers(lockouts); len(users) >= 3 && !first {
+		raise(prefix+"lockouts:"+newest.Format(time.RFC3339Nano), "warning", fmt.Sprintf("массовая блокировка учётных записей (%d)", len(users)),
+			"Заблокированы учётные записи: "+strings.Join(users, ", ")+". Так бывает при переборе паролей по многим учётным записям (password spraying).", true)
+	}
+
+	// 4. new administrators: compare with the previous list
+	if r.AdminsOK && len(r.Admins) > 0 {
+		if !st.AdminsBase {
+			st.Admins, st.AdminsBase = r.Admins, true
+			st.note(now, "info", "admins", fmt.Sprintf("Запомнен список администраторов: %d", len(r.Admins)))
+		} else {
+			key := func(m report.SecMember) string { return strings.ToLower(m.Group + "|" + m.Name) }
+			old := map[string]bool{}
+			for _, m := range st.Admins {
+				old[key(m)] = true
+			}
+			cur := map[string]bool{}
+			for _, m := range r.Admins {
+				cur[key(m)] = true
+				if old[key(m)] {
+					continue
+				}
+				msg := fmt.Sprintf("В группе «%s» появился %s. Если это не вы и не коллеги — злоумышленник мог получить права администратора: удалите учётную запись из группы, смените пароли администраторов, проверьте сервер.", m.Group, m.Name)
+				st.note(now, "critical", "admins", "Новый администратор: "+m.Name+" (группа «"+m.Group+"»)")
+				raise(prefix+"newadmin:"+strings.ToLower(m.Name), "critical", "новый администратор "+m.Name, msg, true)
+			}
+			for _, m := range st.Admins {
+				if !cur[key(m)] {
+					st.note(now, "info", "admins", "Удалён из группы «"+m.Group+"»: "+m.Name)
+					a.logLocked("info", rec.ClientID, title+": удалён из группы «"+m.Group+"» — "+m.Name, "")
+				}
+			}
+			st.Admins = r.Admins
+		}
+	}
+
+	// 5. ransomware: shadow copies, ransom notes, encrypted files
+	if r.Shadows >= 0 {
+		if st.Shadows > 0 && r.Shadows == 0 {
+			msg := fmt.Sprintf("Было теневых копий (предыдущих версий файлов): %d, теперь — ни одной. Шифровальщики удаляют их перед шифрованием (vssadmin delete shadows). Если вы не отключали защиту — немедленно проверьте сервер.", st.Shadows)
+			st.note(now, "critical", "shadows", msg)
+			raise(prefix+"shadows:"+now.Format(time.RFC3339), "critical", "удалены все теневые копии", msg, true)
+		} else if st.Shadows >= 6 && r.Shadows <= st.Shadows/3 {
+			st.note(now, "warning", "shadows", fmt.Sprintf("Теневых копий стало меньше: было %d, теперь %d", st.Shadows, r.Shadows))
+		}
+		st.Shadows = r.Shadows
+	}
+	if len(r.Ransom) > 0 {
+		var parts []string
+		for _, x := range r.Ransom {
+			p := x.Folder + ": "
+			if len(x.Notes) > 0 {
+				p += "записки с требованием выкупа " + strings.Join(baseNames(x.Notes), ", ")
+			}
+			if x.EncFiles > 0 {
+				if len(x.Notes) > 0 {
+					p += "; "
+				}
+				p += fmt.Sprintf("файлов с расширениями шифровальщиков: %d (%s)", x.EncFiles, strings.Join(baseNames(x.Samples), ", "))
+			}
+			parts = append(parts, p)
+		}
+		raise(prefix+"ransom", "critical", "ПРИЗНАКИ ШИФРОВАЛЬЩИКА в общих папках", strings.Join(parts, "; ")+
+			". Немедленно отключите сервер от сети, не перезагружайте его, свяжитесь с ответственным за безопасность; восстановление — из резервной копии.", false)
+	}
+}
+
+func baseNames(paths []string) []string {
+	var out []string
+	for _, p := range paths {
+		if i := strings.LastIndexAny(p, `\/`); i >= 0 {
+			p = p[i+1:]
+		}
+		out = append(out, p)
+	}
+	return out
+}
+
+func uniqueUsers(ev []report.SecEvent) []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, e := range ev {
+		k := strings.ToLower(e.User)
+		if e.User != "" && !seen[k] {
+			seen[k] = true
+			out = append(out, e.User)
+		}
+	}
+	return out
+}
+
+func logonTypeText(t int) string {
+	switch t {
+	case 10:
+		return "RDP"
+	case 3:
+		return "по сети"
+	case 2:
+		return "локально"
+	}
+	return fmt.Sprintf("тип %d", t)
+}
+
+// ---------------------------------------------------------------- views
+
+// SecFailView is a group of failed logons with its classification.
+type SecFailView struct {
+	report.SecFail
+	Kind  string `json:"kind"` // attack | stale | ""
+	Local bool   `json:"local"`
+}
+
+// SecView is the security summary of an agent (agent page, Reports).
+type SecView struct {
+	AgentID   string             `json:"agentId"`
+	Host      string             `json:"host"`
+	ClientID  string             `json:"clientId,omitempty"`
+	Client    string             `json:"client,omitempty"`
+	At        time.Time          `json:"at"`
+	Off       bool               `json:"off,omitempty"`
+	Status    string             `json:"status"` // ok | warn | bad | none
+	Problems  []string           `json:"problems,omitempty"`
+	Hints     []string           `json:"hints,omitempty"`
+	Failed    int                `json:"failed"`
+	Fails     []SecFailView      `json:"fails,omitempty"`
+	Logons    []report.SecLogon  `json:"logons,omitempty"`
+	Admins    []report.SecMember `json:"admins,omitempty"`
+	AdminsOK  bool               `json:"adminsOk"`
+	Shadows   int                `json:"shadows"`
+	RDP       *report.SecRDP     `json:"rdp,omitempty"`
+	Audit     *bool              `json:"audit,omitempty"`
+	Canaries  []report.SecCanary `json:"canaries,omitempty"`
+	Ransom    []report.SecRansom `json:"ransom,omitempty"`
+	Journal   []SecNote          `json:"journal,omitempty"`
+	Errors    []string           `json:"errors,omitempty"`
+	Threshold int                `json:"threshold"`
+}
+
+// secViewLocked builds the summary; nil when the agent sent no security
+// data (older agent).
+func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
+	v := &SecView{AgentID: rec.ID, Host: rec.Hostname, ClientID: rec.ClientID, Client: a.clientName(rec.ClientID), Threshold: secFailThreshold(s), Shadows: -1, Status: "none"}
+	if a.secOffFor(rec.ClientID, s) {
+		v.Off = true
+		return v
+	}
+	st := rec.Sec
+	if st == nil || st.Last == nil {
+		return v
+	}
+	r := st.Last
+	v.At, v.Failed, v.Logons, v.Admins, v.AdminsOK, v.Shadows, v.RDP, v.Audit = r.At, r.FailedTotal, r.Logons, r.Admins, r.AdminsOK, r.Shadows, r.RDP, r.LogonAudit
+	v.Canaries, v.Ransom, v.Errors = r.Canaries, r.Ransom, r.Errors
+	v.Status = "ok"
+	bad := func(p string) { v.Problems = append(v.Problems, p); v.Status = "bad" }
+	warn := func(p string) {
+		v.Problems = append(v.Problems, p)
+		if v.Status == "ok" {
+			v.Status = "warn"
+		}
+	}
+	stale := now.Sub(r.At) > 30*time.Minute
+	attackN, attackSum := 0, 0
+	for _, f := range r.Attacks {
+		k := secAttackKind(f, v.Threshold, s.SecIgnoreIPs)
+		v.Fails = append(v.Fails, SecFailView{SecFail: f, Kind: k, Local: f.IP == "" || isPrivateIP(f.IP)})
+		switch k {
+		case "attack":
+			attackN++
+			attackSum += f.Count
+		case "stale":
+			v.Hints = append(v.Hints, fmt.Sprintf("С %s %d неудачных входов (%s) — вероятно, сохранён старый пароль (подключённый диск, телефон, служба).", secSource(f), f.Count, strings.Join(f.Users, ", ")))
+		}
+	}
+	if attackN > 0 && !stale {
+		bad(fmt.Sprintf("Подбор паролей: %d попыток за час с %d адр.", attackSum, attackN))
+	}
+	if len(r.Ransom) > 0 {
+		bad("Признаки шифровальщика в общих папках")
+	}
+	tripped := 0
+	for _, c := range r.Canaries {
+		if c.State != "ok" && c.State != "error" {
+			tripped++
+		}
+	}
+	if tripped > 0 {
+		bad(fmt.Sprintf("Сработали контрольные файлы: %d", tripped))
+	}
+	for _, l := range r.Logons {
+		if l.AfterFails > 0 {
+			for _, f := range v.Fails {
+				if f.Kind == "attack" && f.IP == l.IP {
+					bad("Успешный вход " + l.User + " с атакующего адреса " + l.IP)
+				}
+			}
+		}
+	}
+	if r.Shadows == 0 && st.Shadows == 0 {
+		v.Hints = append(v.Hints, "Нет теневых копий (предыдущих версий файлов): включите их на томах с данными — это быстрый способ восстановить файлы после ошибки или шифровальщика.")
+	}
+	if r.RDP != nil && r.RDP.Enabled && !r.RDP.NLA {
+		warn("RDP без проверки подлинности на уровне сети (NLA)")
+	}
+	if r.LogonAudit != nil && !*r.LogonAudit {
+		v.Hints = append(v.Hints, "Аудит неудачных входов выключен — подбор паролей виден только по журналу RDP. Включите: auditpol /set /subcategory:{0CCE9215-69AE-11D9-BED3-505054503030} /failure:enable")
+	}
+	if stale {
+		warn("Данные безопасности устарели (" + humanDuration(now.Sub(r.At)) + ")")
+	}
+	// recent journal (7 days), newest first
+	for i := len(st.Journal) - 1; i >= 0; i-- {
+		n := st.Journal[i]
+		if now.Sub(n.Time) > 7*24*time.Hour || len(v.Journal) >= 50 {
+			break
+		}
+		v.Journal = append(v.Journal, n)
+		if n.Sev == "critical" && now.Sub(n.Time) < 24*time.Hour && v.Status != "bad" {
+			warn("За сутки: " + trimRunes(n.Text, 140))
+		}
+	}
+	return v
+}
+
+// LanNewView: unreviewed new devices of a client.
+type LanNewView struct {
+	ClientID string       `json:"clientId"`
+	Client   string       `json:"client"`
+	Devices  []*LanDevice `json:"devices"`
+}
+
+func (a *App) apiSecurity(w http.ResponseWriter) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	s := a.data.Settings
+	now := time.Now()
+	items := []*SecView{}
+	for _, rec := range a.agents {
+		if rec.Source == "zabbix" {
+			continue
+		}
+		items = append(items, a.secViewLocked(rec, s, now))
+	}
+	rank := map[string]int{"bad": 0, "warn": 1, "ok": 2, "none": 3}
+	sort.Slice(items, func(i, j int) bool {
+		if rank[items[i].Status] != rank[items[j].Status] {
+			return rank[items[i].Status] < rank[items[j].Status]
+		}
+		if items[i].Client != items[j].Client {
+			return items[i].Client < items[j].Client
+		}
+		return items[i].Host < items[j].Host
+	})
+	lan := []LanNewView{}
+	for _, c := range a.sortedClients() {
+		ls := a.lan[c.ID]
+		if ls == nil {
+			continue
+		}
+		v := LanNewView{ClientID: c.ID, Client: c.Name}
+		for _, d := range ls.Devices {
+			if d.New {
+				v.Devices = append(v.Devices, d)
+			}
+		}
+		if len(v.Devices) > 0 {
+			lan = append(lan, v)
+		}
+	}
+	writeJSON(w, map[string]interface{}{"items": items, "lan": lan, "threshold": secFailThreshold(s), "off": s.SecOff})
+}
+
+// securityText is the answer to /security in Telegram.
+func (a *App) securityText() string {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	s := a.data.Settings
+	if s.SecOff {
+		return "🛡 Проверки безопасности выключены в настройках"
+	}
+	now := time.Now()
+	var bad, warn []string
+	ok, none := 0, 0
+	for _, rec := range a.agents {
+		if rec.Source == "zabbix" {
+			continue
+		}
+		v := a.secViewLocked(rec, s, now)
+		line := html.EscapeString(a.agentTitle(rec)) + ": " + html.EscapeString(strings.Join(v.Problems, "; "))
+		switch v.Status {
+		case "bad":
+			bad = append(bad, "🔴 "+line)
+		case "warn":
+			warn = append(warn, "🟡 "+line)
+		case "ok":
+			ok++
+		default:
+			none++
+		}
+	}
+	sort.Strings(bad)
+	sort.Strings(warn)
+	var b strings.Builder
+	b.WriteString("🛡 <b>Безопасность серверов</b>\n")
+	if len(bad)+len(warn) == 0 {
+		b.WriteString("🟢 Признаков атак нет")
+	}
+	for _, l := range append(bad, warn...) {
+		b.WriteString(l + "\n")
+	}
+	fmt.Fprintf(&b, "\nБез замечаний: %d", ok)
+	if none > 0 {
+		fmt.Fprintf(&b, " · нет данных (старый агент или выключено): %d", none)
+	}
+	newDev := 0
+	for _, ls := range a.lan {
+		for _, d := range ls.Devices {
+			if d.New {
+				newDev++
+			}
+		}
+	}
+	if newDev > 0 {
+		fmt.Fprintf(&b, "\nНовых устройств в сетях клиентов (не просмотрены): %d", newDev)
+	}
+	return b.String()
+}
+
+// secDailyLinesLocked: security events of the last 24 hours for the daily
+// summary.
+func (a *App) secDailyLinesLocked(now time.Time) []string {
+	var out []string
+	for _, rec := range a.agents {
+		if rec.Sec == nil {
+			continue
+		}
+		crit, brute := 0, false
+		for _, n := range rec.Sec.Journal {
+			if now.Sub(n.Time) < 24*time.Hour && n.Sev == "critical" {
+				crit++
+			}
+		}
+		for _, al := range a.alerts {
+			if al.Active && al.Key == "agent:"+rec.ID+":brute" {
+				brute = true
+			}
+		}
+		if crit == 0 && !brute {
+			continue
+		}
+		p := a.agentTitle(rec) + ":"
+		if brute {
+			p += " подбор паролей"
+		}
+		if crit > 0 {
+			p += fmt.Sprintf(" критических событий %d", crit)
+		}
+		out = append(out, p)
+	}
+	sort.Strings(out)
+	return out
+}
+
+// isRandomMAC: a locally administered address — phones and laptops use
+// random addresses for Wi-Fi networks (privacy), they change regularly.
+func isRandomMAC(mac string) bool {
+	m := strings.TrimSpace(mac)
+	if len(m) < 2 {
+		return false
+	}
+	switch strings.ToUpper(m[1:2]) {
+	case "2", "6", "A", "E":
+		return true
+	}
+	return false
+}

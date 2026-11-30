@@ -302,8 +302,11 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 		title := fmt.Sprintf("%s: новое устройство в сети — %s", c.Name, devTitle(d))
 		detail := "Найдено агентом " + rec.Hostname + ". MAC: " + orDash(d.MAC) + ", производитель: " + orDash(d.Vendor) +
 			". Если устройство знакомо — отметьте его «Известное» на вкладке «Устройства» клиента или добавьте в мониторинг."
+		if isRandomMAC(d.MAC) {
+			detail += " Адрес MAC случайный (так делают телефоны и ноутбуки в Wi-Fi) — для всех клиентов тревога по таким устройствам не поднимается."
+		}
 		a.logLocked("warning", c.ID, title, detail)
-		if c.LanAlerts {
+		if c.LanAlerts || (a.data.Settings.SecLanAll && !c.SecOff && !isRandomMAC(d.MAC)) {
 			a.raiseLocked(alertSpec{Key: "lan:" + c.ID + ":" + d.Key, ClientID: c.ID, Severity: "warning", Title: title, Message: detail})
 		}
 	}

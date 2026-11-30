@@ -753,7 +753,9 @@ views.edit = {
         <h3 style="margin-top:16px">Локальная сеть клиента</h3>
         <p class="small muted">Принтеры, камеры, коммутаторы и другие устройства без белого IP проверяет агент NetMonitor на сервере клиента: выберите у узла подключение «Через агента». Агент также раз в час находит все устройства сети — они видны на вкладке «Устройства» карточки клиента.</p>
         <div class="row"><label class="chk"><input type="checkbox" data-k="lanScanOff" data-inv="1" ${c.lanScanOff ? '' : 'checked'}> Агент сканирует локальную сеть</label>
-        <label class="chk"><input type="checkbox" data-k="lanAlerts" ${c.lanAlerts ? 'checked' : ''}> Тревога при появлении нового устройства</label></div></div>
+        <label class="chk"><input type="checkbox" data-k="lanAlerts" ${c.lanAlerts ? 'checked' : ''}> Тревога при появлении нового устройства</label></div>
+        <div class="row"><label class="chk"><input type="checkbox" data-k="secOff" data-inv="1" ${c.secOff ? '' : 'checked'}> Проверки безопасности серверов</label>
+        <label class="chk"><input type="checkbox" data-k="secCanaryOff" data-inv="1" ${c.secCanaryOff ? '' : 'checked'}> Контрольные файлы-приманки в общих папках</label></div></div>
       <div class="card section"><h2>Информация для устранения сбоев</h2>
         <div class="grid3">${f('isp', 'Интернет-провайдер', 'Белтелеком / А1 / МТС…')}${f('ispPhone', 'Телефон техподдержки провайдера', '123')}${f('ispContract', 'Номер договора / лицевой счёт у провайдера')}</div>
         <div class="grid2" style="margin-top:12px">${ta('instructions', '⚡ Что делать при сбое (порядок действий)', '1. Позвонить ...\n2. Попросить перезагрузить роутер (серый шкаф в коридоре)\n3. Если не помогло — звонить провайдеру ...')}
@@ -968,6 +970,7 @@ views.agent = {
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
           ${netCard(a)}
+          ${secCard(d.security, a)}
           <div class="card"><h2>Процессы (память)</h2><table>${(r.topProcs || []).map(p => `<tr><td>${esc(p.name)}</td><td style="text-align:right">${p.memMB.toFixed(0)} МБ</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
           ${(r.errors || []).length ? `<div class="card"><h2>Ошибки сбора</h2><div class="small pre">${esc(r.errors.join('\n'))}</div></div>` : ''}
           <div class="card"><button class="btn danger sm" id="ag-del">Удалить агента из списка</button></div>
@@ -1060,6 +1063,13 @@ const SETTINGS = [
     ['telegramToken', 'Токен бота (от @BotFather)', 'password'],
     ['telegramChat', 'Chat ID (ваш или группы; несколько — через запятую). Команды принимаются только из этих чатов', 'text'],
     ['telegramDaily', 'Ежедневная сводка в (ЧЧ:ММ, пусто — не отправлять)', 'time'],
+  ]],
+  ['Безопасность (агенты 1.0.10+)', [
+    ['secOff', 'Проверять безопасность серверов: подбор паролей, новые администраторы, признаки шифровальщика, очистка журналов', 'boolinv'],
+    ['secFailsPerHour', 'Подбор паролей: тревога при N и более неудачных входах за час с одного адреса (0 — 20)', 'number'],
+    ['secIgnoreIps', 'Не считать атакой адреса (через запятую, * в конце — начало адреса, например 192.168.5.*)', 'text'],
+    ['secCanaryOff', 'Контрольные файлы-приманки в общих папках серверов (скрытый файл «!NetMonitor-canary-ИМЯ.docx»; его изменение — первый признак шифровальщика)', 'boolinv'],
+    ['secLanAll', 'Тревога о новом устройстве в сети у всех клиентов (кроме устройств со случайным MAC — телефоны в Wi-Fi)', 'bool'],
   ]],
   ['SSL-сертификаты и домены', [
     ['certWarnDays', 'Предупреждать, когда до окончания осталось дней (плюс напоминание за 14)', 'number'],
@@ -1587,6 +1597,8 @@ views.reports = {
     $('#view').innerHTML = `<div class="toolbar"><h1>Отчёты</h1></div>
       <div class="card section" id="bj-card"><div class="row"><h2 style="margin:0">Резервные копии всех клиентов</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="bj-bad" ${S.bjBad ? 'checked' : ''}> только проблемы</label></div><div id="bj" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="sec-card"><div class="row"><h2 style="margin:0">Безопасность серверов</h2><span class="grow"></span>
+        <label class="chk small"><input type="checkbox" id="sec-bad" ${S.secBad !== false ? 'checked' : ''}> только замечания</label></div><div id="sec" class="muted small">Загрузка…</div></div>
       <div class="card section" id="isp-card"><div class="row"><h2 style="margin:0">Качество интернета у клиентов</h2><span class="grow"></span>
         <div class="chips" id="isp-period">${[[1, '24 ч'], [7, 'Неделя'], [30, 'Месяц']].map(([d, t]) => `<span class="chip ${d === (S.ispDays || 7) ? 'active' : ''}" data-isp-days="${d}">${t}</span>`).join('')}</div>
         <label class="chk small"><input type="checkbox" id="isp-bad" ${S.ispBad ? 'checked' : ''}> только проблемы</label></div><div id="isp" class="muted small">Загрузка…</div></div>
@@ -1605,7 +1617,8 @@ views.reports = {
     $$('[data-isp-days]').forEach(b => b.onclick = () => { S.ispDays = +b.dataset.ispDays; $$('[data-isp-days]').forEach(x => x.classList.toggle('active', x === b)); this.isp(); });
     $('#isp-bad').onchange = e => { S.ispBad = e.target.checked; this.isp(); };
     $('#fc-all').onchange = e => { S.fcAll = e.target.checked; this.fc(); };
-    this.jobs(); this.isp(); this.fc();
+    $('#sec-bad').onchange = e => { S.secBad = e.target.checked; this.sec(); };
+    this.jobs(); this.sec(); this.isp(); this.fc();
   },
   async isp() {
     let d;
@@ -1633,6 +1646,29 @@ views.reports = {
         <td><span class="badge ${V[x.verdict]}">${esc(x.verdictText)}</span>${(x.problems || []).length ? `<div class="small muted">${esc(x.problems.join(', '))}</div>` : ''}</td>
         <td>${x.verdict !== 'none' ? `<button class="btn sm" data-isp-rep="${x.clientId}" title="Печатный отчёт для обращения к провайдеру">📄</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="muted">Проблем нет.</div>'}`;
     $$('[data-isp-rep]').forEach(b => b.onclick = () => window.open(`/api/isp/report?client=${b.dataset.ispRep}&days=${Math.max(days, 7)}`, '_blank'));
+  },
+  async sec() {
+    let d;
+    try { d = await api('GET', 'security'); } catch (e) { if ($('#sec')) $('#sec').textContent = e.message; return; }
+    const el = $('#sec'); if (!el) return;
+    if (d.off) { el.innerHTML = 'Проверки безопасности выключены в настройках («Безопасность»).'; return; }
+    const all = d.items || [], probs = all.filter(x => x.status === 'bad' || x.status === 'warn');
+    const none = all.filter(x => x.status === 'none' && !x.off).length;
+    const list = S.secBad !== false ? probs : all;
+    const lanN = (d.lan || []).reduce((t, x) => t + x.devices.length, 0);
+    if (!all.length) { el.innerHTML = 'Агентов пока нет — данные безопасности собирает агент NetMonitor 1.0.10+ на серверах Windows.'; return; }
+    el.classList.remove('muted', 'small');
+    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Серверов: ${all.length}; ${probs.length ? `<b style="color:var(--err)">с замечаниями ${probs.length}</b>` : '<b style="color:var(--ok)">признаков атак нет</b>'}${none ? ` · нет данных (агент старше 1.0.10 или выключено): ${none}` : ''}.
+        Подбор паролей — от ${d.threshold} неудачных входов за час с одного адреса; новые администраторы, шифровальщики (контрольные файлы, записки о выкупе, удаление теневых копий), очистка журналов.</div>
+      ${list.length ? `<table><tr><th>Клиент · сервер</th><th>Неудачных входов за час</th><th>Администраторы</th><th>Теневые копии</th><th>RDP</th><th>Состояние</th></tr>
+      ${list.map(x => `<tr><td>${x.clientId ? `<a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a>` : '<span class="muted">без клиента</span>'}<div class="small"><a href="#/agent/${x.agentId}">${esc(x.host)}</a></div></td>
+        <td>${x.status === 'none' ? '—' : `<b class="${(x.fails || []).some(f => f.kind === 'attack') ? 'errc' : ''}">${x.failed}</b>${(x.fails || []).filter(f => f.kind === 'attack').slice(0, 3).map(f => `<div class="small mono">${esc(f.ip || f.workstation || '?')} — ${f.count}</div>`).join('')}`}</td>
+        <td>${x.adminsOk ? (x.admins || []).length : '—'}</td>
+        <td>${x.shadows >= 0 ? `<span class="${x.shadows === 0 ? 'warnc' : ''}">${x.shadows}</span>` : '—'}</td>
+        <td class="small">${x.rdp ? (x.rdp.enabled ? `порт ${x.rdp.port}${x.rdp.nla ? '' : ' · <span class="warnc">без NLA</span>'}` : 'выключен') : '—'}</td>
+        <td>${x.off ? '<span class="badge">выключено</span>' : x.status === 'none' ? '<span class="muted small">нет данных</span>' : `<span class="badge ${{ ok: 'ok', warn: 'warn', bad: 'err' }[x.status]}">${{ ok: 'норма', warn: 'внимание', bad: 'угроза' }[x.status]}</span>${(x.problems || []).length ? `<div class="small muted">${esc(x.problems.join('; '))}</div>` : ''}`}</td></tr>`).join('')}</table>` : '<div class="muted">Замечаний нет.</div>'}
+      ${lanN ? `<h3>Новые устройства в сетях клиентов (${lanN})</h3><div class="small muted" style="margin-bottom:6px">Устройства, появившиеся после первого сканирования и ещё не отмеченные как известные. Отметить — на вкладке «Устройства» в карточке клиента.</div>
+        <table><tr><th>Клиент</th><th>Устройства</th></tr>${d.lan.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a></td><td class="small">${x.devices.slice(0, 8).map(v => `${esc(v.ip)}${v.name ? ' (' + esc(v.name) + ')' : ''}${v.vendor ? ' · ' + esc(v.vendor) : ''} <span class="muted">с ${fmtTime(v.firstSeen)}</span>`).join('<br>')}${x.devices.length > 8 ? `<br>… и ещё ${x.devices.length - 8}` : ''}</td></tr>`).join('')}</table>` : ''}`;
   },
   async fc() {
     let d;
@@ -1804,6 +1840,36 @@ function netCard(a) {
       <div>Последнее измерение</div><div>${n.at && !isZeroT(n.at) ? fmtTime(n.at) : '—'}${n.down ? ' <span class="badge err">нет интернета</span>' : ''}</div></div>
     ${outs.length ? `<table class="small" style="margin-top:6px">${outs.slice(-8).reverse().map(o => `<tr><td>${fmtTime(o.start)}</td><td>${isZeroT(o.end) ? 'продолжается' : '— ' + fmtTime(o.end)}</td><td style="text-align:right">${dur(((isZeroT(o.end) ? Date.now() : +new Date(o.end)) - new Date(o.start)) / 1000)}</td></tr>`).join('')}</table>` : ''}
     <div class="small muted" style="margin-top:6px">Каждые 15 с агент соединяется с ${esc((n.targets || []).join(', '))}. Графики — в «Истории нагрузки» выше.</div></div>`;
+}
+// security of the server (agents 1.0.10+, security.go)
+function secCard(v, a) {
+  if (a.source === 'zabbix' || !v) return '';
+  const head = '<h2>Безопасность</h2>';
+  if (v.off) return `<div class="card">${head}<div class="small muted">Проверки безопасности выключены (настройки или карточка клиента).</div></div>`;
+  if (v.status === 'none') return `<div class="card">${head}<div class="small muted">Данные безопасности собирает агент версии 1.0.10 и новее — агент обновится автоматически (первые данные — через несколько минут после запуска).</div></div>`;
+  const B = { ok: ['ok', 'норма'], warn: ['warn', 'внимание'], bad: ['err', 'угроза'] }[v.status];
+  const fails = v.fails || [], cn = v.canaries || [];
+  const kindTxt = { attack: '<span class="badge err">атака</span>', stale: '<span class="badge warn">старый пароль?</span>', '': '' };
+  const canTxt = { ok: '<span class="okc">в порядке</span>', changed: '<b class="errc">ИЗМЕНЁН</b>', renamed: '<b class="errc">ПЕРЕИМЕНОВАН</b>', deleted: '<b class="errc">УДАЛЁН</b>', error: '<span class="muted">не создан</span>' };
+  const sevC = { critical: 'critical', warning: 'warning', info: 'info' };
+  const remote = (v.logons || []).slice().sort((x, y) => new Date(y.time) - new Date(x.time));
+  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Безопасность</h2><span class="badge ${B[0]}">${B[1]}</span></div>
+    ${(v.problems || []).length ? `<div class="small" style="margin-top:6px;color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${v.problems.map(esc).join('<br>')}</div>` : ''}
+    <div class="kv" style="margin-top:8px">
+      <div>Неудачных входов за час</div><div><b class="${fails.some(f => f.kind === 'attack') ? 'errc' : ''}">${v.failed}</b> <span class="muted small">порог атаки — ${v.threshold} с адреса</span></div>
+      <div>Администраторы</div><div>${v.adminsOk ? (v.admins || []).map(m => esc(m.name)).join(', ') || '—' : '<span class="muted">не удалось получить</span>'}</div>
+      <div>Теневые копии</div><div>${v.shadows >= 0 ? (v.shadows ? v.shadows : '<span class="warnc">нет</span>') : '—'}</div>
+      <div>RDP</div><div>${v.rdp ? (v.rdp.enabled ? `включён, порт ${v.rdp.port}, ${v.rdp.nla ? 'NLA' : '<span class="warnc">без NLA</span>'}` : 'выключен') : '—'}</div>
+      <div>Аудит входов</div><div>${v.audit == null ? '<span class="muted">неизвестно</span>' : v.audit ? 'неудачные входы записываются' : '<span class="warnc">выключен</span>'}</div>
+      <div>Контрольные файлы</div><div>${cn.length ? `${cn.filter(c => c.state === 'ok').length} из ${cn.length} в порядке` : '<span class="muted">нет (выключены или нет общих папок)</span>'}</div>
+      <div>Проверено</div><div>${fmtTime(v.at)}</div></div>
+    ${fails.length ? `<h3>Неудачные входы за час</h3><table class="small"><tr><th>Адрес</th><th>Попыток</th><th>Учётные записи</th><th></th></tr>${fails.slice(0, 10).map(f => `<tr><td class="mono">${esc(f.ip || '—')}${f.workstation ? `<div class="muted">${esc(f.workstation)}</div>` : ''}</td><td><b>${f.count}</b><div class="muted">${(f.types || []).map(t => t === 10 ? 'RDP' : t === 3 ? 'сеть' : 'тип ' + t).join(', ')}</div></td><td>${esc((f.users || []).join(', ') || '—')}</td><td>${kindTxt[f.kind || '']}</td></tr>`).join('')}</table>` : ''}
+    ${remote.length ? `<h3>Удалённые входы за сутки</h3><table class="small">${remote.slice(0, 10).map(l => `<tr><td>${fmtTime(l.time)}</td><td>${esc(l.user)}</td><td class="mono">${esc(l.ip || '—')}</td><td>${l.type === 10 ? 'RDP' : 'сеть'}${l.count > 1 ? ' ×' + l.count : ''}${l.afterFails ? ` <span class="badge err">после ${l.afterFails} неудачных</span>` : ''}</td></tr>`).join('')}</table>` : ''}
+    ${(v.ransom || []).length ? `<h3 class="errc">Признаки шифровальщика</h3><div class="small">${v.ransom.map(x => `<b>${esc(x.folder)}</b>: ${(x.notes || []).length ? 'записки о выкупе ' + esc(x.notes.map(n => n.split(/[\\/]/).pop()).join(', ')) + '; ' : ''}${x.encFiles ? 'зашифрованных файлов ' + x.encFiles : ''}`).join('<br>')}</div>` : ''}
+    ${cn.length ? `<h3>Контрольные файлы-приманки</h3><table class="small">${cn.map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${canTxt[c.state] || esc(c.state)}${c.info ? `<div class="muted">${esc(c.info)}</div>` : ''}</td></tr>`).join('')}</table>` : ''}
+    ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${v.journal.slice(0, 15).map(n => `<tr><td style="width:96px">${fmtTime(n.time)}</td><td><span class="sev ${sevC[n.sev] || ''}">${n.sev === 'critical' ? 'КРИТ.' : n.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(n.text)}</td></tr>`).join('')}</table>` : ''}
+    ${(v.hints || []).length ? `<div class="small muted" style="margin-top:8px">💡 ${v.hints.map(esc).join('<br>💡 ')}</div>` : ''}
+    ${(v.errors || []).length ? `<div class="small muted" style="margin-top:6px">${esc(v.errors.join('; '))}</div>` : ''}</div>`;
 }
 const agentHist = { id: '', days: 7, at: 0, data: null, loading: false };
 function agentCharts(a) {

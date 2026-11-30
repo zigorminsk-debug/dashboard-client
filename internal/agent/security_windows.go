@@ -1,0 +1,201 @@
+//go:build windows
+
+package agent
+
+import (
+	"os"
+	"path/filepath"
+	"syscall"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+// psSecurity reads the Windows Security log and the security settings.
+// PowerShell 2.0 compatible; one record per line: SECTION<TAB>key=value...
+// The agent service runs as LocalSystem, which may read the Security log.
+const psSecurity = `
+$ErrorActionPreference = 'SilentlyContinue'
+$T = [char]9
+function O($s, $h) { $l = $s; foreach ($k in $h.Keys) { $v = $h[$k]; if ($v -eq $null) { $v = '' }; $l += $T + $k + '=' + (([string]$v) -replace '[\t\r\n]+', ' ') }; Write-Output $l }
+function ISO($d) { if ($d) { return $d.ToUniversalTime().ToString('o') }; return '' }
+function ED($e) { $h = @{}; try { $x = [xml]$e.ToXml(); foreach ($n in @($x.Event.EventData.Data)) { if ($n -and $n.Name) { $h[[string]$n.Name] = [string]$n.InnerText } }; if ($x.Event.UserData) { foreach ($c in @($x.Event.UserData.FirstChild.ChildNodes)) { if ($c) { $h[[string]$c.LocalName] = [string]$c.InnerText } } } } catch {}; return $h }
+function V($s) { if ($s -eq $null) { return '' }; $s = ([string]$s).Trim(); if ($s -eq '-') { return '' }; return $s }
+function DU($d, $p) { $u = V $d[$p + 'UserName']; $dm = V $d[$p + 'DomainName']; if ($u -ne '' -and $dm -ne '') { return $dm + '\' + $u }; return $u }
+function SN($sid) { try { return (New-Object System.Security.Principal.SecurityIdentifier($sid)).Translate([System.Security.Principal.NTAccount]).Value } catch { return '' } }
+
+$now = Get-Date
+$h1 = $now.AddHours(-1); $d1 = $now.AddDays(-1)
+
+$aud = ''
+try {
+  $ap = @(auditpol.exe /get /subcategory:'{0CCE9215-69AE-11D9-BED3-505054503030}' /r | Where-Object { $_ } | ConvertFrom-Csv)
+  if ($ap.Count -gt 0) { $aud = [string](@($ap[0].PSObject.Properties)[4].Value) }
+} catch {}
+# auditpol prints in the OEM code page: read it before switching the output to UTF-8
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+$any = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625} -MaxEvents 1).Count
+O 'AUD' @{set=$aud; any=$any}
+
+$fails = @{}; $total = 0; $capped = 0
+$ev = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625; StartTime=$h1} -MaxEvents 3000)
+if ($ev.Count -ge 3000) { $capped = 1 }
+foreach ($e in $ev) {
+  if (-not $e) { continue }
+  $d = ED $e
+  $lt = 0; try { $lt = [int](V $d['LogonType']) } catch {}
+  if ($lt -ne 3 -and $lt -ne 8 -and $lt -ne 10) { continue }
+  $ip = (V $d['IpAddress']) -replace '^::ffff:', ''
+  if ($ip -eq '127.0.0.1' -or $ip -eq '::1') { continue }
+  $ws = V $d['WorkstationName']
+  $k = $ip; if ($k -eq '') { $k = 'ws:' + $ws }
+  $u = DU $d 'Target'
+  $total = $total + 1
+  $a = $fails[$k]
+  if (-not $a) { $a = @{ip=$ip; ws=$ws; n=0; users=@{}; types=@{}; first=$e.TimeCreated; last=$e.TimeCreated}; $fails[$k] = $a }
+  $a.n = $a.n + 1
+  if ($u -ne '' -and $a.users.Count -lt 8) { $a.users[$u] = 1 }
+  $a.types[[string]$lt] = 1
+  if ($e.TimeCreated -lt $a.first) { $a.first = $e.TimeCreated }
+  if ($e.TimeCreated -gt $a.last) { $a.last = $e.TimeCreated }
+}
+$r140 = @{}
+foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-RemoteDesktopServices-RdpCoreTS/Operational'; Id=140; StartTime=$h1} -MaxEvents 3000)) {
+  if (-not $e) { continue }
+  $ip = ''; try { $ip = [string]$e.Properties[0].Value } catch {}
+  $ip = (V $ip) -replace '^::ffff:', ''
+  if ($ip -eq '') { continue }
+  $a = $r140[$ip]
+  if (-not $a) { $a = @{ip=$ip; ws=''; n=0; users=@{}; types=@{'10'=1}; first=$e.TimeCreated; last=$e.TimeCreated}; $r140[$ip] = $a }
+  $a.n = $a.n + 1
+  if ($e.TimeCreated -lt $a.first) { $a.first = $e.TimeCreated }
+  if ($e.TimeCreated -gt $a.last) { $a.last = $e.TimeCreated }
+}
+foreach ($k in @($r140.Keys)) { if (-not $fails.ContainsKey($k)) { $fails[$k] = $r140[$k]; $total = $total + $r140[$k].n } }
+O 'FAILT' @{total=$total; capped=$capped}
+$top = @($fails.Values | Sort-Object { $_.n } -Descending | Select-Object -First 50)
+foreach ($a in $top) { if ($a) { O 'FAIL' @{ip=$a.ip; ws=$a.ws; n=$a.n; users=(@($a.users.Keys) -join '|'); types=(@($a.types.Keys) -join ','); first=(ISO $a.first); last=(ISO $a.last)} } }
+
+$ok = @{}
+$q = "*[System[(EventID=4624) and TimeCreated[timediff(@SystemTime) <= 86400000]] and EventData[Data[@Name='LogonType']='10']]"
+$sel = @(Get-WinEvent -LogName Security -FilterXPath $q -MaxEvents 500)
+foreach ($a in @($top | Where-Object { $_ -and $_.ip -ne '' -and $_.n -ge 5 } | Select-Object -First 10)) {
+  $ip = $a.ip -replace "'", ''
+  $q = "*[System[(EventID=4624) and TimeCreated[timediff(@SystemTime) <= 3600000]] and EventData[Data[@Name='IpAddress']='" + $ip + "']]"
+  $sel += @(Get-WinEvent -LogName Security -FilterXPath $q -MaxEvents 20)
+}
+foreach ($e in $sel) {
+  if (-not $e) { continue }
+  $d = ED $e
+  $u = DU $d 'Target'; $n = V $d['TargetUserName']
+  if ($n -eq '' -or $n -eq 'ANONYMOUS LOGON' -or $n.EndsWith('$')) { continue }
+  $ip = (V $d['IpAddress']) -replace '^::ffff:', ''
+  $lt = V $d['LogonType']
+  $k = $u + '|' + $ip + '|' + $lt
+  $a = $ok[$k]
+  if (-not $a) { $a = @{user=$u; ip=$ip; type=$lt; n=0; last=$e.TimeCreated}; $ok[$k] = $a }
+  $a.n = $a.n + 1
+  if ($e.TimeCreated -gt $a.last) { $a.last = $e.TimeCreated }
+}
+foreach ($a in @($ok.Values)) { O 'LOGON' @{user=$a.user; ip=$a.ip; type=$a.type; n=$a.n; last=(ISO $a.last)} }
+
+foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=@(4740,4720,4732,4728,4756,1102); StartTime=$d1} -MaxEvents 300)) {
+  if (-not $e) { continue }
+  $d = ED $e; $t = ISO $e.TimeCreated; $by = DU $d 'Subject'
+  if ($e.Id -eq 4740) { O 'SEV' @{t=$t; kind='lockout'; id=4740; user=(V $d['TargetUserName']); detail=(V $d['TargetDomainName'])} }
+  elseif ($e.Id -eq 4720) { O 'SEV' @{t=$t; kind='user-created'; id=4720; user=(DU $d 'Target'); by=$by} }
+  elseif ($e.Id -eq 1102) { O 'SEV' @{t=$t; kind='log-cleared'; id=1102; by=$by; detail='Security'} }
+  else {
+    $m = ''; $sid = V $d['MemberSid']
+    if ($sid -ne '') { $m = SN $sid }
+    if ($m -eq '') { $m = V $d['MemberName']; if ($m -match '^CN=([^,]+)') { $m = $matches[1] } }
+    if ($m -eq '') { $m = $sid }
+    O 'SEV' @{t=$t; kind='group-add'; id=$e.Id; user=$m; group=(DU $d 'Target'); sid=(V $d['TargetSid']); by=$by}
+  }
+}
+foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=@(104,7045); StartTime=$d1} -MaxEvents 100)) {
+  if (-not $e) { continue }
+  $d = ED $e; $t = ISO $e.TimeCreated
+  if ($e.Id -eq 104) {
+    if ([string]$e.ProviderName -notlike '*Eventlog*') { continue }
+    O 'SEV' @{t=$t; kind='log-cleared'; id=104; by=(DU $d 'Subject'); detail=(V $d['Channel'])}
+  } else {
+    O 'SEV' @{t=$t; kind='service'; id=7045; user=(V $d['AccountName']); detail=((V $d['ServiceName']) + ': ' + (V $d['ImagePath']))}
+  }
+}
+foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1116; StartTime=$d1} -MaxEvents 50)) {
+  if (-not $e) { continue }
+  $d = ED $e
+  O 'SEV' @{t=(ISO $e.TimeCreated); kind='av'; id=1116; user=(V $d['Detection User']); detail=((V $d['Threat Name']) + ' ' + (V $d['Path']))}
+}
+
+$adm = 0
+try {
+  $an = (SN 'S-1-5-32-544').Split('\')[-1]
+  if ($an -eq '') { $an = 'Administrators' }
+  $g = [ADSI]('WinNT://./' + $an + ',group')
+  foreach ($m in @($g.psbase.Invoke('Members'))) {
+    if (-not $m) { continue }
+    $p = [string]$m.GetType().InvokeMember('ADsPath', 'GetProperty', $null, $m, $null)
+    $parts = @(($p -replace '^WinNT://', '') -split '/')
+    if ($parts.Count -ge 2) { $n = $parts[$parts.Count - 2] + '\' + $parts[$parts.Count - 1] } else { $n = $parts[0] }
+    O 'ADM' @{group=$an; name=$n}
+  }
+  $adm = 1
+} catch {}
+if ((Get-WmiObject Win32_ComputerSystem).DomainRole -ge 4) {
+  try {
+    Import-Module ActiveDirectory -ErrorAction Stop
+    $dom = Get-ADDomain
+    foreach ($r in @('512', '519')) {
+      try {
+        $gsid = $dom.DomainSID.Value + '-' + $r
+        $gn = (Get-ADGroup -Identity $gsid -ErrorAction Stop).Name
+        foreach ($m in @(Get-ADGroupMember -Identity $gsid -Recursive -ErrorAction Stop)) { if ($m) { O 'ADM' @{group=$gn; name=($dom.NetBIOSName + '\' + $m.SamAccountName)} } }
+      } catch {}
+    }
+  } catch { O 'ERR' @{msg='AD: ' + $_.Exception.Message} }
+}
+O 'ADMOK' @{ok=$adm}
+
+$sc = -1
+try { $l = Get-WmiObject Win32_ShadowCopy -ErrorAction Stop; $sc = @($l | Where-Object { $_ }).Count } catch {}
+O 'SHADOW' @{n=$sc}
+
+$ts = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
+$rt = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'
+if ($ts) { O 'RDP' @{deny=$ts.fDenyTSConnections; port=$rt.PortNumber; nla=$rt.UserAuthentication} }
+
+foreach ($s in @(Get-WmiObject Win32_Share -Filter 'Type=0')) {
+  if ($s -and $s.Path -and @('SYSVOL', 'NETLOGON', 'print$') -notcontains $s.Name) { O 'SHARE' @{name=$s.Name; path=$s.Path} }
+}
+O 'END' @{}
+`
+
+// collectSecurityOS runs psSecurity and returns the report and the local
+// paths of the shared folders.
+func collectSecurityOS() (*report.SecReport, []string) {
+	out, err := runPowerShell(psSecurity, 3*time.Minute)
+	r, shares := parseSecurity(string(out), time.Now())
+	if err != nil && len(out) == 0 {
+		r.Errors = append(r.Errors, "PowerShell: "+err.Error())
+	}
+	return r, shares
+}
+
+func hideFile(path string) {
+	p, err := syscall.UTF16PtrFromString(path)
+	if err == nil {
+		syscall.SetFileAttributes(p, syscall.FILE_ATTRIBUTE_HIDDEN)
+	}
+}
+
+// extraCanaryDirs: the public documents folder is attacked by every
+// ransomware and exists on every server, also without shared folders.
+func extraCanaryDirs() []string {
+	pub := os.Getenv("PUBLIC")
+	if pub == "" {
+		pub = `C:\Users\Public`
+	}
+	return []string{filepath.Join(pub, "Documents")}
+}

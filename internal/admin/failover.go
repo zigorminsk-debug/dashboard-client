@@ -672,6 +672,36 @@ func (a *App) mergeHandback(hb *handback) *foReturnInfo {
 			if old.LastEventTime.After(r.LastEventTime) {
 				r.LastEventTime = old.LastEventTime
 			}
+			// security baselines and journal of both servers
+			if old.Sec != nil {
+				if r.Sec == nil {
+					r.Sec = old.Sec
+				} else {
+					if !r.Sec.AdminsBase && old.Sec.AdminsBase {
+						r.Sec.Admins, r.Sec.AdminsBase = old.Sec.Admins, true
+					}
+					if old.Sec.EventCursor.After(r.Sec.EventCursor) {
+						r.Sec.EventCursor = old.Sec.EventCursor
+					}
+					if old.Sec.CanaryCursor.After(r.Sec.CanaryCursor) {
+						r.Sec.CanaryCursor = old.Sec.CanaryCursor
+					}
+					if old.Sec.LogonCursor.After(r.Sec.LogonCursor) {
+						r.Sec.LogonCursor = old.Sec.LogonCursor
+					}
+					seen := map[string]bool{}
+					var j []SecNote
+					for _, n := range append(append([]SecNote(nil), old.Sec.Journal...), r.Sec.Journal...) {
+						k := n.Time.UTC().Format(time.RFC3339Nano) + n.Text
+						if !seen[k] {
+							seen[k] = true
+							j = append(j, n)
+						}
+					}
+					r.Sec.Journal = j
+					sort.SliceStable(r.Sec.Journal, func(i, j int) bool { return r.Sec.Journal[i].Time.Before(r.Sec.Journal[j].Time) })
+				}
+			}
 		}
 		a.agents[r.ID] = r
 		a.resolveLocked("agent:"+r.ID+":offline", "", true)

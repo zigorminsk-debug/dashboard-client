@@ -1,0 +1,209 @@
+package admin
+
+import (
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+func secAlert(a *App, sub string) *Alert {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, al := range a.alerts {
+		if al.Active && strings.Contains(al.Key, sub) {
+			return al
+		}
+	}
+	return nil
+}
+
+func secRec(a *App) *AgentRec {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, r := range a.agents {
+		return r
+	}
+	return nil
+}
+
+func TestSecAttackKind(t *testing.T) {
+	cases := []struct {
+		f    report.SecFail
+		want string
+	}{
+		{report.SecFail{IP: "185.1.2.3", Count: 50, Types: []int{3}, Users: []string{"admin"}}, "attack"},
+		{report.SecFail{IP: "185.1.2.3", Count: 5, Types: []int{10}}, ""},
+		{report.SecFail{IP: "192.168.1.20", Count: 40, Types: []int{3}, Users: []string{"OFFICE\\ivanov"}}, "stale"},
+		{report.SecFail{IP: "192.168.1.20", Count: 40, Types: []int{3}, Users: []string{"a", "b", "c"}}, "attack"},
+		{report.SecFail{IP: "192.168.1.20", Count: 40, Types: []int{10}, Users: []string{"a"}}, "attack"},
+		{report.SecFail{IP: "10.9.9.9", Count: 400, Types: []int{3}, Users: []string{"a", "b", "c"}}, ""}, // ignored
+	}
+	for i, c := range cases {
+		if got := secAttackKind(c.f, 20, "10.9.*, 1.1.1.1"); got != c.want {
+			t.Errorf("case %d: %q, want %q", i, got, c.want)
+		}
+	}
+	if !isPrivateIP("100.64.1.1") || !isPrivateIP("fe80::1") || isPrivateIP("8.8.8.8") {
+		t.Fatal("isPrivateIP")
+	}
+	if !isRandomMAC("DA:A1:19:00:00:01") || isRandomMAC("00:1A:2B:00:00:01") {
+		t.Fatal("isRandomMAC")
+	}
+	if p, c := secPrivileged("S-1-5-21-1-2-3-512", ""); !p || !c {
+		t.Fatal("Domain Admins must be privileged")
+	}
+	if p, c := secPrivileged("S-1-5-32-555", ""); !p || c {
+		t.Fatal("RDP users: warning")
+	}
+	if p, _ := secPrivileged("S-1-5-32-545", "BUILTIN\\Users"); p {
+		t.Fatal("Users are not privileged")
+	}
+}
+
+func TestSecurityAlerts(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+	now := time.Now().UTC()
+	old := now.Add(-3 * time.Hour)
+	send := func(sec *report.SecReport) report.Reply {
+		t.Helper()
+		rep := sampleReport()
+		rep.CollectedAt = time.Now()
+		rep.Security = sec
+		reply, err := a.handleReport("k1", "1.2.3.4", rep)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return reply
+	}
+	admins := []report.SecMember{{Group: "Administrators", Name: "SRV\\Administrator"}, {Group: "Administrators", Name: "OFFICE\\Domain Admins"}}
+	// the first report: baseline; old events are journaled without alerts
+	reply := send(&report.SecReport{At: now, Shadows: 5, AdminsOK: true, Admins: admins,
+		Events: []report.SecEvent{{Time: old, Kind: "user-created", ID: 4720, User: "SRV\\old", By: "SRV\\Administrator"}},
+		RDP:    &report.SecRDP{Enabled: true, Port: 3389, NLA: true}})
+	if !reply.SecuritySet || reply.Security == nil || reply.Security.Off {
+		t.Fatalf("security settings must be sent: %+v", reply.Security)
+	}
+	if al := secAlert(a, ":newuser:"); al != nil {
+		t.Fatal("no alert for events before the first report")
+	}
+	rec := secRec(a)
+	if rec.Sec == nil || !rec.Sec.AdminsBase || len(rec.Sec.Admins) != 2 || rec.Report.Security != nil {
+		t.Fatalf("baseline: %+v", rec.Sec)
+	}
+
+	// password guessing from the internet + a successful logon from there,
+	// a new administrator, a new account, cleared log, bait file, shadows gone
+	t1 := now.Add(time.Minute)
+	sec := &report.SecReport{At: t1, Shadows: 0, AdminsOK: true,
+		Admins:      append(append([]report.SecMember(nil), admins...), report.SecMember{Group: "Administrators", Name: "SRV\\hacker"}),
+		FailedTotal: 360,
+		Attacks: []report.SecFail{
+			{IP: "185.10.10.10", Count: 300, Types: []int{3, 10}, Users: []string{"administrator", "admin", "user1"}, First: now.Add(-50 * time.Minute), Last: now},
+			{IP: "192.168.1.50", Count: 60, Types: []int{3}, Users: []string{"OFFICE\\buh"}, First: now.Add(-50 * time.Minute), Last: now},
+		},
+		Logons: []report.SecLogon{{Time: t1, User: "SRV\\admin", IP: "185.10.10.10", Type: 10, AfterFails: 300, Count: 1}},
+		Events: []report.SecEvent{
+			{Time: t1, Kind: "user-created", ID: 4720, User: "SRV\\hacker", By: "SRV\\admin"},
+			{Time: t1, Kind: "group-add", ID: 4732, User: "SRV\\hacker", Group: "BUILTIN\\Administrators", SID: "S-1-5-32-544", By: "SRV\\admin"},
+			{Time: t1, Kind: "log-cleared", ID: 1102, By: "SRV\\admin", Detail: "Security"},
+			{Time: t1, Kind: "canary", Detail: `D:\Share\!NetMonitor-canary.docx: файл переименован в «!NetMonitor-canary.docx.lockbit»`},
+		},
+		Ransom: []report.SecRansom{{Folder: `D:\Share`, Notes: []string{`D:\Share\README_TO_DECRYPT.txt`}, EncFiles: 120, Samples: []string{`D:\Share\a.xlsx.lockbit`}}},
+	}
+	send(sec)
+	for _, k := range []string{":brute", ":breach:185.10.10.10:", ":newadmin:srv\\hacker", ":newuser:srv\\hacker", ":logclear:", ":canary:", ":shadows:", ":ransom"} {
+		if secAlert(a, k) == nil {
+			t.Errorf("alert %s expected", k)
+		}
+	}
+	if al := secAlert(a, ":brute"); al == nil || al.Severity != "critical" || !strings.Contains(al.Message, "185.10.10.10") || strings.Contains(al.Message, "192.168.1.50") {
+		t.Fatalf("brute alert: %+v", al)
+	}
+	// the view
+	a.mu.RLock()
+	v := a.secViewLocked(secRec(a), a.data.Settings, time.Now())
+	a.mu.RUnlock()
+	if v.Status != "bad" || len(v.Hints) == 0 || v.Fails[1].Kind != "stale" {
+		t.Fatalf("view: %+v", v)
+	}
+	rw := httptest.NewRecorder()
+	a.apiSecurity(rw)
+	var out struct {
+		Items []SecView `json:"items"`
+	}
+	if err := json.Unmarshal(rw.Body.Bytes(), &out); err != nil || len(out.Items) != 1 || out.Items[0].Status != "bad" {
+		t.Fatalf("api: %v %s", err, rw.Body.String())
+	}
+	if txt := a.securityText(); !strings.Contains(txt, "Подбор паролей") {
+		t.Fatalf("telegram: %s", txt)
+	}
+	if lines := a.secDailyLinesLocked(time.Now()); len(lines) != 1 {
+		t.Fatalf("daily: %v", lines)
+	}
+
+	// the same data again: one-shot alerts are not raised twice
+	a.mu.Lock()
+	n := len(a.alerts)
+	for _, al := range a.alerts {
+		if al.OneShot {
+			al.Active = false
+		}
+	}
+	a.mu.Unlock()
+	send(sec)
+	a.mu.RLock()
+	if len(a.alerts) != n {
+		t.Errorf("events processed twice: %d -> %d alerts", n, len(a.alerts))
+	}
+	a.mu.RUnlock()
+
+	// the attack is over: brute and ransom alerts are resolved
+	send(&report.SecReport{At: now.Add(2 * time.Minute), Shadows: 0, AdminsOK: true, Admins: sec.Admins})
+	if secAlert(a, ":brute") != nil || secAlert(a, ":ransom") != nil {
+		t.Fatal("brute/ransom must be resolved")
+	}
+	// a report without security data (agent restart) keeps fresh alerts
+	send(sec)
+	send(nil)
+	if secAlert(a, ":brute") == nil {
+		t.Fatal("brute must stay while the data is fresh")
+	}
+	// switched off for the client: alerts resolved, agent told to stop
+	a.mu.Lock()
+	a.data.Clients[0].SecOff = true
+	a.mu.Unlock()
+	reply = send(sec)
+	if !reply.Security.Off || secAlert(a, ":brute") != nil {
+		t.Fatal("security off for the client")
+	}
+}
+
+func TestSecurityLanAll(t *testing.T) {
+	a := newTestApp(t)
+	c := &Client{ID: "c1", Name: "Альфа", AgentKey: "k1"}
+	a.data.Clients = []*Client{c}
+	a.data.Settings.SecLanAll = true
+	scan := func(devs ...report.LanDevice) {
+		rep := sampleReport()
+		rep.LanScanAt = time.Now()
+		rep.LanDevices = devs
+		if _, err := a.handleReport("k1", "1.2.3.4", rep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	scan(report.LanDevice{IP: "192.168.1.1", MAC: "00:11:22:33:44:55"})
+	scan(report.LanDevice{IP: "192.168.1.1", MAC: "00:11:22:33:44:55"},
+		report.LanDevice{IP: "192.168.1.77", MAC: "00:AA:BB:CC:DD:EE"},
+		report.LanDevice{IP: "192.168.1.78", MAC: "DA:AA:BB:CC:DD:EF"})
+	if secAlert(a, "lan:c1:00:AA:BB:CC:DD:EE") == nil {
+		t.Fatal("new device alert for all clients")
+	}
+	if secAlert(a, "lan:c1:DA:AA") != nil {
+		t.Fatal("no alert for a random MAC")
+	}
+}

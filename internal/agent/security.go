@@ -1,0 +1,487 @@
+package agent
+
+import (
+	"crypto/rand"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"log"
+	"math"
+	"os"
+	"path/filepath"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+// Security monitoring of the server (agents 1.0.10+):
+//   - every secEvery the OS part (security_windows.go) reads the Security log
+//     (password guessing, lockouts, new users / group members, cleared logs),
+//     Defender detections, administrator group members, shadow copies, RDP
+//     settings and the list of shared folders;
+//   - every canaryEvery bait files in the shared folders are checked: a
+//     changed, renamed or deleted bait file is the earliest sign of
+//     ransomware; the folders are also scanned (two levels) for ransom notes
+//     and files with ransomware extensions.
+//
+// A tripped bait file wakes the report loop so the alert arrives in seconds.
+
+const (
+	secEvery      = 5 * time.Minute
+	canaryEvery   = time.Minute
+	ransomEvery   = 5 * time.Minute
+	canaryRestore = 30 * time.Minute // a tripped bait file is created again after
+	canaryRetry   = time.Hour        // a folder where the file could not be created
+	secEventsKeep = 24 * time.Hour
+	maxCanaries   = 12
+	ransomScanCap = 4000 // entries per folder
+)
+
+// canaryPrefix: bait files start with "!" so that they are among the first
+// files of the folder (ransomware usually walks folders in alphabetical
+// order). The name contains the computer name: with DFS replication every
+// server watches its own file.
+const canaryPrefix = "!NetMonitor-canary"
+
+func canaryBase() string {
+	h, _ := os.Hostname()
+	h = strings.Map(func(r rune) rune {
+		if r == '-' || r == '_' || (r >= '0' && r <= '9') || (r >= 'a' && r <= 'z') || (r >= 'A' && r <= 'Z') {
+			return r
+		}
+		return -1
+	}, h)
+	if h == "" {
+		return canaryPrefix
+	}
+	return canaryPrefix + "-" + strings.ToUpper(h)
+}
+
+func canaryName() string { return canaryBase() + ".docx" }
+
+const canaryText = "NetMonitor: контрольный файл для раннего обнаружения программ-шифровальщиков.\r\n" +
+	"Не удаляйте и не изменяйте его. Если файл мешает, отключите контрольные файлы в настройках NetMonitor.\r\n" +
+	"NetMonitor bait file for early ransomware detection. Please do not delete or modify.\r\n"
+
+type canaryState struct {
+	Path    string    `json:"path"`
+	Sum     string    `json:"sum"`
+	Size    int64     `json:"size"`
+	State   string    `json:"state"` // ok | changed | renamed | deleted | error
+	Info    string    `json:"info,omitempty"`
+	Since   time.Time `json:"since,omitempty"`
+	RetryAt time.Time `json:"retryAt,omitempty"`
+}
+
+type secMonitor struct {
+	mu       sync.Mutex
+	opts     report.SecSettings
+	osRep    *report.SecReport
+	folders  []string
+	canaries map[string]*canaryState // by folder
+	events   []report.SecEvent       // bait file events
+	ransom   []report.SecRansom
+	ransomAt time.Time
+
+	Wake chan struct{}
+
+	statePath string
+	collect   func() (*report.SecReport, []string) // nil: no OS collection
+	hide      func(path string)
+	extraDirs func() []string // folders checked besides the shares
+}
+
+func newSecMonitor() *secMonitor {
+	m := &secMonitor{canaries: map[string]*canaryState{}, Wake: make(chan struct{}, 1),
+		statePath: filepath.Join(Dir(), "canary.json"), collect: collectSecurityOS, hide: hideFile, extraDirs: extraCanaryDirs}
+	m.load()
+	return m
+}
+
+func (m *secMonitor) load() {
+	b, err := os.ReadFile(m.statePath)
+	if err != nil {
+		return
+	}
+	var list []*canaryState
+	if json.Unmarshal(b, &list) == nil {
+		for _, c := range list {
+			m.canaries[filepath.Dir(c.Path)] = c
+		}
+	}
+}
+
+func (m *secMonitor) saveLocked() {
+	var list []*canaryState
+	for _, c := range m.canaries {
+		list = append(list, c)
+	}
+	sort.Slice(list, func(i, j int) bool { return list[i].Path < list[j].Path })
+	b, _ := json.MarshalIndent(list, "", "  ")
+	os.MkdirAll(filepath.Dir(m.statePath), 0o755)
+	os.WriteFile(m.statePath, b, 0o600)
+}
+
+// apply stores the options from the server.
+func (m *secMonitor) apply(o *report.SecSettings) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if o == nil {
+		o = &report.SecSettings{}
+	}
+	m.opts = *o
+}
+
+// Loop runs the checks until stop is closed.
+func (m *secMonitor) Loop(stop <-chan struct{}) {
+	if m.collect == nil {
+		m.collect = func() (*report.SecReport, []string) { return nil, nil }
+	}
+	nextOS := time.Now().Add(30 * time.Second)
+	t := time.NewTicker(canaryEvery)
+	defer t.Stop()
+	for {
+		select {
+		case <-stop:
+			return
+		case <-t.C:
+		}
+		m.mu.Lock()
+		off := m.opts.Off
+		m.mu.Unlock()
+		now := time.Now()
+		if !off && !now.Before(nextOS) {
+			nextOS = now.Add(secEvery)
+			rep, shares := m.collect()
+			m.mu.Lock()
+			if rep != nil {
+				m.osRep = rep
+			}
+			if shares != nil || rep != nil {
+				m.folders = shares
+			}
+			m.mu.Unlock()
+		}
+		m.check(now)
+	}
+}
+
+// folderList: the shares plus the extra folders, without duplicates.
+func (m *secMonitor) folderListLocked() []string {
+	seen := map[string]bool{}
+	var out []string
+	add := func(f string) {
+		f = filepath.Clean(strings.TrimSpace(f))
+		k := strings.ToLower(f)
+		if f == "" || f == "." || seen[k] || len(out) >= maxCanaries {
+			return
+		}
+		// not the root of a drive: users rarely see it, and some tools
+		// complain about files there
+		if len(f) <= 3 && strings.HasSuffix(f, `:\`) {
+			return
+		}
+		seen[k] = true
+		out = append(out, f)
+	}
+	for _, f := range m.folders {
+		add(f)
+	}
+	if m.extraDirs != nil {
+		for _, f := range m.extraDirs() {
+			add(f)
+		}
+	}
+	return out
+}
+
+// check verifies the bait files and, periodically, scans the folders for
+// signs of encryption.
+func (m *secMonitor) check(now time.Time) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.opts.Off || m.opts.CanaryOff {
+		if len(m.canaries) > 0 {
+			for k, c := range m.canaries {
+				if c.State == "ok" {
+					os.Remove(c.Path)
+				}
+				delete(m.canaries, k)
+			}
+			m.saveLocked()
+		}
+		m.ransom = nil
+		return
+	}
+	folders := m.folderListLocked()
+	want := map[string]bool{}
+	changed, tripped := false, false
+	for _, f := range folders {
+		want[f] = true
+		c := m.canaries[f]
+		if c == nil || (c.State != "ok" && !c.RetryAt.IsZero() && !now.Before(c.RetryAt)) {
+			if st, err := os.Stat(f); err != nil || !st.IsDir() {
+				continue
+			}
+			c = m.createCanary(f, now)
+			m.canaries[f] = c
+			changed = true
+			continue
+		}
+		if c.State != "ok" {
+			continue
+		}
+		state, info := inspectCanary(c)
+		if state == "ok" {
+			continue
+		}
+		c.State, c.Info, c.Since, c.RetryAt = state, info, now, now.Add(canaryRestore)
+		changed, tripped = true, true
+		m.events = append(m.events, report.SecEvent{Time: now.UTC(), Kind: "canary", Detail: c.Path + ": " + canaryStateText(state, info)})
+		log.Printf("Контрольный файл %s: %s", c.Path, canaryStateText(state, info))
+	}
+	for f, c := range m.canaries {
+		if !want[f] {
+			if c.State == "ok" {
+				os.Remove(c.Path)
+			}
+			delete(m.canaries, f)
+			changed = true
+		}
+	}
+	// keep the events of the last 24 hours
+	keep := m.events[:0]
+	for _, e := range m.events {
+		if now.Sub(e.Time) < secEventsKeep {
+			keep = append(keep, e)
+		}
+	}
+	m.events = keep
+	if changed {
+		m.saveLocked()
+	}
+	if now.Sub(m.ransomAt) >= ransomEvery || tripped {
+		m.ransomAt = now
+		var found []report.SecRansom
+		for _, f := range folders {
+			if r := scanRansom(f); r != nil {
+				found = append(found, *r)
+			}
+		}
+		if len(found) > len(m.ransom) {
+			tripped = true
+		}
+		m.ransom = found
+	}
+	if tripped {
+		select {
+		case m.Wake <- struct{}{}:
+		default:
+		}
+	}
+}
+
+func (m *secMonitor) createCanary(folder string, now time.Time) *canaryState {
+	p := filepath.Join(folder, canaryName())
+	token := make([]byte, 16)
+	rand.Read(token)
+	data := []byte(canaryText + "ID: " + hex.EncodeToString(token) + "\r\n")
+	c := &canaryState{Path: p, Since: now}
+	// remnants of an old bait file (also renamed by ransomware)
+	if ents, err := os.ReadDir(folder); err == nil {
+		pre := strings.ToLower(canaryBase() + ".")
+		for _, e := range ents {
+			if !e.IsDir() && strings.HasPrefix(strings.ToLower(e.Name()), pre) {
+				os.Remove(filepath.Join(folder, e.Name()))
+			}
+		}
+	}
+	if err := os.WriteFile(p, data, 0o644); err != nil {
+		c.State, c.Info, c.RetryAt = "error", simplifyFsErr(err), now.Add(canaryRetry)
+		return c
+	}
+	if m.hide != nil {
+		m.hide(p)
+	}
+	sum := sha256.Sum256(data)
+	c.Sum, c.Size, c.State = hex.EncodeToString(sum[:]), int64(len(data)), "ok"
+	return c
+}
+
+func simplifyFsErr(err error) string {
+	s := err.Error()
+	if i := strings.LastIndex(s, ": "); i > 0 {
+		s = s[i+2:]
+	}
+	return s
+}
+
+// inspectCanary compares the bait file with what was written.
+func inspectCanary(c *canaryState) (string, string) {
+	b, err := os.ReadFile(c.Path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			if st, e2 := os.Stat(c.Path); e2 == nil && st.Size() == c.Size {
+				return "ok", "" // locked for reading (e.g. an antivirus scan): not a sign
+			}
+		}
+		// renamed? (ransomware appends its extension)
+		dir := filepath.Dir(c.Path)
+		own := filepath.Base(c.Path)
+		base := strings.TrimSuffix(own, filepath.Ext(own)) + "."
+		if ents, err := os.ReadDir(dir); err == nil {
+			for _, e := range ents {
+				n := e.Name()
+				if n != own && strings.HasPrefix(strings.ToLower(n), strings.ToLower(base)) {
+					return "renamed", n
+				}
+			}
+		}
+		return "deleted", ""
+	}
+	sum := sha256.Sum256(b)
+	if hex.EncodeToString(sum[:]) == c.Sum {
+		return "ok", ""
+	}
+	info := ""
+	if entropy(b) > 7.2 {
+		info = "содержимое похоже на зашифрованное"
+	}
+	return "changed", info
+}
+
+func canaryStateText(state, info string) string {
+	switch state {
+	case "changed":
+		s := "файл изменён"
+		if info != "" {
+			s += " (" + info + ")"
+		}
+		return s
+	case "renamed":
+		return "файл переименован в «" + info + "»"
+	case "deleted":
+		return "файл удалён"
+	}
+	return state
+}
+
+// entropy is the Shannon entropy in bits per byte (encrypted data ≈ 8).
+func entropy(b []byte) float64 {
+	if len(b) == 0 {
+		return 0
+	}
+	var cnt [256]int
+	for _, c := range b {
+		cnt[c]++
+	}
+	e := 0.0
+	n := float64(len(b))
+	for _, c := range cnt {
+		if c > 0 {
+			p := float64(c) / n
+			e -= p * math.Log2(p)
+		}
+	}
+	return e
+}
+
+var (
+	// ransom notes left by common ransomware families
+	ransomNoteRe = regexp.MustCompile(`(?i)^(` +
+		`how[ _-]?to[ _-]?(decrypt|restore|recover|back)[a-z _-]*|` +
+		`(read[ _-]?me|readme)[ _-]?(to[ _-]?)?(decrypt|restore|recover|now|for[ _-]?decrypt)[a-z _-]*|` +
+		`!+[ _-]?read[ _-]?me[ _-]?!*|_readme|restore[ _-]?(my[ _-]?|your[ _-]?)?files[a-z _-]*|` +
+		`decrypt[ _-]?(instructions?|files?|info)[a-z _-]*|recovery[ _-]?(instructions?|note|manual)[a-z _-]*|` +
+		`your[ _-]?files[ _-]?are[ _-]?encrypted[a-z _-]*|files[ _-]?encrypted[a-z _-]*|` +
+		`как[ _-]?расшифровать[а-я _-]*|восстановление[ _-]?файлов[а-я _-]*` +
+		`)\.(txt|hta|html?)$`)
+	// extensions appended by common ransomware (and the Phobos/Dharma pattern
+	// file.ext.id[XXXXXXXX-1234].[mail].ext)
+	ransomExtRe = regexp.MustCompile(`(?i)(\.(locked|encrypted|enc[0-9]?|crypt|crypted|cry|crypz|cryp1|locky|zepto|lockbit|ryk|conti|` +
+		`phobos|makop|devos|eking|elbie|eight|harma|dharma|wallet|onion|cerber[0-9]?|wncry|wnry|wcry|petya|djvu|stop|` +
+		`hive|blackcat|alphv|royal|akira|babuk|medusa|play|rhysida|8base|nokoyawa|qilin|lockfile|nefilim|egregor|maze|` +
+		`clop|cl0p|ragnar|avaddon|darkside|sodinokibi|revil|matrix|globeimposter|crysis|java|arena|adobe|bip|combo|` +
+		`gamma|bkp|heets|deal|zzzzz|xtbl|vault|micro|ecc|ezz|exx|aaa|abc|ccc|vvv|xyz|zzz|r5a|0x0|1999|bleep|crinf|` +
+		`kraken|darkness|nochance|kimcilware|rokku|magic|lol!|omg!|good|fun|gws|btc|ctbl|ctb2|odin|thor|aesir|zzzzz|` +
+		`id-[0-9a-f]{8})$|\.id\[[0-9a-f]{8}-[0-9]{4}\]\.\[[^\]]+\]\.[a-z0-9]+$|\.id-[0-9a-f]{8}\.\[[^\]]+\]\.[a-z0-9]+$)`)
+)
+
+// scanRansom looks at two levels of a folder for ransom notes and files
+// with ransomware extensions.
+func scanRansom(dir string) *report.SecRansom {
+	r := &report.SecRansom{Folder: dir}
+	seen := 0
+	var walk func(d string, depth int)
+	walk = func(d string, depth int) {
+		ents, err := os.ReadDir(d)
+		if err != nil {
+			return
+		}
+		for _, e := range ents {
+			if seen >= ransomScanCap {
+				return
+			}
+			seen++
+			n := e.Name()
+			if e.IsDir() {
+				if depth < 1 && !strings.HasPrefix(n, ".") && !strings.HasPrefix(n, "$") {
+					walk(filepath.Join(d, n), depth+1)
+				}
+				continue
+			}
+			if strings.HasPrefix(n, canaryPrefix) {
+				continue
+			}
+			p := filepath.Join(d, n)
+			switch {
+			case ransomNoteRe.MatchString(n):
+				if len(r.Notes) < 5 {
+					r.Notes = append(r.Notes, p)
+				}
+			case ransomExtRe.MatchString(n):
+				r.EncFiles++
+				if len(r.Samples) < 5 {
+					r.Samples = append(r.Samples, p)
+				}
+			}
+		}
+	}
+	walk(dir, 0)
+	// a single file with a suspicious extension happens (".bkp", ".enc"
+	// archives); several of them or a ransom note is a sign
+	if len(r.Notes) == 0 && r.EncFiles < 5 {
+		return nil
+	}
+	return r
+}
+
+// attach puts the latest security data into the report.
+func (m *secMonitor) attach(rep *report.Report) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if m.opts.Off {
+		return
+	}
+	var s report.SecReport
+	if m.osRep != nil {
+		s = *m.osRep
+		s.Events = append([]report.SecEvent(nil), m.osRep.Events...)
+	} else {
+		if len(m.canaries) == 0 && len(m.events) == 0 {
+			return
+		}
+		s.Shadows = -1
+	}
+	s.Events = append(s.Events, m.events...)
+	for _, c := range m.canaries {
+		s.Canaries = append(s.Canaries, report.SecCanary{Path: c.Path, State: c.State, Info: c.Info, Since: c.Since.UTC()})
+	}
+	sort.Slice(s.Canaries, func(i, j int) bool { return s.Canaries[i].Path < s.Canaries[j].Path })
+	s.Ransom = append([]report.SecRansom(nil), m.ransom...)
+	rep.Security = &s
+}

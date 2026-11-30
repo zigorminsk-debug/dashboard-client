@@ -367,6 +367,7 @@ const tgHelp = `<b>Команды NetMonitor</b>
 /backups — резервные копии: что устарело или сломано
 /disks — диски: что скоро заполнится, быстро растущие базы
 /isp [клиент] — качество интернета за 7 дней
+/security — безопасность: подбор паролей, новые администраторы, шифровальщики
 /mute, /unmute — звук на компьютере администратора
 Ответ на сообщение о сбое — комментарий к инциденту.`
 
@@ -500,6 +501,9 @@ func (a *App) statusText(daily bool) string {
 		if lines := a.ispDailyLinesLocked(now); len(lines) > 0 {
 			b.WriteString("\n📶 Обрывы интернета за сутки: " + strings.Join(lines, "; "))
 		}
+		if lines := a.secDailyLinesLocked(now); len(lines) > 0 {
+			b.WriteString("\n🛡 Безопасность: " + html.EscapeString(strings.Join(lines, "; ")))
+		}
 		if a.soundOff {
 			b.WriteString("\n🔇 Звук на ПК выключен")
 		}
@@ -608,6 +612,8 @@ func (a *App) tgCommand(text string) string {
 		return a.backupsText()
 	case "/disks", "/диски":
 		return a.disksText()
+	case "/security", "/sec", "/безопасность":
+		return a.securityText()
 	case "/isp", "/интернет", "/канал":
 		return a.ispText(strings.Join(args, " "))
 	case "/client", "/клиент":
