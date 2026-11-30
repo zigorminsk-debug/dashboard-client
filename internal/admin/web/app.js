@@ -6,7 +6,11 @@ const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = { st: null, view: null, filter: 'all', q: '', online: true, gen: 0 };
 
-const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер'], switch: ['🔀', 'Коммутатор'], nas: ['🗄', 'NAS'], camera: ['📹', 'Камеры/регистратор'], pc: ['💻', 'Компьютер'], other: ['⚙', 'Другое'] };
+const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер'], switch: ['🔀', 'Коммутатор'], nas: ['🗄', 'NAS'], camera: ['📹', 'Камеры/регистратор'], pc: ['💻', 'Компьютер'], esxi: ['🧱', 'Хост VMware ESXi'], bmc: ['🔧', 'iDRAC / iLO (BMC)'], other: ['⚙', 'Другое'] };
+const HW_KINDS = { esxi: 'VMware ESXi / vCenter (vSphere API)', redfish: 'iDRAC / iLO / XCC / Supermicro (Redfish)', ssh: 'SSH: storcli, perccli, ssacli, mdadm' };
+const HW_SHORT = { esxi: 'ESXi', redfish: 'Redfish', ssh: 'SSH' };
+const HWB = { ok: 'ok', warning: 'warn', critical: 'err' }, HWT = { ok: 'норма', warning: 'внимание', critical: 'авария', unknown: 'неизвестно' };
+function hwB(st, text) { return `<span class="badge ${HWB[st] || ''}">${esc(text || HWT[st] || st || '—')}</span>`; }
 const CONN = { direct: 'Белый IP / DNS', vpn: 'Через VPN', auto: 'Белый IP, резерв — через VPN', agent: 'Через агента (локальная сеть клиента)' };
 const isVpnConn = h => h.conn === 'vpn' || h.conn === 'auto';
 // VPN products (filled from /api/state: package vpn on the server)
@@ -453,7 +457,7 @@ views.client = {
       html += `<div id="lan-box">${this.lanData && this.lanData.cid === c.id ? lanHTML(this.lanData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'agent') {
       html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты этого клиента ещё не подключались.</div>'}</div>`;
-      const free = (S.st?.agents || []).filter(x => (!x.clientId || !(S.st?.clients || []).some(k => k.id === x.clientId)) && x.online && x.source !== 'zabbix');
+      const free = (S.st?.agents || []).filter(x => (!x.clientId || !(S.st?.clients || []).some(k => k.id === x.clientId)) && x.online && !x.source);
       if (free.length) html += `<div class="card"><h2>Неназначенные агенты на связи</h2><div class="small muted" style="margin-bottom:6px">Эти агенты установлены с общим ключом и не привязаны ни к одному клиенту, поэтому не проверяют узлы «через агента», не сканируют сеть и не получают настройки бэкапов и служб. Если сервер этого клиента среди них — выберите клиента в колонке «Клиент».</div>${agentTable(free, true)}</div>`;
       html += installGuide(c.agentKey, c.name, c.id);
     } else {
@@ -491,7 +495,7 @@ function hostTile(h, hosts, nc) {
     ${checks ? `<div class="nt-c">${checks}</div>` : ''}
     ${st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : ''}
     ${agentFixBtn(st)}
-    ${snmpHTML(st.snmp)}${routerBadges(st.router)}${zabbixBadge(h)}
+    ${snmpHTML(st.snmp)}${routerBadges(st.router)}${zabbixBadge(h)}${hwBadge(h)}
     <div class="nt-f">${spark(st.history, 200, 22)}<span title="Доступность">${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</span><span class="muted" title="Последняя проверка">${fmtTime(st.lastCheck, true)}</span></div>
     ${down && st.diag ? `<div class="small nt-diag" title="Вывод автоматической диагностики">🔎 ${esc(st.diag)}</div>` : ''}
     <div class="nt-act">${quickActions(h)}<span class="grow"></span>${down || st.fails ? `<button class="btn sm" data-diag="${h.id}" data-name="${esc(h.name)}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}<button class="btn sm" data-host="${h.id}" title="Сведения и история">Подробнее</button></div>
@@ -640,6 +644,7 @@ function hostInfo(h) {
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
   ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>${agentFixBtn(h.status)}` : ''}
   ${zabbixHTML(h)}
+  ${hwHTML(h)}
   ${h.status.snmp ? `<h3>SNMP</h3>${snmpHTML(h.status.snmp)}${h.status.snmp.sysDescr ? `<div class="small muted">${esc(h.status.snmp.sysDescr)}</div>` : ''}` : ''}
   ${h.cfg && h.conn !== 'agent' ? '<div id="hi-router"><h3>Состояние и копии конфигурации</h3><div class="muted small">Загрузка…</div></div>' : ''}
   <div class="row" style="margin-top:12px"><h3 class="grow" style="margin:0">История</h3><span id="hi-period">${periodChips(7)}</span></div><div id="hi-hist"></div>
@@ -732,15 +737,15 @@ document.addEventListener('change', e => {
 function agentTable(agents, withClient) {
   return `<table><tr><th></th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
     ${agents.map(a => `<tr class="clickable" data-agent="${a.id}"><td>${stateDot(a.online ? 'up' : 'down')}</td>
-      <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}</td>
-      ${withClient ? `<td>${a.source === 'zabbix' ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
+      <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
+      ${withClient ? `<td>${a.source ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
-      <td><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
-      <td><div class="metric"><b>${pct(a.mem)}</b>${bar(a.mem, 80, 92)}</div></td>
+      ${a.source === 'hardware' ? '<td class="muted">—</td><td class="muted">—</td>' : `<td><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
+      <td><div class="metric"><b>${pct(a.mem)}</b>${bar(a.mem, 80, 92)}</div></td>`}
       <td><div class="metric">${esc(a.diskMin)}<b>${pct(a.diskMinPct)}</b>${bar(a.diskMinPct, 15, 5, true)}</div></td>
-      <td class="small">${a.uptime ? dur(a.uptime) : '—'}</td><td class="small">${a.source === 'zabbix' ? '<span class="badge info">Zabbix</span> ' : ''}${esc(String(a.version || '').replace(/^Zabbix /, ''))}</td>
+      <td class="small">${a.uptime ? dur(a.uptime) : '—'}</td><td class="small">${a.source === 'zabbix' ? '<span class="badge info">Zabbix</span> ' : ''}${a.source === 'hardware' ? '<span class="badge info" title="Оборудование сервера: RAID, диски, датчики">Оборудование</span>' : ''}${esc(String(a.version || '').replace(/^Zabbix /, ''))}</td>
       <td class="small">${ago(a.lastSeen)}</td>
-      <td>${withClient && a.source !== 'zabbix' ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`).join('')}</table>`;
+      <td>${withClient && !a.source ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`).join('')}</table>`;
 }
 function clientSelect(a) {
   return `<select data-assign="${a.id}" style="min-width:150px"><option value="">— не назначен —</option>${(S.st?.clients || []).map(c => `<option value="${c.id}" ${c.id === a.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
@@ -927,6 +932,12 @@ views.edit = {
         <label class="f c-zbx"><span>Порт Zabbix-агента (0 = 10050)</span><input data-h="zabbixPort" type="number" min="0" value="${h.zabbixPort || 0}"></label>
         <label class="f c-zbx"><span>Адрес Zabbix-агента <span class="muted">(пусто — адрес узла)</span></span><input data-h="zabbixAddr" value="${esc(h.zabbixAddr || '')}" placeholder="адрес узла"></label>
         <div class="small muted c-zbx" style="grid-column:span 2">В конфигурации агента (zabbix_agentd.conf / zabbix_agent2.conf) в строку <span class="mono">Server=</span> добавьте IP этого компьютера (для узлов «через агента» IP сервера клиента с агентом NetMonitor) и перезапустите службу Zabbix Agent. Шифрование PSK не поддерживается: нужен <span class="mono">TLSAccept=unencrypted</span> (или <span class="mono">unencrypted,psk</span>).</div>
+        <label class="chk" style="align-self:end" title="Состояние RAID-контроллера, массивов и физических дисков, датчики, хранилища и снимки VMware — с хоста ESXi, iDRAC/iLO или по SSH. Windows в виртуальной машине этих дисков не видит"><input type="checkbox" data-h="hw" ${h.hw ? 'checked' : ''}> Оборудование и RAID</label>
+        <label class="f c-hw"><span>Источник данных</span><select data-h="hwKind">${Object.entries(HW_KINDS).map(([k, t]) => `<option value="${k}" ${(h.hwKind || (h.kind === 'bmc' ? 'redfish' : 'esxi')) === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+        <label class="f c-hw"><span>Адрес <span class="muted">(пусто — адрес узла)</span></span><input data-h="hwAddr" value="${esc(h.hwAddr || '')}" placeholder="адрес узла или IP iDRAC/iLO"></label>
+        <label class="f c-hw"><span>Порт (0 = 443, для SSH 22)</span><input data-h="hwPort" type="number" min="0" value="${h.hwPort || 0}"></label>
+        <label class="f c-hw"><span>Опрос раз в, мин (0 = 5)</span><input data-h="hwEvery" type="number" min="0" value="${h.hwEvery || 0}"></label>
+        <div class="small muted c-hw" style="grid-column:1/-1">Используются логин и пароль узла (поля выше) — заведите отдельного пользователя только для чтения. <b>ESXi:</b> Хост → Управление → Безопасность и пользователи → Пользователи → «Добавить», затем на хосте «Разрешения» → роль <span class="mono">Read-only</span> (подходит и бесплатная лицензия; для vCenter — роль Read-only на уровне vCenter). RAID виден, только если в ESXi установлен CIM-провайдер производителя (образы Dell/HPE/Lenovo) — проверьте «Монитор → Оборудование → Хранилище». <b>iDRAC / iLO / XCC:</b> пользователь с правами «Read Only» / «Login», включён Redfish (iDRAC 8 2.40+, iLO 4 2.30+). <b>SSH:</b> на ESXi или Linux должны быть storcli / perccli / ssacli (или программный RAID mdadm); для ESXi включите службу SSH. Сертификат устройства запоминается при первом опросе. Для узлов «через агента» опрашивает агент клиента (1.0.20+), пароль передаётся ему только по TLS.</div>
         <label class="chk c-noagent" style="align-self:end"><input type="checkbox" data-h="cfg" ${h.cfg ? 'checked' : ''}> Копии конфигурации и состояние (SSH)</label>
         <label class="f c-cfg"><span>Устройство</span><select data-h="cfgType">${Object.entries(CFG_TYPES).map(([k, t]) => `<option value="${k}" ${(h.cfgType || 'mikrotik') === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="f c-cfg"><span>Порт SSH (0 = 22)</span><input data-h="cfgPort" type="number" min="0" value="${h.cfgPort || 0}"></label>
@@ -937,7 +948,7 @@ views.edit = {
       <div class="row" style="margin-top:10px">
         <label class="chk"><input type="checkbox" data-h="ping" ${h.ping ? 'checked' : ''}> Ping (ICMP)</label>
         <label class="chk"><input type="checkbox" data-h="enabled" ${h.enabled !== false ? 'checked' : ''}> Мониторинг включён</label>
-        <span class="grow"></span><button class="btn sm c-cfg" data-ssh-test="${i}">Проверить SSH</button><button class="btn sm c-snmp" data-snmp-test="${i}">Проверить SNMP</button><button class="btn sm c-zbx" data-zbx-test="${i}">Проверить Zabbix</button><button class="btn sm danger" data-rm-host="${i}">Удалить узел</button></div>
+        <span class="grow"></span><button class="btn sm c-cfg" data-ssh-test="${i}">Проверить SSH</button><button class="btn sm c-snmp" data-snmp-test="${i}">Проверить SNMP</button><button class="btn sm c-zbx" data-zbx-test="${i}">Проверить Zabbix</button><button class="btn sm c-hw" data-hw-test="${i}">Проверить оборудование</button><button class="btn sm danger" data-rm-host="${i}">Удалить узел</button></div>
     </div>`).join('') || '<div class="muted" style="margin-bottom:10px">Узлов нет — добавьте сервер или роутер клиента.</div>';
     $('#hosts').insertAdjacentHTML('beforeend', `<datalist id="vpn-adapters">${(S.st?.vpn?.adapters || []).map(a => `<option value="${esc(a.name)}">${esc((a.title || 'не VPN') + ' · ' + a.ip)}</option>`).join('')}</datalist>`);
     const sync = el => {
@@ -955,12 +966,40 @@ views.edit = {
       $$('.c-snmp', el).forEach(x => x.style.display = sn ? '' : 'none');
       const zb = $('[data-h=zabbix]', el).checked;
       $$('.c-zbx', el).forEach(x => x.style.display = zb ? '' : 'none');
+      const hw = $('[data-h=hw]', el).checked;
+      $$('.c-hw', el).forEach(x => x.style.display = hw ? '' : 'none');
       $$('.c-noagent', el).forEach(x => x.style.display = conn === 'agent' ? 'none' : '');
       const cfg = $('[data-h=cfg]', el).checked && conn !== 'agent';
       $$('.c-cfg', el).forEach(x => x.style.display = cfg ? '' : 'none');
       $$('.c-cfgcmd', el).forEach(x => x.style.display = cfg && $('[data-h=cfgType]', el).value === 'cmd' ? '' : 'none');
     };
-    $$('.hostedit').forEach(el => { sync(el); ['conn', 'snmp', 'zabbix', 'vpn', 'cfg', 'cfgType'].forEach(k => $(`[data-h=${k}]`, el).onchange = () => sync(el)); });
+    $$('.hostedit').forEach(el => {
+      sync(el); ['conn', 'snmp', 'zabbix', 'vpn', 'cfg', 'cfgType', 'hw'].forEach(k => $(`[data-h=${k}]`, el).onchange = () => sync(el));
+      // «Хост VMware ESXi» / «iDRAC / iLO»: hardware monitoring is the point of such a node
+      $('[data-h=kind]', el).addEventListener('change', e => {
+        const k = e.target.value;
+        if (k !== 'esxi' && k !== 'bmc') return;
+        $('[data-h=hw]', el).checked = true;
+        $('[data-h=hwKind]', el).value = k === 'bmc' ? 'redfish' : 'esxi';
+        if (!$('[data-h=tcpPorts]', el).value) $('[data-h=tcpPorts]', el).value = '443';
+        sync(el);
+      });
+    });
+    $$('[data-hw-test]').forEach(b => b.onclick = async () => {
+      this.collect();
+      const h = this.c.hosts[+b.dataset.hwTest];
+      b.disabled = true; b.textContent = 'Опрос…';
+      try {
+        const r = await api('POST', 'hw/test', Object.assign({ clientId: this.c.id }, h));
+        modal(`<h2>Оборудование: ${esc(r.host || h.name || r.address)}</h2><p style="color:var(--ok)">✔ Вход выполнен (${esc(r.address)})</p>
+          <div class="kv"><div>Устройство</div><div>${esc(r.product || '—')}</div><div>Модель</div><div>${esc(r.model || '—')}</div><div>RAID</div><div>${esc(r.state)}</div>
+          <div>Найдено</div><div>контроллеров ${r.controllers}, массивов ${r.volumes}, дисков ${r.disks}, датчиков ${r.sensors}${r.datastores ? `, хранилищ ${r.datastores}` : ''}${r.vms ? `, ВМ ${r.vms}` : ''}</div></div>
+          ${(r.notes || []).map(n => `<div class="alert warning" style="margin-top:8px"><div>⚠</div><div class="small">${esc(n)}</div></div>`).join('')}
+          <p class="small muted">После сохранения карточки сервер появится на странице «Агенты» с таблицей контроллеров, массивов и дисков; тревоги — в группе «Здоровье дисков».</p>
+          <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
+      } catch (e) { toast(e.message, 'err'); }
+      b.disabled = false; b.textContent = 'Проверить оборудование';
+    });
     $$('[data-ssh-test]').forEach(b => b.onclick = async () => {
       this.collect();
       const h = this.c.hosts[+b.dataset.sshTest];
@@ -1045,6 +1084,14 @@ views.agent = {
     const sc = $('main').scrollTop;
     const kv = (k, v) => v ? `<div>${k}</div><div>${esc(v)}</div>` : '';
     const s = S.st?.settings || {};
+    if (a.source === 'hardware') {
+      $('#view').innerHTML = hwAgentPage(d, cl, sm);
+      $('main').scrollTop = sc;
+      bindAlerts('#view');
+      if ($('#ag-watch')) $('#ag-watch').onclick = () => watchModal(a, d, () => this.refresh());
+      if ($('#hw-resetpin')) $('#hw-resetpin').onclick = async () => { if (await confirmBox('Забыть сертификат устройства? При следующем опросе будет запомнен тот, что предъявит устройство. Делайте это, только если сертификат обновляли или устройство меняли.')) act(() => api('POST', 'agents/' + a.id + '/hw-resetpin'), 'Сертификат сброшен').then(() => this.refresh()); };
+      return;
+    }
     const ex = agentExtras(a, r, d.backupVerdicts);
     $('#view').innerHTML = `
       <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
@@ -1054,6 +1101,7 @@ views.agent = {
         ${a.source === 'zabbix' ? '' : `<button class="btn sm" id="ag-watch" title="Выбрать галочками, какие проверки и службы этого сервера вызывают тревоги">⚙ Что мониторить${(d.checksOff || []).length || (a.svcOff || []).length ? ` <span class="badge">${(d.checksOff || []).length + (a.svcOff || []).length} откл.</span>` : ''}</button>`}</div>
       ${a.source !== 'zabbix' && !a.checksSet ? `<div class="alert info"><div>⚙</div><div><div class="t">${Date.now() - new Date(a.firstSeen) < 72 * 3600e3 ? 'Новый сервер: выберите, что мониторить' : 'Выберите, что мониторить на этом сервере'}</div><div class="small">Отметьте галочками группы проверок (диски, службы, журнал, резервные копии, безопасность…) и службы этого сервера, за которыми нужно следить. Шумные службы (например, падающая каждые несколько секунд) можно снять одним щелчком. <button class="btn sm primary" id="ag-watch2" style="margin-left:6px">Выбрать</button></div></div></div>` : ''}
       ${a.dupAt && Date.now() - new Date(a.dupAt) < 3600e3 ? `<div class="alert warning"><div>⚠</div><div><div class="t">Под этим именем отчёты присылают два разных компьютера</div><div class="small">${esc(a.dupInfo || '')}. Обычно это серверы с одинаковым именем у разных клиентов или копия виртуальной машины вместе с агентом. ${a.machineId ? 'Компьютеру, подключившемуся позже, выдан новый идентификатор — он появится в списке отдельной строкой.' : 'Обновите агенты до 1.0.18 (кнопка «⬆ Обновить все агенты» на странице «Агенты»): у каждого компьютера будет свой идентификатор по UUID материнской платы. До обновления второй компьютер показывается отдельной строкой по адресу.'}</div></div></div>` : ''}
+      ${d.vmHost ? `<div class="card small" style="padding:8px 12px">🧱 Работает на <a href="#/agent/${esc(d.vmHost.agentId)}"><b>${esc(d.vmHost.name)}</b></a> (виртуальная машина «${esc(d.vmHost.vm)}») · ${hwB(d.vmHost.state || 'unknown', d.vmHost.text)}</div>` : ''}
       ${(d.alerts || []).map(alertHTML).join('')}
       <div class="tiles">
         <div class="tile ${r.cpu > 90 ? 'err' : ''}"><b>${pct(r.cpu)}</b><span>ЦП (макс. ${pct(r.cpuMax)}), ядер: ${r.cores || '—'}</span>${lineChart(a.cpuHistory, 300, 36)}</div>
@@ -1121,7 +1169,7 @@ views.agents = {
   refresh() {
     if (document.activeElement && document.activeElement.tagName === 'SELECT') return;
     const ag = S.st?.agents || [];
-    const old = ag.filter(a => a.source !== 'zabbix' && agentOld(a.version));
+    const old = ag.filter(a => !a.source && agentOld(a.version));
     $('#ag-old').textContent = old.length ? `устаревших агентов: ${old.length} (текущая версия ${S.st.version})` : '';
     const rej = S.st?.agentInfo?.rejected || [];
     const rejHtml = rej.length ? `<div class="alert warning"><div>⚠</div><div><div class="t">Отклонённые подключения агентов за сутки: ${rej.length}</div>
@@ -1538,6 +1586,66 @@ function zabbixHTML(h) {
     ${z.error ? `<div class="pre small" style="color:var(--err)">${esc(z.error)}</div>` : ''}
     ${z.agentId ? `<a class="btn sm" href="#/agent/${esc(z.agentId)}" onclick="closeModal()" style="margin-top:6px">ЦП, память, диски, службы →</a>` : ''}`;
 }
+function hwBadge(h) {
+  const z = h.status?.hw;
+  if (!h.hw || !z) return '';
+  return `<div class="small">${z.agentId ? `<a class="badge ${z.ok ? HWB[z.state] || 'ok' : 'err'}" href="#/agent/${esc(z.agentId)}" title="${esc(z.ok ? 'RAID, диски, датчики: ' + (HWT[z.state] || 'нет данных') : z.error || '')}">${z.ok ? 'RAID ' + (z.state === 'ok' ? '✓' : z.state === 'critical' ? '✕' : z.state === 'warning' ? '⚠' : '?') : 'RAID: ошибка опроса'}</a>` : `<span class="badge err" title="${esc(z.error || '')}">RAID: нет данных</span>`}</div>`;
+}
+function hwHTML(h) {
+  const z = h.status?.hw;
+  if (!h.hw) return '';
+  if (!z) return '<h3>Оборудование и RAID</h3><div class="muted small">Опрос ещё не выполнялся</div>';
+  return `<h3>Оборудование и RAID</h3><div class="kv"><div>Состояние</div><div>${z.ok ? hwB(z.state || 'unknown', 'данные поступают · ' + (HWT[z.state] || 'нет данных RAID')) : '<span class="badge err">ошибка</span>'} ${esc(z.product || '')}</div>
+    <div>Опрос</div><div>${esc(HW_SHORT[z.kind] || z.kind || '')}, ${z.via ? 'агентом ' + esc(z.via) : 'с этого компьютера'}, ${fmtTime(z.at, true)}</div></div>
+    ${z.error ? `<div class="pre small" style="color:var(--err)">${esc(z.error)}</div>` : ''}
+    ${z.agentId ? `<a class="btn sm" href="#/agent/${esc(z.agentId)}" onclick="closeModal()" style="margin-top:6px">Контроллеры, массивы, диски →</a>` : ''}`;
+}
+// the page of a hardware record (Source "hardware", hardware.go)
+function hwAgentPage(d, cl, sm) {
+  const a = d.agent, r = a.report || {}, x = r.hardware || {}, s = S.st?.settings || {};
+  const kv = (k, v) => v ? `<div>${k}</div><div>${esc(v)}</div>` : '';
+  const size = b => !b ? '—' : b >= 1e12 ? (b / 1e12).toFixed(2) + ' ТБ' : (b / 1e9).toFixed(0) + ' ГБ';
+  const bad = l => (l || []).filter(e => e.status === 'critical' || e.status === 'warning').length;
+  const ctl = x.controllers || [], vols = x.volumes || [], disks = x.disks || [], sens = x.sensors || [], vms = x.vms || [];
+  const fc = Object.fromEntries((a.forecasts || []).map(f => [f.mount, f]));
+  const sensBad = sens.filter(e => e.status === 'critical' || e.status === 'warning'), sensOk = sens.filter(e => !sensBad.includes(e));
+  const sensRow = e => `<tr><td>${esc(e.name)}</td><td class="small muted">${esc({ temperature: 'температура', fan: 'вентилятор', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор' }[e.kind] || e.kind || '')}</td><td>${esc(e.value || '')}</td><td>${hwB(e.status)}</td></tr>`;
+  const dayMs = 864e5, vmAgents = d.vmAgents || {};
+  const cats = d.checksOff || [];
+  return `
+    <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
+      ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : ''}
+      <span class="badge info" title="${esc(HW_KINDS[x.source] || '')}">Оборудование · ${esc(HW_SHORT[x.source] || x.source || '')}</span>
+      <span class="grow"></span><span class="muted small">Данные: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
+      <button class="btn sm" id="ag-watch" title="Отключить группы тревог для этого сервера">⚙ Что мониторить${cats.length ? ` <span class="badge">${cats.length} откл.</span>` : ''}</button></div>
+    ${a.pollErr ? `<div class="alert warning"><div>⚠</div><div><div class="t">Последний опрос не удался</div><div class="small">${esc(a.pollErr)}${/сертификат/.test(a.pollErr) ? ' <button class="btn sm" id="hw-resetpin" style="margin-left:6px">Сбросить сертификат</button>' : ''}</div></div></div>` : ''}
+    ${(x.notes || []).map(n => `<div class="alert warning"><div>ℹ</div><div class="small">${esc(n)}</div></div>`).join('')}
+    ${(d.alerts || []).map(alertHTML).join('')}
+    <div class="tiles">
+      <div class="tile ${HWB[sm.hwState] === 'err' ? 'err' : ''}"><b>${esc((sm.hwText || 'RAID: нет данных').replace(/^RAID: /, ''))}</b><span>состояние RAID</span></div>
+      <div class="tile"><b>${vols.length}${bad(vols) ? ` <small class="errc" style="font-size:15px">· проблем ${bad(vols)}</small>` : ''}</b><span>логических дисков (массивов)</span></div>
+      <div class="tile"><b>${disks.length}${bad(disks) ? ` <small class="errc" style="font-size:15px">· проблем ${bad(disks)}</small>` : ''}</b><span>физических дисков</span></div>
+      <div class="tile"><b>${sens.length ? (sensBad.length ? `<span class="warnc">${sensBad.length}</span>` : '✓') : '—'}</b><span>${sens.length ? `датчиков с проблемами из ${sens.length}` : 'датчики не переданы'}</span></div>
+    </div>
+    <div class="detail" style="margin-top:14px">
+      <div>
+        <div class="card"><h2>Сервер</h2><div class="kv">${kv('Источник', HW_KINDS[x.source])}${kv('Система', x.product)}${kv('Имя хоста', x.host)}${kv('Производитель', x.vendor)}${kv('Модель', x.model)}${kv('Серийный №', x.serial)}${kv('Общее состояние', x.overall ? HWT[x.overall] : '')}
+          ${kv('Адрес', a.remoteAddr)}${kv('Опрос', a.via ? 'агентом NetMonitor «' + a.via + '»' : 'с этого компьютера')}${kv('Сертификат', a.hwPin ? a.hwPin.slice(0, 24) + '…' : '')}</div>
+          ${a.hwPin && !/сертификат/.test(a.pollErr || '') ? '<button class="btn sm" id="hw-resetpin" style="margin-top:8px" title="Если сертификат устройства обновили или устройство заменили">Сбросить сертификат</button>' : ''}
+          <div class="small muted" style="margin-top:8px">Узел и логин настраиваются в карточке клиента (узел «${esc(a.hostname.replace(/ \(.*\)$/, ''))}», галочка «Оборудование и RAID»). Чтобы убрать сервер из списка, снимите эту галочку.</div></div>
+        <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details${sensBad.length ? '' : ' open'}><summary class="small muted">в норме: ${sensOk.length}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
+        ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент NetMonitor">агент</span>` : `<b>${esc(v.name)}</b>`}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table></div>` : ''}
+      </div>
+      <div>
+        <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
+        <div class="card"><h2>Логические диски (массивы)</h2>${vols.length ? `<table><tr><th>Массив</th><th>Уровень</th><th>Размер</th><th>Состояние</th></tr>${vols.map(v => `<tr><td><b>${esc(v.name)}</b></td><td>${esc(v.raid || '—')}</td><td>${size(v.size)}</td><td>${hwB(v.status, v.state && v.state !== 'Enabled' ? v.state : '')}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
+        <div class="card"><h2>Физические диски</h2>${disks.length ? `<table><tr><th>Диск</th><th>Тип</th><th>Размер</th><th>Состояние</th><th>Темп.</th><th>Ресурс</th></tr>${disks.map(k => `<tr><td><b>${esc(k.name)}</b><div class="small muted">${esc([k.model, k.serial].filter(Boolean).join(' · '))}</div></td><td>${esc(k.media || '—')}</td><td>${size(k.size)}</td><td>${hwB(k.status, k.state && k.state !== 'Enabled' ? k.state : '')}${k.predicted ? ' <span class="badge warn" title="Диск сам предсказывает отказ">прогноз отказа</span>' : ''}</td><td>${k.tempC ? k.tempC + ' °C' : '—'}</td><td class="${k.lifeLeft >= 0 && k.lifeLeft <= 10 ? 'warnc' : ''}">${k.lifeLeft >= 0 ? k.lifeLeft + '%' : '—'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
+        ${(r.disks || []).length ? `<div class="card"><h2>Хранилища VMware</h2><table><tr><th>Хранилище</th><th>Тип</th><th style="width:40%">Заполнение</th><th>Свободно</th></tr>
+          ${r.disks.map(dk => `<tr><td><b>${esc(dk.label || dk.mount)}</b></td><td>${esc(dk.fs || '')}</td><td>${bar(100 - dk.freePct, 100 - (s.diskWarnPct || 15), 100 - (s.diskCritPct || 5))}</td><td>${gb(dk.free)} из ${gb(dk.total)} <b>(${dk.freePct.toFixed(1)}%)</b>${fc[dk.mount] && fc[dk.mount].days >= 0 ? `<div class="small ${fc[dk.mount].days < (s.diskForecastDays || 14) ? 'errc' : 'muted'}">заполнится через ≈ ${fc[dk.mount].days < 1 ? 'сутки' : Math.round(fc[dk.mount].days) + ' дн.'}</div>` : ''}</td></tr>`).join('')}</table>
+          ${(x.datastores || []).filter(z => !z.ok).map(z => `<div class="small errc">Хранилище «${esc(z.name)}» недоступно</div>`).join('')}</div>` : ''}
+      </div>
+    </div>`;
+}
 function snmpHTML(sn) {
   if (!sn) return '';
   if (sn.error && !sn.ifs?.length) return `<div class="small" style="color:var(--warn)">SNMP: ${esc(sn.error)}</div>`;
@@ -1928,7 +2036,7 @@ function agentExtras(a, r, verdicts) {
     ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${apps}</table>` : ''}
       ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${dbs}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
-    ${a.source === 'zabbix' ? '' : `<div class="card"><h2>Удалённые действия</h2>
+    ${a.source ? '' : `<div class="card"><h2>Удалённые действия</h2>
       ${r.commandsEnabled ? `<div class="row">
         <button class="btn sm" data-cmd="refresh" title="Агент сразу соберёт полные данные (диски, службы, бэкапы, обновления) и пришлёт их со следующим отчётом">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns" title="Очистить кэш DNS на сервере (ipconfig /flushdns) — если сервер «не видит» сайт или компьютер после смены адреса">Сброс DNS</button>
         ${verLess(r.agentVersion || '', '1.0.12') ? '' : `<button class="btn sm${agentOld(r.agentVersion) ? ' primary' : ''}" data-cmd="update-agent" title="Агент сразу проверит GitHub и, если есть новая версия, обновится и перезапустится">⬆ Обновить агент${agentOld(r.agentVersion) ? ' до ' + esc(S.st.version) : ''}</button>`}
@@ -1971,7 +2079,7 @@ function hvVolumes(r) {
 function watchModal(a, d, done) {
   const cats = d.checkCats || [], off = new Set(d.checksOff || []), svcs = d.svcChoices || [];
   const cl = (S.st?.clients || []).find(c => c.id === a.clientId);
-  const others = cl ? (S.st?.agents || []).filter(x => x.clientId === cl.id && x.id !== a.id && x.source !== 'zabbix').length : 0;
+  const others = cl ? (S.st?.agents || []).filter(x => x.clientId === cl.id && x.id !== a.id && !x.source).length : 0;
   const stopped = sv => sv.state && !/^running$/i.test(sv.state);
   const stRu = { stopped: 'остановлена', startpending: 'запускается', stoppending: 'останавливается', paused: 'приостановлена', unknown: 'неизвестно' };
   const svcRow = sv => {
@@ -2125,7 +2233,7 @@ function bindAgentCommands(a) {
 }
 // internet channel measured by the agent (agents 1.0.9+, isp.go)
 function netCard(a) {
-  if (a.source === 'zabbix') return '';
+  if (a.source) return '';
   const n = a.net;
   if (!n) return `<div class="card"><h2>Интернет из сети клиента</h2><div class="small muted">Качество канала измеряют агенты версии 1.0.9 и новее — агент обновится автоматически.</div></div>`;
   if (n.blocked) return `<div class="card"><h2>Интернет из сети клиента</h2><div class="small" style="color:var(--warn)">Измерение невозможно: с этого сервера закрыты исходящие соединения на порт 443 (${esc((n.targets || []).join(', '))}). Канал оценивается по проверкам с компьютера NetMonitor.</div></div>`;
@@ -2144,7 +2252,7 @@ function netCard(a) {
 }
 // security of the server (agents 1.0.10+, security.go)
 function secCard(v, a) {
-  if (a.source === 'zabbix' || !v) return '';
+  if (a.source || !v) return '';
   const head = '<h2>Безопасность</h2>';
   if (v.off) return `<div class="card">${head}<div class="small muted">Проверки безопасности выключены (настройки или карточка клиента).</div></div>`;
   if (v.status === 'none') return `<div class="card">${head}<div class="small muted">Данные безопасности собирает агент версии 1.0.10 и новее — агент обновится автоматически (первые данные — через несколько минут после запуска).</div></div>`;
