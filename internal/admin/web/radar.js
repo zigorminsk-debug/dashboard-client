@@ -14,7 +14,7 @@ const Radar = (() => {
   let W = 0, H = 0, DPR = 1, cx = 0, cy = 0, R = 0;
   let st = null, nodes = [], sectors = [], byId = {};
   let t0 = 0, beam = 0, prevBeam = 0, rev = 0, polledRev = 0, polledLast = 0;
-  let speed = pref('speed', 'normal'), poll = pref('poll', true), sound = pref('sound', false), vol = pref('vol', 0.6), labels = pref('labels', true);
+  let speed = pref('speed', 'normal'), poll = pref('poll', true), sound = pref('sound', false), vol = pref('vol', 0.7), labels = pref('labels', true);
   let hover = null, sprites = {}, audio = null, queue = [], sending = false;
   let nets = [], hlNet = null; // networks: a router and the devices behind it, each with its own colour
 
@@ -479,13 +479,25 @@ const Radar = (() => {
   // (no sound files). Off by default; muted in quiet hours and when the
   // sound is switched off in the tray.
   const Sonar = (() => {
-    let ac = null, master = null, verb = null, dry = null, lastEcho = 0, echoes = 0, echoWin = 0;
+    const GAIN_MAX = 2.4;
+    let ac = null, master = null, bus = null, verb = null, dry = null, lastEcho = 0, echoes = 0, echoWin = 0;
     function ctxOk() {
       try {
         if (!ac) {
           ac = new (window.AudioContext || window.webkitAudioContext)();
-          master = ac.createGain(); master.gain.value = vol; master.connect(ac.destination);
-          dry = ac.createGain(); dry.gain.value = 0.8; dry.connect(master);
+          // 1.0.16: was too quiet even at maximum. Now the voices are ~4× louder
+          // and pass a compressor (overlapping echoes do not clip); the slider
+          // sets the output gain up to GAIN_MAX.
+          // a limiter at the very end keeps the loudest setting free of clipping
+          const lim = ac.createDynamicsCompressor();
+          lim.threshold.value = -1; lim.knee.value = 0; lim.ratio.value = 20; lim.attack.value = 0.001; lim.release.value = 0.1;
+          lim.connect(ac.destination);
+          master = ac.createGain(); master.gain.value = vol * GAIN_MAX; master.connect(lim);
+          const comp = ac.createDynamicsCompressor();
+          comp.threshold.value = -10; comp.knee.value = 6; comp.ratio.value = 4; comp.attack.value = 0.003; comp.release.value = 0.25;
+          comp.connect(master);
+          bus = comp;
+          dry = ac.createGain(); dry.gain.value = 1; dry.connect(bus);
           // reverb: decaying noise impulse — the «water»
           const len = Math.floor(ac.sampleRate * 2.6), ir = ac.createBuffer(2, len, ac.sampleRate);
           for (let ch = 0; ch < 2; ch++) {
@@ -493,8 +505,8 @@ const Radar = (() => {
             for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
           }
           verb = ac.createConvolver(); verb.buffer = ir;
-          const wet = ac.createGain(); wet.gain.value = 0.55;
-          verb.connect(wet); wet.connect(master);
+          const wet = ac.createGain(); wet.gain.value = 0.6;
+          verb.connect(wet); wet.connect(bus);
         }
         if (ac.state === 'suspended') ac.resume().catch(() => { });
         return ac.state !== 'closed';
@@ -522,8 +534,8 @@ const Radar = (() => {
       if (!sound || muted() || !ctxOk()) return;
       const t = ac.currentTime + 0.01;
       tone.pan = 0;
-      tone(1180, 1120, t, 1.6, 0.22, 'sine');
-      tone(2360, 2240, t, 0.5, 0.035, 'sine'); // overtone: the metallic «пиу»
+      tone(1180, 1120, t, 1.6, 0.9, 'sine');
+      tone(2360, 2240, t, 0.5, 0.14, 'sine'); // overtone: the metallic «пиу»
     }
     // the echo of a node; the beam angle sets the stereo position
     function echo(n, now) {
@@ -534,7 +546,7 @@ const Radar = (() => {
       if (!bad && (echoes >= 12 || now - lastEcho < 45)) return;
       echoes++; lastEcho = now;
       const t = ac.currentTime + 0.05 + n.r * 0.35; // distant nodes answer later
-      const g = 0.16 * (1.15 - n.r * 0.7);           // ...and quieter
+      const g = 0.6 * (1.15 - n.r * 0.6);           // ...and quieter
       tone.pan = Math.max(-0.8, Math.min(0.8, Math.sin(n.ang) * 0.8));
       if (n.state === 'down') {
         tone(330, 250, t, 0.55, g * 1.25, 'triangle');
@@ -545,10 +557,10 @@ const Radar = (() => {
         tone(740, 700, t, 0.18, g * 0.8, 'sine');
         tone(740, 700, t + 0.16, 0.22, g * 0.7, 'sine');
       } else {
-        tone(n.type === 'agent' || n.ag ? 1320 : 1560, 1500, t, 0.22, g * 0.55, 'sine');
+        tone(n.type === 'agent' || n.ag ? 1320 : 1560, 1500, t, 0.22, g * 0.7, 'sine');
       }
     }
-    function setVol(v) { if (master) master.gain.setTargetAtTime(v, ac.currentTime, 0.05); }
+    function setVol(v) { if (master) master.gain.setTargetAtTime(v * GAIN_MAX, ac.currentTime, 0.05); }
     function test() { if (ctxOk()) { ping(); echo({ state: 'up', r: 0.4, ang: -0.6 }, performance.now() + 2000); echo({ state: 'down', r: 0.7, ang: 0.8 }, performance.now() + 4000); } }
     function wake() { if (sound && ac && ac.state === 'suspended') ac.resume().catch(() => { }); }
     return { ping, echo, setVol, test, wake, muted, ctxOk };

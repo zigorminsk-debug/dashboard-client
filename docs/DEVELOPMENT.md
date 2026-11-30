@@ -225,7 +225,29 @@ TestHyperVAlerts, TestVMsText.
 Выпущено v1.0.10 (пункт 9). В 1.0.11 вошло:
 - [x] Радар: агент на сервере из списка узлов рисуется одной точкой с сервером (раньше IP 26.x был в двух местах).
 
-Выпущено v1.0.14. Ветка после 1.0.14 (будет 1.0.15):
+Выпущено v1.0.15. Ветка после 1.0.15 (будет 1.0.16):
+- [x] Владелец: «звук радара сделай погромче, на максимуме еле слышно». В `Sonar` (radar.js) master → компрессор
+      (DynamicsCompressor) → limiter → выход; `GAIN_MAX = 2.4`, громкость пинга/эха поднята, по умолчанию 0.7.
+      Замер в headless: было peak 0.20 / rms 0.029 на максимуме, стало peak ~1.0 (ограничено) / rms 0.24.
+- [x] Пункт 7 плана: эскалация и график дежурств. Всё в `internal/admin/oncall.go`, настройки —
+      `Settings.OnCall` (`OnCallCfg`: staff {id,name,tgChat,phone,off}, rotation []id, period week|day, start
+      YYYY-MM-DD — первая смена rotation[0], handover HH:MM, overrides {staffId,from,to,note}, escOn,
+      escWarnings, escL2Min=15, escL3Min=30, escBackup, escGroup). `shiftAt(t)` — подмена важнее графика (режет
+      базовую смену), до handover дежурит предыдущий. `fixOnCall` (в fixSettings) чистит id и старые подмены
+      (>30 дней). Эскалация: `Alert.Esc` (уровень) и `Alert.EscChats`; `escalateLocked` (defer после
+      уведомления в raise) — уровень 1 сразу дежурному; `escalationTickLocked` в alertLoop (15 с) — уровни 2/3
+      по времени `al.Since`; `escNotifyLocked` — сообщение «взял/подтвердил/восстановлено» всем EscChats кроме
+      групп (из resolve, Ack, TakeAlert). `handoverLocked` — объявление о смене (onCallID в App). Telegram:
+      polling работает и при EscOn без TelegramEnabled; `tgAllowed` пускает staffChats; `/oncall`, `/дежурю`
+      (`takeShift` — подмена до конца базовой смены), `/id`; «🛡 Дежурит» в statusText. API GET/POST
+      `/api/oncall` → {cfg, days[28], upcoming[6], backup, telegram, commands}; `/api/state.onCall` =
+      {name,phone,until,esc}. Обычное сохранение настроек не трогает OnCall (apiSaveSettings берёт старый).
+      UI: `web/oncall.js` (views.oncall, меню «Дежурства»), значок `#oncall-badge`. Роль «только просмотр»
+      не может менять график (remoteForbidden). Тесты: oncall_test.go (ротация, уровни, ack/off, /дежурю,
+      /oncall); фейковый Telegram в diag_test.go пишет отправленные сообщения в `tgSent` (`tgTake`).
+- [ ] Проверить у владельца с реальными личными чатами Telegram; громкость сонара в реальном браузере.
+
+Выпущено v1.0.14. Ветка после 1.0.14 (вошло в 1.0.15):
 - [x] Звук сонара на радаре (просьба владельца «как на радарах подводных лодок», отдельной кнопкой):
       radar.js, модуль `Sonar` внутри `Radar` — Web Audio без файлов: общий master-gain (громкость
       `radar.vol`), «вода» — ConvolverNode с затухающим шумом 2.6 с. `Sonar.ping()` при смене оборота в
@@ -290,8 +312,8 @@ TestHyperVAlerts, TestVMsText.
 1–3, 5 — сделано (тревога «я жив», автодиагностика, проверка бэкапов, службы/журнал/rphost).
 4, 6 — сделано (Telegram-бот, качество интернета и прогнозы).
 9 — сделано вне очереди (безопасность, 1.0.10).
-7. Эскалация и график дежурств. ← следующий
-8. Календарь сроков (лицензии, домены, сертификаты, договоры).
+7 — сделано (эскалация и график дежурств, 1.0.16).
+8. Календарь сроков (лицензии, домены, сертификаты, договоры). ← следующий
 9. Безопасность: перебор паролей RDP, признаки шифровальщика, новые администраторы, неизвестные MAC.
 10. Оборудование: RAID, ИБП, SNMP-принтеры, инвентаризация.
 11. Клиенты: заявки, страница статуса, учёт времени, SLA.

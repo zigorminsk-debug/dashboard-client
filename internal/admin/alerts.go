@@ -35,6 +35,10 @@ type Alert struct {
 	TakenBy    string     `json:"takenBy,omitempty"`
 	resumed    bool       // continued by the standby server (incidents.go)
 	TakenAt    *time.Time `json:"takenAt,omitempty"`
+	// Escalation (oncall.go): the level reached and the personal chats that
+	// got messages (they also get «взял в работу» and the recovery).
+	Esc      int      `json:"esc,omitempty"`
+	EscChats []string `json:"escChats,omitempty"`
 }
 
 type alertSpec struct {
@@ -160,6 +164,9 @@ func (a *App) Ack(id string) {
 	defer a.mu.Unlock()
 	for _, al := range a.alerts {
 		if al.Active && (id == "" || al.ID == id) {
+			if !al.Acked && al.TakenBy == "" {
+				a.escNotifyLocked(al, "✅ Подтверждено: "+html.EscapeString(trimRunes(al.Title, 150))+" — эскалация остановлена")
+			}
 			al.Acked = true
 			if in := a.findIncident(al.IncidentID); in != nil && in.AckedAt == nil {
 				now := time.Now()
@@ -208,8 +215,10 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 			text := fmt.Sprintf("✅ <b>Восстановлено</b>\n%s\nДлительность: %s", html.EscapeString(al.Title), humanDuration(time.Since(al.Since)))
 			go a.sendTelegram(text, nil, quiet)
 		}
+		a.escNotifyLocked(al, fmt.Sprintf("✅ <b>Восстановлено</b>\n%s\nДлительность: %s", html.EscapeString(al.Title), humanDuration(time.Since(al.Since))))
 		return
 	}
+	defer a.escalateLocked(al, time.Now()) // on-call: personal message (oncall.go)
 	al.Silent = quiet && !sound
 	if al.Severity == "critical" || s.NotifyWarnings {
 		if a.tray != nil {
@@ -292,6 +301,7 @@ func (a *App) alertLoop() {
 		a.mu.Lock()
 		s := a.data.Settings
 		a.checkAgentsOfflineLocked()
+		a.escalationTickLocked(time.Now())
 		// automatically end expired maintenance windows
 		now := time.Now()
 		for _, c := range a.data.Clients {
@@ -504,6 +514,9 @@ func (a *App) TakeAlert(id, who, source string) bool {
 		return false
 	}
 	now := time.Now()
+	if al.TakenBy == "" {
+		a.escNotifyLocked(al, "🛠 <b>"+html.EscapeString(who)+"</b> взял в работу: "+html.EscapeString(trimRunes(al.Title, 150)))
+	}
 	al.TakenBy, al.TakenAt, al.Acked = who, &now, true
 	title, incID := al.Title, al.IncidentID
 	if in := a.findIncident(al.IncidentID); in != nil {

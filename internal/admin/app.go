@@ -123,6 +123,8 @@ type App struct {
 	incSave     chan struct{}
 	tgMsgs      map[string]string // telegram chat:message -> incident ID
 	tgOrder     []string
+	onCallID    string // the on-call staff ID at the last tick (oncall.go)
+	onCallInit  bool
 	lastDaily   string
 	expiry      map[string]ExpiryStatus
 	expiryWake  chan struct{}

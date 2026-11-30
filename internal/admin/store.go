@@ -80,6 +80,9 @@ type Settings struct {
 	// HVSnapDays: warning about a Hyper-V checkpoint older than N days
 	// (0 = 7 days, 1000+ = off); hyperv.go
 	HVSnapDays int `json:"hvSnapDays"`
+	// OnCall: staff, on-call schedule and escalation (oncall.go); changed by
+	// /api/oncall only, the settings page keeps the stored value.
+	OnCall OnCallCfg `json:"onCall"`
 
 	// Security (security.go): password guessing threshold (failed logons
 	// from one address per hour, 0 = 20), addresses that are never an
@@ -320,6 +323,7 @@ const dataVersion = 2
 
 // fixSettings clamps settings to sane values.
 func fixSettings(s *Settings) {
+	fixOnCall(&s.OnCall)
 	def := defaultSettings()
 	if s.CertWarnDays < 1 {
 		s.CertWarnDays = def.CertWarnDays

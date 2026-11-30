@@ -217,7 +217,7 @@ func (a *App) telegramLoop() {
 		default:
 		}
 		s := a.Settings()
-		if !s.TelegramEnabled || !s.TelegramCommands || s.TelegramToken == "" || len(tgChats(s)) == 0 {
+		if !s.TelegramEnabled && !s.OnCall.EscOn || !s.TelegramCommands || s.TelegramToken == "" || len(tgChats(s))+len(staffChats(s)) == 0 {
 			select {
 			case <-a.quit:
 				return
@@ -253,7 +253,7 @@ func (a *App) telegramLoop() {
 }
 
 func tgAllowed(s Settings, ids ...int64) bool {
-	for _, c := range tgChats(s) {
+	for _, c := range append(tgChats(s), staffChats(s)...) { // group chats and the on-call staff
 		for _, id := range ids {
 			if id != 0 && c == strconv.FormatInt(id, 10) {
 				return true
@@ -289,6 +289,16 @@ func (a *App) handleTgUpdate(token string, u tgUpdate) {
 	if !tgAllowed(s, m.Chat.ID, from) {
 		a.sendTelegramTo(chat, "⛔ Доступ запрещён.\nChat ID этого чата: <code>"+chat+"</code> — добавьте его в настройки NetMonitor (Telegram → Chat ID), если это ваш чат.", nil, false)
 		return
+	}
+	if f := strings.Fields(strings.ToLower(m.Text)); len(f) > 0 {
+		switch strings.SplitN(f[0], "@", 2)[0] {
+		case "/дежурю", "/shift", "/takeshift":
+			a.sendTelegramTo(chat, a.takeShift(from), nil, true)
+			return
+		case "/id":
+			a.sendTelegramTo(chat, "Chat ID этого чата: <code>"+chat+"</code>", nil, true)
+			return
+		}
 	}
 	// a reply to an alert message is a comment to the incident
 	if m.ReplyTo != nil && !strings.HasPrefix(m.Text, "/") {
@@ -340,6 +350,10 @@ func (a *App) tgCallback(data string, from tgUser) string {
 		return "🔄 Проверка запущена"
 	case "take":
 		who := strings.TrimPrefix(tgAuthor(&from), " — ")
+		if oc := a.Settings().OnCall; oc.staffByTg(from.ID) != nil {
+			st := oc.staffByTg(from.ID)
+			who = st.Name // the staff list knows the person by name
+		}
 		if who == "" {
 			who = "Telegram"
 		}
@@ -369,6 +383,9 @@ const tgHelp = `<b>Команды NetMonitor</b>
 /vms [клиент] — виртуальные машины Hyper-V: что выключено или не отвечает
 /isp [клиент] — качество интернета за 7 дней
 /security — безопасность: подбор паролей, новые администраторы, шифровальщики
+/oncall — кто дежурит, график и эскалация
+/дежурю — взять дежурство на себя до конца смены (из личного чата сотрудника)
+/id — Chat ID этого чата (для списка сотрудников)
 /mute, /unmute — звук на компьютере администратора
 Ответ на сообщение о сбое — комментарий к инциденту.`
 
@@ -476,6 +493,9 @@ func (a *App) statusText(daily bool) string {
 		fmt.Fprintf(&b, " · на обслуживании: %d", paused)
 	}
 	fmt.Fprintf(&b, "\nАгентов на связи: %d из %d", online, len(a.agents))
+	if sh, ok := a.data.Settings.OnCall.shiftAt(now); ok {
+		fmt.Fprintf(&b, "\n🛡 Дежурит: %s (до %s)", html.EscapeString(sh.Name), ruWeekdays(sh.To.Local().Format("Mon 15:04")))
+	}
 	for i, x := range al {
 		if i == 10 {
 			fmt.Fprintf(&b, "\n… и ещё %d", len(al)-10)
@@ -527,6 +547,8 @@ func (a *App) tgCommand(text string) string {
 		return tgHelp
 	case "/status", "/статус":
 		return a.statusText(false)
+	case "/oncall", "/дежурный", "/дежурство", "/дежурства":
+		return a.onCallText()
 	case "/alerts", "/problems", "/тревоги":
 		a.mu.RLock()
 		al := a.activeAlertsSorted()
