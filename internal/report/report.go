@@ -129,6 +129,31 @@ type Report struct {
 	Watching     bool      `json:"watching,omitempty"`
 	WatchSent    time.Time `json:"watchSent,omitempty"`
 	WatchErr     string    `json:"watchErr,omitempty"`
+
+	// Standby servers (failover): this agent can switch to a standby server
+	// when the main one is down (agents 1.0.8+), results of its checks of
+	// the standby candidates and the server the report was sent to.
+	FailoverCapable bool         `json:"failoverCapable,omitempty"`
+	CandResults     []CandResult `json:"candResults,omitempty"`
+	SentTo          string       `json:"sentTo,omitempty"` // "" = the main server, else URL of a standby
+}
+
+// Candidate is an administrator workstation that can take over the role of
+// the server; the agent checks which of its addresses it can reach.
+type Candidate struct {
+	ID   string   `json:"id"`
+	Name string   `json:"name"`
+	URLs []string `json:"urls"` // https://addr:port
+}
+
+// CandResult is the result of the check of one candidate.
+type CandResult struct {
+	ID  string    `json:"id"`
+	URL string    `json:"url,omitempty"` // the first URL that answered
+	OK  bool      `json:"ok"`
+	Ms  float64   `json:"ms,omitempty"`
+	At  time.Time `json:"at"`
+	Err string    `json:"err,omitempty"`
 }
 
 // Watch makes an agent a watcher of the NetMonitor server: when its reports
@@ -252,6 +277,14 @@ type Reply struct {
 	// to watch (names or display names).
 	ServicesSet bool     `json:"servicesSet,omitempty"`
 	Services    []string `json:"services,omitempty"`
+
+	// Failover: standby servers in the order of preference (URLs), the
+	// candidates to check, and "go back to the main server" from a standby
+	// that stops working.
+	FailoverSet bool        `json:"failoverSet,omitempty"`
+	Failover    []string    `json:"failover,omitempty"`
+	Candidates  []Candidate `json:"candidates,omitempty"`
+	GoPrimary   bool        `json:"goPrimary,omitempty"`
 }
 
 // Check is the outcome of a single probe (ping, tcp/3389, http).

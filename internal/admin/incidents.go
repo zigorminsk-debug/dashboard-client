@@ -145,6 +145,11 @@ func (a *App) openIncidentLocked(al *Alert) {
 			al.Since = in.Start
 			al.IncidentID = in.ID
 			al.Comments = append([]Comment(nil), in.Comments...)
+			if a.standby != nil {
+				// the standby server continues a problem known to the main
+				// server: no second notification, the acknowledgement stays
+				al.Acked, al.TakenBy, al.resumed = in.AckedAt != nil, in.TakenBy, true
+			}
 			a.requestIncSave()
 			return
 		}

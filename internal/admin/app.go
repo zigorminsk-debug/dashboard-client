@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
@@ -137,8 +138,17 @@ type App struct {
 	lastTick  time.Time // monitorLoop liveness (watchdog)
 	heartbeat HeartbeatInfo
 
-	rc      *remoteConn // workstation mode: connection to the server
+	rc      *remoteConn // workstation mode: connection to the main server
 	rcState remoteState
+	// curRC is the standby server used while the main one is down
+	// (standby.go); nil = a.rc.
+	curRC      atomic.Pointer[remoteConn]
+	rcFailures int // consecutive failed polls of the current server (remoteLoop)
+
+	fo       *foWorkstation // workstation: replication, election, standby role (standby.go)
+	foSrv    *foServer      // server: workstations able to take over (failover.go)
+	standby  *standbyInfo   // set in the copy of the program that works as a standby server
+	headless bool           // no tray, sound or UI of its own (the standby copy)
 
 	diags     map[string]*Diag // host ID -> last diagnostics (diag.go)
 	diagNetFn *diagRunner      // tests: fake network
@@ -173,7 +183,28 @@ func New(opt Options) (*App, error) {
 	if err != nil {
 		return nil, err
 	}
-	a := &App{
+	a := newAppStruct(opt, dir, d)
+	a.events = loadEvents(dir, 3000)
+	a.loadAgents()
+	a.loadLan()
+	a.loadRouters()
+	a.loadIncidents()
+	a.loadFailover()
+	a.history = loadHistory(a.historyPath())
+	if s := d.Settings; s.Role == "client" && s.RemoteServer != "" && s.RemoteToken != "" {
+		if u, err := url.Parse(s.RemoteServer); err == nil && u.Host != "" {
+			a.rc = newRemoteConn(&connInfo{base: &url.URL{Scheme: u.Scheme, Host: u.Host}, token: s.RemoteToken, fp: s.RemoteFP})
+			a.rcState.Error = "подключение…"
+		}
+	}
+	saveData(dir, d) // persist generated keys/tokens
+	return a, nil
+}
+
+// newAppStruct creates the application object without loading anything
+// (New; the standby server copy in standby.go).
+func newAppStruct(opt Options, dir string, d *dataFile) *App {
+	return &App{
 		opt: opt, dir: dir, data: d,
 		status:     map[string]*HostStatus{},
 		agents:     map[string]*AgentRec{},
@@ -192,20 +223,6 @@ func New(opt Options) (*App, error) {
 		expiryWake: make(chan struct{}, 1),
 		netOK:      true,
 	}
-	a.events = loadEvents(dir, 3000)
-	a.loadAgents()
-	a.loadLan()
-	a.loadRouters()
-	a.loadIncidents()
-	a.history = loadHistory(a.historyPath())
-	if s := d.Settings; s.Role == "client" && s.RemoteServer != "" && s.RemoteToken != "" {
-		if u, err := url.Parse(s.RemoteServer); err == nil && u.Host != "" {
-			a.rc = newRemoteConn(&connInfo{base: &url.URL{Scheme: u.Scheme, Host: u.Host}, token: s.RemoteToken, fp: s.RemoteFP})
-			a.rcState.Error = "подключение…"
-		}
-	}
-	saveData(dir, d) // persist generated keys/tokens
-	return a, nil
 }
 
 func setupLog(path string) {
@@ -277,12 +294,14 @@ func (a *App) Run() error {
 		go a.saver()
 		go a.updateLoop()
 		go a.remoteLoop()
+		a.startFailoverWorkstation()
 		a.applyAutostart()
 		a.setupTray()
 		if !a.opt.Background {
 			go func() { time.Sleep(400 * time.Millisecond); a.OpenUI() }()
 		}
 		<-a.quit
+		a.stopFailoverWorkstation()
 		a.mu.RLock()
 		saveData(a.dir, a.data)
 		a.mu.RUnlock()

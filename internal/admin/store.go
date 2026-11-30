@@ -115,6 +115,16 @@ type Settings struct {
 	RemoteFP       string       `json:"remoteFp,omitempty"`
 	RemoteToken    string       `json:"remoteToken,omitempty"`
 	RemoteTokenEnc string       `json:"remoteTokenEnc,omitempty"`
+
+	// Standby server (failover.go, standby.go). On the main server:
+	// FailoverOff switches the feature off, FailoverAfterSec is how long the
+	// server may be silent before a workstation takes over (default 60),
+	// FailoverKey authenticates the workstations to each other. On a
+	// workstation: StandbyOff = this computer never becomes the standby.
+	FailoverOff      bool   `json:"failoverOff,omitempty"`
+	FailoverAfterSec int    `json:"failoverAfterSec,omitempty"`
+	FailoverKey      string `json:"failoverKey,omitempty"`
+	StandbyOff       bool   `json:"standbyOff,omitempty"`
 }
 
 func defaultSettings() Settings {

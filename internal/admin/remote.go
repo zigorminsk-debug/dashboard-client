@@ -108,7 +108,7 @@ func remoteForbidden(p, method, role string) string {
 		p == "remote" || strings.HasPrefix(p, "remote/"), strings.HasPrefix(p, "local/"):
 		return "это действие доступно только на самом сервере NetMonitor"
 	}
-	if role == "full" {
+	if role == "full" || p == "failover/hello" {
 		return ""
 	}
 	if method == "GET" {
@@ -142,6 +142,7 @@ func (a *App) remoteHandler() http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		r.Header.Del("X-NM-Role") // set below, never trusted from the network
 		r.Header.Del("X-NM-User")
+		r.Header.Del("X-NM-UID")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
 		w.Header().Set("X-NetMonitor-Version", version.Version)
@@ -207,6 +208,7 @@ func (a *App) remoteHandler() http.Handler {
 		}
 		r.Header.Set("X-NM-Role", u.Role)
 		r.Header.Set("X-NM-User", url.QueryEscape(u.Name))
+		r.Header.Set("X-NM-UID", u.ID)
 		a.apiRouter(w, r)
 	})
 }
@@ -319,8 +321,40 @@ func (a *App) apiRemote(w http.ResponseWriter, r *http.Request, sub string) {
 		}
 		remoteMu.Unlock()
 		_, browser := a.connectString("")
+		a.mu.RLock()
+		fo := a.failoverViewLocked()
+		a.mu.RUnlock()
+		fo["afterSec"] = s.FailoverAfterSec
+		if s.FailoverAfterSec <= 0 {
+			fo["afterSec"] = foDefaultAfter
+		}
 		writeJSON(w, map[string]interface{}{"allow": s.RemoteAllow, "users": users, "agentListen": s.AgentListen, "tls": s.AgentTLS,
-			"port": s.AgentPort, "address": info["address"], "localIPs": info["localIPs"], "browserUrl": browser})
+			"port": s.AgentPort, "address": info["address"], "localIPs": info["localIPs"], "browserUrl": browser, "failover": fo})
+	case sub == "failover" && r.Method == "POST":
+		var req struct {
+			Off      bool `json:"off"`
+			AfterSec int  `json:"afterSec"`
+		}
+		if err := readJSON(r, &req); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		if req.AfterSec < 30 {
+			req.AfterSec = 30
+		}
+		if req.AfterSec > 3600 {
+			req.AfterSec = 3600
+		}
+		a.mu.Lock()
+		s := &a.data.Settings
+		if s.FailoverOff != req.Off {
+			a.logLocked("info", "", map[bool]string{true: "Резервный сервер выключен", false: "Резервный сервер включён"}[req.Off], "")
+		}
+		s.FailoverOff, s.FailoverAfterSec = req.Off, req.AfterSec
+		a.computePlanLocked(time.Now())
+		a.mu.Unlock()
+		a.requestSave()
+		writeJSON(w, map[string]bool{"ok": true})
 	case sub == "allow" && r.Method == "POST":
 		var req struct {
 			Allow bool `json:"allow"`
@@ -496,6 +530,7 @@ func newRemoteConn(ci *connInfo) *remoteConn {
 			req.Header.Del("Cookie")
 			req.Header.Del("X-NM-Role")
 			req.Header.Del("X-NM-User")
+			req.Header.Del("X-NM-UID")
 			req.Header.Del("X-Forwarded-For")
 		},
 		Transport: tr,
@@ -584,6 +619,15 @@ func (rc *remoteConn) whoami(ctx context.Context) (*remoteState, error) {
 // clientMode reports whether this computer is a workstation of another server.
 func (a *App) clientMode() bool { return a.rc != nil }
 
+// conn is the server this workstation works with now: the main server
+// (a.rc) or a standby server while the main one is down (standby.go).
+func (a *App) conn() *remoteConn {
+	if c := a.curRC.Load(); c != nil {
+		return c
+	}
+	return a.rc
+}
+
 // remoteLoop keeps the alerts of the server in memory on a workstation: the
 // tray icon shows the state, new alerts produce notifications and sound.
 func (a *App) remoteLoop() {
@@ -600,10 +644,11 @@ func (a *App) remoteLoop() {
 				} `json:"hosts"`
 			} `json:"clients"`
 		}
-		err := a.rc.do(ctx, "GET", "state", nil, &st)
+		rc := a.conn()
+		err := rc.do(ctx, "GET", "state", nil, &st)
 		var who *remoteState
 		if err == nil && (first || a.remoteInfo().User == "" || failures > 0) {
-			who, _ = a.rc.whoami(ctx)
+			who, _ = rc.whoami(ctx)
 		}
 		cancel()
 		now := time.Now()
@@ -627,7 +672,7 @@ func (a *App) remoteLoop() {
 			a.rcState.Error = err.Error()
 		} else {
 			if failures >= 3 && a.tray != nil {
-				a.tray.Notify("Связь с сервером восстановлена", a.rc.info.base.Host, winapi.NotifyInfo)
+				a.tray.Notify("Связь с сервером восстановлена", rc.info.base.Host, winapi.NotifyInfo)
 			}
 			failures = 0
 			if who != nil {
@@ -708,7 +753,7 @@ func (a *App) remoteInfo() remoteState {
 func (a *App) remoteAction(path string, body interface{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
-	if err := a.rc.do(ctx, "POST", path, body, nil); err != nil && a.tray != nil {
+	if err := a.conn().do(ctx, "POST", path, body, nil); err != nil && a.tray != nil {
 		a.tray.Notify("Сервер NetMonitor", err.Error(), winapi.NotifyWarning)
 	}
 }
@@ -745,8 +790,14 @@ func (a *App) apiLocal(w http.ResponseWriter, r *http.Request, sub string) {
 	case sub == "info" && r.Method == "GET":
 		if a.clientMode() {
 			st := a.remoteInfo()
-			writeJSON(w, map[string]interface{}{"mode": "client", "server": a.rc.info.base.Host, "state": st, "version": version.Version,
-				"sound": localSound(a.Settings())})
+			out := map[string]interface{}{"mode": "client", "server": a.conn().info.base.Host, "main": a.rc.info.base.Host, "state": st, "version": version.Version,
+				"sound": localSound(a.Settings())}
+			if f := a.fo; f != nil {
+				f.mu.Lock()
+				out["failover"] = map[string]interface{}{"active": f.sb != nil, "using": f.usingName, "state": f.state, "mainDown": f.mainDown}
+				f.mu.Unlock()
+			}
+			writeJSON(w, out)
 			return
 		}
 		s := a.Settings()
@@ -797,6 +848,8 @@ func (a *App) apiLocal(w http.ResponseWriter, r *http.Request, sub string) {
 		}
 		writeJSON(w, map[string]interface{}{"ok": true, "restart": true})
 		a.restartSelf()
+	case sub == "failover" || strings.HasPrefix(sub, "failover/"):
+		a.apiLocalFailover(w, r, strings.TrimPrefix(strings.TrimPrefix(sub, "failover"), "/"))
 	case sub == "sound" && r.Method == "POST":
 		var req localSoundPrefs
 		if err := readJSON(r, &req); err != nil {

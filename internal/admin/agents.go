@@ -134,7 +134,7 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	if len(r.CommandResults) > 0 {
 		a.storeResultsLocked(rec, r.CommandResults)
 	}
-	if !r.OfflineSince.IsZero() && r.FailedSends > 0 {
+	if !r.OfflineSince.IsZero() && r.FailedSends > 0 && a.standby == nil {
 		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",
 			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, отключён VPN).",
 				r.OfflineSince.Local().Format("02.01 15:04"), now.Format("15:04"), r.FailedSends, trimRunes(r.LastSendErr, 200)))
@@ -169,6 +169,10 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	}
 	reply.Commands = a.takeCommandsLocked(rec)
 	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
+	a.failoverForAgentLocked(rec, &reply)
+	if a.standby != nil && a.standby.Returning {
+		reply.GoPrimary = true
+	}
 	return reply, nil
 }
 
@@ -432,6 +436,9 @@ func sustained(h []float64, limit float64, n int) bool {
 func (a *App) checkAgentsOfflineLocked() {
 	s := a.data.Settings
 	limit := time.Duration(s.AgentOfflineMin) * time.Minute
+	if a.standby != nil && time.Since(a.standby.From) < limit+foAgentGrace {
+		limit += foAgentGrace // agents need a few failed sends before they switch to the standby
+	}
 	for _, rec := range a.agents {
 		if rec.isZabbix() {
 			a.checkZabbixOfflineLocked(rec, limit)
