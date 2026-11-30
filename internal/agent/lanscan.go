@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
 	"github.com/zigorminsk-debug/dashboard-client/internal/hw"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
@@ -163,6 +164,8 @@ func ScanLAN(ctx context.Context, nets []*net.IPNet) []report.LanDevice {
 			d.Zabbix = zabbixOpen(d.IP)
 			if f := discoverHW(ctx, d.IP); f != nil {
 				d.HW, d.HWProduct = f.Kind, f.Product
+			} else if k, prod := identifySNMP(ctx, d.IP); k != "" {
+				d.SNMP, d.SNMPProduct = k, prod
 			}
 		}(d)
 	}
@@ -190,6 +193,13 @@ func usableMAC(m net.HardwareAddr) bool {
 // discoverHW finds ESXi hosts and iDRAC / iLO in the network (no login is
 // sent); a variable for the tests.
 var discoverHW = hw.Discover
+
+// identifySNMP finds UPSes and printers answering SNMP with the community
+// «public» (one UDP request; silent devices cost 0.8 s); a variable for the
+// tests.
+var identifySNMP = func(ctx context.Context, ip string) (string, string) {
+	return devmon.Identify(ctx, ip, 800*time.Millisecond)
+}
 
 // zabbixOpen reports whether a Zabbix agent may listen on the address.
 func zabbixOpen(ip string) bool {

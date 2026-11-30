@@ -137,6 +137,9 @@ type Report struct {
 	// Hardware: RAID, disks and sensors of a physical server read from ESXi,
 	// a BMC (Redfish) or over SSH — the report of a «hardware» virtual agent.
 	Hardware *Hardware `json:"hardware,omitempty"`
+	// UPS: UPSes connected to the server over USB (agent 1.0.20+, Windows
+	// sees them as a battery; laptops are skipped).
+	UPS []UPS `json:"ups,omitempty"`
 	// Remote commands support and results of executed commands.
 	CommandsEnabled bool            `json:"commandsEnabled,omitempty"`
 	CommandResults  []CommandResult `json:"commandResults,omitempty"`
@@ -565,6 +568,8 @@ type Probe struct {
 	// HW: also poll the hardware (RAID, disks, sensors) of the device:
 	// ESXi, iDRAC / iLO, SSH (agents 1.0.20+).
 	HW *HWProbe `json:"hw,omitempty"`
+	// SNMP: also poll a UPS or a printer over SNMP (agents 1.0.20+).
+	SNMP *SNMPProbe `json:"snmp,omitempty"`
 }
 
 // ZabbixProbe asks the agent to poll a Zabbix agent in the local network.
@@ -589,6 +594,10 @@ type ProbeResult struct {
 	// Hardware data (Probe.HW): the state or the error of the poll.
 	HW    *Hardware `json:"hw,omitempty"`
 	HWErr string    `json:"hwErr,omitempty"`
+	// UPS / printer data (Probe.SNMP): the state or the error of the poll.
+	UPS     *UPS     `json:"ups,omitempty"`
+	Printer *Printer `json:"printer,omitempty"`
+	SNMPErr string   `json:"snmpErr,omitempty"`
 }
 
 // LanDevice is a device found in the local network by the agent.
@@ -603,6 +612,10 @@ type LanDevice struct {
 	// found without a login (agents 1.0.20+, hw.Discover)
 	HW        string `json:"hw,omitempty"`
 	HWProduct string `json:"hwProduct,omitempty"`
+	// SNMP: a UPS ("ups") or a printer ("printer") answering SNMP with the
+	// community «public» (agents 1.0.20+, devmon.Identify)
+	SNMP        string `json:"snmp,omitempty"`
+	SNMPProduct string `json:"snmpProduct,omitempty"`
 }
 
 // VPNAddr is a VPN adapter of the agent's server.

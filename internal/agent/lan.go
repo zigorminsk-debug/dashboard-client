@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
 	"github.com/zigorminsk-debug/dashboard-client/internal/hw"
 	"github.com/zigorminsk-debug/dashboard-client/internal/probe"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
@@ -28,6 +29,8 @@ type Prober struct {
 	zabbix func(ctx context.Context, z report.ZabbixProbe) (*report.Report, error)
 	// hw polls the hardware of a device: ESXi, BMC, SSH (report.Probe.HW)
 	hw func(ctx context.Context, h report.HWProbe) (*report.Hardware, error)
+	// snmp polls a UPS or a printer (report.Probe.SNMP)
+	snmp func(ctx context.Context, s report.SNMPProbe) (*report.UPS, *report.Printer, error)
 }
 
 type probeItem struct {
@@ -45,11 +48,16 @@ type probeItem struct {
 	hwBusy bool
 	hw     *report.Hardware
 	hwErr  string
+	// UPS / printer data: polled at its own pace, attached to every result
+	snmpNext time.Time
+	ups      *report.UPS
+	printer  *report.Printer
+	snmpErr  string
 }
 
 // NewProber creates an empty prober.
 func NewProber() *Prober {
-	return &Prober{items: map[string]*probeItem{}, Wake: make(chan struct{}, 1), runner: runProbe, zabbix: pollZabbix, hw: pollHW}
+	return &Prober{items: map[string]*probeItem{}, Wake: make(chan struct{}, 1), runner: runProbe, zabbix: pollZabbix, hw: pollHW, snmp: pollSNMP}
 }
 
 // Set replaces the list of devices; results of unchanged devices are kept.
@@ -69,6 +77,9 @@ func (p *Prober) Set(list []report.Probe) {
 		}
 		if !sameProbe(it.def, d) {
 			it.res, it.next = report.ProbeResult{}, time.Time{}
+		}
+		if !sameSNMP(it.def.SNMP, d.SNMP) {
+			it.ups, it.printer, it.snmpErr, it.snmpNext = nil, nil, "", time.Time{}
 		}
 		if !sameHW(it.def.HW, d.HW, it.hw) {
 			it.hw, it.hwErr, it.hwNext = nil, "", time.Time{}
@@ -94,10 +105,17 @@ func sameHW(a, b *report.HWProbe, got *report.Hardware) bool {
 	return a.Pin == b.Pin || a.Pin == "" && got != nil && got.Pin == b.Pin
 }
 
+func sameSNMP(a, b *report.SNMPProbe) bool {
+	if a == nil || b == nil {
+		return a == b
+	}
+	return *a == *b
+}
+
 // sameProbe compares the checks of a device (the hardware poll apart).
 func sameProbe(a, b report.Probe) bool {
 	if a.Address != b.Address || a.Ping != b.Ping || a.HTTPURL != b.HTTPURL || a.Interval != b.Interval ||
-		a.Timeout != b.Timeout || len(a.Ports) != len(b.Ports) || (a.Zabbix == nil) != (b.Zabbix == nil) {
+		a.Timeout != b.Timeout || len(a.Ports) != len(b.Ports) || (a.Zabbix == nil) != (b.Zabbix == nil) || !sameSNMP(a.SNMP, b.SNMP) {
 		return false
 	}
 	if a.Zabbix != nil && (a.Zabbix.Address != b.Zabbix.Address || a.Zabbix.Every != b.Zabbix.Every ||
@@ -184,6 +202,7 @@ func (p *Prober) Tick(now time.Time, sem chan struct{}) {
 			res := p.runner(ctx, def)
 			cancel()
 			p.pollZabbix(it, def, &res)
+			p.pollSNMP(it, def, &res)
 			p.finish(it, def, res)
 		}(it)
 	}
@@ -274,6 +293,44 @@ func (p *Prober) pollZabbix(it *probeItem, def report.Probe, res *report.ProbeRe
 		res.Zabbix = nil
 	}
 	p.mu.Unlock()
+}
+
+// pollSNMP polls the UPS or printer of a device when it is due and attaches
+// the latest data to the result.
+func (p *Prober) pollSNMP(it *probeItem, def report.Probe, res *report.ProbeResult) {
+	if def.SNMP == nil {
+		return
+	}
+	p.mu.Lock()
+	due := !time.Now().Before(it.snmpNext)
+	p.mu.Unlock()
+	if due {
+		every := time.Duration(def.SNMP.Every) * time.Second
+		if every < 30*time.Second {
+			every = time.Minute
+		}
+		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
+		u, pr, err := p.snmp(ctx, *def.SNMP)
+		cancel()
+		p.mu.Lock()
+		it.snmpNext = time.Now().Add(every)
+		if err != nil {
+			it.snmpErr = err.Error()
+		} else {
+			it.ups, it.printer, it.snmpErr = u, pr, ""
+		}
+		p.mu.Unlock()
+	}
+	p.mu.Lock()
+	res.UPS, res.Printer, res.SNMPErr = it.ups, it.printer, it.snmpErr
+	if it.snmpErr != "" {
+		res.UPS, res.Printer = nil, nil
+	}
+	p.mu.Unlock()
+}
+
+func pollSNMP(ctx context.Context, s report.SNMPProbe) (*report.UPS, *report.Printer, error) {
+	return devmon.Collect(ctx, s.Kind, s.Address, s.Community)
 }
 
 // ErrHWInsecure: the agent talks to NetMonitor without the pinned certificate,
