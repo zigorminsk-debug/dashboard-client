@@ -600,7 +600,8 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 		"fingerprint": a.certFP,
 		"globalKey":   s.AgentKey,
 		"localIPs":    ips,
-		"downloadUrl": "https://github.com/" + version.Repo + "/releases/latest/download/NetMonitorAgent-Setup.exe",
+		"downloadUrl": agentSetupURL(),
+		"setupName":   agentSetupName(),
 	}
 }
 

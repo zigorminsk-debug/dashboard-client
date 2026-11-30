@@ -135,6 +135,17 @@ jobs:
           & $iscc /Qp "/DAppVersion=$env:VERSION" installer\agent.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # Файлы с номером версии в названии (NetMonitor-Setup-1.0.13.exe …), чтобы
+      # скачанные копии не путались. Копии без номера нужны только автообновлению
+      # копий до 1.0.12 (они ищут файлы по точному имени) и ссылке latest/download.
+      - name: Номер версии в названиях файлов
+        shell: bash
+        run: |
+          cd dist
+          for b in NetMonitor NetMonitorAgent NetMonitorAgent-legacy; do mv "$b.exe" "$b-$VERSION.exe"; done
+          for b in NetMonitor NetMonitorAgent NetMonitorAgent-legacy NetMonitor-Setup NetMonitorAgent-Setup; do cp "$b-$VERSION.exe" "$b.exe"; done
+          ls -la
+
       - name: Контрольные суммы
         shell: bash
         run: |
@@ -185,16 +196,18 @@ jobs:
               echo
             fi
             echo "### Файлы"
-            echo "- **NetMonitor-Setup.exe** — установщик программы администратора (Windows 10/11)"
-            echo "- **NetMonitorAgent-Setup.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
-            echo "- **NetMonitor.exe**, **NetMonitorAgent.exe**, **NetMonitorAgent-legacy.exe** — исполняемые файлы для автообновления и портативного запуска"
+            echo "- **NetMonitor-Setup-$VERSION.exe** — установщик программы администратора (Windows 10/11)"
+            echo "- **NetMonitorAgent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
+            echo "- **NetMonitor-$VERSION.exe**, **NetMonitorAgent-$VERSION.exe**, **NetMonitorAgent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
             echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
+            echo "- Файлы **без номера версии** — те же самые файлы для автообновления копий 1.0.12 и старше; скачивать их не нужно"
             echo
             echo "Установленные копии обновятся автоматически в течение нескольких часов."
           } > notes.md
           cat notes.md
           ls -la dist
-          test -f dist/NetMonitor-Setup.exe && test -f dist/NetMonitorAgent-Setup.exe && test -f dist/SHA256SUMS.txt
+          test -f "dist/NetMonitor-Setup-$VERSION.exe" && test -f "dist/NetMonitorAgent-Setup-$VERSION.exe" && test -f "dist/NetMonitorAgent-$VERSION.exe" && test -f dist/SHA256SUMS.txt
+          test -f dist/NetMonitor-Setup.exe && test -f dist/NetMonitorAgent.exe  # copies for installs up to 1.0.12
           (cd dist && sha256sum -c SHA256SUMS.txt)
 
       - name: Создать релиз

@@ -9,7 +9,7 @@
   Не нужны .NET, Java, Python, Node.js или установленные библиотеки.
 - **HTML-интерфейс**: встроен в программу и открывается отдельным окном (Edge/Chrome в режиме приложения)
   или в браузере по умолчанию.
-- **Установщики** `NetMonitor-Setup.exe` и `NetMonitorAgent-Setup.exe` собираются в GitHub Actions.
+- **Установщики** `NetMonitor-Setup-<версия>.exe` и `NetMonitorAgent-Setup-<версия>.exe` собираются в GitHub Actions.
 - **Автообновление** с GitHub Releases: проверяется SHA-256 загруженного файла.
 
 ## Скачать
@@ -18,9 +18,16 @@
 
 | Файл | Назначение |
 |---|---|
-| `NetMonitor-Setup.exe` | программа администратора, Windows 10/11 |
-| `NetMonitorAgent-Setup.exe` | агент для серверов клиентов, Windows 7 SP1 / Server 2008 R2 и новее |
-| `NetMonitor.exe`, `NetMonitorAgent*.exe` | исполняемые файлы для автообновления и портативного запуска |
+| `NetMonitor-Setup-1.0.N.exe` | программа администратора, Windows 10/11 |
+| `NetMonitorAgent-Setup-1.0.N.exe` | агент для серверов клиентов, Windows 7 SP1 / Server 2008 R2 и новее |
+| `NetMonitor-1.0.N.exe`, `NetMonitorAgent-1.0.N.exe`, `NetMonitorAgent-legacy-1.0.N.exe` | исполняемые файлы для портативного запуска и автообновления |
+| `SHA256SUMS.txt` | контрольные суммы, проверяются при автообновлении |
+| файлы без номера версии | те же файлы для автообновления копий 1.0.12 и старше — скачивать не нужно |
+
+С версии 1.0.13 номер версии есть в названии каждого файла, чтобы скачанные копии не путались. Автообновление
+1.0.13+ ищет файл с номером, а если его нет — старое имя. Старые копии (до 1.0.12) ищут файлы по точному имени,
+поэтому в релизе остаются и копии без номера. Ссылка на установщик агента в программе ведёт на файл той же
+версии, что и NetMonitor (`agentSetupURL`).
 
 ## Возможности программы администратора
 
@@ -351,7 +358,7 @@ LocalSystem, журнал доступен ей без настройки), ко
 ## Установка
 
 ### Компьютер администратора
-1. Запустите `NetMonitor-Setup.exe`. Права администратора не нужны: программа ставится в профиль пользователя.
+1. Запустите `NetMonitor-Setup-<версия>.exe`. Права администратора не нужны: программа ставится в профиль пользователя.
 2. Значок появится в трее, панель откроется автоматически.
 3. Добавьте клиентов (**＋ Клиент**), их серверы и роутеры.
 4. Если будете использовать агентов: **Настройки → «Открыть порт в брандмауэре»** (по умолчанию TCP 8766).
@@ -364,7 +371,7 @@ LocalSystem, журнал доступен ей без настройки), ко
 [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $f="$env:TEMP\NetMonitorAgent-Setup.exe"; (New-Object Net.WebClient).DownloadFile('https://github.com/zigorminsk-debug/dashboard-client/releases/latest/download/NetMonitorAgent-Setup.exe',$f); Start-Process $f -ArgumentList '/VERYSILENT','/SERVER=https://26.10.20.30:8766','/KEY=КЛЮЧ' -Wait
 ```
 
-Также можно запустить `NetMonitorAgent-Setup.exe` вручную и ввести адрес и ключ.
+Также можно запустить `NetMonitorAgent-Setup-<версия>.exe` вручную и ввести адрес и ключ.
 Если у клиента нет белого IP, в адресе укажите **IP компьютера администратора в VPN** (Radmin VPN, WireGuard, OpenVPN, Kerio, Ideco…).
 
 Команды агента:

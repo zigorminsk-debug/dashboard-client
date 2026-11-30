@@ -633,7 +633,8 @@ function installGuide(key, clientName, clientId) {
   const srv = ai.url || '';
   const args = `/VERYSILENT /SERVER=${srv} /KEY=${key}${fp ? ' /FP=' + fp : ''}`;
   const psArgs = `'/VERYSILENT','/SERVER=${srv}','/KEY=${key}'${fp ? `,'/FP=${fp}'` : ''}`;
-  const ps = `[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $f="$env:TEMP\\NetMonitorAgent-Setup.exe"; (New-Object Net.WebClient).DownloadFile('${ai.downloadUrl}',$f); Start-Process $f -ArgumentList ${psArgs} -Wait`;
+  const setup = ai.setupName || 'NetMonitorAgent-Setup.exe';
+  const ps = `[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $f="$env:TEMP\\${setup}"; (New-Object Net.WebClient).DownloadFile('${ai.downloadUrl}',$f); Start-Process $f -ArgumentList ${psArgs} -Wait`;
   const cli = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
   const warn = !ai.listen ? '<div class="alert warning"><div>⚠</div><div>Приём отчётов агентов выключен в настройках.</div></div>' : '';
   return `<div class="card"><h2>Установка агента${clientName ? ' для «' + esc(clientName) + '»' : ''}</h2>${warn}
@@ -646,8 +647,8 @@ function installGuide(key, clientName, clientId) {
     <h3>Вариант 1 — PowerShell (от администратора) на сервере клиента</h3>
     <div class="code">${esc(ps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(ps)}">Копировать</button>
     <h3>Вариант 2 — установщик</h3>
-    <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">NetMonitorAgent-Setup.exe</a>, запустите и введите адрес и ключ — или запустите с параметрами:</p>
-    <div class="code">NetMonitorAgent-Setup.exe ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy="NetMonitorAgent-Setup.exe ${esc(args)}">Копировать</button>
+    <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a>, запустите и введите адрес и ключ — или запустите с параметрами:</p>
+    <div class="code">${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setup)} ${esc(args)}">Копировать</button>
     <p class="small muted">Чтобы разрешить удалённые команды (перезапуск службы, очистка временных файлов, перезагрузка — с подтверждением), добавьте <span class="mono">/COMMANDS=1</span> к установщику или <span class="mono">--commands true</span> к команде ниже. Без этого агент только отправляет данные.</p>
     <h3>Изменить настройки уже установленного агента</h3>
     <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>
