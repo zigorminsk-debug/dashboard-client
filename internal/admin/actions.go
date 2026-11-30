@@ -238,6 +238,9 @@ func (a *App) queueCommandLocked(agentID, action, arg string) (*CommandLog, erro
 	if rec == nil {
 		return nil, fmt.Errorf("агент не найден")
 	}
+	if rec.isZabbix() {
+		return nil, fmt.Errorf("данные этого сервера получены от Zabbix-агента — удалённые команды доступны только с агентом NetMonitor")
+	}
 	title, ok := allowedCommands[action]
 	if !ok {
 		return nil, fmt.Errorf("недопустимая команда")

@@ -64,7 +64,10 @@ type Antivirus struct {
 
 // Report is the full snapshot sent by the agent.
 type Report struct {
-	AgentVersion  string     `json:"agentVersion"`
+	AgentVersion string `json:"agentVersion"`
+	// Source is empty for NetMonitor Agent and "zabbix" for data polled from
+	// a Zabbix agent (see package zabbix).
+	Source        string     `json:"source,omitempty"`
 	Hostname      string     `json:"hostname"`
 	Domain        string     `json:"domain,omitempty"`
 	OS            string     `json:"os"`
@@ -126,6 +129,31 @@ type Report struct {
 	Watching     bool      `json:"watching,omitempty"`
 	WatchSent    time.Time `json:"watchSent,omitempty"`
 	WatchErr     string    `json:"watchErr,omitempty"`
+
+	// Standby servers (failover): this agent can switch to a standby server
+	// when the main one is down (agents 1.0.8+), results of its checks of
+	// the standby candidates and the server the report was sent to.
+	FailoverCapable bool         `json:"failoverCapable,omitempty"`
+	CandResults     []CandResult `json:"candResults,omitempty"`
+	SentTo          string       `json:"sentTo,omitempty"` // "" = the main server, else URL of a standby
+}
+
+// Candidate is an administrator workstation that can take over the role of
+// the server; the agent checks which of its addresses it can reach.
+type Candidate struct {
+	ID   string   `json:"id"`
+	Name string   `json:"name"`
+	URLs []string `json:"urls"` // https://addr:port
+}
+
+// CandResult is the result of the check of one candidate.
+type CandResult struct {
+	ID  string    `json:"id"`
+	URL string    `json:"url,omitempty"` // the first URL that answered
+	OK  bool      `json:"ok"`
+	Ms  float64   `json:"ms,omitempty"`
+	At  time.Time `json:"at"`
+	Err string    `json:"err,omitempty"`
 }
 
 // Watch makes an agent a watcher of the NetMonitor server: when its reports
@@ -249,6 +277,14 @@ type Reply struct {
 	// to watch (names or display names).
 	ServicesSet bool     `json:"servicesSet,omitempty"`
 	Services    []string `json:"services,omitempty"`
+
+	// Failover: standby servers in the order of preference (URLs), the
+	// candidates to check, and "go back to the main server" from a standby
+	// that stops working.
+	FailoverSet bool        `json:"failoverSet,omitempty"`
+	Failover    []string    `json:"failover,omitempty"`
+	Candidates  []Candidate `json:"candidates,omitempty"`
+	GoPrimary   bool        `json:"goPrimary,omitempty"`
 }
 
 // Check is the outcome of a single probe (ping, tcp/3389, http).
@@ -269,6 +305,15 @@ type Probe struct {
 	HTTPURL  string `json:"httpUrl,omitempty"`
 	Interval int    `json:"interval"` // seconds
 	Timeout  int    `json:"timeout"`  // milliseconds
+	// Zabbix: also poll the Zabbix agent of the device (agents 1.0.8+).
+	Zabbix *ZabbixProbe `json:"zabbix,omitempty"`
+}
+
+// ZabbixProbe asks the agent to poll a Zabbix agent in the local network.
+type ZabbixProbe struct {
+	Address string   `json:"address"` // host:port
+	Watch   []string `json:"watch,omitempty"`
+	Every   int      `json:"every,omitempty"` // seconds between polls, default 60
 }
 
 // ProbeResult is the latest outcome of a Probe.
@@ -280,6 +325,9 @@ type ProbeResult struct {
 	Error  string    `json:"error,omitempty"`
 	Fails  int       `json:"fails,omitempty"` // consecutive failures
 	At     time.Time `json:"at"`
+	// Zabbix agent data (Probe.Zabbix): a report or the error of the poll.
+	Zabbix    *Report `json:"zabbix,omitempty"`
+	ZabbixErr string  `json:"zabbixErr,omitempty"`
 }
 
 // LanDevice is a device found in the local network by the agent.
@@ -289,6 +337,7 @@ type LanDevice struct {
 	Name   string  `json:"name,omitempty"`   // DNS or NetBIOS name
 	Vendor string  `json:"vendor,omitempty"` // by MAC prefix
 	Ms     float64 `json:"ms,omitempty"`     // ping time, 0 = answered ARP only
+	Zabbix bool    `json:"zabbix,omitempty"` // TCP 10050 is open: a Zabbix agent (agents 1.0.8+)
 }
 
 // VPNAddr is a VPN adapter of the agent's server.

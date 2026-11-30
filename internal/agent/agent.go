@@ -91,6 +91,11 @@ func (c *Config) CommandsAllowed() bool {
 
 // Send posts a report to the administrator.
 func (c *Config) Send(r *report.Report) (*report.Reply, error) {
+	return c.SendTo(NormalizeServer(c.Server), r)
+}
+
+// SendTo posts a report to the given server URL (the main or a standby one).
+func (c *Config) SendTo(base string, r *report.Report) (*report.Reply, error) {
 	if c.Server == "" || c.Key == "" {
 		return nil, errors.New("не настроены адрес сервера и ключ (выполните: NetMonitorAgent.exe config --server ... --key ...)")
 	}
@@ -98,7 +103,7 @@ func (c *Config) Send(r *report.Report) (*report.Reply, error) {
 	gz := gzip.NewWriter(&buf)
 	json.NewEncoder(gz).Encode(r)
 	gz.Close()
-	req, err := http.NewRequest("POST", NormalizeServer(c.Server)+"/api/v1/report", &buf)
+	req, err := http.NewRequest("POST", base+"/api/v1/report", &buf)
 	if err != nil {
 		return nil, err
 	}
@@ -149,6 +154,7 @@ func Run(stop <-chan struct{}) error {
 	var firstFail time.Time
 	var lastErr string
 	watch := newWatcher()
+	fo, cands := &failover{}, newCandChecker()
 	client := ""
 	timer := time.NewTimer(5 * time.Second) // first report shortly after start
 	defer timer.Stop()
@@ -181,10 +187,16 @@ func Run(stop <-chan struct{}) error {
 		rep.Probes = prober.Results()
 		scanner.Attach(rep)
 		watch.attach(rep)
+		rep.FailoverCapable = true
+		cands.attach(rep)
 		if failures > 0 {
 			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
 		}
-		reply, err := cfg.Send(rep)
+		var standbys []string
+		if strings.HasPrefix(NormalizeServer(cfg.Server), "https://") && cfg.Fingerprint != "" {
+			standbys = cfg.Failover // only with the pinned certificate of the server
+		}
+		reply, err := fo.send(cfg.SendTo, NormalizeServer(cfg.Server), standbys, failures, rep)
 		quick := false
 		if err != nil {
 			if failures == 0 {
@@ -209,6 +221,16 @@ func Run(stop <-chan struct{}) error {
 			if reply.Client != "" {
 				client = reply.Client
 			}
+			if reply.FailoverSet && fo.active == "" && !sameList(reply.Failover, cfg.Failover) {
+				cfg.Failover = reply.Failover
+				if err := cfg.Save(); err == nil {
+					log.Printf("Резервные серверы: %v", cfg.Failover)
+				}
+			}
+			if reply.FailoverSet && fo.active == "" {
+				cands.set(reply.Candidates)
+			}
+			cands.due(cfg)
 			if reply.Interval >= 5 {
 				interval = time.Duration(reply.Interval) * time.Second
 			}

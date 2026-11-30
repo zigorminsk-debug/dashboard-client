@@ -33,6 +33,7 @@ type Alert struct {
 	Silent     bool       `json:"silent,omitempty"` // raised during quiet hours
 	Diag       *Diag      `json:"diag,omitempty"`   // automatic diagnostics (diag.go)
 	TakenBy    string     `json:"takenBy,omitempty"`
+	resumed    bool       // continued by the standby server (incidents.go)
 	TakenAt    *time.Time `json:"takenAt,omitempty"`
 }
 
@@ -95,6 +96,9 @@ func (a *App) raiseLocked(sp alertSpec) {
 	a.alerts = append(a.alerts, al)
 	if !sp.OneShot {
 		a.openIncidentLocked(al)
+	}
+	if al.resumed {
+		return
 	}
 	a.logLocked(sp.Severity, sp.ClientID, sp.Title, sp.Message)
 	a.notifyLocked(al, false)

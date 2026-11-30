@@ -158,6 +158,7 @@ func ScanLAN(ctx context.Context, nets []*net.IPNet) []report.LanDevice {
 		go func(d *report.LanDevice) {
 			defer func() { <-sem; wg.Done() }()
 			d.Name = lookupName(ctx, d.IP)
+			d.Zabbix = zabbixOpen(d.IP)
 		}(d)
 	}
 	wg.Wait()
@@ -179,6 +180,16 @@ func usableMAC(m net.HardwareAddr) bool {
 		return false
 	}
 	return m[0]&1 == 0 // not multicast
+}
+
+// zabbixOpen reports whether a Zabbix agent may listen on the address.
+func zabbixOpen(ip string) bool {
+	c, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, "10050"), 700*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
 }
 
 // lookupName returns the DNS (PTR) or NetBIOS name of an address.

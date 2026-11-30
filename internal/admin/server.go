@@ -120,7 +120,7 @@ func (a *App) guiHandler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		if a.rc != nil && strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/local/") {
-			a.rc.proxy.ServeHTTP(w, r) // workstation: the data lives on the server
+			a.conn().proxy.ServeHTTP(w, r) // workstation: the data lives on the server
 			return
 		}
 		mux.ServeHTTP(w, r)
@@ -146,6 +146,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	p := strings.TrimPrefix(r.URL.Path, "/api/")
 	seg := strings.Split(strings.Trim(p, "/"), "/")
 	m := r.Method
+	if msg := a.standbyForbidden(strings.Trim(p, "/"), m); msg != "" {
+		writeErr(w, 409, msg)
+		return
+	}
 	switch {
 	case p == "state" && m == "GET":
 		writeJSON(w, a.stateJSON())
@@ -155,6 +159,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiLocal(w, r, strings.Join(seg[1:], "/"))
 	case seg[0] == "remote":
 		a.apiRemote(w, r, strings.Join(seg[1:], "/"))
+	case seg[0] == "failover":
+		a.apiFailover(w, r, strings.Join(seg[1:], "/"))
 	case seg[0] == "transfer" && len(seg) == 2:
 		if r.Header.Get("X-NM-Role") == "view" {
 			writeErr(w, 403, "недостаточно прав")
@@ -303,6 +309,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]bool{"ok": true})
 	case p == "snmp/test" && m == "POST":
 		a.apiSNMPTest(w, r)
+	case p == "zabbix/test" && m == "POST":
+		a.apiZabbixTest(w, r)
 	case p == "export" && m == "GET":
 		a.mu.RLock()
 		es := a.data.Settings
@@ -350,6 +358,7 @@ type agentSummary struct {
 	Uptime     int64     `json:"uptime"`
 	Problems   int       `json:"problems"`
 	Reboot     bool      `json:"pendingReboot"`
+	Source     string    `json:"source,omitempty"` // "zabbix" = data of a Zabbix agent
 }
 
 type clientView struct {
@@ -367,7 +376,7 @@ type clientView struct {
 }
 
 func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
-	v := agentSummary{ID: r.ID, Hostname: r.Hostname, ClientID: r.ClientID, RemoteAddr: r.RemoteAddr, LastSeen: r.LastSeen,
+	v := agentSummary{ID: r.ID, Hostname: r.Hostname, ClientID: r.ClientID, RemoteAddr: r.RemoteAddr, LastSeen: r.LastSeen, Source: r.Source,
 		Online: time.Since(r.LastSeen) < time.Duration(s.AgentOfflineMin)*time.Minute, DiskMinPct: 100}
 	if rep := r.Report; rep != nil {
 		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
@@ -441,7 +450,17 @@ func (a *App) stateJSON() interface{} {
 		"quiet":     quietNow(s, now),
 		"heartbeat": a.heartbeat,
 		"incidents": a.openIncidentCountLocked(),
+		"standby":   a.standbyCopyLocked(),
 	}
+}
+
+// standbyCopyLocked: the state of the standby server (nil on a normal server).
+func (a *App) standbyCopyLocked() *standbyInfo {
+	if a.standby == nil {
+		return nil
+	}
+	c := *a.standby
+	return &c
 }
 
 func (a *App) agentInfoLocked() map[string]interface{} {
@@ -495,6 +514,7 @@ func (a *App) settingsJSON() Settings {
 	s := a.Settings()
 	s.RemoteToken, s.RemoteTokenEnc = "", ""
 	s.RemoteUsers = nil // managed on the "remote" endpoints
+	s.FailoverKey = ""
 	return s
 }
 
@@ -673,6 +693,13 @@ func cleanHost(h *Host) {
 	}
 	if !h.Cfg {
 		h.CfgType, h.CfgPort, h.CfgCmd, h.TempMax = "", 0, "", 0
+	}
+	h.ZabbixAddr = strings.TrimSpace(h.ZabbixAddr)
+	if h.ZabbixPort < 0 || h.ZabbixPort > 65535 || h.ZabbixPort == 10050 {
+		h.ZabbixPort = 0
+	}
+	if !h.Zabbix {
+		h.ZabbixPort, h.ZabbixAddr = 0, ""
 	}
 }
 
@@ -894,6 +921,8 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	// server / workstation settings are changed on their own endpoints
 	s.Role, s.RemoteAllow, s.RemoteUsers = old.Role, old.RemoteAllow, old.RemoteUsers
 	s.RemoteServer, s.RemoteFP, s.RemoteToken, s.RemoteTokenEnc = old.RemoteServer, old.RemoteFP, old.RemoteToken, ""
+	// failover settings are changed on remote/failover and local/failover
+	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = old.FailoverKey, old.StandbyOff, old.FailoverOff, old.FailoverAfterSec
 	if s.AgentKey == "" {
 		s.AgentKey = old.AgentKey
 	}
@@ -1049,14 +1078,18 @@ func (a *App) apiImport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) apiFirewall(w http.ResponseWriter) {
-	exe, _ := os.Executable()
-	port := a.Settings().AgentPort
-	args := fmt.Sprintf(`/c netsh advfirewall firewall delete rule name="NetMonitor Agents" & netsh advfirewall firewall add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=%d program="%s" profile=any`, port, exe)
-	if err := winapi.ShellExecute("runas", "cmd.exe", args, "", 0); err != nil {
+	if err := openFirewall(a.Settings().AgentPort); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// openFirewall adds the inbound rule for the agent port (asks for elevation).
+func openFirewall(port int) error {
+	exe, _ := os.Executable()
+	args := fmt.Sprintf(`/c netsh advfirewall firewall delete rule name="NetMonitor Agents" & netsh advfirewall firewall add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=%d program="%s" profile=any`, port, exe)
+	return winapi.ShellExecute("runas", "cmd.exe", args, "", 0)
 }
 
 // ---------------------------------------------------------------- agent server
@@ -1073,13 +1106,7 @@ func (a *App) restartAgentServer() {
 	if !s.AgentListen {
 		return
 	}
-	mux := http.NewServeMux()
-	mux.HandleFunc("/api/v1/ping", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"service": "NetMonitor", "version": version.Version})
-	})
-	mux.HandleFunc("/api/v1/report", a.handleAgentReport)
-	mux.Handle("/", a.remoteHandler()) // workstations and browsers of other administrators
-	srv := &http.Server{Addr: fmt.Sprintf(":%d", s.AgentPort), Handler: mux, ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 60 * time.Second,
+	srv := &http.Server{Addr: fmt.Sprintf(":%d", s.AgentPort), Handler: a.agentHandler(), ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 60 * time.Second,
 		ErrorLog: log.New(io.Discard, "", 0)} // ignore TLS noise from port scanners
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
@@ -1108,6 +1135,22 @@ func (a *App) restartAgentServer() {
 			log.Printf("agent server: %v", err)
 		}
 	}()
+}
+
+// agentHandler serves the agent port: agent reports, workstations and
+// browsers of other administrators. The standby server copy is served by the
+// listener of the workstation (standby.go).
+func (a *App) agentHandler() http.Handler {
+	mux := http.NewServeMux()
+	mux.HandleFunc("/api/v1/ping", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{"service": "NetMonitor", "version": version.Version})
+	})
+	mux.HandleFunc("/api/failover/ping", func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]interface{}{"service": "NetMonitor", "version": version.Version, "standby": a.standby != nil, "server": true})
+	})
+	mux.HandleFunc("/api/v1/report", a.handleAgentReport)
+	mux.Handle("/", a.remoteHandler()) // workstations and browsers of other administrators
+	return mux
 }
 
 func (a *App) handleAgentReport(w http.ResponseWriter, r *http.Request) {

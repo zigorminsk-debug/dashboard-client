@@ -115,6 +115,16 @@ type Settings struct {
 	RemoteFP       string       `json:"remoteFp,omitempty"`
 	RemoteToken    string       `json:"remoteToken,omitempty"`
 	RemoteTokenEnc string       `json:"remoteTokenEnc,omitempty"`
+
+	// Standby server (failover.go, standby.go). On the main server:
+	// FailoverOff switches the feature off, FailoverAfterSec is how long the
+	// server may be silent before a workstation takes over (default 60),
+	// FailoverKey authenticates the workstations to each other. On a
+	// workstation: StandbyOff = this computer never becomes the standby.
+	FailoverOff      bool   `json:"failoverOff,omitempty"`
+	FailoverAfterSec int    `json:"failoverAfterSec,omitempty"`
+	FailoverKey      string `json:"failoverKey,omitempty"`
+	StandbyOff       bool   `json:"standbyOff,omitempty"`
 }
 
 func defaultSettings() Settings {
@@ -187,6 +197,12 @@ type Host struct {
 	CfgPort int    `json:"cfgPort,omitempty"`
 	CfgCmd  string `json:"cfgCmd,omitempty"`
 	TempMax int    `json:"tempMax,omitempty"` // °C, 0 = 75
+	// Zabbix agent of the host polled in passive mode (zabbix.go): CPU,
+	// memory, disks, services, 1C processes — like NetMonitor Agent. Hosts
+	// with conn "agent" are polled by the client's NetMonitor Agent.
+	Zabbix     bool   `json:"zabbix,omitempty"`
+	ZabbixPort int    `json:"zabbixPort,omitempty"` // 0 = 10050
+	ZabbixAddr string `json:"zabbixAddr,omitempty"` // empty = address of the host
 }
 
 // MaintWindow is a recurring maintenance window (no alerts).

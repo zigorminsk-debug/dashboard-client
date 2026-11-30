@@ -28,6 +28,9 @@ type Config struct {
 	// administrator (restart a service, clean temp, reboot ...). Commands
 	// are accepted only over TLS with a pinned certificate.
 	AllowCommands bool `json:"allowCommands"`
+	// Failover is the ordered list of standby servers (administrator
+	// workstations) given by the main server; used when it does not answer.
+	Failover []string `json:"failover,omitempty"`
 }
 
 // Dir returns the agent data directory.

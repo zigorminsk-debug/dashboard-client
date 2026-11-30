@@ -30,7 +30,13 @@ type AgentRec struct {
 	MemHistory    []float64      `json:"memHistory"`
 	Commands      []*CommandLog  `json:"commands,omitempty"`
 	Forecasts     []DiskForecast `json:"forecasts,omitempty"`
-	forecastAt    time.Time
+	// Source "zabbix": the data is polled from a Zabbix agent of the host
+	// HostID (zabbix.go), not reported by NetMonitor Agent.
+	Source     string `json:"source,omitempty"`
+	HostID     string `json:"hostId,omitempty"`
+	PollErr    string `json:"pollErr,omitempty"`
+	Via        string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
+	forecastAt time.Time
 }
 
 // DiskForecast predicts when a volume will be full.
@@ -128,7 +134,7 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	if len(r.CommandResults) > 0 {
 		a.storeResultsLocked(rec, r.CommandResults)
 	}
-	if !r.OfflineSince.IsZero() && r.FailedSends > 0 {
+	if !r.OfflineSince.IsZero() && r.FailedSends > 0 && a.standby == nil {
 		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",
 			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, отключён VPN).",
 				r.OfflineSince.Local().Format("02.01 15:04"), now.Format("15:04"), r.FailedSends, trimRunes(r.LastSendErr, 200)))
@@ -163,6 +169,10 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	}
 	reply.Commands = a.takeCommandsLocked(rec)
 	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
+	a.failoverForAgentLocked(rec, &reply)
+	if a.standby != nil && a.standby.Returning {
+		reply.GoPrimary = true
+	}
 	return reply, nil
 }
 
@@ -426,7 +436,14 @@ func sustained(h []float64, limit float64, n int) bool {
 func (a *App) checkAgentsOfflineLocked() {
 	s := a.data.Settings
 	limit := time.Duration(s.AgentOfflineMin) * time.Minute
+	if a.standby != nil && time.Since(a.standby.From) < limit+foAgentGrace {
+		limit += foAgentGrace // agents need a few failed sends before they switch to the standby
+	}
 	for _, rec := range a.agents {
+		if rec.isZabbix() {
+			a.checkZabbixOfflineLocked(rec, limit)
+			continue
+		}
 		if time.Since(rec.LastSeen) > limit {
 			a.raiseLocked(alertSpec{Key: "agent:" + rec.ID + ":offline", ClientID: rec.ClientID, AgentID: rec.ID, Severity: "critical",
 				Title:   a.agentTitle(rec) + ": агент не выходит на связь",
