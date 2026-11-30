@@ -78,6 +78,16 @@ type Settings struct {
 	// connections to the internet over 15 minutes (0 = 10%, 100+ = off).
 	ISPLossPct float64 `json:"ispLossPct"`
 
+	// Security (security.go): password guessing threshold (failed logons
+	// from one address per hour, 0 = 20), addresses that are never an
+	// attack (comma-separated, * = prefix), bait files, alerts about new
+	// devices in the networks of all clients.
+	SecOff          bool   `json:"secOff,omitempty"`
+	SecFailsPerHour int    `json:"secFailsPerHour"`
+	SecIgnoreIPs    string `json:"secIgnoreIps,omitempty"`
+	SecCanaryOff    bool   `json:"secCanaryOff,omitempty"`
+	SecLanAll       bool   `json:"secLanAll,omitempty"`
+
 	// Telegram bot.
 	TelegramCommands bool   `json:"telegramCommands"`
 	TelegramDaily    string `json:"telegramDaily"` // "09:00" — daily summary, empty = off
@@ -141,7 +151,7 @@ func defaultSettings() Settings {
 		AlertStoppedSvc: true, AlertCritEvents: true,
 		QuietFrom: "23:00", QuietTo: "08:00", QuietVIPSound: true,
 		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12,
-		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14,
+		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14, SecFailsPerHour: defaultSecFails,
 		TelegramCommands:  true,
 		DataBackupEnabled: true, DataBackupHours: 24, DataBackupKeep: 30,
 		HeartbeatSec: 60, WatchdogEnabled: true, WatchAfterMin: 10,
@@ -272,10 +282,14 @@ type Client struct {
 	WatchServices string `json:"watchServices,omitempty"`
 	// LanScanOff disables the local network scan by the client's agents;
 	// LanAlerts raises an alert for every new device found.
-	LanScanOff bool      `json:"lanScanOff,omitempty"`
-	LanAlerts  bool      `json:"lanAlerts,omitempty"`
-	CreatedAt  time.Time `json:"createdAt"`
-	UpdatedAt  time.Time `json:"updatedAt"`
+	LanScanOff bool `json:"lanScanOff,omitempty"`
+	LanAlerts  bool `json:"lanAlerts,omitempty"`
+	// SecOff disables the security checks of the client's servers,
+	// SecCanaryOff only the bait files in their shared folders.
+	SecOff       bool      `json:"secOff,omitempty"`
+	SecCanaryOff bool      `json:"secCanaryOff,omitempty"`
+	CreatedAt    time.Time `json:"createdAt"`
+	UpdatedAt    time.Time `json:"updatedAt"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual

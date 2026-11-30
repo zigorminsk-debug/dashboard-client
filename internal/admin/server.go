@@ -300,6 +300,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiISP(w, r)
 	case p == "isp/report" && m == "GET":
 		a.apiISPReport(w, r)
+	case p == "security" && m == "GET":
+		a.apiSecurity(w)
 	case p == "forecasts" && m == "GET":
 		a.apiForecasts(w)
 	case p == "report" && m == "GET":
@@ -998,7 +1000,8 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 		}
 	}
 	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
-		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report)})
+		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
+		"security": a.secViewLocked(r, a.data.Settings, time.Now())})
 }
 
 func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {

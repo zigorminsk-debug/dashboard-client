@@ -140,6 +140,109 @@ type Report struct {
 	// Net is the quality of the client's internet channel measured by the
 	// agent from inside the client's network (agents 1.0.9+).
 	Net *NetStats `json:"net,omitempty"`
+
+	// Security: password guessing (RDP, network logons), new
+	// administrators, signs of ransomware (agents 1.0.10+).
+	Security *SecReport `json:"security,omitempty"`
+}
+
+// SecReport is the security state of the server collected by the agent
+// every few minutes (Windows Security log, admin groups, shadow copies,
+// bait files in the shared folders).
+type SecReport struct {
+	At time.Time `json:"at"`
+	// Failed logons of the last hour, grouped by the source address.
+	FailedTotal int       `json:"failedTotal"`
+	Attacks     []SecFail `json:"attacks,omitempty"`
+	// Successful remote logons of the last 24 hours (RDP; network logons
+	// only from addresses that guessed passwords).
+	Logons []SecLogon `json:"logons,omitempty"`
+	// Discrete events of the last 24 hours: account lockout, new user,
+	// a member added to a group, cleared log, antivirus detection, a
+	// tripped bait file. The server processes each one once (by time).
+	Events []SecEvent `json:"events,omitempty"`
+	// Members of the administrator groups (local Administrators; on domain
+	// controllers also Domain/Enterprise/Schema Admins).
+	Admins   []SecMember `json:"admins,omitempty"`
+	AdminsOK bool        `json:"adminsOk,omitempty"`
+	// Shadow copies (previous versions) on all volumes, -1 = unknown.
+	Shadows int     `json:"shadows"`
+	RDP     *SecRDP `json:"rdp,omitempty"`
+	// LogonAudit is false when failed logons are not written to the
+	// Security log (password guessing cannot be detected).
+	LogonAudit *bool `json:"logonAudit,omitempty"`
+	// Bait files in the shared folders and signs of encryption there.
+	Canaries []SecCanary `json:"canaries,omitempty"`
+	Ransom   []SecRansom `json:"ransom,omitempty"`
+	Errors   []string    `json:"errors,omitempty"`
+}
+
+// SecFail is password guessing from one address during the last hour.
+type SecFail struct {
+	IP          string    `json:"ip"`
+	Workstation string    `json:"workstation,omitempty"`
+	Count       int       `json:"count"`
+	Users       []string  `json:"users,omitempty"` // tried account names (up to 8)
+	Types       []int     `json:"types,omitempty"` // logon types: 3 network, 10 RDP
+	First       time.Time `json:"first"`
+	Last        time.Time `json:"last"`
+}
+
+// SecLogon is a successful remote logon.
+type SecLogon struct {
+	Time       time.Time `json:"time"`
+	User       string    `json:"user"`
+	IP         string    `json:"ip"`
+	Type       int       `json:"type"`
+	AfterFails int       `json:"afterFails,omitempty"` // failed attempts from this address during the hour before
+	Count      int       `json:"count,omitempty"`      // logons of this user from this address (Time = the last one)
+}
+
+// SecEvent is a discrete security event.
+type SecEvent struct {
+	Time   time.Time `json:"time"`
+	Kind   string    `json:"kind"` // lockout | user-created | group-add | log-cleared | av | service | canary
+	ID     int       `json:"id,omitempty"`
+	User   string    `json:"user,omitempty"`   // the account concerned
+	Group  string    `json:"group,omitempty"`  // group-add
+	SID    string    `json:"sid,omitempty"`    // SID of the group (group-add)
+	By     string    `json:"by,omitempty"`     // who did it
+	Detail string    `json:"detail,omitempty"` // threat name / file / caller computer
+}
+
+// SecMember is a member of an administrator group.
+type SecMember struct {
+	Group string `json:"group"`
+	Name  string `json:"name"`
+}
+
+// SecRDP is the Remote Desktop configuration.
+type SecRDP struct {
+	Enabled bool `json:"enabled"`
+	Port    int  `json:"port"`
+	NLA     bool `json:"nla"`
+}
+
+// SecCanary is the state of a bait file.
+type SecCanary struct {
+	Path  string    `json:"path"`
+	State string    `json:"state"` // ok | changed | renamed | deleted | error
+	Info  string    `json:"info,omitempty"`
+	Since time.Time `json:"since,omitempty"`
+}
+
+// SecRansom are signs of encryption found in a shared folder.
+type SecRansom struct {
+	Folder   string   `json:"folder"`
+	Notes    []string `json:"notes,omitempty"` // ransom note files
+	EncFiles int      `json:"encFiles"`        // files with ransomware extensions
+	Samples  []string `json:"samples,omitempty"`
+}
+
+// SecSettings are the security options sent to the agent.
+type SecSettings struct {
+	Off       bool `json:"off,omitempty"`       // no security collection at all
+	CanaryOff bool `json:"canaryOff,omitempty"` // no bait files
 }
 
 // NetStats is the internet quality measured by the agent: every 15 seconds
@@ -323,6 +426,10 @@ type Reply struct {
 	Failover    []string    `json:"failover,omitempty"`
 	Candidates  []Candidate `json:"candidates,omitempty"`
 	GoPrimary   bool        `json:"goPrimary,omitempty"`
+
+	// SecuritySet is true when Security carries the current options.
+	SecuritySet bool         `json:"securitySet,omitempty"`
+	Security    *SecSettings `json:"security,omitempty"`
 }
 
 // Check is the outcome of a single probe (ping, tcp/3389, http).

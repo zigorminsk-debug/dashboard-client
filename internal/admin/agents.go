@@ -36,10 +36,12 @@ type AgentRec struct {
 	NetOutages []report.NetOutage `json:"netOutages,omitempty"`
 	// Source "zabbix": the data is polled from a Zabbix agent of the host
 	// HostID (zabbix.go), not reported by NetMonitor Agent.
-	Source     string `json:"source,omitempty"`
-	HostID     string `json:"hostId,omitempty"`
-	PollErr    string `json:"pollErr,omitempty"`
-	Via        string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
+	Source  string `json:"source,omitempty"`
+	HostID  string `json:"hostId,omitempty"`
+	PollErr string `json:"pollErr,omitempty"`
+	Via     string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
+	// Sec is the security state: the last data, baselines, journal (security.go).
+	Sec        *SecState `json:"sec,omitempty"`
 	forecastAt time.Time
 }
 
@@ -172,6 +174,7 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 			reply.LanScanMin = defaultLanScanMin
 		}
 	}
+	reply.SecuritySet, reply.Security = true, a.secSettingsFor(client, s)
 	reply.Commands = a.takeCommandsLocked(rec)
 	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
 	a.failoverForAgentLocked(rec, &reply)
@@ -365,6 +368,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	if r.Antivirus != nil && r.Antivirus.Name != "" && (!r.Antivirus.Enabled || !r.Antivirus.RealTime) {
 		raise("av", "warning", "антивирус выключен", r.Antivirus.Name+": защита в реальном времени отключена")
 	}
+	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
 
 	// important events (reboot, BSOD, disk, crashes ...) -> one alert per rule;

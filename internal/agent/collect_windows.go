@@ -9,7 +9,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"strconv"
 	"strings"
 	"syscall"
 	"time"
@@ -188,12 +187,6 @@ func runPowerShell(script string, timeout time.Duration) ([]byte, error) {
 	err := cmd.Run()
 	return out.Bytes(), err
 }
-
-func num(s string) float64 {
-	f, _ := strconv.ParseFloat(strings.TrimSpace(strings.Replace(s, ",", ".", 1)), 64)
-	return f
-}
-func inum(s string) int64 { return int64(num(s)) }
 
 func mapEnum(v string, m map[string]string) string {
 	if s, ok := m[strings.TrimSpace(v)]; ok {
