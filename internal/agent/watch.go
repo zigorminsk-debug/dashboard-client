@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"log"
 	"net/http"
 	"os"
@@ -177,7 +178,7 @@ func sendTelegram(token, chat, text string) error {
 		OK          bool   `json:"ok"`
 		Description string `json:"description"`
 	}
-	json.NewDecoder(resp.Body).Decode(&r)
+	json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&r) // audit: bounded answer
 	if !r.OK {
 		return fmt.Errorf("Telegram: HTTP %d %s", resp.StatusCode, r.Description)
 	}

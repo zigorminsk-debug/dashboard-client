@@ -120,12 +120,25 @@ func (a *App) guiHandler() http.Handler {
 		r.Header.Del("X-NM-User")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		securityHeaders(w)
+		if a.rc != nil && r.URL.Path == "/api/action" && r.Method == "POST" {
+			a.apiActionWorkstation(w, r) // RDP / Winbox start on this computer
+			return
+		}
 		if a.rc != nil && strings.HasPrefix(r.URL.Path, "/api/") && !strings.HasPrefix(r.URL.Path, "/api/local/") {
 			a.conn().proxy.ServeHTTP(w, r) // workstation: the data lives on the server
 			return
 		}
 		mux.ServeHTTP(w, r)
 	})
+}
+
+// securityHeaders (security audit A-03): no MIME sniffing, no Referer with
+// the panel's addresses to the sites opened from it.
+func securityHeaders(w http.ResponseWriter) {
+	h := w.Header()
+	h.Set("X-Content-Type-Options", "nosniff")
+	h.Set("Referrer-Policy", "no-referrer")
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {
@@ -153,7 +166,7 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	}
 	switch {
 	case p == "state" && m == "GET":
-		writeJSON(w, a.stateJSON())
+		writeJSON(w, a.stateJSONFor(r.Header.Get("X-NM-Role") == "view"))
 	case p == "clients" && m == "POST":
 		a.apiSaveClient(w, r)
 	case seg[0] == "local":
@@ -317,6 +330,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiForecasts(w)
 	case p == "report" && m == "GET":
 		a.apiMonthlyReport(w, r)
+	case len(seg) == 2 && seg[0] == "actiontarget" && m == "GET":
+		a.apiActionTarget(w, r, seg[1])
 	case p == "action" && m == "POST":
 		a.apiAction(w, r)
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "command" && m == "POST":
@@ -532,7 +547,12 @@ func (a *App) agentHostLocked(r *AgentRec) *Host {
 	return byRemote
 }
 
-func (a *App) stateJSON() interface{} {
+func (a *App) stateJSON() interface{} { return a.stateJSONFor(false) }
+
+// stateJSONFor: viewer — a workstation with the «view» role gets no keys and
+// SNMP communities (security audit A-05: the global agent key let it pose as
+// an agent and receive the device passwords of the probes).
+func (a *App) stateJSONFor(viewer bool) interface{} {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 	s := a.data.Settings
@@ -554,6 +574,9 @@ func (a *App) stateJSON() interface{} {
 		for _, h := range c.Hosts {
 			hc := *h
 			hc.Password = ""
+			if viewer {
+				hc.SNMPCommunity = ""
+			}
 			st := a.status[h.ID]
 			if st == nil {
 				st = &HostStatus{State: "unknown"}
@@ -585,7 +608,7 @@ func (a *App) stateJSON() interface{} {
 		"update":    a.update,
 		"soundOff":  a.soundOff,
 		"dev":       a.opt.Dev,
-		"agentInfo": a.agentInfoLocked(),
+		"agentInfo": a.agentInfoForLocked(viewer),
 		"checkCats": checkCats,
 		"quiet":     quietNow(s, now),
 		"onCall":    a.onCallSummaryLocked(now),
@@ -603,6 +626,14 @@ func (a *App) standbyCopyLocked() *standbyInfo {
 	}
 	c := *a.standby
 	return &c
+}
+
+func (a *App) agentInfoForLocked(viewer bool) map[string]interface{} {
+	m := a.agentInfoLocked()
+	if viewer {
+		m["globalKey"] = ""
+	}
+	return m
 }
 
 func (a *App) agentInfoLocked() map[string]interface{} {
@@ -739,10 +770,10 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 	}
 	if hideSecrets { // workstation with the "view" role: no passwords
 		cc := *c
-		cc.Secrets, cc.SecretsEnc, cc.Hosts = "", "", nil
+		cc.Secrets, cc.SecretsEnc, cc.Hosts, cc.AgentKey = "", "", nil, ""
 		for _, h := range c.Hosts {
 			hc := *h
-			hc.Password, hc.PasswordEnc = "", ""
+			hc.Password, hc.PasswordEnc, hc.SNMPCommunity = "", "", ""
 			cc.Hosts = append(cc.Hosts, &hc)
 		}
 		c = &cc
@@ -1182,6 +1213,11 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	// failover settings are changed on remote/failover and local/failover
 	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = old.FailoverKey, old.StandbyOff, old.FailoverOff, old.FailoverAfterSec
 	s.OnCall = old.OnCall // changed on /api/oncall
+	if r.Header.Get("X-NM-Role") != "" {
+		// audit A-07: the program started by the Winbox button is a setting
+		// of this computer; another administrator's workstation cannot set it
+		s.WinboxPath = old.WinboxPath
+	}
 	if s.AgentKey == "" {
 		s.AgentKey = old.AgentKey
 	}

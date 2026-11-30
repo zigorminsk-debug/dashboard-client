@@ -123,7 +123,7 @@ func Latest(ctx context.Context) (*Release, error) {
 	}
 	defer resp.Body.Close()
 	var r Release
-	if err := json.NewDecoder(resp.Body).Decode(&r); err != nil {
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&r); err != nil { // audit: bounded answer
 		return nil, err
 	}
 	return &r, nil
@@ -206,7 +206,8 @@ func Download(ctx context.Context, r *Release, assetName, dst string) error {
 		return err
 	}
 	h := sha256.New()
-	_, err = io.Copy(io.MultiWriter(f, h), resp.Body)
+	// audit: an executable larger than 512 MB is not ours (a full disk otherwise)
+	_, err = io.Copy(io.MultiWriter(f, h), io.LimitReader(resp.Body, 512<<20))
 	f.Close()
 	if err != nil {
 		os.Remove(tmp)

@@ -77,7 +77,7 @@ func (c *Config) httpClient() *http.Client {
 					return nil
 				}
 				if fp != want {
-					return fmt.Errorf("отпечаток сертификата сервера не совпадает (ожидался %s…, получен %s…). Возможна подмена сервера", want[:12], fp[:12])
+					return fmt.Errorf("отпечаток сертификата сервера не совпадает (ожидался %s…, получен %s…). Возможна подмена сервера", fpShort(want), fpShort(fp))
 				}
 				return nil
 			},
@@ -424,6 +424,15 @@ func orNone(s string) string {
 func orNone2(s string) string {
 	if s == "" {
 		return "нет"
+	}
+	return s
+}
+
+// fpShort: the beginning of a fingerprint for messages (a short or garbled
+// fingerprint in the config must not panic inside the TLS handshake).
+func fpShort(s string) string {
+	if len(s) > 12 {
+		return s[:12]
 	}
 	return s
 }

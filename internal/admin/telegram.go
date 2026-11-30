@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"html"
+	"io"
 	"log"
 	"net/http"
 	"regexp"
@@ -77,7 +78,7 @@ func (a *App) tgCall(token, method string, payload, out interface{}, timeout tim
 		Description string          `json:"description"`
 		Result      json.RawMessage `json:"result"`
 	}
-	json.NewDecoder(resp.Body).Decode(&r)
+	json.NewDecoder(io.LimitReader(resp.Body, 4<<20)).Decode(&r) // audit: bounded answer
 	if !r.OK {
 		return fmt.Errorf("Telegram: HTTP %d %s", resp.StatusCode, r.Description)
 	}
