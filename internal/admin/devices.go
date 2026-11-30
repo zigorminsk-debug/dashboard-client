@@ -149,7 +149,7 @@ func devNoun(kind string) string {
 // test, overload, fault, other alarms. kind is the prefix of the alert kinds;
 // since returns when an alert kind became active.
 func analyzeUPS(u *report.UPS, label, kind string, since func(kind string) time.Time, raise func(kind, sev, t, msg string)) {
-	model := strings.TrimSpace(u.Manufacturer + " " + u.Model)
+	model := vendorModel(u.Manufacturer, u.Model)
 	if model != "" && !strings.Contains(label, u.Model) {
 		model = " (" + model + ")"
 	} else {

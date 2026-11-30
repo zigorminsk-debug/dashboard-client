@@ -219,6 +219,14 @@ func (a *App) inventoryLocked(clientID string, withLan bool, now time.Time) []In
 	return items
 }
 
+// vendorModel: «HP» + «HP LaserJet …» → «HP LaserJet …».
+func vendorModel(v, m string) string {
+	if v != "" && strings.HasPrefix(strings.ToLower(m), strings.ToLower(v)) {
+		return m
+	}
+	return strings.TrimSpace(v + " " + m)
+}
+
 // hostOf strips the port of "ip:port".
 func hostOf(addr string) string {
 	if i := strings.LastIndex(addr, ":"); i > 0 && strings.Count(addr, ":") == 1 {

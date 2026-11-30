@@ -299,7 +299,7 @@ func (a *App) reportDevicesLocked(c *Client, from, to time.Time) []reportDev {
 		if it.Type != "ups" && it.Type != "printer" {
 			continue
 		}
-		d := reportDev{Name: it.Name, Kind: it.TypeName, Model: strings.TrimSpace(it.Vendor + " " + it.Model), Details: it.Details, Class: cls[it.State]}
+		d := reportDev{Name: it.Name, Kind: it.TypeName, Model: vendorModel(it.Vendor, it.Model), Details: it.Details, Class: cls[it.State]}
 		d.State = map[string]string{"ok": "в порядке", "warn": "требует внимания", "err": "неисправность", "": "нет данных"}[it.State]
 		if it.Type == "printer" && it.HostID != "" {
 			if pts := a.history.Query("prn:"+it.HostID+":pages", from, to); len(pts) > 1 {

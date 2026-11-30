@@ -30,9 +30,9 @@ function dlTable(items, withClient) {
 }
 
 // dlEdit opens the add / edit form; done() is called after saving.
-function dlEdit(clientId, it, done) {
+function dlEdit(clientId, it, done, preset) {
   const cl = S.st?.clients || [];
-  const d = it || { kind: 'license', title: '', date: '', repeat: '', warnDays: 0, notes: '' };
+  const d = it || preset || { kind: 'license', title: '', date: '', repeat: '', warnDays: 0, notes: '' };
   modal(`<h2>${it ? 'Изменить срок' : 'Новый срок'}</h2>
     <div class="grid2">
       <label class="f"><span>Клиент</span><select id="dl-client" ${it ? 'disabled' : ''}>${cl.map(c => `<option value="${esc(c.id)}" ${c.id === clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>

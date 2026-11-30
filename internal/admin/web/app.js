@@ -6,7 +6,7 @@ const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = { st: null, view: null, filter: 'all', q: '', online: true, gen: 0 };
 
-const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер'], switch: ['🔀', 'Коммутатор'], nas: ['🗄', 'NAS'], camera: ['📹', 'Камеры/регистратор'], pc: ['💻', 'Компьютер'], esxi: ['🧱', 'Хост VMware ESXi'], bmc: ['🔧', 'iDRAC / iLO (BMC)'], other: ['⚙', 'Другое'] };
+const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер'], switch: ['🔀', 'Коммутатор'], nas: ['🗄', 'NAS'], camera: ['📹', 'Камеры/регистратор'], pc: ['💻', 'Компьютер'], esxi: ['🧱', 'Хост VMware ESXi'], bmc: ['🔧', 'iDRAC / iLO (BMC)'], ups: ['🔋', 'ИБП'], printer: ['🖨', 'Принтер / МФУ'], other: ['⚙', 'Другое'] };
 const HW_KINDS = { esxi: 'VMware ESXi / vCenter (vSphere API)', redfish: 'iDRAC / iLO / XCC / Supermicro (Redfish)', ssh: 'SSH: storcli, perccli, ssacli, mdadm' };
 const HW_SHORT = { esxi: 'ESXi', redfish: 'Redfish', ssh: 'SSH' };
 const HWB = { ok: 'ok', warning: 'warn', critical: 'err' }, HWT = { ok: 'норма', warning: 'внимание', critical: 'авария', unknown: 'неизвестно' };
@@ -501,7 +501,7 @@ function hostTile(h, hosts, nc) {
     ${checks ? `<div class="nt-c">${checks}</div>` : ''}
     ${st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : ''}
     ${agentFixBtn(st)}
-    ${snmpHTML(st.snmp)}${routerBadges(st.router)}${zabbixBadge(h)}${hwBadge(h)}
+    ${snmpHTML(st.snmp)}${routerBadges(st.router)}${zabbixBadge(h)}${hwBadge(h)}${devBadge(h)}
     <div class="nt-f">${spark(st.history, 200, 22)}<span title="Доступность">${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</span><span class="muted" title="Последняя проверка">${fmtTime(st.lastCheck, true)}</span></div>
     ${down && st.diag ? `<div class="small nt-diag" title="Вывод автоматической диагностики">🔎 ${esc(st.diag)}</div>` : ''}
     <div class="nt-act">${quickActions(h)}<span class="grow"></span>${down || st.fails ? `<button class="btn sm" data-diag="${h.id}" data-name="${esc(h.name)}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}<button class="btn sm" data-host="${h.id}" title="Сведения и история">Подробнее</button></div>
@@ -588,7 +588,8 @@ function lanHTML(v, c) {
     const isMon = mon.has(d.ip);
     const st = (isMon ? '<span class="badge ok">в мониторинге</span>' : d.new ? '<span class="badge err">новое</span>' : '') +
       (d.zabbix ? (zon.has(d.ip) ? ' <span class="badge info" title="Данные получаются с Zabbix-агента">Zabbix</span>' : ` <span class="badge warn" title="На порту 10050 отвечает Zabbix-агент">Zabbix agent</span>`) : '') +
-      (d.hw ? ` <span class="badge ${hon.has(d.ip) ? 'info' : 'warn'}" title="${esc(d.hwProduct || '')}">${hon.has(d.ip) ? 'RAID ✓' : d.hw === 'esxi' ? (/vcenter/i.test(d.hwProduct) ? 'vCenter' : 'ESXi') : 'iDRAC / iLO'}</span>` : '');
+      (d.hw ? ` <span class="badge ${hon.has(d.ip) ? 'info' : 'warn'}" title="${esc(d.hwProduct || '')}">${hon.has(d.ip) ? 'RAID ✓' : d.hw === 'esxi' ? (/vcenter/i.test(d.hwProduct) ? 'vCenter' : 'ESXi') : 'iDRAC / iLO'}</span>` : '') +
+      (d.snmp ? ` <span class="badge ${isMon ? 'info' : 'warn'}" title="${esc(d.snmpProduct || '')} — отвечает по SNMP (community «public»)">${d.snmp === 'ups' ? '🔋 ИБП' : '🖨 Принтер'}</span>` : '');
     return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td class="mono">${esc(d.ip)}</td><td>${esc(d.name || '')}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}</td><td>${esc(d.vendor || '')}</td>
       <td class="mono small">${esc(d.mac || '')}</td><td class="small">${d.ms ? Math.round(d.ms) + ' мс' : '<span class="muted" title="Не отвечает на ping, найдено по ARP">ARP</span>'}</td>
       <td class="small">${fmtTime(d.firstSeen)}</td><td class="small">${fmtTime(d.lastSeen)}</td><td>${st}</td>
@@ -630,10 +631,11 @@ function bindLan(c, v, reload) {
   });
   $$('[data-lan-add]').forEach(b => b.onclick = () => {
     const d = dev(b.dataset.lanAdd); if (!d) return;
-    const guess = d.hw === 'esxi' ? 'esxi' : d.hw ? 'bmc' : /hikvision|dahua/i.test(d.vendor) ? 'camera' : /synology/i.test(d.vendor) ? 'nas' : /mikrotik|keenetic|zyxel|tp-link|ubiquiti/i.test(d.vendor) ? 'router' : /виртуальная|supermicro/i.test(d.vendor) ? 'server' : 'other';
+    const guess = d.snmp === 'ups' || d.snmp === 'printer' ? d.snmp : d.hw === 'esxi' ? 'esxi' : d.hw ? 'bmc' : /hikvision|dahua/i.test(d.vendor) ? 'camera' : /synology/i.test(d.vendor) ? 'nas' : /mikrotik|keenetic|zyxel|tp-link|ubiquiti/i.test(d.vendor) ? 'router' : /виртуальная|supermicro/i.test(d.vendor) ? 'server' : 'other';
     modal(`<h2>Добавить в мониторинг</h2><p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}${d.mac ? ' · ' + esc(d.mac) : ''}. Устройство будет проверять агент ${esc(d.agent || 'клиента')} (ping). Порты и HTTP-проверку можно добавить потом в настройках клиента.</p>
       <div class="grid2"><label class="f"><span>Название</span><input id="la-name" value="${esc(d.name || '')}" placeholder="Принтер бухгалтерии"></label>
       <label class="f"><span>Тип</span><select id="la-kind">${Object.entries(KINDS).map(([k, [ic, t]]) => `<option value="${k}" ${k === (d.zabbix && guess === 'other' ? 'server' : guess) ? 'selected' : ''}>${ic} ${t}</option>`).join('')}</select></label></div>
+      ${d.snmp ? `<div class="small" style="margin-top:8px">${d.snmp === 'ups' ? '🔋' : '🖨'} <b>${esc(d.snmpProduct || '')}</b> отвечает по SNMP — агент будет опрашивать ${d.snmp === 'ups' ? 'заряд батареи, нагрузку, работу от батареи и необходимость замены батареи' : 'уровень тонера, счётчик страниц и ошибки (замятие, нет бумаги, открыта крышка)'}.</div>` : ''}
       ${d.zabbix ? `<label class="chk" style="margin-top:8px"><input type="checkbox" id="la-zbx" checked> <b>Найден Zabbix agent — получать с него данные мониторинга</b> (CPU, память, диски, службы; в Server= Zabbix-агента должен быть IP компьютера с агентом NetMonitor)</label>` : ''}
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeModal()">Отмена</button><button class="btn primary" id="la-ok">Добавить</button></div>`);
     $('#la-ok').onclick = () => { const name = $('#la-name').value.trim(), kind = $('#la-kind').value, zabbix = !!$('#la-zbx')?.checked; closeModal(); act(() => api('POST', `lan/${c.id}/add`, { key: d.key, name, kind, zabbix }), 'Устройство добавлено в мониторинг').then(() => { poll(); reload(); }); };
@@ -672,6 +674,7 @@ function hostInfo(h) {
   ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>${agentFixBtn(h.status)}` : ''}
   ${zabbixHTML(h)}
   ${hwHTML(h)}
+  ${devHTML(h)}
   ${h.status.snmp ? `<h3>SNMP</h3>${snmpHTML(h.status.snmp)}${h.status.snmp.sysDescr ? `<div class="small muted">${esc(h.status.snmp.sysDescr)}</div>` : ''}` : ''}
   ${h.cfg && h.conn !== 'agent' ? '<div id="hi-router"><h3>Состояние и копии конфигурации</h3><div class="muted small">Загрузка…</div></div>' : ''}
   <div class="row" style="margin-top:12px"><h3 class="grow" style="margin:0">История</h3><span id="hi-period">${periodChips(7)}</span></div><div id="hi-hist"></div>
@@ -954,7 +957,8 @@ views.edit = {
         <label class="chk" style="align-self:end"><input type="checkbox" data-h="snmp" ${h.snmp ? 'checked' : ''}> Опрос по SNMP v2c</label>
         <label class="f c-snmp"><span>SNMP community</span><input data-h="snmpCommunity" value="${esc(h.snmpCommunity || '')}" placeholder="public" autocomplete="off"></label>
         <label class="f c-snmp"><span>SNMP порт (0 = 161)</span><input data-h="snmpPort" type="number" min="0" value="${h.snmpPort || 0}"></label>
-        <label class="f c-snmp" style="grid-column:span 2"><span>Контролируемые интерфейсы (WAN1, резервный провайдер…)</span><input data-h="snmpIfs" value="${esc(h.snmpIfs || '')}" placeholder="ether1-isp1, ether2-isp2 или lte1 — тревога, если линк упал"></label>
+        <label class="f c-snmp c-snmpif" style="grid-column:span 2"><span>Контролируемые интерфейсы (WAN1, резервный провайдер…)</span><input data-h="snmpIfs" value="${esc(h.snmpIfs || '')}" placeholder="ether1-isp1, ether2-isp2 или lte1 — тревога, если линк упал"></label>
+        <div class="small muted c-snmpdev" style="grid-column:span 2">ИБП: нужна сетевая карта (APC Network Management Card, Eaton Network-M2, Ippon / CyberPower NMC) с включённым SNMP v1/v2c; принтеры и МФУ отвечают по SNMP обычно сразу (community «public»). Узел «через агента» опрашивает агент клиента 1.0.20+.</div>
         <label class="chk" style="align-self:end" title="Если на сервере уже настроен Zabbix-агент — NetMonitor будет брать с него загрузку ЦП, память, диски, службы (1С, SQL…) без установки своего агента"><input type="checkbox" data-h="zabbix" ${h.zabbix ? 'checked' : ''}> Данные с Zabbix-агента</label>
         <label class="f c-zbx"><span>Порт Zabbix-агента (0 = 10050)</span><input data-h="zabbixPort" type="number" min="0" value="${h.zabbixPort || 0}"></label>
         <label class="f c-zbx"><span>Адрес Zabbix-агента <span class="muted">(пусто — адрес узла)</span></span><input data-h="zabbixAddr" value="${esc(h.zabbixAddr || '')}" placeholder="адрес узла"></label>
@@ -991,6 +995,9 @@ views.edit = {
       $('[data-h=vpnAdapter]', el).placeholder = kind === 'other' ? 'имя адаптера (обязательно)' : 'любой адаптер этого VPN';
       const sn = $('[data-h=snmp]', el).checked;
       $$('.c-snmp', el).forEach(x => x.style.display = sn ? '' : 'none');
+      const dev = ['ups', 'printer'].includes($('[data-h=kind]', el).value);
+      $$('.c-snmpif', el).forEach(x => x.style.display = sn && !dev ? '' : 'none');
+      $$('.c-snmpdev', el).forEach(x => x.style.display = sn && dev ? '' : 'none');
       const zb = $('[data-h=zabbix]', el).checked;
       $$('.c-zbx', el).forEach(x => x.style.display = zb ? '' : 'none');
       const hw = $('[data-h=hw]', el).checked;
@@ -1005,7 +1012,8 @@ views.edit = {
       // «Хост VMware ESXi» / «iDRAC / iLO»: hardware monitoring is the point of such a node
       $('[data-h=kind]', el).addEventListener('change', e => {
         const k = e.target.value;
-        if (k !== 'esxi' && k !== 'bmc') return;
+        if (k === 'ups' || k === 'printer') { $('[data-h=snmp]', el).checked = true; sync(el); return; }
+        if (k !== 'esxi' && k !== 'bmc') { sync(el); return; }
         $('[data-h=hw]', el).checked = true;
         $('[data-h=hwKind]', el).value = k === 'bmc' ? 'redfish' : 'esxi';
         if (!$('[data-h=tcpPorts]', el).value) $('[data-h=tcpPorts]', el).value = '443';
@@ -1046,6 +1054,7 @@ views.edit = {
       b.disabled = true; b.textContent = 'Опрос…';
       try {
         const r = await api('POST', 'snmp/test', h);
+        if (h.kind === 'ups' || h.kind === 'printer') { devTestModal(h, r); b.disabled = false; b.textContent = 'Проверить SNMP'; return; }
         modal(`<h2>SNMP: ${esc(r.sysName || h.name)}</h2><div class="small muted">${esc(r.sysDescr || '')}</div><p>Работает: ${dur(r.uptimeSec)}</p>
           <table><tr><th>Интерфейс</th><th>Описание</th><th>Линк</th></tr>${(r.ifs || []).map(i => `<tr><td class="mono">${esc(i.name)}</td><td>${esc(i.alias || '')}</td><td><span class="badge ${i.up ? 'ok' : 'err'}">${i.up ? 'up' : 'down'}</span></td></tr>`).join('')}</table>
           <p class="small muted">Впишите нужные имена в поле «Контролируемые интерфейсы».</p><div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
@@ -1138,6 +1147,7 @@ views.agent = {
       </div>
       ${agentCharts(a)}
       ${hvCard(a, r)}
+      ${upsAgentCard(r)}
       <div class="detail" style="margin-top:14px">
         <div>
           <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
@@ -1264,6 +1274,9 @@ const SETTINGS = [
     ['certWarnDays', 'Предупреждать, когда до окончания осталось дней (плюс напоминание за 14)', 'number'],
     ['certCritDays', 'Сбой, когда осталось дней', 'number'],
     ['certCheckHours', 'Проверять сертификаты каждые N часов', 'number'],
+  ]],
+  ['ИБП и принтеры', [
+    ['printerLowPct', 'Принтеры: тревога, когда тонера (чернил) осталось N% и меньше (1–50)', 'number'],
   ]],
   ['Резервные копии, службы, 1С/SQL и прогнозы (данные агентов)', [
     ['backupMaxAgeHours', 'Windows Server Backup / Veeam: копия должна быть не старше, ч', 'number'],

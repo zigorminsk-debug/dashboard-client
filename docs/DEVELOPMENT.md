@@ -444,8 +444,10 @@ TestHyperVAlerts, TestVMsText.
 9 — сделано вне очереди (безопасность, 1.0.10).
 7 — сделано (эскалация и график дежурств, 1.0.16).
 8 — сделано (раздел «Сроки», 1.0.20).
+10 — сделано (ИБП, SNMP-принтеры, инвентаризация, 1.0.21; RAID — 1.0.20).
+**Аудит безопасности — следующий, вне очереди** (по просьбе владельца): план — `docs/SECURITY-AUDIT.md`.
 9. Безопасность: перебор паролей RDP, признаки шифровальщика, новые администраторы, неизвестные MAC.
-10. Оборудование: ИБП, SNMP-принтеры, инвентаризация (RAID — сделано в 1.0.20). ← следующий
+10. Оборудование: ИБП, SNMP-принтеры, инвентаризация (RAID — сделано в 1.0.20).
 11. Клиенты: заявки, страница статуса, учёт времени, SLA.
 12. Уведомления: Viber, e-mail, звонки, журнал действий, кнопки AnyDesk/RustDesk.
 13. Обслуживание: скрипты PowerShell, обновления Windows, недельный дайджест.
@@ -469,3 +471,24 @@ TestHyperVAlerts, TestVMsText.
       по 75 байт, VALARM за N дней, RRULE), `/сроки [дней]`, строка в ежедневной сводке, счётчик в меню
       (`state.deadlines` — просрочено + критично). Тесты: `TestDaysUntil`, `TestDeadlineStages`, `TestDeadlinesAPI`.
 - [ ] Идея: срок лицензии ESXi (LicenseManager в vSphere API, особенно Evaluation 60 дней) — автоматически в «Сроки».
+
+Выпущено v1.0.20. Ветка после 1.0.20 (будет 1.0.21):
+- [x] Пункт 10 плана: ИБП и принтеры. Пакеты `internal/snmp` (клиент SNMP v2c и `snmp.Fake` для тестов и демо,
+      вынесен из admin) и `internal/devmon` (APC PowerNet-MIB в приоритете, UPS-MIB RFC 1628, Printer-MIB RFC 3805;
+      `Collect`, `Identify`, образцы `SampleUPS`/`SamplePrinter`). Узлы `ups`/`printer` с `SNMP=true` опрашиваются
+      раз в минуту: напрямую (`runDevSNMP`) или агентом (`Probe.SNMP` → `ProbeResult.UPS/Printer/SNMPErr`,
+      `applyDevLocked`). Состояние — `HostStatus.Dev`. Тревоги `dev:<узел>:ups:*` / `dev:<узел>:prn:*` /
+      `dev:<узел>:nodata` (30 мин без SNMP при живом ping); ошибки принтера ждут `printerAlertAfter` (замятие 15 мин,
+      бумага 30 мин). При ошибке опроса последние данные и тревоги остаются. История: `ups:<id>:load|charge`,
+      `prn:<id>:pages` (страницы за месяц в отчёте).
+- [x] ИБП по USB на сервере агента: `Report.UPS` (Win32_Battery + GetSystemPowerStatus), тревоги
+      `agent:<id>:ups:*`, группа `ups` в `checkCats` и на странице установщика (CheckID[10], всего 13 групп).
+- [x] Сканирование сети агентом: `LanDevice.SNMP/SNMPProduct` (`devmon.Identify`, community public, 800 мс);
+      «＋ В мониторинг» сразу ставит тип и включает SNMP.
+- [x] «Инвентаризация» (`inventory.go`, `web/devices.js`): `GET /api/inventory?client=&lan=1` и
+      `/api/inventory.csv` (UTF-8 BOM, «;», `csvCell` экранирует формулы `= + - @`). Раздел «ИБП и принтеры» в
+      месячном отчёте, настройка `PrinterLowPct`, кнопка «Напомнить о замене батареи» (`dlEdit(..., preset)`).
+      Тесты: `TestUPSDirectAlerts`, `TestPrinterViaAgent`, `TestAgentUSBUPS`, `TestPrinterStateAndCSVSafety`.
+- [ ] Проверить на реальных APC (NMC2/NMC3), Eaton Network-M2, Ippon, принтерах HP/Kyocera/Canon и USB-ИБП
+      (что отдаёт Win32_Battery у Back-UPS / Ippon Back Basic).
+- [ ] Аудит безопасности по плану `docs/SECURITY-AUDIT.md` (этапы 0–5, предварительные пункты A-01…A-04).
