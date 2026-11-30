@@ -446,7 +446,9 @@ views.client = {
     } else if (this.tab === 'lan') {
       html += `<div id="lan-box">${this.lanData && this.lanData.cid === c.id ? lanHTML(this.lanData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'agent') {
-      html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты ещё не подключались.</div>'}</div>`;
+      html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты этого клиента ещё не подключались.</div>'}</div>`;
+      const free = (S.st?.agents || []).filter(x => (!x.clientId || !(S.st?.clients || []).some(k => k.id === x.clientId)) && x.online && x.source !== 'zabbix');
+      if (free.length) html += `<div class="card"><h2>Неназначенные агенты на связи</h2><div class="small muted" style="margin-bottom:6px">Эти агенты установлены с общим ключом и не привязаны ни к одному клиенту, поэтому не проверяют узлы «через агента», не сканируют сеть и не получают настройки бэкапов и служб. Если сервер этого клиента среди них — выберите клиента в колонке «Клиент».</div>${agentTable(free, true)}</div>`;
       html += installGuide(c.agentKey, c.name, c.id);
     } else {
       html += `<div class="card">${eventsTable(events || [])}</div>`;
@@ -482,12 +484,32 @@ function hostTile(h, hosts, nc) {
     ${vpnOff ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}
     ${checks ? `<div class="nt-c">${checks}</div>` : ''}
     ${st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : ''}
+    ${agentFixBtn(st)}
     ${snmpHTML(st.snmp)}${routerBadges(st.router)}${zabbixBadge(h)}
     <div class="nt-f">${spark(st.history, 200, 22)}<span title="Доступность">${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</span><span class="muted" title="Последняя проверка">${fmtTime(st.lastCheck, true)}</span></div>
     ${down && st.diag ? `<div class="small nt-diag" title="Вывод автоматической диагностики">🔎 ${esc(st.diag)}</div>` : ''}
     <div class="nt-act">${quickActions(h)}<span class="grow"></span>${down || st.fails ? `<button class="btn sm" data-diag="${h.id}" data-name="${esc(h.name)}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}<button class="btn sm" data-host="${h.id}" title="Сведения и история">Подробнее</button></div>
   </div>`;
 }
+// agentFixBtn: «Привязать агент» on a host whose client has no working agent
+// while a suitable agent is online unassigned or under another client
+// (status.agentFix, agentfix.go). Bound globally by a click handler below.
+function agentFixBtn(st) {
+  const f = st && st.agentFix;
+  if (!f) return '';
+  return `<div class="small" style="margin-top:4px"><button class="btn sm primary" data-agentfix="${esc(f.id)}" data-name="${esc(f.name)}" data-from="${esc(f.client || '')}" data-to="${esc(f.to)}" title="${esc(f.why)}">🔗 Привязать агент ${esc(f.name)} к этому клиенту</button></div>`;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-agentfix]');
+  if (!b) return;
+  e.stopPropagation(); e.preventDefault();
+  const cid = b.dataset.to;
+  const from = b.dataset.from;
+  const text = from ? `Перенести агент ${b.dataset.name} от клиента «${from}» к этому клиенту? У «${from}» он перестанет проверять узлы.` : `Привязать агент ${b.dataset.name} к этому клиенту? Он начнёт проверять узлы «через агента», сканировать сеть и следить за бэкапами и службами клиента.`;
+  if (!await confirmBox(text, 'Привязать')) return;
+  await act(() => api('POST', `agents/${b.dataset.agentfix}/assign`, { clientId: cid }), 'Агент привязан — проверка узлов начнётся с его следующим отчётом');
+  poll();
+}, true);
 function hostsOverview(hosts, agents, c) {
   if (!hosts.length) return `<div class="card"><h2>Узлы</h2><div class="muted">Узлы не добавлены. <a href="#/edit/${c.id}">Добавить</a></div></div>`;
   const up = hosts.filter(h => h.status.state === 'up').length, down = hosts.filter(h => h.status.state === 'down').length;
@@ -537,7 +559,7 @@ function lanHTML(v, c) {
   const devs = v.devices || [];
   const newN = devs.filter(d => d.new && !mon.has(d.ip)).length;
   let head = '';
-  if (!v.agents?.length) head = `<div class="alert warning"><div>ℹ</div><div><div class="t">У клиента нет агента</div><div class="small">Установите NetMonitor Agent на сервер или компьютер в офисе клиента (вкладка «Агент мониторинга») — он найдёт устройства сети и будет проверять принтеры, камеры и коммутаторы изнутри.</div></div></div>`;
+  if (!v.agents?.length) head = `<div class="alert warning"><div>ℹ</div><div><div class="t">У клиента нет агента — список устройств сети собирает агент</div><div class="small">${v.agentHint ? esc(v.agentHint.charAt(0).toUpperCase() + v.agentHint.slice(1)) + '.' : ''} Агент, установленный с ключом этого клиента, привязывается сам; агент с общим ключом привязывается автоматически, если его IP указан у узла этого клиента (и ни у кого больше), иначе — вручную (страница «Агенты», колонка «Клиент»). Если агента ещё нет — установите его на сервер или компьютер в офисе клиента (вкладка «Агент мониторинга»).</div>${agentFixBtn(v)}</div></div>`;
   else if (!v.scanOn) head = `<div class="alert warning"><div>⏸</div><div><div class="t">Сканирование сети выключено</div><div class="small">Включите его в настройках клиента («Изменить» → «Локальная сеть клиента»).</div></div></div>`;
   else if (!v.scans) {
     // why there is no scan yet: per agent — link, version
@@ -610,7 +632,7 @@ function hostInfo(h) {
     ${kv('TCP-порты', h.tcpPorts)}${kv('HTTP', h.httpUrl)}${kv('Логин', h.login, true)}${kv('Пароль', h.password ? '••••••' : '')}
   </div>${h.password ? `<button class="btn sm" style="margin-top:8px" data-copy="${esc(h.password)}">Копировать пароль</button>` : ''}
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
-  ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>` : ''}
+  ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>${agentFixBtn(h.status)}` : ''}
   ${zabbixHTML(h)}
   ${h.status.snmp ? `<h3>SNMP</h3>${snmpHTML(h.status.snmp)}${h.status.snmp.sysDescr ? `<div class="small muted">${esc(h.status.snmp.sysDescr)}</div>` : ''}` : ''}
   ${h.cfg && h.conn !== 'agent' ? '<div id="hi-router"><h3>Состояние и копии конфигурации</h3><div class="muted small">Загрузка…</div></div>' : ''}

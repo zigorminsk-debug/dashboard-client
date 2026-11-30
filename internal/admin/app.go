@@ -53,9 +53,10 @@ type HostStatus struct {
 	// alert of this host is merged into the parent's alert.
 	Dependent string      `json:"dependent,omitempty"`
 	SNMP      *SNMPStatus `json:"snmp,omitempty"`
-	Router    *RouterInfo `json:"router,omitempty"` // SSH: state and config backups
-	Diag      string      `json:"diag,omitempty"`   // verdict of the diagnostics of the current outage
-	Zabbix    *ZabbixInfo `json:"zabbix,omitempty"` // Zabbix agent polling (zabbix.go)
+	Router    *RouterInfo `json:"router,omitempty"`   // SSH: state and config backups
+	Diag      string      `json:"diag,omitempty"`     // verdict of the diagnostics of the current outage
+	Zabbix    *ZabbixInfo `json:"zabbix,omitempty"`   // Zabbix agent polling (zabbix.go)
+	AgentFix  *AgentFix   `json:"agentFix,omitempty"` // «через агента»: agent to attach (agentfix.go)
 	zbxNext   time.Time
 	zbxBusy   bool
 	next      time.Time

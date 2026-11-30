@@ -197,6 +197,7 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 	}
 	st.agentNext = now.Add(15 * time.Second)
 	ag, online := a.probeAgentLocked(c, h, s, now)
+	st.AgentFix = nil
 	if online && now.Sub(st.lastProbe) < agentStale(s)+time.Duration(maxInt(h.Interval, s.DefaultInterval))*time.Second {
 		return
 	}
@@ -204,11 +205,17 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 	case ag == nil && strings.TrimSpace(h.Agent) != "":
 		st.LastError = "агент «" + h.Agent + "» не найден — проверьте имя сервера в настройках узла"
 	case ag == nil:
-		st.LastError = "у клиента нет агента — установите NetMonitor Agent на сервер в этой сети"
+		st.LastError = "у клиента нет агента"
+		fix, hint := a.agentFixLocked(c, h, now, s)
+		st.AgentFix = fix
+		st.LastError += ": " + hint
 	case !online:
 		st.LastError = "агент " + ag.Hostname + " не на связи с " + ag.LastSeen.Local().Format("02.01 15:04") + " — устройство проверить невозможно"
 		if hint := a.sameHostElsewhereLocked(ag, now, s); hint != "" {
 			st.LastError += ". Причина: " + hint
+		} else if fix, hint := a.agentFixLocked(c, h, now, s); fix != nil {
+			st.AgentFix = fix
+			st.LastError += ". " + hint
 		}
 	default:
 		if st.lastProbe.IsZero() {
@@ -382,6 +389,9 @@ type lanView struct {
 	AgentInfo []lanAgentInfo `json:"agentInfo"`
 	Monitored []string       `json:"monitored"` // addresses of the client's hosts
 	ZabbixOn  []string       `json:"zabbixOn"`  // addresses of the hosts polled over Zabbix
+	// No agent: why, and an agent to attach (agentfix.go)
+	AgentHint string    `json:"agentHint,omitempty"`
+	AgentFix  *AgentFix `json:"agentFix,omitempty"`
 }
 
 func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
@@ -417,6 +427,20 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 				info.Version = ag.Report.AgentVersion
 			}
 			v.AgentInfo = append(v.AgentInfo, info)
+		}
+		if len(v.Agents) == 0 {
+			now := time.Now()
+			for _, h := range c.Hosts {
+				if h.Kind != "router" {
+					if fix, hint := a.agentFixLocked(c, h, now, a.data.Settings); fix != nil {
+						v.AgentFix, v.AgentHint = fix, hint
+						break
+					}
+				}
+			}
+			if v.AgentHint == "" {
+				_, v.AgentHint = a.agentFixLocked(c, &Host{}, now, a.data.Settings)
+			}
 		}
 		for _, h := range c.Hosts {
 			if ad := strings.TrimSpace(h.Address); ad != "" {

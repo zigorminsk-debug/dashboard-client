@@ -1,0 +1,175 @@
+package admin
+
+import (
+	"sort"
+	"strings"
+	"time"
+)
+
+// AgentFix is a suggestion shown on a «через агента» host whose client has no
+// working agent (1.0.14): an agent that is online but attached to no client
+// (installed with the common key) or to another client, and that looks like
+// it is in this client's network. The card shows the button «Привязать».
+type AgentFix struct {
+	ID     string `json:"id"`
+	Name   string `json:"name"`
+	Client string `json:"client,omitempty"` // current client name ("" = не назначен)
+	To     string `json:"to"`               // the client of the host: assign the agent here
+	Why    string `json:"why"`              // why we think it is this network
+}
+
+// agentOwnAddrs: the addresses of the agent's computer (adapters, Radmin, VPNs).
+func agentOwnAddrs(r *AgentRec) map[string]bool {
+	own := map[string]bool{}
+	if rep := r.Report; rep != nil {
+		for _, ip := range rep.IPs {
+			own[hostKey(ip)] = true
+		}
+		if rep.RadminIP != "" {
+			own[hostKey(rep.RadminIP)] = true
+		}
+		for _, v := range rep.VPNs {
+			own[hostKey(v.IP)] = true
+		}
+	}
+	delete(own, "")
+	return own
+}
+
+func sameSubnet24(a, b string) bool {
+	i, j := strings.LastIndexByte(a, '.'), strings.LastIndexByte(b, '.')
+	return i > 0 && j > 0 && strings.Count(a, ".") == 3 && a[:i] == b[:j]
+}
+
+// agentFixLocked looks for an online agent outside client c that should
+// probably check host h. Unassigned agents are suggested on a weaker match
+// (same /24 or the only unassigned agent); agents of another client only
+// when they own the host address or carry the host name (private networks
+// like 10.0.1.0/24 repeat across clients).
+func (a *App) agentFixLocked(c *Client, h *Host, now time.Time, s Settings) (*AgentFix, string) {
+	addr := hostKey(h.Address)
+	name := strings.ToLower(strings.TrimSpace(h.Name))
+	type cand struct {
+		r     *AgentRec
+		score int
+		why   string
+	}
+	var cands []cand
+	var unassigned []string
+	for _, r := range a.agents {
+		if r.isZabbix() || r.ClientID == c.ID || now.Sub(r.LastSeen) >= agentStale(s) {
+			continue
+		}
+		free := r.ClientID == "" || a.findClient(r.ClientID) == nil // a deleted client counts as none
+		own := agentOwnAddrs(r)
+		hn := strings.ToLower(r.Hostname)
+		score, why := 0, ""
+		switch {
+		case addr != "" && own[addr]:
+			score, why = 3, "у сервера "+r.Hostname+" есть адрес "+h.Address
+		case hn != "" && (hn == name || hn == addr || strings.Contains(name, hn)):
+			score, why = 2, "имя сервера совпадает с именем узла"
+		case free:
+			for ip := range own {
+				if addr != "" && sameSubnet24(ip, addr) {
+					score, why = 1, "сервер "+r.Hostname+" в той же сети ("+ip+")"
+					break
+				}
+			}
+		}
+		if free {
+			unassigned = append(unassigned, r.Hostname)
+		} else if score < 2 {
+			continue
+		}
+		if score > 0 {
+			cands = append(cands, cand{r, score, why})
+		}
+	}
+	sort.Strings(unassigned)
+	if len(cands) == 0 && len(unassigned) == 1 {
+		for _, r := range a.agents {
+			if (r.ClientID == "" || a.findClient(r.ClientID) == nil) && r.ClientID != c.ID && !r.isZabbix() && r.Hostname == unassigned[0] && now.Sub(r.LastSeen) < agentStale(s) {
+				cands = append(cands, cand{r, 0, "это единственный неназначенный агент на связи"})
+			}
+		}
+	}
+	sort.Slice(cands, func(i, j int) bool {
+		if cands[i].score != cands[j].score {
+			return cands[i].score > cands[j].score
+		}
+		return cands[i].r.LastSeen.After(cands[j].r.LastSeen)
+	})
+	if len(cands) > 0 {
+		r := cands[0].r
+		fix := &AgentFix{ID: r.ID, Name: r.Hostname, Why: cands[0].why, To: c.ID}
+		if oc := a.findClient(r.ClientID); oc != nil {
+			fix.Client = oc.Name
+			return fix, "агент " + r.Hostname + " на связи, но привязан к клиенту «" + oc.Name + "» (" + fix.Why + ") — перенесите его к этому клиенту"
+		}
+		return fix, "агент " + r.Hostname + " на связи, но не привязан ни к одному клиенту — он установлен с общим ключом (" + fix.Why + "). Нажмите «Привязать» или назначьте клиента на странице «Агенты»"
+	}
+	if len(unassigned) > 0 {
+		return nil, "на связи неназначенные агенты: " + strings.Join(unassigned, ", ") + " — привяжите нужный к этому клиенту на странице «Агенты»"
+	}
+	// rejected reports from the last day (wrong key etc.)
+	var rej []string
+	for _, r := range a.rejectedListLocked(now) {
+		who := r.Host
+		if who == "" {
+			who = r.IP
+		}
+		rej = append(rej, who+" ("+r.IP+"): "+r.Reason)
+		if len(rej) == 3 {
+			break
+		}
+	}
+	if len(rej) > 0 {
+		return nil, "NetMonitor отклоняет отчёты агентов: " + strings.Join(rej, "; ") + ". Проверьте ключ на сервере: NetMonitorAgent.exe config --key КЛЮЧ (ключ — вкладка «Агент мониторинга» этого клиента)"
+	}
+	return nil, "отчёты от агентов этого клиента не приходят. На сервере выполните NetMonitorAgent.exe status от имени администратора: строки «Сервер», «Ключ», «Связь» и «Ошибка» покажут причину (адрес NetMonitor, ключ, порт 8766, VPN)"
+}
+
+// autoAssignLocked attaches an agent that belongs to no client (installed with
+// the common key, or its client was deleted) to the client that has a
+// monitored host with one of the agent's own addresses (1.0.14). The owner
+// expected «IP агента указал в узле» to be enough. Only an unambiguous match
+// is used: if hosts of several clients carry the address (10.0.1.1 repeats
+// across offices), nothing is done and the card offers the button instead.
+// An agent the admin unassigned by hand (NoAutoAssign) is left alone.
+func (a *App) autoAssignLocked(rec *AgentRec) *Client {
+	if rec.isZabbix() || rec.NoAutoAssign || (rec.ClientID != "" && a.findClient(rec.ClientID) != nil) {
+		return nil
+	}
+	own := agentOwnAddrs(rec)
+	if len(own) == 0 {
+		return nil
+	}
+	var found *Client
+	var host *Host
+	for _, c := range a.data.Clients {
+		for _, h := range c.Hosts {
+			if h.Kind == "router" {
+				continue
+			}
+			if own[hostKey(h.Address)] || own[hostKey(h.VPNIP)] || own[hostKey(h.RadminIP)] {
+				if found != nil && found != c {
+					return nil // ambiguous
+				}
+				found, host = c, h
+			}
+		}
+	}
+	if found == nil {
+		return nil
+	}
+	rec.ClientID = found.ID
+	for _, al := range a.alerts {
+		if al.AgentID == rec.ID {
+			al.ClientID = found.ID
+		}
+	}
+	a.logLocked("info", found.ID, "Агент "+rec.Hostname+" привязан к клиенту «"+found.Name+"» автоматически",
+		"У компьютера агента есть адрес узла «"+host.Name+"» ("+strings.TrimSpace(host.Address)+"). Агент установлен с общим ключом; отвязать — страница «Агенты», колонка «Клиент».")
+	return found
+}

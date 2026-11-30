@@ -1123,6 +1123,7 @@ func (a *App) apiAssignAgent(w http.ResponseWriter, r *http.Request, id string) 
 	a.mu.Lock()
 	if rec := a.agents[id]; rec != nil {
 		rec.ClientID = req.ClientID
+		rec.NoAutoAssign = req.ClientID == ""
 		for _, al := range a.alerts {
 			if al.AgentID == id {
 				al.ClientID = req.ClientID
