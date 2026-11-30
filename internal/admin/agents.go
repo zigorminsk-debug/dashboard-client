@@ -422,6 +422,14 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 		raise("av", "warning", "антивирус выключен", r.Antivirus.Name+": защита в реальном времени отключена")
 	}
 	analyzeHardwareLocked(r, s, raise)
+	analyzeAgentUPS(r, raise, func(kind string) time.Time {
+		for _, al := range a.alerts {
+			if al.Active && al.Key == prefix+kind {
+				return al.Since
+			}
+		}
+		return time.Now()
+	})
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
