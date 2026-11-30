@@ -14,7 +14,7 @@ const Radar = (() => {
   let W = 0, H = 0, DPR = 1, cx = 0, cy = 0, R = 0;
   let st = null, nodes = [], sectors = [], byId = {};
   let t0 = 0, beam = 0, prevBeam = 0, rev = 0, polledRev = 0, polledLast = 0;
-  let speed = pref('speed', 'normal'), poll = pref('poll', true), sound = pref('sound', false), labels = pref('labels', true);
+  let speed = pref('speed', 'normal'), poll = pref('poll', true), sound = pref('sound', false), vol = pref('vol', 0.6), labels = pref('labels', true);
   let hover = null, sprites = {}, audio = null, queue = [], sending = false;
   let nets = [], hlNet = null; // networks: a router and the devices behind it, each with its own colour
 
@@ -452,7 +452,7 @@ const Radar = (() => {
     for (const n of nodes) {
       if (!crossed(n.ang)) continue;
       n.hitAt = now;
-      if (n.state === 'down' && sound) beep(n.type === 'agent' ? 330 : 440);
+      if (sound) Sonar.echo(n, now);
       if (!poll || n.type !== 'host' || n.state === 'off') continue;
       const gap = Math.max(4000, SPEEDS[speed] * 800);
       if (n.sentAt && now - n.sentAt < gap) continue;
@@ -470,14 +470,93 @@ const Radar = (() => {
     }
     sending = false;
   }
-  function beep(f) {
-    try {
-      audio = audio || new (window.AudioContext || window.webkitAudioContext)();
-      const o = audio.createOscillator(), g = audio.createGain(), t = audio.currentTime;
-      o.type = 'sine'; o.frequency.setValueAtTime(f, t); o.frequency.exponentialRampToValueAtTime(f / 2, t + 0.18);
-      g.gain.setValueAtTime(0.0001, t); g.gain.exponentialRampToValueAtTime(0.09, t + 0.015); g.gain.exponentialRampToValueAtTime(0.0001, t + 0.22);
-      o.connect(g); g.connect(audio.destination); o.start(t); o.stop(t + 0.25);
-    } catch (e) { }
+  // ---- sonar sound (1.0.15) ---------------------------------------------
+  // Like the sonar of a submarine: a ping at every revolution of the beam
+  // (when it passes «12 o'clock») and an echo from every node the beam
+  // passes. The echo returns later and quieter from distant nodes; its tone
+  // tells the state: a clear high «tink» — in service, a double tone —
+  // warning / check, a low rough tone — down. Synthesised with Web Audio
+  // (no sound files). Off by default; muted in quiet hours and when the
+  // sound is switched off in the tray.
+  const Sonar = (() => {
+    let ac = null, master = null, verb = null, dry = null, lastEcho = 0, echoes = 0, echoWin = 0;
+    function ctxOk() {
+      try {
+        if (!ac) {
+          ac = new (window.AudioContext || window.webkitAudioContext)();
+          master = ac.createGain(); master.gain.value = vol; master.connect(ac.destination);
+          dry = ac.createGain(); dry.gain.value = 0.8; dry.connect(master);
+          // reverb: decaying noise impulse — the «water»
+          const len = Math.floor(ac.sampleRate * 2.6), ir = ac.createBuffer(2, len, ac.sampleRate);
+          for (let ch = 0; ch < 2; ch++) {
+            const d = ir.getChannelData(ch);
+            for (let i = 0; i < len; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 3.2);
+          }
+          verb = ac.createConvolver(); verb.buffer = ir;
+          const wet = ac.createGain(); wet.gain.value = 0.55;
+          verb.connect(wet); wet.connect(master);
+        }
+        if (ac.state === 'suspended') ac.resume().catch(() => { });
+        return ac.state !== 'closed';
+      } catch (e) { return false; }
+    }
+    const muted = () => !!(st && (st.quiet || st.soundOff));
+    // tone: one voice with an attack, a pitch glide and an exponential tail
+    function tone(f, f2, at, dur, gain, type, wet) {
+      const o = ac.createOscillator(), g = ac.createGain(), p = ac.createStereoPanner ? ac.createStereoPanner() : null;
+      o.type = type || 'sine';
+      o.frequency.setValueAtTime(f, at);
+      if (f2 && f2 !== f) o.frequency.exponentialRampToValueAtTime(f2, at + dur);
+      g.gain.setValueAtTime(0.0001, at);
+      g.gain.exponentialRampToValueAtTime(gain, at + 0.012);
+      g.gain.exponentialRampToValueAtTime(0.0001, at + dur);
+      o.connect(g);
+      let out = g;
+      if (p) { p.pan.value = tone.pan || 0; g.connect(p); out = p; }
+      out.connect(dry);
+      if (wet !== false) out.connect(verb);
+      o.start(at); o.stop(at + dur + 0.05);
+    }
+    // the ping of the beam: a long sine with a slight downward glide
+    function ping() {
+      if (!sound || muted() || !ctxOk()) return;
+      const t = ac.currentTime + 0.01;
+      tone.pan = 0;
+      tone(1180, 1120, t, 1.6, 0.22, 'sine');
+      tone(2360, 2240, t, 0.5, 0.035, 'sine'); // overtone: the metallic «пиу»
+    }
+    // the echo of a node; the beam angle sets the stereo position
+    function echo(n, now) {
+      if (!sound || muted() || n.state === 'off' || !ctxOk()) return;
+      // many nodes in one sector: at most ~12 echoes a second, problems first
+      if (now - echoWin > 1000) { echoWin = now; echoes = 0; }
+      const bad = n.state === 'down' || n.state === 'dep' || n.state === 'warn' || n.state === 'unk';
+      if (!bad && (echoes >= 12 || now - lastEcho < 45)) return;
+      echoes++; lastEcho = now;
+      const t = ac.currentTime + 0.05 + n.r * 0.35; // distant nodes answer later
+      const g = 0.16 * (1.15 - n.r * 0.7);           // ...and quieter
+      tone.pan = Math.max(-0.8, Math.min(0.8, Math.sin(n.ang) * 0.8));
+      if (n.state === 'down') {
+        tone(330, 250, t, 0.55, g * 1.25, 'triangle');
+        tone(165, 140, t, 0.6, g * 0.6, 'sine');
+      } else if (n.state === 'dep') {
+        tone(392, 330, t, 0.35, g * 0.7, 'triangle');
+      } else if (bad) {
+        tone(740, 700, t, 0.18, g * 0.8, 'sine');
+        tone(740, 700, t + 0.16, 0.22, g * 0.7, 'sine');
+      } else {
+        tone(n.type === 'agent' || n.ag ? 1320 : 1560, 1500, t, 0.22, g * 0.55, 'sine');
+      }
+    }
+    function setVol(v) { if (master) master.gain.setTargetAtTime(v, ac.currentTime, 0.05); }
+    function test() { if (ctxOk()) { ping(); echo({ state: 'up', r: 0.4, ang: -0.6 }, performance.now() + 2000); echo({ state: 'down', r: 0.7, ang: 0.8 }, performance.now() + 4000); } }
+    function wake() { if (sound && ac && ac.state === 'suspended') ac.resume().catch(() => { }); }
+    return { ping, echo, setVol, test, wake, muted, ctxOk };
+  })();
+  function setSound(on) {
+    sound = on; setPref('sound', sound);
+    if (sound) { Sonar.ctxOk(); Sonar.test(); }
+    controls();
   }
 
   // ---- loop --------------------------------------------------------------
@@ -491,7 +570,7 @@ const Radar = (() => {
     prevBeam = beam;
     beam = (pos % 1) * TAU;
     const r = Math.floor(pos);
-    if (r !== rev) { rev = r; polledLast = polledRev; polledRev = 0; hudRev(); }
+    if (r !== rev) { rev = r; polledLast = polledRev; polledRev = 0; hudRev(); Sonar.ping(); }
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawStatic(now);
     drawSweep();
@@ -538,8 +617,13 @@ const Radar = (() => {
   function controls() {
     el.querySelectorAll('[data-speed]').forEach(b => b.classList.toggle('on', b.dataset.speed === speed));
     el.querySelector('[data-t=poll]').classList.toggle('on', poll);
-    el.querySelector('[data-t=sound]').classList.toggle('on', sound);
-    el.querySelector('[data-t=sound]').textContent = sound ? '🔊 Звук' : '🔈 Звук';
+    const sb = el.querySelector('[data-t=sound]'), mu = sound && Sonar.muted();
+    sb.classList.toggle('on', sound);
+    sb.textContent = !sound ? '🔈 Сонар' : mu ? '🔇 Сонар (тишина)' : '🔊 Сонар';
+    sb.title = mu ? 'Звук сонара включён, но сейчас тихие часы или звук выключен в трее' : 'Звук как у сонара подводной лодки: «пинг» на каждом обороте луча и эхо от каждого узла (клавиша S)';
+    const vr = el.querySelector('.rd-vol');
+    vr.style.display = sound ? '' : 'none';
+    vr.querySelector('input').value = Math.round(vol * 100);
     el.querySelector('[data-t=labels]').classList.toggle('on', labels);
     hudRev();
   }
@@ -587,7 +671,8 @@ const Radar = (() => {
       <div class="rd-hud tl"><div class="rd-title"><img src="/favicon.png" alt="">РАДАР <span>NetMonitor</span></div><div class="rd-clock"></div><div class="rd-rev"></div><div class="rd-nets"></div></div>
       <div class="rd-hud tr">
         <div class="rd-row"><button data-speed="slow">Медленно</button><button data-speed="normal">Обычно</button><button data-speed="fast">Быстро</button></div>
-        <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку каждого узла, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound" title="Сигнал, когда луч проходит над недоступным узлом">🔈 Звук</button></div>
+        <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку каждого узла, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound">🔈 Сонар</button></div>
+        <div class="rd-row rd-vol"><label title="Громкость сонара">🔉 <input type="range" min="5" max="100" step="5"></label><button data-t="sndtest" title="Прослушать: пинг, эхо от узла в сети и от недоступного">▶ Проба</button></div>
         <div class="rd-row"><button data-t="full" title="Во весь экран (F)">⛶</button><button data-t="close" class="x" title="Закрыть (Esc)">✕ Закрыть</button></div>
       </div>
       <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>в сети</span><span><i style="background:${C.down}"></i>недоступен</span><span><i style="background:${C.warn}"></i>проверка / предупр.</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>агент / сервер с агентом</span><span><i class="ring"></i>цвет кольца — сеть (роутер и всё за ним)</span></div></div>
@@ -603,7 +688,10 @@ const Radar = (() => {
       controls();
     });
     el.querySelector('[data-t=poll]').onclick = () => { poll = !poll; setPref('poll', poll); controls(); };
-    el.querySelector('[data-t=sound]').onclick = () => { sound = !sound; setPref('sound', sound); if (sound) beep(660); controls(); };
+    el.querySelector('[data-t=sound]').onclick = () => setSound(!sound);
+    el.querySelector('[data-t=sndtest]').onclick = () => Sonar.test();
+    el.querySelector('.rd-vol input').oninput = e => { vol = Math.max(0.05, Math.min(1, e.target.value / 100)); setPref('vol', vol); Sonar.setVol(vol); };
+    el.addEventListener('pointerdown', () => Sonar.wake()); // browsers start audio only after a user gesture
     el.querySelector('[data-t=labels]').onclick = () => { labels = !labels; setPref('labels', labels); controls(); };
     el.querySelector('[data-t=full]').onclick = () => fullscreen(!document.fullscreenElement);
     el.querySelector('[data-t=close]').onclick = close;
@@ -622,6 +710,7 @@ const Radar = (() => {
     if (e.key === 'Escape' && !document.fullscreenElement) { e.preventDefault(); close(); }
     else if (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А') fullscreen(!document.fullscreenElement);
     else if (e.key === ' ') { e.preventDefault(); poll = !poll; setPref('poll', poll); controls(); }
+    else if (e.key === 's' || e.key === 'S' || e.key === 'ы' || e.key === 'Ы') { e.preventDefault(); setSound(!sound); }
   }
   function clock() {
     const c = el && el.querySelector('.rd-clock');
@@ -639,7 +728,8 @@ const Radar = (() => {
     if (S.st) build(S.st);
     refresh();
     clearInterval(timer);
-    timer = setInterval(() => { refresh(); clock(); }, 1500);
+    timer = setInterval(() => { refresh(); clock(); if (sound) controls(); }, 1500);
+    if (sound) Sonar.wake();
     clock();
     fullscreen(true);
     raf = requestAnimationFrame(frame);

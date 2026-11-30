@@ -234,6 +234,8 @@ body.radar-open { overflow: hidden; }
 .rd-row button:hover { border-color: #2ee8a5; color: #fff; }
 .rd-row button.on { background: #2ee8a5; border-color: #2ee8a5; color: #062a1d; font-weight: 600; }
 .rd-row button.x { border-color: rgba(255,77,94,.5); }
+.rd-vol label { display: flex; align-items: center; gap: 6px; background: rgba(10,34,74,.75); border: 1px solid rgba(46,232,165,.3); border-radius: 6px; padding: 3px 10px; color: #cfeee3; }
+.rd-vol input[type=range] { width: 120px; accent-color: #2ee8a5; }
 .rd-row button.x:hover { background: #ff4d5e; color: #fff; }
 .rd-stats { display: flex; gap: 18px; flex-wrap: wrap; max-width: 460px; }
 .rd-stats div { display: flex; flex-direction: column; }
