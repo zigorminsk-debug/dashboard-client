@@ -99,6 +99,29 @@ func TestHardwareIngest(t *testing.T) {
 	if keys := activeKeys(a); keys[p+"raid:volw:v0"] || keys[p+"raid:diskw:d1"] {
 		t.Fatalf("resolved when ok: %v", keys)
 	}
+	// the monthly report has the RAID section; the security page skips the record
+	a.applyHWLocked(c, h, hwState("Degraded"), "", "", now.Add(3*time.Minute+time.Second))
+	rc := a.buildClientReportLocked(c, now.Add(-24*time.Hour), now.Add(time.Hour))
+	if len(rc.Hardware) != 1 || rc.Hardware[0].Class != "bad" || len(rc.Hardware[0].Problems) < 2 || !strings.Contains(rc.Hardware[0].Problems[0], "VD0") {
+		t.Fatalf("monthly: %+v", rc.Hardware)
+	}
+	a.mu.Unlock()
+	w := httptest.NewRecorder()
+	a.apiSecurity(w)
+	a.mu.Lock()
+	if sec := w.Body.String(); strings.Contains(sec, "esx01") {
+		t.Fatalf("security lists the hardware record: %s", sec)
+	}
+	// a changed certificate: an alert at once; resolved by a good poll
+	pe := "сертификат устройства изменился (был aa11, сейчас bb22). Если сертификат обновляли или устройство меняли — нажмите «Сбросить сертификат» на странице сервера; иначе возможен перехват соединения"
+	a.applyHWLocked(c, h, nil, pe, "", now.Add(3*time.Minute+2*time.Second))
+	if !activeKeys(a)[p+"hwpin"] {
+		t.Fatal("no certificate alert")
+	}
+	a.applyHWLocked(c, h, hwState("Optimal"), "", "", now.Add(3*time.Minute+3*time.Second))
+	if activeKeys(a)[p+"hwpin"] {
+		t.Fatal("certificate alert stays")
+	}
 	// an error keeps the data, the host shows it
 	a.applyHWLocked(c, h, nil, "неверный логин или пароль", "", now.Add(4*time.Minute))
 	if st := a.status["h1"].HW; st == nil || st.OK || !strings.Contains(st.Error, "логин") || rec.Report.Hardware == nil || rec.PollErr == "" {

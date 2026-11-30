@@ -599,6 +599,10 @@ type LanDevice struct {
 	Vendor string  `json:"vendor,omitempty"` // by MAC prefix
 	Ms     float64 `json:"ms,omitempty"`     // ping time, 0 = answered ARP only
 	Zabbix bool    `json:"zabbix,omitempty"` // TCP 10050 is open: a Zabbix agent (agents 1.0.8+)
+	// HW: an ESXi / vCenter ("esxi") or a Redfish BMC — iDRAC, iLO ("redfish"),
+	// found without a login (agents 1.0.20+, hw.Discover)
+	HW        string `json:"hw,omitempty"`
+	HWProduct string `json:"hwProduct,omitempty"`
 }
 
 // VPNAddr is a VPN adapter of the agent's server.

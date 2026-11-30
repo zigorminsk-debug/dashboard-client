@@ -5,8 +5,11 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -518,5 +521,53 @@ func TestStatusWords(t *testing.T) {
 	if hostPort(Target{Address: "https://10.0.0.5/ui"}, 443) != "10.0.0.5:443" || hostPort(Target{Address: "esx:8443"}, 443) != "esx:8443" ||
 		hostPort(Target{Address: "10.0.0.5", Port: 2222}, 22) != "10.0.0.5:2222" {
 		t.Fatal("hostPort")
+	}
+}
+
+func TestDiscover(t *testing.T) {
+	ctx := context.Background()
+	at := func(srv *httptest.Server) (string, int) {
+		u, _ := url.Parse(srv.URL)
+		h, p, _ := net.SplitHostPort(u.Host)
+		n, _ := strconv.Atoi(p)
+		return h, n
+	}
+	var calls []string
+	h, p := at(fakeESXi(t, "", &calls))
+	if f := discover(ctx, h, p); f == nil || f.Kind != "esxi" || f.Product != "VMware ESXi 7.0.3 build-21930508" {
+		t.Fatalf("esxi: %+v", f)
+	}
+	for _, c := range calls {
+		if !strings.HasPrefix(c, "RetrieveServiceContent") {
+			t.Fatalf("discovery must not log in: %v", calls)
+		}
+	}
+	ilo := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "" {
+			t.Error("credentials sent during discovery")
+		}
+		if r.URL.Path == "/redfish/v1/" {
+			io.WriteString(w, `{"RedfishVersion":"1.6.0","Name":"HPE RESTful Root Service","Oem":{"Hpe":{"Manager":[{"ManagerType":"iLO 5"}]}}}`)
+			return
+		}
+		w.WriteHeader(404)
+	}))
+	defer ilo.Close()
+	h, p = at(ilo)
+	if f := discover(ctx, h, p); f == nil || f.Kind != "redfish" || f.Product != "HPE iLO (Redfish 1.6.0)" {
+		t.Fatalf("ilo: %+v", f)
+	}
+	web := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, "<html>printer</html>") }))
+	defer web.Close()
+	h, p = at(web)
+	if f := discover(ctx, h, p); f != nil {
+		t.Fatalf("a plain web server: %+v", f)
+	}
+	ln, _ := net.Listen("tcp", "127.0.0.1:0")
+	_, ps, _ := net.SplitHostPort(ln.Addr().String())
+	ln.Close()
+	n, _ := strconv.Atoi(ps)
+	if f := discover(ctx, "127.0.0.1", n); f != nil {
+		t.Fatalf("closed port: %+v", f)
 	}
 }

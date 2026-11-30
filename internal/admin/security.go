@@ -601,7 +601,7 @@ func (a *App) apiSecurity(w http.ResponseWriter) {
 	now := time.Now()
 	items := []*SecView{}
 	for _, rec := range a.agents {
-		if rec.Source == "zabbix" {
+		if rec.isVirtual() { // Zabbix, server hardware: no security data
 			continue
 		}
 		items = append(items, a.secViewLocked(rec, s, now))
@@ -647,7 +647,7 @@ func (a *App) securityText() string {
 	var bad, warn []string
 	ok, none := 0, 0
 	for _, rec := range a.agents {
-		if rec.Source == "zabbix" {
+		if rec.isVirtual() { // Zabbix, server hardware: no security data
 			continue
 		}
 		v := a.secViewLocked(rec, s, now)

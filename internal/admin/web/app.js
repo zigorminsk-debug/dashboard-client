@@ -565,7 +565,7 @@ function agentOptions(clientId, sel) {
 }
 // ---------------------------------------------------------------- local network devices
 function lanHTML(v, c) {
-  const mon = new Set(v.monitored || []), zon = new Set(v.zabbixOn || []);
+  const mon = new Set(v.monitored || []), zon = new Set(v.zabbixOn || []), hon = new Set(v.hwOn || []);
   const devs = v.devices || [];
   const newN = devs.filter(d => d.new && !mon.has(d.ip)).length;
   let head = '';
@@ -581,11 +581,12 @@ function lanHTML(v, c) {
   const rows = devs.map(d => {
     const isMon = mon.has(d.ip);
     const st = (isMon ? '<span class="badge ok">в мониторинге</span>' : d.new ? '<span class="badge err">новое</span>' : '') +
-      (d.zabbix ? (zon.has(d.ip) ? ' <span class="badge info" title="Данные получаются с Zabbix-агента">Zabbix</span>' : ` <span class="badge warn" title="На порту 10050 отвечает Zabbix-агент">Zabbix agent</span>`) : '');
+      (d.zabbix ? (zon.has(d.ip) ? ' <span class="badge info" title="Данные получаются с Zabbix-агента">Zabbix</span>' : ` <span class="badge warn" title="На порту 10050 отвечает Zabbix-агент">Zabbix agent</span>`) : '') +
+      (d.hw ? ` <span class="badge ${hon.has(d.ip) ? 'info' : 'warn'}" title="${esc(d.hwProduct || '')}">${hon.has(d.ip) ? 'RAID ✓' : d.hw === 'esxi' ? (/vcenter/i.test(d.hwProduct) ? 'vCenter' : 'ESXi') : 'iDRAC / iLO'}</span>` : '');
     return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td class="mono">${esc(d.ip)}</td><td>${esc(d.name || '')}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}</td><td>${esc(d.vendor || '')}</td>
       <td class="mono small">${esc(d.mac || '')}</td><td class="small">${d.ms ? Math.round(d.ms) + ' мс' : '<span class="muted" title="Не отвечает на ping, найдено по ARP">ARP</span>'}</td>
       <td class="small">${fmtTime(d.firstSeen)}</td><td class="small">${fmtTime(d.lastSeen)}</td><td>${st}</td>
-      <td class="acts">${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
+      <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
   }).join('');
   return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
       <span class="small muted">${v.nets?.length ? 'Сеть: ' + esc(v.nets.join(', ')) + ' · ' : ''}${v.lastScan && !String(v.lastScan).startsWith('0001') ? 'сканирование: ' + fmtTime(v.lastScan) : ''}${devs.length ? ' · найдено: ' + devs.length : ''}${newN ? ` · <b style="color:var(--err)">новых: ${newN}</b>` : ''}</span></div>
@@ -601,9 +602,29 @@ function bindLan(c, v, reload) {
     if (!await confirmBox(`Найден Zabbix agent на ${d.ip}. Подключить? Агент NetMonitor клиента будет опрашивать его (CPU, память, диски, службы, процессы 1С). В конфигурации Zabbix-агента в Server= должен быть указан IP компьютера с агентом NetMonitor.`, 'Подключить')) return;
     act(() => api('POST', `lan/${c.id}/zabbix`, { key: d.key }), 'Zabbix-агент подключён').then(() => { poll(); reload(); });
   });
+  $$('[data-lan-hw]').forEach(b => b.onclick = () => {
+    const d = dev(b.dataset.lanHw); if (!d) return;
+    const esxi = d.hw === 'esxi', isMon = (v.monitored || []).includes(d.ip), tls = S.st?.settings?.agentTls;
+    modal(`<h2>${esxi ? '🧱 Мониторинг RAID через ESXi' : '🔧 Мониторинг RAID через iDRAC / iLO'}</h2>
+      <p class="small muted">${esc(d.ip)} · <b>${esc(d.hwProduct || '')}</b>. Опрашивать будет агент ${esc(d.agent || 'клиента')} изнутри сети (нужна версия 1.0.20+).${isMon ? ' Узел с этим адресом уже в мониторинге — к нему добавится опрос оборудования.' : ' Будет добавлен узел «' + (esxi ? 'Хост VMware ESXi' : 'iDRAC / iLO') + '».'}</p>
+      ${tls ? '' : '<div class="alert warning"><div>⚠</div><div class="small"><b>TLS для агентов выключен.</b> Пароль устройства передаётся агенту только по защищённому каналу — включите «Шифрование TLS» в Настройки → «Приём отчётов агентов», иначе опрос не начнётся.</div></div>'}
+      <div class="grid2">${isMon ? '' : `<label class="f"><span>Название</span><input id="lh-name" value="${esc(d.name || '')}" placeholder="${esxi ? 'esx01' : 'iDRAC сервера 1С'}"></label>`}
+      <label class="f"><span>Логин (только чтение)</span><input id="lh-login" autocomplete="off" placeholder="${esxi ? 'netmonitor' : 'monitor'}"></label>
+      <label class="f"><span>Пароль</span><input id="lh-pass" type="password" autocomplete="new-password"></label></div>
+      <div class="small muted" style="margin-top:6px">${esxi
+        ? 'Заведите на ESXi отдельного пользователя: <b>Управление → Безопасность и пользователи → Пользователи → Добавить</b>, затем <b>Хост → Действия → Разрешения → Добавить</b> → этот пользователь, роль <b>Read-only</b>. RAID виден, если в «Монитор → Оборудование → Хранилище» есть контроллер и диски (нужен CIM-провайдер производителя — он есть в образах Dell/HPE/Lenovo).'
+        : 'Заведите пользователя с правами только на чтение: iDRAC — <b>iDRAC Settings → Users → Local Users</b>, роль <b>Read Only</b>; iLO — <b>Administration → User Administration</b>, только «Login». Redfish должен быть включён (по умолчанию включён).'}</div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeModal()">Отмена</button><button class="btn primary" id="lh-ok">Подключить</button></div>`);
+    $('#lh-ok').onclick = () => {
+      const body = { key: d.key, name: $('#lh-name')?.value.trim() || '', login: $('#lh-login').value.trim(), password: $('#lh-pass').value };
+      if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
+      closeModal();
+      act(() => api('POST', `lan/${c.id}/hw`, body), 'Мониторинг RAID подключён — данные появятся через 1–3 минуты (страница «Агенты»)').then(() => { poll(); reload(); });
+    };
+  });
   $$('[data-lan-add]').forEach(b => b.onclick = () => {
     const d = dev(b.dataset.lanAdd); if (!d) return;
-    const guess = /hikvision|dahua/i.test(d.vendor) ? 'camera' : /synology/i.test(d.vendor) ? 'nas' : /mikrotik|keenetic|zyxel|tp-link|ubiquiti/i.test(d.vendor) ? 'router' : /виртуальная|supermicro/i.test(d.vendor) ? 'server' : 'other';
+    const guess = d.hw === 'esxi' ? 'esxi' : d.hw ? 'bmc' : /hikvision|dahua/i.test(d.vendor) ? 'camera' : /synology/i.test(d.vendor) ? 'nas' : /mikrotik|keenetic|zyxel|tp-link|ubiquiti/i.test(d.vendor) ? 'router' : /виртуальная|supermicro/i.test(d.vendor) ? 'server' : 'other';
     modal(`<h2>Добавить в мониторинг</h2><p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}${d.mac ? ' · ' + esc(d.mac) : ''}. Устройство будет проверять агент ${esc(d.agent || 'клиента')} (ping). Порты и HTTP-проверку можно добавить потом в настройках клиента.</p>
       <div class="grid2"><label class="f"><span>Название</span><input id="la-name" value="${esc(d.name || '')}" placeholder="Принтер бухгалтерии"></label>
       <label class="f"><span>Тип</span><select id="la-kind">${Object.entries(KINDS).map(([k, [ic, t]]) => `<option value="${k}" ${k === (d.zabbix && guess === 'other' ? 'server' : guess) ? 'selected' : ''}>${ic} ${t}</option>`).join('')}</select></label></div>
@@ -1588,13 +1609,14 @@ function zabbixHTML(h) {
 }
 function hwBadge(h) {
   const z = h.status?.hw;
-  if (!h.hw || !z) return '';
+  if (!h.hw) return '';
+  if (!z) return '<div class="small"><span class="badge" title="Первый опрос RAID ещё не завершён: для узлов «через агента» данные приходят через 1–3 минуты после сохранения">RAID: ожидание</span></div>';
   return `<div class="small">${z.agentId ? `<a class="badge ${z.ok ? HWB[z.state] || 'ok' : 'err'}" href="#/agent/${esc(z.agentId)}" title="${esc(z.ok ? 'RAID, диски, датчики: ' + (HWT[z.state] || 'нет данных') : z.error || '')}">${z.ok ? 'RAID ' + (z.state === 'ok' ? '✓' : z.state === 'critical' ? '✕' : z.state === 'warning' ? '⚠' : '?') : 'RAID: ошибка опроса'}</a>` : `<span class="badge err" title="${esc(z.error || '')}">RAID: нет данных</span>`}</div>`;
 }
 function hwHTML(h) {
   const z = h.status?.hw;
   if (!h.hw) return '';
-  if (!z) return '<h3>Оборудование и RAID</h3><div class="muted small">Опрос ещё не выполнялся</div>';
+  if (!z) return `<h3>Оборудование и RAID</h3><div class="muted small">Опрос ещё не выполнялся. ${h.conn === 'agent' ? 'Узел опрашивает агент клиента (1.0.20+): он получит задание со следующим отчётом, данные появятся через 1–3 минуты.' : 'Первый опрос — в течение минуты после сохранения.'}</div>`;
   return `<h3>Оборудование и RAID</h3><div class="kv"><div>Состояние</div><div>${z.ok ? hwB(z.state || 'unknown', 'данные поступают · ' + (HWT[z.state] || 'нет данных RAID')) : '<span class="badge err">ошибка</span>'} ${esc(z.product || '')}</div>
     <div>Опрос</div><div>${esc(HW_SHORT[z.kind] || z.kind || '')}, ${z.via ? 'агентом ' + esc(z.via) : 'с этого компьютера'}, ${fmtTime(z.at, true)}</div></div>
     ${z.error ? `<div class="pre small" style="color:var(--err)">${esc(z.error)}</div>` : ''}

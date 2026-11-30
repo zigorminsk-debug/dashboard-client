@@ -271,6 +271,13 @@ func (a *App) applyHWLocked(c *Client, h *Host, x *report.Hardware, errMsg, via 
 		st.HW = info
 		if rec != nil {
 			rec.PollErr = info.Error
+			if strings.Contains(info.Error, "Сбросить сертификат") {
+				// a changed certificate may be an interception: tell at once,
+				// the polling stops until the administrator decides
+				a.raiseLocked(alertSpec{Key: "agent:" + id + ":hwpin", ClientID: c.ID, AgentID: id, Severity: "warning",
+					Title:   a.agentTitle(rec) + ": изменился сертификат устройства",
+					Message: "Опрос RAID и дисков остановлен: " + info.Error + "."})
+			}
 		}
 		return
 	}
@@ -302,6 +309,7 @@ func (a *App) applyHWLocked(c *Client, h *Host, x *report.Hardware, errMsg, via 
 		a.history.Add("agent:"+id+":diskused:"+d.Mount, now, float64(d.Total-d.Free)/(1<<30))
 	}
 	a.resolveLocked("agent:"+id+":offline", fmt.Sprintf("%s / %s: оборудование снова отвечает", c.Name, h.Name), false)
+	a.resolveLocked("agent:"+id+":hwpin", "", true)
 	a.analyzeLocked(rec, a.data.Settings)
 	info.AgentID, info.Product, info.State = id, x.Product, hwWorst(x)
 	st.HW = info
@@ -658,6 +666,15 @@ func (a *App) apiHWResetPin(w http.ResponseWriter, id string) {
 	default:
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+// agentKnowsHW: the agent looks for ESXi / iDRAC when scanning (1.0.20+).
+func agentKnowsHW(rec *AgentRec) bool {
+	v := ""
+	if rec != nil && rec.Report != nil {
+		v = rec.Report.AgentVersion
+	}
+	return v == "" || v == "dev" || strings.HasPrefix(v, "0.0.0") || !versionLess(v, "1.0.20")
 }
 
 // hwAgentHintLocked explains why a local network host gets no hardware data

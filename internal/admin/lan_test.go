@@ -173,3 +173,69 @@ func TestLanInventory(t *testing.T) {
 		t.Fatal("host not added")
 	}
 }
+
+// An ESXi found by the agent's scan: «Подключить RAID» creates a host polled
+// by the agent, with the login; a monitored server gets the iDRAC address.
+func TestLanHardware(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	c := &Client{ID: "c1", Name: "Ромашка", AgentKey: "key1",
+		Hosts: []*Host{{ID: "s", Name: "SRV-1C", Kind: "server", Conn: "agent", Address: "192.168.1.20", Enabled: true}}}
+	a.data.Clients = append(a.data.Clients, c)
+	a.data.Settings.AgentTLS = true
+	a.mu.Unlock()
+	esx := report.LanDevice{IP: "192.168.1.5", MAC: "00:50:56:00:00:05", Name: "esx01", HW: "esxi", HWProduct: "VMware ESXi 8.0.2 build-22380479"}
+	drac := report.LanDevice{IP: "192.168.1.120", MAC: "D0:94:66:00:00:20", HW: "redfish", HWProduct: "Dell iDRAC (Redfish 1.11.0)"}
+	if _, err := a.handleReport("key1", "1.1.1.1", &report.Report{Hostname: "SRV1", AgentVersion: "1.0.20", LanDevices: []report.LanDevice{esx, drac},
+		LanNets: []string{"192.168.1.0/24"}, LanScanAt: time.Now().UTC()}); err != nil {
+		t.Fatal(err)
+	}
+	call := func(body string) *httptest.ResponseRecorder {
+		rec := httptest.NewRecorder()
+		a.apiLan(rec, httptest.NewRequest("POST", "/api/lan/c1/hw", strings.NewReader(body)), []string{"lan", "c1", "hw"})
+		return rec
+	}
+	if rec := call(`{"key":"00:50:56:00:00:05","login":"netmonitor"}`); rec.Code != 400 {
+		t.Fatalf("no password: %d %s", rec.Code, rec.Body)
+	}
+	if rec := call(`{"key":"00:50:56:00:00:05","login":"netmonitor","password":"p"}`); rec.Code != 200 || !strings.Contains(rec.Body.String(), `"tls":true`) {
+		t.Fatalf("esxi: %d %s", rec.Code, rec.Body)
+	}
+	h := c.Hosts[len(c.Hosts)-1]
+	if h.Name != "esx01" || h.Kind != "esxi" || !h.HW || h.HWKind != "esxi" || h.Conn != "agent" || h.Login != "netmonitor" || h.Password != "p" || h.Agent != "SRV1" {
+		t.Fatalf("esxi host: %+v", h)
+	}
+	// the agent gets the probe with the credentials (TLS is on)
+	a.mu.Lock()
+	var ag *AgentRec
+	for _, r := range a.agents {
+		if r.Hostname == "SRV1" {
+			ag = r
+		}
+	}
+	probes := a.probesForLocked(c, ag, a.data.Settings, time.Now())
+	a.mu.Unlock()
+	found := false
+	for _, p := range probes {
+		if p.HW != nil && p.Address == "192.168.1.5" && p.HW.Kind == "esxi" && p.HW.Password == "p" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("no hardware probe: %+v", probes)
+	}
+	// the iDRAC of the monitored 1C server: a new BMC host (other address)
+	if rec := call(`{"key":"D0:94:66:00:00:20","name":"iDRAC 1С","login":"monitor","password":"x"}`); rec.Code != 200 {
+		t.Fatalf("idrac: %d %s", rec.Code, rec.Body)
+	}
+	h = c.Hosts[len(c.Hosts)-1]
+	if h.Name != "iDRAC 1С" || h.Kind != "bmc" || h.HWKind != "redfish" {
+		t.Fatalf("bmc host: %+v", h)
+	}
+	// the list marks both as monitored
+	rec := httptest.NewRecorder()
+	a.apiLan(rec, httptest.NewRequest("GET", "/api/lan/c1", nil), []string{"lan", "c1"})
+	if s := rec.Body.String(); !strings.Contains(s, `"hwOn":["192.168.1.5","192.168.1.120"]`) || !strings.Contains(s, `"hwProduct":"VMware ESXi 8.0.2 build-22380479"`) {
+		t.Fatalf("view: %s", s)
+	}
+}
