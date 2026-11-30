@@ -1840,7 +1840,7 @@ function route() {
   else if (name === 'edit' && id) { v = 'edit'; arg = id; }
   else if (name === 'new') { v = 'edit'; }
   else if (name === 'agent' && id) { v = 'agent'; arg = id; }
-  else if (views[name]) v = name;
+  else if (views[name]) { v = name; arg = id; }
   S.view = v;
   S.gen++;
   const navKey = { client: 'dash', edit: 'dash', agent: 'agents' }[v] || v;
