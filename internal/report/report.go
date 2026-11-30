@@ -103,6 +103,14 @@ type Report struct {
 	// installed agent (1.0.17+) and the installer's connection check. The
 	// server keeps the heavy data of the previous report for it.
 	Partial bool `json:"partial,omitempty"`
+	// MachineID: the unique identity of the computer (agent 1.0.18+, see
+	// internal/agent/identity.go); the server keys agents by it instead of
+	// «key + computer name». HardwareUUID: the SMBIOS system UUID (shown).
+	MachineID    string `json:"machineId,omitempty"`
+	HardwareUUID string `json:"hwUuid,omitempty"`
+	// AutoSvcs: all services with automatic start (agent 1.0.18+) — the list
+	// to choose from in «Что мониторить» on the administrator's side.
+	AutoSvcs []Service `json:"autoServices,omitempty"`
 
 	// Backups lists folder backups (tasks from the administrator) and
 	// auto-detected backup software (Windows Server Backup, Veeam).
@@ -479,7 +487,10 @@ type CommandResult struct {
 
 // Reply is the administrator's response to a report.
 type Reply struct {
-	OK       bool   `json:"ok"`
+	OK bool `json:"ok"`
+	// ResetID: another computer reports with the same MachineID (a VM cloned
+	// together with the agent); this one must draw a new identity (1.0.18).
+	ResetID  bool   `json:"resetId,omitempty"`
 	Interval int    `json:"interval,omitempty"`
 	Client   string `json:"client,omitempty"`
 	Message  string `json:"message,omitempty"`

@@ -144,7 +144,8 @@ func Run(stop <-chan struct{}) error {
 	if err != nil {
 		return err
 	}
-	log.Printf("NetMonitor Agent %s запущен. Сервер: %s", version.Version, cfg.Server)
+	id := EnsureIdentity()
+	log.Printf("NetMonitor Agent %s запущен. Сервер: %s. Идентификатор: %s (UUID платы: %s)", version.Version, cfg.Server, id.MachineID[:12], orNone2(id.HardwareUUID))
 	col := NewCollector(stop)
 	prober, scanner := NewProber(), NewScanner()
 	go prober.Loop(stop)
@@ -273,6 +274,11 @@ func Run(stop <-chan struct{}) error {
 			if reply.Client != "" {
 				client = reply.Client
 			}
+			if reply.ResetID {
+				id := ResetInstance()
+				log.Printf("Сервер NetMonitor получает отчёты от другого компьютера с таким же идентификатором (копия ВМ вместе с агентом). Создан новый идентификатор: %s", id.MachineID[:12])
+				quick = true
+			}
 			if reply.FailoverSet && fo.active == "" && !sameList(reply.Failover, cfg.Failover) {
 				cfg.Failover = reply.Failover
 				if err := cfg.Save(); err == nil {
@@ -399,6 +405,13 @@ func selfUpdate() (string, bool, error) {
 func orNone(s string) string {
 	if s == "" {
 		return "не назначен"
+	}
+	return s
+}
+
+func orNone2(s string) string {
+	if s == "" {
+		return "нет"
 	}
 	return s
 }

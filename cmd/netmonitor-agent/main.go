@@ -89,6 +89,7 @@ func main() {
 		check(err)
 		applyFlags(cmd, cfg, args)
 		check(cfg.Save())
+		agent.EnsureIdentity() // before the service starts (see identity.go)
 		exe, _ := os.Executable()
 		if cmd == "install" {
 			check(winapi.InstallService(agent.ServiceName, "NetMonitor Agent",
@@ -242,6 +243,8 @@ func printStatus() {
 		fmt.Println("Интервал: ", cfg.Interval, "с")
 		fmt.Println("Команды:  ", map[bool]string{true: "разрешены", false: "запрещены"}[cfg.CommandsAllowed()])
 		fmt.Println("Данные:   ", agent.Dir())
+		id := agent.PeekIdentity()
+		fmt.Println("ID:       ", id.MachineID[:12], " UUID платы:", orDash(id.HardwareUUID))
 	}
 	if l := agent.LoadLink(); l != nil {
 		fmt.Println("Агент:    ", l.Version, "запущен", l.Started.Local().Format("02.01.2006 15:04:05"))

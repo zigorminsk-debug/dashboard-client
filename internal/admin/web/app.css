@@ -431,3 +431,11 @@ table.hv tr.hv-detail > td { background: rgba(127,127,127,.04); padding: 10px 14
 .oc-cal .d b { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .oc-cal .d.today { border-color: var(--accent, #2ee8a5); box-shadow: 0 0 0 1px var(--accent, #2ee8a5) inset; }
 .oc-cal .d.over b { color: var(--warn); }
+
+/* «Что мониторить» */
+.wm-cats { display: grid; grid-template-columns: repeat(auto-fill, minmax(260px, 1fr)); gap: 8px 16px; }
+.wm-cats label.chk, .wm-list label.chk { align-items: flex-start; }
+.wm-cats label.chk input, .wm-list label.chk input { width: auto; margin-top: 3px; flex: none; }
+.wm-list { max-height: 42vh; overflow: auto; border: 1px solid var(--line, #2a3340); border-radius: 8px; padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; }
+.wm-list .badge { margin-left: 4px; }
+.alert.info { border-left-color: var(--info); }

@@ -1,9 +1,7 @@
 package admin
 
 import (
-	"crypto/sha1"
 	"crypto/subtle"
-	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
@@ -39,16 +37,31 @@ type AgentRec struct {
 	Source string `json:"source,omitempty"`
 	// NoAutoAssign: the admin chose «не назначен» by hand — autoAssignLocked
 	// (agentfix.go) does not attach the agent to a client by its addresses.
-	NoAutoAssign bool   `json:"noAutoAssign,omitempty"`
-	HostID       string `json:"hostId,omitempty"`
-	PollErr      string `json:"pollErr,omitempty"`
-	Via          string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
+	NoAutoAssign bool `json:"noAutoAssign,omitempty"`
+	// MachineID: the identity sent by agents 1.0.18+ (agentid.go). DupAt:
+	// the last time two different computers reported under this record.
+	MachineID string    `json:"machineId,omitempty"`
+	DupAt     time.Time `json:"dupAt,omitempty"`
+	DupInfo   string    `json:"dupInfo,omitempty"`
+	peers     []*agentPeer
+	peerSeq   uint64
+	dupLogged time.Time
+	HostID    string `json:"hostId,omitempty"`
+	PollErr   string `json:"pollErr,omitempty"`
+	Via       string `json:"via,omitempty"` // who polls the Zabbix agent: "" = this computer, else agent name
 	// Sec is the security state: the last data, baselines, journal (security.go).
 	Sec *SecState `json:"sec,omitempty"`
 	// VMExpect: Hyper-V virtual machines that must be running (seen running;
 	// removed by «Выключена намеренно»), VM ID -> name (hyperv.go)
 	VMExpect   map[string]string `json:"vmExpect,omitempty"`
 	forecastAt time.Time
+	// «Что мониторить» (watchsel.go): ChecksSet — the administrator has made
+	// the choice (until then the client's defaults apply and the agent page
+	// asks for it); ChecksOff — switched-off groups; SvcOff — services of
+	// this server that are not watched.
+	ChecksSet bool     `json:"checksSet,omitempty"`
+	ChecksOff []string `json:"checksOff,omitempty"`
+	SvcOff    []string `json:"svcOff,omitempty"`
 }
 
 // DiskForecast predicts when a volume will be full.
@@ -118,9 +131,11 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	if client != nil {
 		scope = client.ID
 	}
-	sum := sha1.Sum([]byte(scope + "|" + strings.ToLower(host)))
-	id := hex.EncodeToString(sum[:8])
 	now := time.Now()
+	id, reset := a.agentIDLocked(scope, host, remote, r, now)
+	if reset {
+		return report.Reply{OK: true, ResetID: true, Interval: s.AgentInterval}, nil
+	}
 	rec := a.agents[id]
 	if rec == nil {
 		rec = &AgentRec{ID: id, Hostname: host, FirstSeen: now, LastEventTime: now.Add(-24 * time.Hour)}
@@ -140,6 +155,9 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 		// devices, backup folders, services (before, these settings were only
 		// sent to agents installed with the client's own key)
 		client = a.findClient(rec.ClientID)
+	}
+	if mid := strings.TrimSpace(r.MachineID); mid != "" {
+		rec.MachineID = mid
 	}
 	rec.ViaGlobalKey = global
 	rec.Hostname = host
@@ -301,6 +319,7 @@ func matchIgnored(name, list string) bool {
 // analyzeLocked turns a report into alerts.
 func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	r := rec.Report
+	s.IgnoredServices = a.svcIgnoreListLocked(rec, s.IgnoredServices) // + client's and server's (watchsel.go)
 	prefix := "agent:" + rec.ID + ":"
 	title := a.agentTitle(rec)
 	keep := map[string]bool{}
@@ -389,6 +408,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
+	a.dropOffAlertsLocked(rec) // groups switched off since (client defaults)
 
 	// important events (reboot, BSOD, disk, crashes ...) -> one alert per rule;
 	// before the generic block: it moves LastEventTime used as a start point
@@ -501,6 +521,7 @@ func keepHeavy(r, old *report.Report) {
 	r.Domain, r.OS, r.OSVersion, r.Manufacturer, r.Model, r.Serial, r.CPUName =
 		old.Domain, old.OS, old.OSVersion, old.Manufacturer, old.Model, old.Serial, old.CPUName
 	r.PhysDisks, r.StoppedSvcs, r.PendingReboot, r.LastUpdate = old.PhysDisks, old.StoppedSvcs, old.PendingReboot, old.LastUpdate
+	r.AutoSvcs = old.AutoSvcs
 	r.Antivirus, r.TopProcs, r.Temps, r.Errors = old.Antivirus, old.TopProcs, old.Temps, old.Errors
 	r.Backups, r.BackupsChecked, r.Apps, r.Databases, r.DBError, r.HyperV =
 		old.Backups, old.BackupsChecked, old.Apps, old.Databases, old.DBError, old.HyperV

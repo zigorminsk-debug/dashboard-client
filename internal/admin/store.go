@@ -292,10 +292,15 @@ type Client struct {
 	LanAlerts  bool `json:"lanAlerts,omitempty"`
 	// SecOff disables the security checks of the client's servers,
 	// SecCanaryOff only the bait files in their shared folders.
-	SecOff       bool      `json:"secOff,omitempty"`
-	SecCanaryOff bool      `json:"secCanaryOff,omitempty"`
-	CreatedAt    time.Time `json:"createdAt"`
-	UpdatedAt    time.Time `json:"updatedAt"`
+	SecOff       bool `json:"secOff,omitempty"`
+	SecCanaryOff bool `json:"secCanaryOff,omitempty"`
+	// ChecksOff: groups of checks switched off by default for the client's
+	// servers (watchsel.go); IgnoreServices: services not to alert about on
+	// any server of the client (comma or new line separated).
+	ChecksOff      []string  `json:"checksOff,omitempty"`
+	IgnoreServices string    `json:"ignoreServices,omitempty"`
+	CreatedAt      time.Time `json:"createdAt"`
+	UpdatedAt      time.Time `json:"updatedAt"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual

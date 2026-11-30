@@ -225,6 +225,51 @@ TestHyperVAlerts, TestVMsText.
 Выпущено v1.0.10 (пункт 9). В 1.0.11 вошло:
 - [x] Радар: агент на сервере из списка узлов рисуется одной точкой с сервером (раньше IP 26.x был в двух местах).
 
+Выпущено v1.0.17. Ветка после 1.0.17 (будет 1.0.18):
+- [x] Владелец: «будут серверы с одинаковым именем и внутренним IP — привязывай агента к чему-то всегда
+      уникальному». Было: id записи агента = sha1(scope|имя) в handleReport → одинаковые имена сливались.
+      Сделано:
+      `internal/winapi/smbios.go` — `ParseSMBIOSUUID` (таблица RSMB, тип 1, little-endian для SMBIOS ≥ 2.6),
+      `ValidHardwareUUID` (отсекает 0/F/известные заглушки); `SystemUUID()` — Windows:
+      `GetSystemFirmwareTable('RSMB')`, прочие ОС: `/sys/class/dmi/id/product_uuid`.
+      `internal/agent/identity.go` — `Identity{MachineID, HardwareUUID, MachineGuid, InstanceID}`,
+      MachineID = hex(sha256("nm1|"+UPPER(uuid)+"|"+lower(MachineGuid)+"|"+InstanceID))[:32]; имя НЕ входит.
+      InstanceID — 16 случайных байт, HKLM `SOFTWARE\NetMonitor Agent`\InstanceID + `<Dir>/instance.id`
+      (тесты: `instanceInRegistry=false`). `EnsureIdentity()` (создаёт номер), `PeekIdentity()` (для `status`,
+      без записи), `ResetInstance()`. Отчёт: `Report.MachineID` (machineId), `HardwareUUID` (hwUuid);
+      ответ: `Reply.ResetID` → агент вызывает ResetInstance и сразу шлёт отчёт.
+      `internal/admin/agentid.go` — `agentIDLocked(scope, host, remote, r, now) (id, reset)`: запись с
+      id `shortHash("mid|"+mid)` или любая с этим MachineID → иначе перенимается старая запись
+      `shortHash(scope|host)` без MachineID и без Source → иначе новая. Старый агент, чью запись уже занял
+      другой MachineID, → `shortHash("old|"+scope+"|"+host)`. `notePeer`: «пиры» записи различаются по
+      host+времени загрузки (±2 мин, живут 15 мин); дубль = не первый пир с ≥3 отчётами при живом первом.
+      С MachineID — не-владельцу `ResetID`, отчёт не сохраняется; без MachineID — отдельная запись
+      `shortHash("dup|"+scope+"|"+host+"|"+remote)`. Перезагрузка (одна смена boot time) — не клон.
+      `AgentRec.MachineID/DupAt/DupInfo`, `agentSummary.Dup` (DupAt < 1 ч) → app.js: значок
+      «⚠ два компьютера», плашка на странице агента, «UUID платы»/«ID агента» в карточке «Система».
+      Тесты: agentid_test.go, identity_test.go, smbios_test.go.
+- [x] Владелец (по тревоге rt_client 169195 падений): «лучше при установке клиента сразу из предлагаемого списка
+      чекбоксами выбирать, что мониторить». Сделано — `internal/admin/watchsel.go` (НЕ путать с checks.go —
+      это проверки узлов): `checkCats` (группы: disks, smart, load, services, apps, events, backups, av,
+      security, hyperv, isp, offline → префиксы вида тревоги после `agent:<id>:`; первая подходящая группа
+      побеждает, `evt:svc-crash:` → services раньше `evt:` → events). Фильтр — в `raiseLocked`
+      (`alertOffLocked`), плюс `dropOffAlertsLocked` в конце analyzeLocked. Выбор: `AgentRec.ChecksSet/
+      ChecksOff/SvcOff`; пока ChecksSet=false действуют `Client.ChecksOff` (форма клиента, `data-chkcat`).
+      Службы: `svcIgnoreListLocked` = Settings.IgnoredServices + `Client.IgnoreServices` + SvcOff (имя и
+      отображаемое имя — в 7034 цитируется отображаемое) подставляется в `s.IgnoredServices` в начале
+      analyzeLocked. Список для окна — `svcChoicesLocked` (Report.AutoSvcs + StoppedSvcs + Apps + падения
+      из событий + SvcOff). Агент 1.0.18: PS выдаёт `ASVC` (все службы с автозапуском, одним запросом WMI;
+      остановленные из них идут и в StoppedSvcs) → `Report.AutoSvcs` (autoServices), keepHeavy их сохраняет.
+      API: `POST /api/agents/{id}/checks {checksOff, svcOff, sameClient}` → applyChecksLocked (закрывает
+      отключённые тревоги и сразу пересчитывает analyzeLocked); GET agents/{id} отдаёт checkCats/checksOff/
+      svcChoices, /api/state — checkCats; agentSummary.ChecksTodo (новый агент < 3 суток без выбора). UI:
+      app.js `watchModal`, плашка и кнопка «⚙ Что мониторить» на странице агента, значок в списке, блок в форме
+      клиента; css `.wm-cats/.wm-list`. Тесты: watchsel_test.go.
+- [x] Хвост 1.0.17: `cmd.WaitDelay = 5 s` для PowerShell (collect_windows.go) и команд (commands_windows.go).
+- [ ] Проверить на реальном железе/ВМ, что UUID читается, и что дубль SRV-DC01 у владельца разошёлся.
+- [ ] Хвост: запуск `check` создаёт запись с Partial=true, если полного отчёта так и не было.
+- [ ] Далее — пункт 8 плана (календарь сроков: лицензии, домены, сертификаты, договоры).
+
 Выпущено v1.0.16. Ветка после 1.0.16 (будет 1.0.17):
 - [x] Владелец: «15 версия, разворачиваю агента на новом сервере, а он не появляется в списке агентов». Сервер
       заносит в список любой дошедший отчёт (или в «Отклонённые» при неверном ключе/JSON) — значит, отчёт не

@@ -28,6 +28,7 @@ type heavyData struct {
 	PhysDisks     []report.PhysDisk
 	Events        []report.Event
 	StoppedSvcs   []report.Service
+	AutoSvcs      []report.Service
 	PendingReboot bool
 	LastUpdate    string
 	Antivirus     *report.Antivirus
@@ -146,6 +147,8 @@ func (c *Collector) CollectLight(displayName string) *report.Report {
 func (c *Collector) collect(heavyEvery time.Duration, displayName string, light bool) *report.Report {
 	r := &report.Report{AgentVersion: version.Version, CollectedAt: time.Now().UTC(), Cores: runtime.NumCPU()}
 	r.Hostname, _ = os.Hostname()
+	id := EnsureIdentity()
+	r.MachineID, r.HardwareUUID = id.MachineID, id.HardwareUUID
 	if displayName != "" {
 		r.Hostname = displayName
 	}
@@ -209,7 +212,7 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 	if h != nil {
 		r.OS, r.OSVersion, r.Manufacturer, r.Model, r.Serial, r.CPUName, r.Domain =
 			h.OS, h.OSVersion, h.Manufacturer, h.Model, h.Serial, h.CPUName, h.Domain
-		r.PhysDisks, r.Events, r.StoppedSvcs = h.PhysDisks, h.Events, h.StoppedSvcs
+		r.PhysDisks, r.Events, r.StoppedSvcs, r.AutoSvcs = h.PhysDisks, h.Events, h.StoppedSvcs, h.AutoSvcs
 		r.PendingReboot, r.LastUpdate, r.Antivirus, r.TopProcs, r.Temps = h.PendingReboot, h.LastUpdate, h.Antivirus, h.TopProcs, h.Temps
 		r.Errors = h.Errors
 		r.Backups = append(append([]report.Backup(nil), h.folderBackups...), h.Backups...)

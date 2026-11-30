@@ -732,7 +732,7 @@ document.addEventListener('change', e => {
 function agentTable(agents, withClient) {
   return `<table><tr><th></th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
     ${agents.map(a => `<tr class="clickable" data-agent="${a.id}"><td>${stateDot(a.online ? 'up' : 'down')}</td>
-      <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}</td>
+      <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}</td>
       ${withClient ? `<td>${a.source === 'zabbix' ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
       <td><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
@@ -862,7 +862,10 @@ views.edit = {
         <div class="grid2">${ta('certHosts', 'Сайты/сервисы с HTTPS (адрес[:порт], через запятую или с новой строки)', 'mail.example.by\nvpn.example.by:4443\n93.84.1.2:8443')}${ta('domains', 'Домены (срок регистрации)', 'example.by\nexample.com')}</div></div>
       <div class="card section"><h2>⚙ Службы на серверах (проверяет агент)</h2>
         <p class="small muted">Автоматически контролируются: сервер 1С, RAS, хранилище конфигураций, сервер лицензий 1С, HASP, MS SQL, PostgreSQL, Kerio, IIS/Apache (веб-публикация 1С), лицензирование RDS, шлюз RD, AD, DNS, DHCP — если служба с автозапуском остановлена, будет сбой. Здесь можно добавить свои службы: по ним тревога будет, даже если у службы ручной запуск.</p>
-        <div class="grid2">${ta('watchServices', 'Дополнительные службы (имя или отображаемое имя, через запятую или с новой строки)', 'Kerio Operator\nVeeamBackupSvc\nMyAppService')}</div></div>
+        <div class="grid2">${ta('watchServices', 'Дополнительные службы (имя или отображаемое имя, через запятую или с новой строки)', 'Kerio Operator\nVeeamBackupSvc\nMyAppService')}${ta('ignoreServices', 'Не следить за службами на всех серверах клиента (через запятую или с новой строки, можно маску «имя*»)', 'rt_client')}</div>
+        <h3 style="margin-top:14px">Что мониторить на серверах клиента</h3>
+        <p class="small muted">Группы проверок по умолчанию для всех серверов клиента — снимите галочки с того, о чём не нужно сообщать. У каждого сервера выбор можно изменить на его странице («⚙ Что мониторить»), там же — список его служб галочками.</p>
+        <div class="wm-cats">${(S.st?.checkCats || []).map(k => `<label class="chk"><input type="checkbox" data-chkcat="${k.id}" ${(c.checksOff || []).includes(k.id) ? '' : 'checked'}><span><b>${esc(k.title)}</b><div class="small muted">${esc(k.hint)}</div></span></label>`).join('')}</div></div>
       <div class="card section"><h2>💾 Резервные копии (проверяет агент)</h2>
         <p class="small muted">Агент на сервере клиента находит самый свежий файл в папке (с подпапками) и сообщает, если копия старше нормы. Windows Server Backup и Veeam проверяются автоматически без настройки.</p>
         <div id="brules"></div><button class="btn sm" id="add-br">＋ Папка с бэкапами</button></div>
@@ -1002,6 +1005,7 @@ views.edit = {
   collect() {
     const c = this.c;
     $$('[data-k]').forEach(el => c[el.dataset.k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.value);
+    if ($$('[data-chkcat]').length) c.checksOff = $$('[data-chkcat]').filter(el => !el.checked).map(el => el.dataset.chkcat);
     c.contacts = $$('.contact').map(row => { const o = {}; $$('[data-c]', row).forEach(el => o[el.dataset.c] = el.value.trim()); return o; });
     c.hosts = $$('.hostedit').map(el => {
       const h = Object.assign({}, c.hosts[+el.dataset.i] || {});
@@ -1046,7 +1050,10 @@ views.agent = {
       <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
         ${a.source === 'zabbix' ? `<span class="badge info" title="Данные получены от Zabbix-агента сервера${a.via ? ' (опрашивает агент ' + esc(a.via) + ')' : ''}">Zabbix</span>` : ''}
-        <span class="grow"></span><span class="muted small">Отчёт: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span></div>
+        <span class="grow"></span><span class="muted small">Отчёт: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
+        ${a.source === 'zabbix' ? '' : `<button class="btn sm" id="ag-watch" title="Выбрать галочками, какие проверки и службы этого сервера вызывают тревоги">⚙ Что мониторить${(d.checksOff || []).length || (a.svcOff || []).length ? ` <span class="badge">${(d.checksOff || []).length + (a.svcOff || []).length} откл.</span>` : ''}</button>`}</div>
+      ${a.source !== 'zabbix' && !a.checksSet ? `<div class="alert info"><div>⚙</div><div><div class="t">${Date.now() - new Date(a.firstSeen) < 72 * 3600e3 ? 'Новый сервер: выберите, что мониторить' : 'Выберите, что мониторить на этом сервере'}</div><div class="small">Отметьте галочками группы проверок (диски, службы, журнал, резервные копии, безопасность…) и службы этого сервера, за которыми нужно следить. Шумные службы (например, падающая каждые несколько секунд) можно снять одним щелчком. <button class="btn sm primary" id="ag-watch2" style="margin-left:6px">Выбрать</button></div></div></div>` : ''}
+      ${a.dupAt && Date.now() - new Date(a.dupAt) < 3600e3 ? `<div class="alert warning"><div>⚠</div><div><div class="t">Под этим именем отчёты присылают два разных компьютера</div><div class="small">${esc(a.dupInfo || '')}. Обычно это серверы с одинаковым именем у разных клиентов или копия виртуальной машины вместе с агентом. ${a.machineId ? 'Компьютеру, подключившемуся позже, выдан новый идентификатор — он появится в списке отдельной строкой.' : 'Обновите агенты до 1.0.18 (кнопка «⬆ Обновить все агенты» на странице «Агенты»): у каждого компьютера будет свой идентификатор по UUID материнской платы. До обновления второй компьютер показывается отдельной строкой по адресу.'}</div></div></div>` : ''}
       ${(d.alerts || []).map(alertHTML).join('')}
       <div class="tiles">
         <div class="tile ${r.cpu > 90 ? 'err' : ''}"><b>${pct(r.cpu)}</b><span>ЦП (макс. ${pct(r.cpuMax)}), ядер: ${r.cores || '—'}</span>${lineChart(a.cpuHistory, 300, 36)}</div>
@@ -1058,7 +1065,7 @@ views.agent = {
       ${hvCard(a, r)}
       <div class="detail" style="margin-top:14px">
         <div>
-          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('Процессор', r.cpuName)}
+          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
@@ -1086,6 +1093,9 @@ views.agent = {
     bindAlerts('#view');
     bindAgentCommands(a);
     bindHV(a, () => this.refresh());
+    const wm = () => watchModal(a, d, () => this.refresh());
+    if ($('#ag-watch')) $('#ag-watch').onclick = wm;
+    if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; this.refresh(); });
     $('#ag-del').onclick = async () => { if (await confirmBox('Удалить агента из списка?')) { await act(() => api('DELETE', 'agents/' + a.id), 'Удалено'); location.hash = '#/agents'; } };
   }
@@ -1956,6 +1966,56 @@ function hvVolumes(r) {
   }
   return Object.entries(vol).map(([k, v]) => { const dk = (r.disks || []).find(x => (x.mount || '').toUpperCase().startsWith(k)); return { mount: k, ...v, free: dk ? dk.free : null }; });
 }
+// ---------------------------------------------------------------- «Что мониторить» (1.0.18)
+// d = GET agents/{id}: checkCats, checksOff (effective), svcChoices.
+function watchModal(a, d, done) {
+  const cats = d.checkCats || [], off = new Set(d.checksOff || []), svcs = d.svcChoices || [];
+  const cl = (S.st?.clients || []).find(c => c.id === a.clientId);
+  const others = cl ? (S.st?.agents || []).filter(x => x.clientId === cl.id && x.id !== a.id && x.source !== 'zabbix').length : 0;
+  const stopped = sv => sv.state && !/^running$/i.test(sv.state);
+  const stRu = { stopped: 'остановлена', startpending: 'запускается', stoppending: 'останавливается', paused: 'приостановлена', unknown: 'неизвестно' };
+  const svcRow = sv => {
+    const fixed = sv.global || sv.client;
+    const badges = [
+      sv.crashes ? `<span class="badge err">падала ${sv.crashes} раз за сутки</span>` : '',
+      stopped(sv) ? `<span class="badge warn">${esc(stRu[sv.state.toLowerCase().replace(/\s/g, '')] || sv.state)}</span>` : '',
+      sv.app ? '<span class="badge info">1С / SQL / важная</span>' : '',
+      sv.global ? '<span class="badge" title="Список «Игнорируемые службы» в Настройках — действует для всех клиентов">игнорируется везде</span>' : '',
+      sv.client ? '<span class="badge" title="Карточка клиента → «Не следить за службами»">игнорируется у клиента</span>' : '',
+    ].join(' ');
+    return `<label class="chk wm-svc" data-q="${esc((sv.display + ' ' + sv.name).toLowerCase())}"><input type="checkbox" data-svc="${esc(sv.name)}" ${!sv.off && !fixed ? 'checked' : ''} ${fixed ? 'disabled' : ''}>
+      <span><b>${esc(sv.display || sv.name)}</b> ${sv.display && sv.display !== sv.name ? `<span class="mono small muted">${esc(sv.name)}</span>` : ''} ${badges}</span></label>`;
+  };
+  modal(`<h2>Что мониторить на «${esc(a.hostname)}»</h2>
+    <p class="small muted">Снимите галочки с того, о чём не нужно сообщать. Данные по-прежнему собираются и видны на странице сервера — отключаются только тревоги и уведомления.${a.checksSet ? '' : cl && (cl.checksOff || []).length ? ' Сейчас отмечено по умолчанию из карточки клиента.' : ''}</p>
+    <h3>Проверки</h3>
+    <div class="wm-cats">${cats.map(c => `<label class="chk"><input type="checkbox" data-cat="${c.id}" ${off.has(c.id) ? '' : 'checked'}><span><b>${esc(c.title)}</b><div class="small muted">${esc(c.hint)}</div></span></label>`).join('')}</div>
+    <h3 style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">Службы <span class="muted small">(${svcs.length})</span><span class="grow"></span>
+      <input id="wm-q" placeholder="Поиск службы…" style="max-width:220px"><button class="btn sm" id="wm-all">Отметить все</button><button class="btn sm" id="wm-none">Снять все</button></h3>
+    <p class="small muted" style="margin-top:0">Отмеченные службы контролируются: тревога, если служба с автозапуском остановлена или неожиданно завершилась. Наверху — службы, которые падали за последние сутки, и остановленные.${(a.report || {}).autoServices ? '' : ' Полный список служб с автозапуском присылает агент 1.0.18 и новее — сейчас видны только остановленные, важные и падавшие службы.'}</p>
+    <div class="wm-list" id="wm-list">${svcs.map(svcRow).join('') || '<div class="muted">Список служб появится после полного отчёта агента.</div>'}</div>
+    ${others ? `<label class="chk" style="margin-top:10px"><input type="checkbox" id="wm-same"> Применить и к другим серверам клиента «${esc(cl.name)}» (${others}): те же группы проверок; снятые службы добавятся к их списку</label>` : ''}
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="wm-cancel">Отмена</button><button class="btn primary solid" id="wm-save">Сохранить</button></div>`);
+  $('.modal-box').classList.add('wide');
+  const syncSvc = () => { const on = $('[data-cat="services"]')?.checked !== false; $('#wm-list').style.opacity = on ? '' : '.45'; };
+  $('[data-cat="services"]') && ($('[data-cat="services"]').onchange = syncSvc); syncSvc();
+  $('#wm-q').oninput = e => { const q = e.target.value.trim().toLowerCase(); $$('.wm-svc').forEach(l => l.style.display = !q || l.dataset.q.includes(q) ? '' : 'none'); };
+  const setAll = v => $$('.wm-svc').filter(l => l.style.display !== 'none').forEach(l => { const i = $('input', l); if (!i.disabled) i.checked = v; });
+  $('#wm-all').onclick = () => setAll(true);
+  $('#wm-none').onclick = () => setAll(false);
+  $('#wm-cancel').onclick = closeModal;
+  $('#wm-save').onclick = async () => {
+    const body = {
+      checksOff: $$('[data-cat]').filter(i => !i.checked).map(i => i.dataset.cat),
+      svcOff: $$('[data-svc]').filter(i => !i.checked && !i.disabled).map(i => i.dataset.svc),
+      sameClient: !!$('#wm-same')?.checked,
+    };
+    let r;
+    try { r = await act(() => api('POST', 'agents/' + a.id + '/checks', body), 'Сохранено'); } catch (e) { return; }
+    if (r) { closeModal(); if (r.others) toast('Применено ещё к серверам клиента: ' + r.others); done && done(); }
+  };
+}
+
 function hvCard(a, r) {
   const hv = r.hyperv; if (!hv) return '';
   const vms = hv.vms || [], up = vms.filter(v => v.state === 'Running');
