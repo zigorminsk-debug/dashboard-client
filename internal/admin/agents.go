@@ -62,6 +62,9 @@ type AgentRec struct {
 	ChecksSet bool     `json:"checksSet,omitempty"`
 	ChecksOff []string `json:"checksOff,omitempty"`
 	SvcOff    []string `json:"svcOff,omitempty"`
+	// InitChecksAt: the installer's choice (Report.InitChecks.At) already
+	// applied — a new installation with a new choice is applied again.
+	InitChecksAt int64 `json:"initChecksAt,omitempty"`
 }
 
 // DiskForecast predicts when a volume will be full.
@@ -167,6 +170,14 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 		keepHeavy(r, rec.Report)
 	}
 	rec.Report = r
+	if ic := r.InitChecks; ic != nil {
+		if ic.At != rec.InitChecksAt && rec.Source == "" {
+			rec.InitChecksAt = ic.At
+			rec.ChecksSet, rec.ChecksOff, rec.SvcOff = true, cleanChecks(ic.Off), cleanNames(ic.SvcOff)
+			a.logLocked("info", rec.ClientID, a.agentTitle(rec)+": при установке агента выбрано, что мониторить", describeChecks(rec.ChecksOff, rec.SvcOff))
+		}
+		r.InitChecks = nil // applied; not kept in the stored report
+	}
 	if client == nil {
 		client = a.autoAssignLocked(rec) // «IP агента указан в узле клиента»
 	}

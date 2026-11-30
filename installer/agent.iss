@@ -57,6 +57,16 @@ Type: files; Name: "{app}\NetMonitorAgent.exe.old"
 var
   ServerPage: TInputQueryWizardPage;
   CmdPage: TInputOptionWizardPage;
+  // «Что мониторить» (1.0.19): groups of checks and this server's services;
+  // the unchecked ones go to «install --checks-off … --svc-off …», the agent
+  // sends them with its reports and NetMonitor applies them once
+  // (internal/admin/watchsel.go). CheckID must match checkCats there.
+  ChecksPage: TInputOptionWizardPage;
+  SvcPage: TInputOptionWizardPage;
+  CheckID: array of String;
+  SvcNames: TStringList;
+  SvcLoaded: Boolean;
+  WasInstalled: Boolean; // config.json existed before: an update or a reinstall
 
 function IsModernWindows: Boolean;
 begin
@@ -79,6 +89,8 @@ begin
 end;
 
 procedure InitializeWizard;
+var
+  I: Integer;
 begin
   ServerPage := CreateInputQueryPage(wpSelectDir,
     'Подключение к NetMonitor',
@@ -104,6 +116,114 @@ begin
     CmdPage.Values[0] := ExpandConstant('{param:COMMANDS|}') = '1'
   else
     CmdPage.Values[0] := CommandsWereAllowed;
+
+  WasInstalled := ConfigExists;
+  ChecksPage := CreateInputOptionPage(CmdPage.ID,
+    'Что мониторить',
+    'О чём NetMonitor должен сообщать по этому серверу?',
+    'Снимите галочки с того, о чём не нужно сообщать. Данные всё равно собираются и видны в NetMonitor — отключаются только тревоги. ' +
+    'Выбор можно изменить потом в NetMonitor: страница сервера → «Что мониторить».',
+    False, False);
+  if WasInstalled then
+    ChecksPage.SubCaptionLabel.Caption := 'Агент уже был установлен: если оставить все галочки, сохранится выбор, сделанный в NetMonitor. ' +
+      'Снятые здесь галочки заменят его.';
+  SetArrayLength(CheckID, 12);
+  CheckID[0] := 'disks';    ChecksPage.Add('Место на дисках — мало места, прогноз заполнения');
+  CheckID[1] := 'smart';    ChecksPage.Add('Здоровье дисков — S.M.A.R.T., Storage Spaces, перегрев');
+  CheckID[2] := 'load';     ChecksPage.Add('Загрузка ЦП и памяти');
+  CheckID[3] := 'services'; ChecksPage.Add('Службы Windows — остановленные и падающие (список — на следующей странице)');
+  CheckID[4] := 'apps';     ChecksPage.Add('1С и SQL — службы, базы, журналы, бэкапы SQL, память rphost');
+  CheckID[5] := 'events';   ChecksPage.Add('Журнал событий — BSOD, внезапные перезагрузки, ошибки дисков, сбои программ');
+  CheckID[6] := 'backups';  ChecksPage.Add('Резервные копии — папки с копиями, Windows Server Backup, Veeam');
+  CheckID[7] := 'av';       ChecksPage.Add('Антивирус — защита выключена');
+  CheckID[8] := 'security'; ChecksPage.Add('Безопасность — подбор паролей, новые администраторы, шифровальщики');
+  CheckID[9] := 'hyperv';   ChecksPage.Add('Hyper-V — виртуальные машины');
+  CheckID[10] := 'isp';     ChecksPage.Add('Качество интернета — потери и обрывы канала');
+  CheckID[11] := 'offline'; ChecksPage.Add('Агент на связи — тревога, если агент перестал присылать отчёты');
+  for I := 0 to 11 do
+    ChecksPage.Values[I] := True;
+
+  SvcPage := CreateInputOptionPage(ChecksPage.ID,
+    'Что мониторить: службы',
+    'За какими службами этого сервера следить?',
+    'Отмеченные службы с автозапуском контролируются: тревога, если служба остановлена или неожиданно завершилась. ' +
+    'Снимите галочки со служб, о которых не нужно сообщать (например, программа, которая постоянно перезапускается). Сверху — остановленные службы.',
+    False, True);
+  SvcNames := TStringList.Create;
+end;
+
+// LoadServices fills the services page from WMI (auto-start services,
+// stopped ones first) when it is shown for the first time.
+procedure LoadServices;
+var
+  Locator, WMI, Svcs, Svc: Variant;
+  I, Pass: Integer;
+  Title, Name: String;
+begin
+  SvcLoaded := True;
+  try
+    Locator := CreateOleObject('WbemScripting.SWbemLocator');
+    WMI := Locator.ConnectServer('.', 'root\CIMV2');
+    for Pass := 0 to 1 do
+    begin
+      if Pass = 0 then
+        Svcs := WMI.ExecQuery('SELECT Name, DisplayName, State FROM Win32_Service WHERE StartMode = ''Auto'' AND State <> ''Running''')
+      else
+        Svcs := WMI.ExecQuery('SELECT Name, DisplayName, State FROM Win32_Service WHERE StartMode = ''Auto'' AND State = ''Running''');
+      for I := 0 to Svcs.Count - 1 do
+      begin
+        Svc := Svcs.ItemIndex(I);
+        Name := Svc.Name;
+        Title := Svc.DisplayName;
+        if (Title = '') or (Title = Name) then
+          Title := Name
+        else
+          Title := Title + '   (' + Name + ')';
+        if Pass = 0 then
+          Title := Title + '   — остановлена';
+        SvcPage.Add(Title);
+        SvcPage.Values[SvcNames.Count] := True;
+        SvcNames.Add(Name);
+      end;
+    end;
+  except
+    Log('Список служб (WMI): ' + GetExceptionMessage);
+  end;
+end;
+
+procedure CurPageChanged(CurPageID: Integer);
+begin
+  if (CurPageID = SvcPage.ID) and (not SvcLoaded) then
+    LoadServices;
+end;
+
+// ChecksOffList / SvcOffList: the unchecked items, comma-separated.
+function ChecksOffList: String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to GetArrayLength(CheckID) - 1 do
+    if not ChecksPage.Values[I] then
+    begin
+      if Result <> '' then
+        Result := Result + ',';
+      Result := Result + CheckID[I];
+    end;
+end;
+
+function SvcOffList: String;
+var
+  I: Integer;
+begin
+  Result := '';
+  for I := 0 to SvcNames.Count - 1 do
+    if not SvcPage.Values[I] then
+    begin
+      if Result <> '' then
+        Result := Result + ',';
+      Result := Result + SvcNames[I];
+    end;
 end;
 
 function NextButtonClick(CurPageID: Integer): Boolean;
@@ -133,6 +253,10 @@ begin
     Result := Result + ' --key ' + Quote(ServerPage.Values[1]);
   if Trim(ServerPage.Values[2]) <> '' then
     Result := Result + ' --fp ' + Quote(ServerPage.Values[2]);
+  // «Что мониторить» chosen on the wizard pages (silent installs: in NetMonitor).
+  // An update with everything left ticked keeps the choice made in NetMonitor.
+  if (not WizardSilent) and ((not WasInstalled) or (ChecksOffList <> '') or (SvcOffList <> '')) then
+    Result := Result + ' --checks-off ' + Quote(ChecksOffList) + ' --svc-off ' + Quote(SvcOffList);
   // silent update without /COMMANDS keeps the previous setting
   if (not WizardSilent) or (ExpandConstant('{param:COMMANDS|}') <> '') or (not ConfigExists) then
   begin
@@ -157,31 +281,52 @@ begin
 end;
 
 // CheckMessage turns the exit code of «check» (internal/agent/explain.go) into advice.
+// CheckDetail: the exact reason written by «check» (check.txt, ANSI code page).
+function CheckDetail: String;
+var
+  S: AnsiString;
+begin
+  Result := '';
+  if LoadStringFromFile(ExpandConstant('{commonappdata}\NetMonitorAgent\check.txt'), S) then
+    Result := Trim(String(S));
+end;
+
+// NB: a string expression must not start with #13#10 — Pascal Script then
+// compiles it as AnsiString in the build machine's code page, and Cyrillic
+// turns into «????» (so it was in 1.0.17–1.0.18).
 function CheckMessage(Code: Integer): String;
 var
-  Srv, Tail: String;
+  Srv, Tail, Detail: String;
 begin
   Srv := Trim(ServerPage.Values[0]);
   if Srv = '' then
     Srv := 'сервер из настроек агента';
-  Tail := #13#10#13#10 + 'Служба агента установлена и повторяет попытки каждые 30 секунд — после исправления агент появится сам. ' +
+  Tail := 'Служба агента установлена и повторяет попытки каждые 30 секунд — после исправления агент появится сам. ' +
     'Подробности: C:\ProgramData\NetMonitorAgent\agent.log, команда «NetMonitorAgent.exe status». ' +
     'Изменить адрес или ключ: «NetMonitorAgent.exe config --server АДРЕС --key КЛЮЧ» (в папке программы, от администратора).';
   case Code of
     0: Result := 'Связь с NetMonitor есть: сервер принял первый отчёт.' + #13#10 +
       'Агент уже виден в NetMonitor на странице «Агенты» (агент с общим ключом — как «не назначен», его можно привязать к клиенту). Полные данные (диски, службы, журналы) появятся через 1–3 минуты.';
-    2: Result := 'Не указаны адрес сервера NetMonitor или ключ агента.' + Tail;
+    2: Result := 'Не указаны адрес сервера NetMonitor или ключ агента.';
     3: Result := 'Нет связи с NetMonitor (' + Srv + ').' + #13#10#13#10 +
       'Частые причины:' + #13#10 +
       '1) Этот сервер не видит указанный адрес. Если это IP в VPN (Radmin 26.x.x.x, WireGuard, Kerio, Ideco…), этот сервер должен быть подключён к той же VPN — иначе укажите другой адрес компьютера NetMonitor, доступный отсюда (в NetMonitor: «Агенты» → «Установка агента» → выбор адреса).' + #13#10 +
       '2) Порт закрыт брандмауэром на компьютере NetMonitor (Настройки → «Открыть порт в брандмауэре Windows»).' + #13#10 +
-      '3) NetMonitor не запущен, или приём отчётов агентов выключен в его настройках.' + Tail;
-    4: Result := 'Имя сервера NetMonitor не найдено (DNS): ' + Srv + '. Укажите IP-адрес.' + Tail;
-    5: Result := 'Сертификат сервера NetMonitor не совпадает с указанным отпечатком. Если NetMonitor переустанавливали или перенесли, скопируйте новую команду установки из NetMonitor (карточка клиента → «Агент мониторинга») или не указывайте отпечаток.' + Tail;
-    6: Result := 'NetMonitor отклонил ключ агента: он не совпадает ни с ключом клиента, ни с общим ключом. Скопируйте ключ в NetMonitor (карточка клиента → «Агент мониторинга»). Попытка видна в NetMonitor на странице «Агенты» → «Отклонённые подключения».' + Tail;
-    7: Result := 'По адресу ' + Srv + ' отвечает не NetMonitor (неверный порт или протокол http/https). Порт приёма отчётов агентов — в настройках NetMonitor (по умолчанию 8766).' + Tail;
+      '3) NetMonitor не запущен, или приём отчётов агентов выключен в его настройках.' + #13#10 +
+      'Ping проверяет только связь между компьютерами, а агенту нужен TCP-порт NetMonitor (по умолчанию 8766). Проверка с этого сервера в PowerShell: Test-NetConnection ' + Srv + ' -Port 8766 — должно быть TcpTestSucceeded: True.';
+    4: Result := 'Имя сервера NetMonitor не найдено (DNS): ' + Srv + '. Укажите IP-адрес.';
+    5: Result := 'Сертификат сервера NetMonitor не совпадает с указанным отпечатком. Если NetMonitor переустанавливали или перенесли, скопируйте новую команду установки из NetMonitor (карточка клиента → «Агент мониторинга») или не указывайте отпечаток.';
+    6: Result := 'NetMonitor отклонил ключ агента: он не совпадает ни с ключом клиента, ни с общим ключом. Скопируйте ключ в NetMonitor (карточка клиента → «Агент мониторинга»). Попытка видна в NetMonitor на странице «Агенты» → «Отклонённые подключения».';
+    7: Result := 'По адресу ' + Srv + ' отвечает не NetMonitor (неверный порт или протокол http/https). Порт приёма отчётов агентов — в настройках NetMonitor (по умолчанию 8766).';
   else
-    Result := 'Проверка связи с NetMonitor не прошла (код ' + IntToStr(Code) + ').' + Tail;
+    Result := 'Проверка связи с NetMonitor не прошла (код ' + IntToStr(Code) + ').';
+  end;
+  if Code <> 0 then
+  begin
+    Detail := CheckDetail;
+    if Detail <> '' then
+      Result := Result + #13#10#13#10 + 'Точная причина: ' + Detail;
+    Result := Result + #13#10#13#10 + Tail;
   end;
 end;
 
@@ -195,6 +340,7 @@ begin
   if (CurStep = ssPostInstall) and (not WizardSilent) then
   begin
     WizardForm.StatusLabel.Caption := 'Проверка связи с NetMonitor...';
+    DeleteFile(ExpandConstant('{commonappdata}\NetMonitorAgent\check.txt'));
     if Exec(ExpandConstant('{app}\NetMonitorAgent.exe'), CheckParams, '', SW_HIDE, ewWaitUntilTerminated, R) then
     begin
       Log('NetMonitorAgent check: ' + IntToStr(R));
