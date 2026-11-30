@@ -145,6 +145,9 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	rec.Hostname = host
 	rec.RemoteAddr = remote
 	rec.LastSeen = now
+	if r.Partial && rec.Report != nil {
+		keepHeavy(r, rec.Report)
+	}
 	rec.Report = r
 	if client == nil {
 		client = a.autoAssignLocked(rec) // «IP агента указан в узле клиента»
@@ -488,4 +491,18 @@ func (a *App) checkAgentsOfflineLocked() {
 				Message: fmt.Sprintf("Последний отчёт: %s (%s назад). Сервер выключен, завис или пропала связь.", rec.LastSeen.Local().Format("02.01.2006 15:04"), humanDuration(time.Since(rec.LastSeen)))})
 		}
 	}
+}
+
+// keepHeavy: a partial report (the first one of a new agent 1.0.17+, the
+// installer's connection check) has no heavy part; the data of the previous
+// report stays so that alerts based on it (services, disks' health, backups,
+// Hyper-V) are not closed and reopened.
+func keepHeavy(r, old *report.Report) {
+	r.Domain, r.OS, r.OSVersion, r.Manufacturer, r.Model, r.Serial, r.CPUName =
+		old.Domain, old.OS, old.OSVersion, old.Manufacturer, old.Model, old.Serial, old.CPUName
+	r.PhysDisks, r.StoppedSvcs, r.PendingReboot, r.LastUpdate = old.PhysDisks, old.StoppedSvcs, old.PendingReboot, old.LastUpdate
+	r.Antivirus, r.TopProcs, r.Temps, r.Errors = old.Antivirus, old.TopProcs, old.Temps, old.Errors
+	r.Backups, r.BackupsChecked, r.Apps, r.Databases, r.DBError, r.HyperV =
+		old.Backups, old.BackupsChecked, old.Apps, old.Databases, old.DBError, old.HyperV
+	r.Partial = old.Partial
 }

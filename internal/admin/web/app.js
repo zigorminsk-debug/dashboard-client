@@ -655,39 +655,84 @@ function hostInfo(h) {
   if ($('#hi-router')) routerPanel(h);
 }
 
+// installGuide: how to install the agent. 1.0.17: the address for agents is
+// chosen from all addresses of this computer (VPN, LAN, external) — before,
+// the first VPN address (Radmin) was always used, and an agent on a server
+// outside that VPN silently never appeared.
+function agentAddrs() {
+  const ai = S.st?.agentInfo || {};
+  const list = (ai.addresses || []).slice();
+  if (ai.address && !list.some(x => x.ip === ai.address)) list.unshift({ ip: ai.address, title: '' });
+  return list;
+}
+function agentAddrChosen() {
+  const ai = S.st?.agentInfo || {};
+  const saved = localStorage.getItem('nm.agentAddr');
+  return saved && agentAddrs().some(x => x.ip === saved) ? saved : ai.address || '';
+}
+function agentUrl(addr) {
+  const ai = S.st?.agentInfo || {};
+  return addr ? `${ai.scheme || 'https'}://${addr}:${ai.port || 8766}` : ai.url || '';
+}
+function installCmds(key, srv) {
+  const ai = S.st?.agentInfo || {};
+  const fp = ai.fingerprint || '';
+  const args = `/SERVER=${srv} /KEY=${key}${fp ? ' /FP=' + fp : ''}`;
+  const psArgs = `'/VERYSILENT','/SERVER=${srv}','/KEY=${key}'${fp ? `,'/FP=${fp}'` : ''}`;
+  const setup = ai.setupName || 'NetMonitorAgent-Setup.exe';
+  const ps = `[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $f="$env:TEMP\\${setup}"; (New-Object Net.WebClient).DownloadFile('${ai.downloadUrl}',$f); Start-Process $f -ArgumentList ${psArgs} -Wait; & "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
+  const cli = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
+  const chk = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
+  return `<h3>Вариант 1 — установщик (проще всего)</h3>
+    <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a> и запустите на сервере клиента — адрес и ключ можно вставить в окне установки или запустить с параметрами (окно откроется уже заполненным):</p>
+    <div class="code">${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setup)} ${esc(args)}">Копировать</button>
+    <p class="small muted">В конце установщик сам проверяет связь с NetMonitor и говорит, что не так (нет ответа, неверный ключ, другой сертификат). Для тихой установки добавьте <span class="mono">/VERYSILENT</span>; чтобы разрешить удалённые команды (перезапуск службы, очистка временных файлов, перезагрузка — с подтверждением) — <span class="mono">/COMMANDS=1</span>.</p>
+    <h3>Вариант 2 — PowerShell (от администратора) на сервере клиента</h3>
+    <div class="code">${esc(ps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(ps)}">Копировать</button>
+    <h3>Изменить настройки уже установленного агента</h3>
+    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>
+    <h3>Агент не появляется в списке?</h3>
+    <p class="small">Выполните на сервере клиента (от администратора) — агент проверит связь и напишет причину:</p>
+    <div class="code">${esc(chk)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(chk)}">Копировать</button>
+    <ul class="small" style="margin-top:8px">
+      <li><b>Нет ответа</b> — сервер клиента не видит адрес <span class="mono">${esc(srv)}</span>. Адрес в VPN (Radmin 26.x, WireGuard, Kerio, Ideco…) работает, только если сервер подключён к той же VPN; иначе выберите выше другой адрес этого компьютера. Порт ${ai.port || 8766} должен быть открыт в брандмауэре этого ПК (Настройки → «Открыть порт в брандмауэре»).</li>
+      <li><b>Неверный ключ</b> — попытка видна вверху страницы «Агенты» в «Отклонённых подключениях»; скопируйте ключ ещё раз.</li>
+      <li><b>Сертификат не совпадает</b> — агент ставили с отпечатком другого (или переустановленного) NetMonitor: переустановите его командой отсюда.</li>
+      <li>Агент появляется сразу как <b>«не назначен»</b>, если поставлен с общим ключом: выберите клиента в таблице агентов.</li>
+    </ul>`;
+}
 function installGuide(key, clientName, clientId) {
   const ai = S.st?.agentInfo || {};
   const fp = ai.fingerprint || '';
-  const srv = ai.url || '';
-  const args = `/VERYSILENT /SERVER=${srv} /KEY=${key}${fp ? ' /FP=' + fp : ''}`;
-  const psArgs = `'/VERYSILENT','/SERVER=${srv}','/KEY=${key}'${fp ? `,'/FP=${fp}'` : ''}`;
-  const setup = ai.setupName || 'NetMonitorAgent-Setup.exe';
-  const ps = `[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $f="$env:TEMP\\${setup}"; (New-Object Net.WebClient).DownloadFile('${ai.downloadUrl}',$f); Start-Process $f -ArgumentList ${psArgs} -Wait`;
-  const cli = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
+  const addrs = agentAddrs();
+  const cur = agentAddrChosen();
+  const srv = agentUrl(cur);
   const warn = !ai.listen ? '<div class="alert warning"><div>⚠</div><div>Приём отчётов агентов выключен в настройках.</div></div>' : '';
-  return `<div class="card"><h2>Установка агента${clientName ? ' для «' + esc(clientName) + '»' : ''}</h2>${warn}
+  const sel = addrs.length > 1 ? `<select class="ig-addr" style="max-width:460px;margin-bottom:4px;display:block" title="Адрес этого компьютера, по которому сервер клиента будет отправлять отчёты">${addrs.map(x => `<option value="${esc(x.ip)}" ${x.ip === cur ? 'selected' : ''}>${esc(x.ip)}${x.title ? ' — ' + esc(x.title) : ''}</option>`).join('')}</select> ` : '';
+  return `<div class="card ig" data-key="${esc(key)}"><h2>Установка агента${clientName ? ' для «' + esc(clientName) + '»' : ''}</h2>${warn}
     <p class="muted small">Агент работает как служба Windows на сервере клиента и каждые ${S.st?.settings?.agentInterval || 60} секунд отправляет сюда: загрузку ЦП и памяти, свободное место и здоровье дисков (S.M.A.R.T.), критические события журналов, остановленные службы, необходимость перезагрузки, состояние антивируса и др. Агент сам обновляется с GitHub.</p>
     <div class="kv" style="margin:10px 0">
-      <div>Адрес сервера</div><div><span class="copy mono" data-copy="${esc(srv)}">${esc(srv)}</span> <a href="#/settings" class="small">изменить</a></div>
+      <div>Адрес сервера</div><div>${sel}<span class="copy mono ig-srv" data-copy="${esc(srv)}">${esc(srv)}</span> <a href="#/settings" class="small">внешний адрес</a>
+        <div class="small muted">Выберите адрес, который <b>виден с сервера клиента</b>: IP в той же VPN, что и сервер клиента, или белый IP/DNS-имя.</div></div>
       <div>Ключ ${clientId ? 'клиента' : 'общий'}</div><div><span class="copy mono" data-copy="${esc(key)}">${esc(key)}</span> ${clientId ? '<button class="btn sm" id="regen-key">Новый ключ</button>' : ''}</div>
       ${fp ? `<div>Отпечаток TLS</div><div class="mono small copy" data-copy="${esc(fp)}">${esc(fp.slice(0, 32))}…</div>` : ''}
     </div>
-    <h3>Вариант 1 — PowerShell (от администратора) на сервере клиента</h3>
-    <div class="code">${esc(ps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(ps)}">Копировать</button>
-    <h3>Вариант 2 — установщик</h3>
-    <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a>, запустите и введите адрес и ключ — или запустите с параметрами:</p>
-    <div class="code">${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setup)} ${esc(args)}">Копировать</button>
-    <p class="small muted">Чтобы разрешить удалённые команды (перезапуск службы, очистка временных файлов, перезагрузка — с подтверждением), добавьте <span class="mono">/COMMANDS=1</span> к установщику или <span class="mono">--commands true</span> к команде ниже. Без этого агент только отправляет данные.</p>
-    <h3>Изменить настройки уже установленного агента</h3>
-    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>
-    <p class="small muted" style="margin-top:12px">Если у клиента нет белого IP, укажите в адресе IP этого компьютера в VPN (Radmin VPN, WireGuard, OpenVPN, Kerio, Ideco…) — агент будет отправлять данные через VPN. Порт ${ai.port} должен быть разрешён в брандмауэре этого ПК (Настройки → «Открыть порт в брандмауэре»).</p>
+    <div class="ig-cmds">${installCmds(key, srv)}</div>
   </div>`;
 }
+document.addEventListener('change', e => {
+  const el = e.target.closest && e.target.closest('.ig-addr');
+  if (!el) return;
+  localStorage.setItem('nm.agentAddr', el.value);
+  const card = el.closest('.ig'), srv = agentUrl(el.value);
+  const s = card.querySelector('.ig-srv'); s.textContent = srv; s.dataset.copy = srv;
+  card.querySelector('.ig-cmds').innerHTML = installCmds(card.dataset.key, srv);
+});
 
 function agentTable(agents, withClient) {
   return `<table><tr><th></th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
     ${agents.map(a => `<tr class="clickable" data-agent="${a.id}"><td>${stateDot(a.online ? 'up' : 'down')}</td>
-      <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}</td>
+      <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}</td>
       ${withClient ? `<td>${a.source === 'zabbix' ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
       <td><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>

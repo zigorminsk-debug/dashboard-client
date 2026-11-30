@@ -133,6 +133,17 @@ func (c *Collector) cpuStats() (avg, max float64) {
 
 // Collect builds a full report. Heavy data is refreshed every heavyEvery.
 func (c *Collector) Collect(heavyEvery time.Duration, displayName string) *report.Report {
+	return c.collect(heavyEvery, displayName, false)
+}
+
+// CollectLight: CPU, memory, disks and addresses only — a few milliseconds
+// instead of up to several minutes of PowerShell (heavy part). Used for the
+// first report of a new agent so that it appears in NetMonitor at once.
+func (c *Collector) CollectLight(displayName string) *report.Report {
+	return c.collect(0, displayName, true)
+}
+
+func (c *Collector) collect(heavyEvery time.Duration, displayName string, light bool) *report.Report {
 	r := &report.Report{AgentVersion: version.Version, CollectedAt: time.Now().UTC(), Cores: runtime.NumCPU()}
 	r.Hostname, _ = os.Hostname()
 	if displayName != "" {
@@ -172,6 +183,14 @@ func (c *Collector) Collect(heavyEvery time.Duration, displayName string) *repor
 		}
 	}
 
+	if light {
+		r.Partial = true
+		if r.OS == "" {
+			r.OS = runtime.GOOS
+		}
+		r.Events = []report.Event{}
+		return r
+	}
 	c.mu.Lock()
 	needHeavy := c.heavy == nil || time.Since(c.heavyAt) >= heavyEvery || c.force
 	c.force = false

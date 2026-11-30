@@ -31,7 +31,12 @@ type Config struct {
 	// Failover is the ordered list of standby servers (administrator
 	// workstations) given by the main server; used when it does not answer.
 	Failover []string `json:"failover,omitempty"`
+
+	dryRun bool // «check»: do not save the trusted fingerprint
 }
+
+// DryRun: the config is used for a one-off check and must not be saved.
+func (c *Config) DryRun() { c.dryRun = true }
 
 // Dir returns the agent data directory.
 func Dir() string {

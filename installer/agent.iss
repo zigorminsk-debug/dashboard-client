@@ -143,6 +143,69 @@ begin
   end;
 end;
 
+// CheckParams: «NetMonitorAgent.exe check» with the values from the wizard
+// (empty when an already configured agent is updated — then the saved config).
+function CheckParams: String;
+begin
+  Result := 'check';
+  if Trim(ServerPage.Values[0]) <> '' then
+    Result := Result + ' --server ' + Quote(ServerPage.Values[0]);
+  if Trim(ServerPage.Values[1]) <> '' then
+    Result := Result + ' --key ' + Quote(ServerPage.Values[1]);
+  if Trim(ServerPage.Values[2]) <> '' then
+    Result := Result + ' --fp ' + Quote(ServerPage.Values[2]);
+end;
+
+// CheckMessage turns the exit code of «check» (internal/agent/explain.go) into advice.
+function CheckMessage(Code: Integer): String;
+var
+  Srv, Tail: String;
+begin
+  Srv := Trim(ServerPage.Values[0]);
+  if Srv = '' then
+    Srv := 'сервер из настроек агента';
+  Tail := #13#10#13#10 + 'Служба агента установлена и повторяет попытки каждые 30 секунд — после исправления агент появится сам. ' +
+    'Подробности: C:\ProgramData\NetMonitorAgent\agent.log, команда «NetMonitorAgent.exe status». ' +
+    'Изменить адрес или ключ: «NetMonitorAgent.exe config --server АДРЕС --key КЛЮЧ» (в папке программы, от администратора).';
+  case Code of
+    0: Result := 'Связь с NetMonitor есть: сервер принял первый отчёт.' + #13#10 +
+      'Агент уже виден в NetMonitor на странице «Агенты» (агент с общим ключом — как «не назначен», его можно привязать к клиенту). Полные данные (диски, службы, журналы) появятся через 1–3 минуты.';
+    2: Result := 'Не указаны адрес сервера NetMonitor или ключ агента.' + Tail;
+    3: Result := 'Нет связи с NetMonitor (' + Srv + ').' + #13#10#13#10 +
+      'Частые причины:' + #13#10 +
+      '1) Этот сервер не видит указанный адрес. Если это IP в VPN (Radmin 26.x.x.x, WireGuard, Kerio, Ideco…), этот сервер должен быть подключён к той же VPN — иначе укажите другой адрес компьютера NetMonitor, доступный отсюда (в NetMonitor: «Агенты» → «Установка агента» → выбор адреса).' + #13#10 +
+      '2) Порт закрыт брандмауэром на компьютере NetMonitor (Настройки → «Открыть порт в брандмауэре Windows»).' + #13#10 +
+      '3) NetMonitor не запущен, или приём отчётов агентов выключен в его настройках.' + Tail;
+    4: Result := 'Имя сервера NetMonitor не найдено (DNS): ' + Srv + '. Укажите IP-адрес.' + Tail;
+    5: Result := 'Сертификат сервера NetMonitor не совпадает с указанным отпечатком. Если NetMonitor переустанавливали или перенесли, скопируйте новую команду установки из NetMonitor (карточка клиента → «Агент мониторинга») или не указывайте отпечаток.' + Tail;
+    6: Result := 'NetMonitor отклонил ключ агента: он не совпадает ни с ключом клиента, ни с общим ключом. Скопируйте ключ в NetMonitor (карточка клиента → «Агент мониторинга»). Попытка видна в NetMonitor на странице «Агенты» → «Отклонённые подключения».' + Tail;
+    7: Result := 'По адресу ' + Srv + ' отвечает не NetMonitor (неверный порт или протокол http/https). Порт приёма отчётов агентов — в настройках NetMonitor (по умолчанию 8766).' + Tail;
+  else
+    Result := 'Проверка связи с NetMonitor не прошла (код ' + IntToStr(Code) + ').' + Tail;
+  end;
+end;
+
+// After installation (the [Run] entry has installed and started the service)
+// check the connection right away: before 1.0.17 a wrong address or a closed
+// port showed up only as «the agent does not appear in NetMonitor».
+procedure CurStepChanged(CurStep: TSetupStep);
+var
+  R: Integer;
+begin
+  if (CurStep = ssPostInstall) and (not WizardSilent) then
+  begin
+    WizardForm.StatusLabel.Caption := 'Проверка связи с NetMonitor...';
+    if Exec(ExpandConstant('{app}\NetMonitorAgent.exe'), CheckParams, '', SW_HIDE, ewWaitUntilTerminated, R) then
+    begin
+      Log('NetMonitorAgent check: ' + IntToStr(R));
+      if R = 0 then
+        MsgBox(CheckMessage(R), mbInformation, MB_OK)
+      else
+        MsgBox(CheckMessage(R), mbError, MB_OK);
+    end;
+  end;
+end;
+
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   R: Integer;
