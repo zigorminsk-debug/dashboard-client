@@ -967,6 +967,7 @@ views.agent = {
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
+          ${netCard(a)}
           <div class="card"><h2>Процессы (память)</h2><table>${(r.topProcs || []).map(p => `<tr><td>${esc(p.name)}</td><td style="text-align:right">${p.memMB.toFixed(0)} МБ</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
           ${(r.errors || []).length ? `<div class="card"><h2>Ошибки сбора</h2><div class="small pre">${esc(r.errors.join('\n'))}</div></div>` : ''}
           <div class="card"><button class="btn danger sm" id="ag-del">Удалить агента из списка</button></div>
@@ -1074,6 +1075,7 @@ const SETTINGS = [
     ['eventRulesOff', 'Важные события журнала Windows: неожиданная перезагрузка, синий экран, ошибки диска, падения служб и процессов 1С/SQL, ошибки SQL, удаление теневых копий', 'boolinv'],
     ['sqlBackupDays', 'MS SQL: полная резервная копия не старше, дней (0 — не проверять)', 'number'],
     ['diskForecastDays', 'Предупреждать, если по прогнозу диск заполнится раньше чем через N дней (0 — выкл.)', 'number'],
+    ['ispLossPct', 'Интернет у клиента: предупреждать, если за 15 минут не прошло больше N% соединений (агенты 1.0.9+; 0 — 10%, 100 — не проверять)', 'number'],
   ]],
   ['Агенты на серверах клиентов', [
     ['agentListen', 'Принимать отчёты агентов', 'bool'],
@@ -1585,6 +1587,11 @@ views.reports = {
     $('#view').innerHTML = `<div class="toolbar"><h1>Отчёты</h1></div>
       <div class="card section" id="bj-card"><div class="row"><h2 style="margin:0">Резервные копии всех клиентов</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="bj-bad" ${S.bjBad ? 'checked' : ''}> только проблемы</label></div><div id="bj" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="isp-card"><div class="row"><h2 style="margin:0">Качество интернета у клиентов</h2><span class="grow"></span>
+        <div class="chips" id="isp-period">${[[1, '24 ч'], [7, 'Неделя'], [30, 'Месяц']].map(([d, t]) => `<span class="chip ${d === (S.ispDays || 7) ? 'active' : ''}" data-isp-days="${d}">${t}</span>`).join('')}</div>
+        <label class="chk small"><input type="checkbox" id="isp-bad" ${S.ispBad ? 'checked' : ''}> только проблемы</label></div><div id="isp" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="fc-card"><div class="row"><h2 style="margin:0">Прогноз заполнения дисков и рост баз</h2><span class="grow"></span>
+        <label class="chk small"><input type="checkbox" id="fc-all" ${S.fcAll ? 'checked' : ''}> все диски</label></div><div id="fc" class="muted small">Загрузка…</div></div>
       <div class="card section"><h2>Ежемесячный отчёт для клиента</h2>
         <p class="small muted">Доступность каждого узла (%), простои, журнал инцидентов с комментариями, диски и прогноз заполнения, резервные копии и базы данных. Отчёт открывается в отдельном окне — его можно распечатать или сохранить в PDF и отправить клиенту.</p>
         <div class="grid3" style="max-width:820px"><label class="f"><span>Клиент</span><select id="r-client"><option value="all">Все клиенты (сводный)</option>${cl.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
@@ -1595,7 +1602,59 @@ views.reports = {
     $('#r-open').onclick = () => open($('#r-client').value, $('#r-month').value);
     $$('[data-month]').forEach(b => b.onclick = () => open('all', b.dataset.month));
     $('#bj-bad').onchange = e => { S.bjBad = e.target.checked; this.jobs(); };
-    this.jobs();
+    $$('[data-isp-days]').forEach(b => b.onclick = () => { S.ispDays = +b.dataset.ispDays; $$('[data-isp-days]').forEach(x => x.classList.toggle('active', x === b)); this.isp(); });
+    $('#isp-bad').onchange = e => { S.ispBad = e.target.checked; this.isp(); };
+    $('#fc-all').onchange = e => { S.fcAll = e.target.checked; this.fc(); };
+    this.jobs(); this.isp(); this.fc();
+  },
+  async isp() {
+    let d;
+    const days = S.ispDays || 7;
+    try { d = await api('GET', 'isp?days=' + days); } catch (e) { if ($('#isp')) $('#isp').textContent = e.message; return; }
+    const el = $('#isp'); if (!el) return;
+    const all = d.items || [];
+    const measured = all.filter(x => x.verdict !== 'none');
+    const bad = measured.filter(x => x.verdict !== 'good');
+    const list = S.ispBad ? bad : all;
+    if (!all.length) { el.innerHTML = 'Клиентов пока нет.'; return; }
+    const V = { good: 'ok', fair: 'warn', bad: 'err', none: '' };
+    const ms = v => v ? (v < 10 ? v.toFixed(1) : v.toFixed(0)) + ' мс' : '—';
+    el.classList.remove('muted', 'small');
+    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">${d.period}: ${measured.length ? (bad.length ? `<b style="color:var(--err)">проблемы у ${bad.length} из ${measured.length}</b>` : '<b style="color:var(--ok)">все каналы в норме</b>') : 'данных пока нет'}.
+        «Из сети клиента» — измерение агентом 1.0.9+ (каждые 15 с, точнее всего); «с NetMonitor» — по проверкам роутера с этого компьютера (без потерь и джиттера).</div>
+      ${list.length ? `<table class="isp"><tr><th>Клиент · провайдер</th><th>Измерение</th><th>Доступность</th><th>Обрывы</th><th>Задержка</th><th>Потери</th><th>Джиттер</th><th>Оценка</th><th></th></tr>
+      ${list.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a>${x.isp ? `<div class="small muted">${esc(x.isp)}${x.ispPhone ? ' · ' + esc(x.ispPhone) : ''}</div>` : ''}</td>
+        <td class="small">${x.source === 'agent' ? `из сети клиента<div class="muted"><a href="#/agent/${x.agentId}">${esc(x.point)}</a>${x.since ? ` · с ${fmtTime(x.since)}` : ''}${x.coverage >= 0 && x.coverage < 90 ? ` · измерено ${x.coverage.toFixed(0)}%` : ''}</div>` : x.source === 'server' ? `с NetMonitor<div class="muted">${esc(x.point)}</div>` : '<span class="muted">нет агента и роутера</span>'}</td>
+        <td>${x.hasAvail ? `<b class="${x.avail >= 99.8 ? 'okc' : x.avail >= 99 ? 'warnc' : 'errc'}">${x.avail.toFixed(2)}%</b>` : '—'}</td>
+        <td>${x.outages ? `<b>${x.outages}</b><div class="small muted">всего ${dur(x.downSec)}${x.outages > 1 ? ', макс. ' + dur(x.longestSec) : ''}</div>` : (x.hasAvail ? '<span class="okc">нет</span>' : '—')}</td>
+        <td>${ms(x.avgMs)}${x.peakHour >= 0 && x.peakMs > x.avgMs * 1.5 ? `<div class="small muted">в ${pad(x.peakHour)}–${pad((x.peakHour + 1) % 24)} ч: ${ms(x.peakMs)}</div>` : ''}</td>
+        <td>${x.hasLoss ? `<span class="${x.loss >= 3 ? 'errc' : x.loss >= 1 ? 'warnc' : ''}">${x.loss.toFixed(1)}%</span>` : '—'}</td>
+        <td>${x.jit ? ms(x.jit) : '—'}</td>
+        <td><span class="badge ${V[x.verdict]}">${esc(x.verdictText)}</span>${(x.problems || []).length ? `<div class="small muted">${esc(x.problems.join(', '))}</div>` : ''}</td>
+        <td>${x.verdict !== 'none' ? `<button class="btn sm" data-isp-rep="${x.clientId}" title="Печатный отчёт для обращения к провайдеру">📄</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="muted">Проблем нет.</div>'}`;
+    $$('[data-isp-rep]').forEach(b => b.onclick = () => window.open(`/api/isp/report?client=${b.dataset.ispRep}&days=${Math.max(days, 7)}`, '_blank'));
+  },
+  async fc() {
+    let d;
+    try { d = await api('GET', 'forecasts'); } catch (e) { if ($('#fc')) $('#fc').textContent = e.message; return; }
+    const el = $('#fc'); if (!el) return;
+    const s = S.st?.settings || {}, warn = d.warnDays || 14;
+    const soon = d.disks.filter(x => x.days >= 0 && x.basedOnDays >= 3 && x.days <= 90);
+    const low = x => x.freePct < (s.diskWarnPct || 15);
+    const list = S.fcAll ? d.disks : d.disks.filter(x => (x.days >= 0 && x.basedOnDays >= 3 && x.days <= 90) || low(x));
+    const dbs = d.databases.filter(x => x.basedOnDays >= 3 && x.growth30MB > 0).slice(0, 15);
+    if (!d.disks.length) { el.innerHTML = 'Данных о дисках пока нет — они приходят от агентов NetMonitor и Zabbix.'; return; }
+    el.classList.remove('muted', 'small');
+    const daysTxt = x => x.days < 0 || x.basedOnDays < 3 ? '<span class="muted">не растёт</span>' : x.days < 1 ? '<b class="errc">менее суток</b>' : `<b class="${x.days <= warn ? 'errc' : x.days <= 60 ? 'warnc' : ''}">≈ ${Math.round(x.days)} дн.</b><div class="small muted">${new Date(Date.now() + x.days * 864e5).toLocaleDateString('ru-RU')}</div>`;
+    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Дисков: ${d.disks.length}; заполнятся в ближайшие 90 дней: ${soon.length ? `<b style="color:var(--warn)">${soon.length}</b>` : '<b style="color:var(--ok)">ни один</b>'}. Прогноз — по росту занятого места за последние 3 недели (нужно не меньше 3 дней данных); предупреждение — раньше чем через ${warn} дн.</div>
+      ${list.length ? `<table><tr><th>Клиент · сервер</th><th>Диск</th><th>Свободно</th><th>Рост в сутки</th><th>Заполнится через</th></tr>
+      ${list.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a><div class="small"><a href="#/agent/${x.agentId}">${esc(x.agent)}</a>${x.online ? '' : ' <span class="badge warn">не на связи</span>'}</div></td>
+        <td><b>${esc(x.mount)}</b>${x.label ? `<div class="small muted">${esc(x.label)}</div>` : ''}</td>
+        <td><span class="${x.freePct < (s.diskCritPct || 5) ? 'errc' : low(x) ? 'warnc' : ''}">${x.freeGB.toFixed(1)} ГБ (${x.freePct.toFixed(0)}%)</span><div class="small muted">из ${x.totalGB.toFixed(0)} ГБ</div></td>
+        <td>${x.growthGBPerDay > 0 ? '+' + x.growthGBPerDay.toFixed(2) + ' ГБ' : '—'}</td><td>${daysTxt(x)}</td></tr>`).join('')}</table>` : '<div class="muted">Ни один диск не заполнится в ближайшие 90 дней и места везде достаточно.</div>'}
+      ${dbs.length ? `<h3>Базы данных: рост за 30 дней (прогноз)</h3><table><tr><th>Клиент · сервер</th><th>База</th><th>Размер</th><th>Рост в сутки</th><th>За 30 дней</th></tr>
+        ${dbs.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a><div class="small"><a href="#/agent/${x.agentId}">${esc(x.agent)}</a></div></td><td>${esc(x.name)}</td>
+          <td>${gbAuto(x.sizeMB * 1048576)}</td><td>+${gbAuto(x.growthMBPerDay * 1048576)}</td><td><b class="${x.growth30MB > 10240 ? 'warnc' : ''}">+${gbAuto(x.growth30MB * 1048576)}</b></td></tr>`).join('')}</table>` : ''}`;
   },
   async jobs() {
     let d;
@@ -1727,6 +1786,25 @@ function bindAgentCommands(a) {
     agentCommand(a, b.dataset.cmd, arg).catch(() => { });
   });
 }
+// internet channel measured by the agent (agents 1.0.9+, isp.go)
+function netCard(a) {
+  if (a.source === 'zabbix') return '';
+  const n = a.net;
+  if (!n) return `<div class="card"><h2>Интернет из сети клиента</h2><div class="small muted">Качество канала измеряют агенты версии 1.0.9 и новее — агент обновится автоматически.</div></div>`;
+  if (n.blocked) return `<div class="card"><h2>Интернет из сети клиента</h2><div class="small" style="color:var(--warn)">Измерение невозможно: с этого сервера закрыты исходящие соединения на порт 443 (${esc((n.targets || []).join(', '))}). Канал оценивается по проверкам с компьютера NetMonitor.</div></div>`;
+  const day = Date.now() - 864e5;
+  const outs = (a.netOutages || []).filter(o => isZeroT(o.end) || new Date(o.end) > day);
+  const downSec = outs.reduce((t, o) => t + ((isZeroT(o.end) ? Date.now() : +new Date(o.end)) - Math.max(+new Date(o.start), day)) / 1000, 0);
+  const thr = S.st?.settings?.ispLossPct || 10;
+  const lossCls = n.loss15 >= thr ? 'errc' : n.loss15 >= 1 ? 'warnc' : '';
+  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Интернет из сети клиента</h2>${a.clientId ? `<button class="btn sm" onclick="window.open('/api/isp/report?client=${a.clientId}&days=30','_blank')">📄 Отчёт для провайдера</button>` : ''}</div>
+    <div class="kv" style="margin-top:8px"><div>Задержка (15 мин)</div><div><b>${n.ms15 ? n.ms15.toFixed(0) + ' мс' : '—'}</b>${n.ms ? ` <span class="muted small">сейчас ${n.ms.toFixed(0)} мс, джиттер ${n.jit.toFixed(0)} мс</span>` : ''}</div>
+      <div>Потери (15 мин)</div><div class="${lossCls}"><b>${(n.loss15 || 0).toFixed(1)}%</b></div>
+      <div>Обрывы за сутки</div><div>${outs.length ? `<b class="errc">${outs.length}</b> · без связи ${dur(downSec)}` : '<span class="okc">не было</span>'}</div>
+      <div>Последнее измерение</div><div>${n.at && !isZeroT(n.at) ? fmtTime(n.at) : '—'}${n.down ? ' <span class="badge err">нет интернета</span>' : ''}</div></div>
+    ${outs.length ? `<table class="small" style="margin-top:6px">${outs.slice(-8).reverse().map(o => `<tr><td>${fmtTime(o.start)}</td><td>${isZeroT(o.end) ? 'продолжается' : '— ' + fmtTime(o.end)}</td><td style="text-align:right">${dur(((isZeroT(o.end) ? Date.now() : +new Date(o.end)) - new Date(o.start)) / 1000)}</td></tr>`).join('')}</table>` : ''}
+    <div class="small muted" style="margin-top:6px">Каждые 15 с агент соединяется с ${esc((n.targets || []).join(', '))}. Графики — в «Истории нагрузки» выше.</div></div>`;
+}
 const agentHist = { id: '', days: 7, at: 0, data: null, loading: false };
 function agentCharts(a) {
   const H = agentHist;
@@ -1751,6 +1829,8 @@ function agentChartsBody(a) {
   return `<h3>ЦП и память, %</h3>${tsChart([{ name: 'ЦП (сред.)', pts: toPts(s[k + 'cpu']) }, { name: 'ЦП (пик)', pts: toPts(s[k + 'cpu'], 'max'), color: 'rgba(46,232,165,.35)' }, { name: 'ОЗУ', pts: toPts(s[k + 'mem']), color: 'var(--info)' }], { max: 100, unit: '%', from: d.from, to: d.to, legend: true })}
     ${disks.length ? `<h3>Занято на дисках, ГБ</h3>${tsChart(disks.map(x => ({ name: x.slice((k + 'diskused:').length) + (tot[x.slice((k + 'diskused:').length)] ? ' (из ' + tot[x.slice((k + 'diskused:').length)].toFixed(0) + ' ГБ)' : ''), pts: toPts(s[x]) })), { unit: '', from: d.from, to: d.to, legend: true, min: undefined })}` : ''}
     ${fcs.length ? `<div class="row small">${fcs.map(f => `<span class="badge ${f.days < (S.st?.settings?.diskForecastDays || 14) ? 'err' : f.days < 60 ? 'warn' : ''}">${esc(f.mount)}: +${f.growthGBPerDay.toFixed(2)} ГБ/сут · заполнится через ≈ ${f.days < 1 ? 'сутки' : Math.round(f.days) + ' дн.'}</span>`).join(' ')}</div>` : ''}
+    ${s[k + 'net:up'] ? `<h3>Интернет из сети клиента: задержка, мс</h3>${tsChart([{ name: 'Задержка', pts: toPts(s[k + 'net:ms']) }, { name: 'Джиттер', pts: toPts(s[k + 'net:jit']), color: 'var(--info)' }], { unit: '', from: d.from, to: d.to, legend: true })}
+      <h3>Потери и время без интернета, %</h3>${tsChart([{ name: 'Потери', pts: toPts(s[k + 'net:loss']), color: 'var(--warn)' }, { name: 'Без интернета', pts: toPts((s[k + 'net:up'] || []).map(p => ({ ...p, v: 1 - p.v, max: 1 - p.v })), 'v', 100), color: 'var(--err)' }], { unit: '%', from: d.from, to: d.to, legend: true })}` : ''}
     ${dbs.length ? `<h3>Размер баз данных, МБ</h3>${tsChart(dbs.map(x => ({ name: x.slice((k + 'db:').length).replace(/^\.\//, ''), pts: toPts(s[x]) })), { from: d.from, to: d.to, legend: true })}` : ''}`;
 }
 

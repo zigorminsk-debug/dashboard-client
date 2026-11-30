@@ -74,6 +74,7 @@ type reportIncident struct {
 type reportClient struct {
 	Name, Address string
 	Hosts         []reportHost
+	ISP           []ispStats
 	Incidents     []reportIncident
 	Disks         []reportDisk
 	Backups       []reportBackup
@@ -185,6 +186,11 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 		}
 		rc.Incidents = append(rc.Incidents, ri)
 	}
+	for _, st := range a.ispStatsLocked(c, from, to, false) {
+		if st.Verdict != "none" && st.Source == "agent" { // checks from here are in the hosts table already
+			rc.ISP = append(rc.ISP, st)
+		}
+	}
 	var agents []*AgentRec
 	for _, r := range a.agents {
 		if r.ClientID == c.ID && r.Report != nil {
@@ -245,6 +251,12 @@ var reportFuncs = template.FuncMap{
 			return "—"
 		}
 		return humanDuration(d)
+	},
+	"secs": func(s int64) string {
+		if s <= 0 {
+			return "—"
+		}
+		return humanDuration(time.Duration(s) * time.Second)
 	},
 	"upclass": func(v float64) string {
 		switch {
@@ -308,6 +320,12 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 {{range .Hosts}}<tr><td>{{.Name}}</td><td>{{.Kind}}</td><td>{{.Address}}</td>
 <td class="n {{if .HasData}}{{upclass .Uptime}}{{end}}">{{if .HasData}}{{pct .Uptime}}{{else}}нет данных{{end}}</td>
 <td class="n">{{dur .Down}}</td><td class="n">{{.Incidents}}</td><td class="n">{{if .AvgMs}}{{f1 .AvgMs}} мс{{else}}—{{end}}</td></tr>{{end}}</table>{{end}}
+{{if .ISP}}<h3>Интернет-канал</h3>
+<table><tr><th>Измерение</th><th class="n">Доступность</th><th class="n">Обрывов</th><th class="n">Без связи</th><th class="n">Задержка</th><th class="n">Потери</th><th>Оценка</th></tr>
+{{range .ISP}}<tr><td>{{if eq .Source "agent"}}из сети клиента ({{.Point}}){{else}}проверка «{{.Point}}» с NetMonitor{{end}}</td>
+<td class="n {{upclass .Avail}}">{{pct .Avail}}</td><td class="n">{{.Outages}}</td><td class="n">{{secs .DownSec}}</td>
+<td class="n">{{if .AvgMs}}{{f1 .AvgMs}} мс{{else}}—{{end}}</td><td class="n">{{if .HasLoss}}{{f1 .Loss}}%{{else}}—{{end}}</td>
+<td class="{{if eq .Verdict "good"}}good{{else if eq .Verdict "bad"}}bad{{else}}warn{{end}}">{{.VerdictText}}{{range $i, $p := .Problems}}{{if $i}},{{else}}:{{end}} {{$p}}{{end}}</td></tr>{{end}}</table>{{end}}
 {{if .Disks}}<h3>Диски серверов</h3>
 <table><tr><th>Сервер</th><th>Диск</th><th class="n">Свободно</th><th class="n">Объём</th><th class="n">Рост в сутки</th><th class="n">Заполнится через</th></tr>
 {{range .Disks}}<tr><td>{{.Agent}}</td><td>{{.Mount}}</td><td class="n {{if .Crit}}bad{{else if .Warn}}warn{{end}}">{{f1 .FreeGB}} ГБ ({{f1 .FreePct}}%)</td>

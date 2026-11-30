@@ -210,7 +210,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--card
 .day span { display: inline-block; min-width: 34px; text-align: center; padding: 5px 4px; border-radius: 6px; border: 1px solid var(--line); font-size: 12px; background: var(--bg); }
 .day input:checked + span { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
 .ifs { display: flex; gap: 4px; flex-wrap: wrap; margin-top: 3px; }
-.errc { color: var(--err); } .warnc { color: var(--warn); }
+.errc { color: var(--err); } .warnc { color: var(--warn); } .okc { color: var(--ok); }
 @media print { .sidebar, .toolbar .btn, #banner { display: none !important; } }
 
 /* radar */

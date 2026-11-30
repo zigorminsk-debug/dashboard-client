@@ -136,6 +136,44 @@ type Report struct {
 	FailoverCapable bool         `json:"failoverCapable,omitempty"`
 	CandResults     []CandResult `json:"candResults,omitempty"`
 	SentTo          string       `json:"sentTo,omitempty"` // "" = the main server, else URL of a standby
+
+	// Net is the quality of the client's internet channel measured by the
+	// agent from inside the client's network (agents 1.0.9+).
+	Net *NetStats `json:"net,omitempty"`
+}
+
+// NetStats is the internet quality measured by the agent: every 15 seconds
+// it opens TCP connections to several public addresses. Minutes and Outages
+// cover the time since the last delivered report, so nothing is lost while
+// the server is unreachable (the agent keeps up to two days).
+type NetStats struct {
+	Targets []string    `json:"targets"`
+	Minutes []NetMinute `json:"minutes,omitempty"`
+	// Outages are periods without any answer (2+ samples in a row) that
+	// started or ended since the last delivered report; End is zero while
+	// the outage continues.
+	Outages []NetOutage `json:"outages,omitempty"`
+	// Blocked: no address has ever answered — outbound connections are
+	// blocked on this server, the channel cannot be measured.
+	Blocked bool `json:"blocked,omitempty"`
+}
+
+// NetMinute aggregates the samples of one minute.
+type NetMinute struct {
+	T     int64   `json:"t"`    // minute start, unix seconds
+	N     int     `json:"n"`    // samples
+	Down  int     `json:"down"` // samples without any answer
+	Sent  int     `json:"sent"` // connection attempts
+	Lost  int     `json:"lost"` // failed attempts
+	Ms    float64 `json:"ms,omitempty"`
+	MaxMs float64 `json:"maxMs,omitempty"`
+	Jit   float64 `json:"jit,omitempty"` // mean difference of consecutive round-trip times
+}
+
+// NetOutage is a period when the internet was unavailable.
+type NetOutage struct {
+	Start time.Time `json:"start"`
+	End   time.Time `json:"end"`
 }
 
 // Candidate is an administrator workstation that can take over the role of
