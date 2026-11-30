@@ -22,12 +22,12 @@
 | `NetMonitorAgent-Setup-1.0.N.exe` | агент для серверов клиентов, Windows 7 SP1 / Server 2008 R2 и новее |
 | `NetMonitor-1.0.N.exe`, `NetMonitorAgent-1.0.N.exe`, `NetMonitorAgent-legacy-1.0.N.exe` | исполняемые файлы для портативного запуска и автообновления |
 | `SHA256SUMS.txt` | контрольные суммы, проверяются при автообновлении |
-| файлы без номера версии | те же файлы для автообновления копий 1.0.12 и старше — скачивать не нужно |
 
-С версии 1.0.13 номер версии есть в названии каждого файла, чтобы скачанные копии не путались. Автообновление
-1.0.13+ ищет файл с номером, а если его нет — старое имя. Старые копии (до 1.0.12) ищут файлы по точному имени,
-поэтому в релизе остаются и копии без номера. Ссылка на установщик агента в программе ведёт на файл той же
-версии, что и NetMonitor (`agentSetupURL`).
+Номер версии есть в названии каждого файла, чтобы скачанные копии не путались. **С 1.0.19 в релизе только файлы
+с номером версии** — копий без номера (`NetMonitor.exe`, `NetMonitor-Setup.exe` …) больше нет. Автообновление
+1.0.13+ ищет файл с номером, поэтому всё обновляется само. Копии 1.0.12 и старше автоматически больше не
+обновятся — поставьте на них свежий установщик вручную. Ссылка на установщик агента в программе ведёт на файл
+той же версии, что и NetMonitor (`agentSetupURL`).
 
 ## Возможности программы администратора
 
@@ -472,8 +472,10 @@ LocalSystem, журнал доступен ей без настройки), ко
 Например, для PowerShell от имени администратора:
 
 ```powershell
-[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $f="$env:TEMP\NetMonitorAgent-Setup.exe"; (New-Object Net.WebClient).DownloadFile('https://github.com/zigorminsk-debug/dashboard-client/releases/latest/download/NetMonitorAgent-Setup.exe',$f); Start-Process $f -ArgumentList '/VERYSILENT','/SERVER=https://26.10.20.30:8766','/KEY=КЛЮЧ' -Wait
+[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $f="$env:TEMP\NetMonitorAgent-Setup.exe"; (New-Object Net.WebClient).DownloadFile('https://github.com/zigorminsk-debug/dashboard-client/releases/download/v1.0.N/NetMonitorAgent-Setup-1.0.N.exe',$f); Start-Process $f -ArgumentList '/VERYSILENT','/SERVER=https://26.10.20.30:8766','/KEY=КЛЮЧ' -Wait
 ```
+
+(`1.0.N` — номер версии; готовая команда в программе уже содержит нужную версию.)
 
 Также можно запустить `NetMonitorAgent-Setup-<версия>.exe` вручную и ввести адрес и ключ.
 Если у клиента нет белого IP, в адресе укажите **IP компьютера администратора в VPN** (Radmin VPN, WireGuard, OpenVPN, Kerio, Ideco…).

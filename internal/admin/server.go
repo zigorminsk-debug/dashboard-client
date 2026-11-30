@@ -624,9 +624,9 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 		"fingerprint": a.certFP,
 		"globalKey":   s.AgentKey,
 		"localIPs":    ips,
-		"downloadUrl": agentSetupURL(),
+		"downloadUrl": agentSetupURL(a.update.Latest),
 		"rejected":    a.rejectedListLocked(time.Now()),
-		"setupName":   agentSetupName(),
+		"setupName":   agentSetupName(a.update.Latest),
 		"addresses":   agentAddresses(s.PublicAddress, ips),
 	}
 }

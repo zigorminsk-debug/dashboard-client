@@ -135,15 +135,15 @@ jobs:
           & $iscc /Qp "/DAppVersion=$env:VERSION" installer\agent.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # Файлы с номером версии в названии (NetMonitor-Setup-1.0.13.exe …), чтобы
-      # скачанные копии не путались. Копии без номера нужны только автообновлению
-      # копий до 1.0.12 (они ищут файлы по точному имени) и ссылке latest/download.
+      # В релизе только файлы с номером версии (NetMonitor-Setup-1.0.19.exe …) —
+      # решение владельца: «собирай только те, что с версией». Автообновление
+      # 1.0.13+ ищет файл с номером; копии без номера (для установок ≤1.0.12)
+      # больше не публикуются.
       - name: Номер версии в названиях файлов
         shell: bash
         run: |
           cd dist
           for b in NetMonitor NetMonitorAgent NetMonitorAgent-legacy; do mv "$b.exe" "$b-$VERSION.exe"; done
-          for b in NetMonitor NetMonitorAgent NetMonitorAgent-legacy NetMonitor-Setup NetMonitorAgent-Setup; do cp "$b-$VERSION.exe" "$b.exe"; done
           ls -la
 
       - name: Контрольные суммы
@@ -207,7 +207,7 @@ jobs:
           cat notes.md
           ls -la dist
           test -f "dist/NetMonitor-Setup-$VERSION.exe" && test -f "dist/NetMonitorAgent-Setup-$VERSION.exe" && test -f "dist/NetMonitorAgent-$VERSION.exe" && test -f dist/SHA256SUMS.txt
-          test -f dist/NetMonitor-Setup.exe && test -f dist/NetMonitorAgent.exe  # copies for installs up to 1.0.12
+          if ls dist/*.exe | grep -vE -- "-$VERSION\.exe$"; then echo "::error::в релизе должны быть только файлы с номером версии"; exit 1; fi
           (cd dist && sha256sum -c SHA256SUMS.txt)
 
       - name: Создать релиз

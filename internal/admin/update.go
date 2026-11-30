@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
@@ -141,21 +142,35 @@ func (a *App) InstallUpdate() {
 	a.Quit()
 }
 
-// agentSetupName is the agent installer file of this NetMonitor version
-// (releases carry the version in file names since 1.0.13).
-func agentSetupName() string {
-	if updater.IsDev() {
-		return "NetMonitorAgent-Setup.exe"
+// agentSetupVersion: the release whose agent installer the install commands
+// use — this NetMonitor's version; for development and branch test builds
+// (0.0.0-dev, 1.0.N.RUN — no such release) the latest release found by the
+// update check. Releases contain only files with the version in the name
+// (since 1.0.19 there are no copies without it).
+func agentSetupVersion(latest string) string {
+	if !updater.IsDev() && strings.Count(version.Version, ".") == 2 {
+		return version.Version
 	}
-	return updater.VersionedName("NetMonitorAgent-Setup.exe", version.Version)
+	return latest
+}
+
+// agentSetupName is the agent installer file name, e.g.
+// NetMonitorAgent-Setup-1.0.19.exe.
+func agentSetupName(latest string) string {
+	if v := agentSetupVersion(latest); v != "" {
+		return updater.VersionedName("NetMonitorAgent-Setup.exe", v)
+	}
+	return "NetMonitorAgent-Setup.exe"
 }
 
 // agentSetupURL: the agent installer of the same version as this NetMonitor
-// (a newer agent is installed by the agent's own auto-update). Development
-// builds link to the latest release.
-func agentSetupURL() string {
-	if updater.IsDev() {
-		return "https://github.com/" + version.Repo + "/releases/latest/download/NetMonitorAgent-Setup.exe"
+// (a newer agent is installed by the agent's own auto-update). Without a
+// known version (a development build before the first update check) — the
+// releases page.
+func agentSetupURL(latest string) string {
+	v := agentSetupVersion(latest)
+	if v == "" {
+		return "https://github.com/" + version.Repo + "/releases/latest"
 	}
-	return "https://github.com/" + version.Repo + "/releases/download/v" + version.Version + "/" + agentSetupName()
+	return "https://github.com/" + version.Repo + "/releases/download/v" + v + "/" + agentSetupName(latest)
 }
