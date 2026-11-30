@@ -361,13 +361,24 @@ func guessKind(vendor string) string {
 // ---------------------------------------------------------------- API
 
 // lanView is the device inventory with the monitoring state of each device.
+type lanAgentInfo struct {
+	ID       string    `json:"id"`
+	Name     string    `json:"name"`
+	Version  string    `json:"version"`
+	Online   bool      `json:"online"`
+	LastSeen time.Time `json:"lastSeen"`
+	Global   bool      `json:"global"` // installed with the common key
+}
+
 type lanView struct {
 	LanState
-	ScanOn    bool     `json:"scanOn"`
-	Alerts    bool     `json:"alerts"`
-	Agents    []string `json:"agents"`
-	Monitored []string `json:"monitored"` // addresses of the client's hosts
-	ZabbixOn  []string `json:"zabbixOn"`  // addresses of the hosts polled over Zabbix
+	ScanOn bool     `json:"scanOn"`
+	Alerts bool     `json:"alerts"`
+	Agents []string `json:"agents"`
+	// AgentInfo: version and link state of the agents (why there is no scan yet)
+	AgentInfo []lanAgentInfo `json:"agentInfo"`
+	Monitored []string       `json:"monitored"` // addresses of the client's hosts
+	ZabbixOn  []string       `json:"zabbixOn"`  // addresses of the hosts polled over Zabbix
 }
 
 func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
@@ -397,6 +408,12 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		}
 		for _, ag := range a.clientAgentsLocked(c.ID) {
 			v.Agents = append(v.Agents, ag.Hostname)
+			info := lanAgentInfo{ID: ag.ID, Name: ag.Hostname, LastSeen: ag.LastSeen, Global: ag.ViaGlobalKey,
+				Online: time.Since(ag.LastSeen) < agentStale(a.data.Settings)}
+			if ag.Report != nil {
+				info.Version = ag.Report.AgentVersion
+			}
+			v.AgentInfo = append(v.AgentInfo, info)
 		}
 		for _, h := range c.Hosts {
 			if ad := strings.TrimSpace(h.Address); ad != "" {

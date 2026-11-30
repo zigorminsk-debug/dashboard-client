@@ -8,11 +8,14 @@ import (
 	"os/exec"
 	"path/filepath"
 	"regexp"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
@@ -228,6 +231,7 @@ var allowedCommands = map[string]string{
 	"reboot-cancel":   "Отмена перезагрузки",
 	"flush-dns":       "Сброс кэша DNS",
 	"refresh":         "Обновление данных",
+	"update-agent":    "Обновление агента",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
@@ -250,6 +254,9 @@ func (a *App) queueCommandLocked(agentID, action, arg string) (*CommandLog, erro
 	}
 	if rec.Report != nil && !rec.Report.CommandsEnabled {
 		return nil, fmt.Errorf("удалённые команды не поддерживаются или запрещены на этом сервере (нужен агент 1.0.3+ и TLS)")
+	}
+	if action == "update-agent" && rec.Report != nil && !agentCanUpdateCmd(rec.Report.AgentVersion) {
+		return nil, fmt.Errorf("агент %s ещё не умеет обновляться по команде (это появилось в 1.0.12). Он обновится сам: через 2 минуты после запуска службы и затем каждые 6 часов — перезапустите службу NetMonitorAgent на сервере или переустановите агент", rec.Report.AgentVersion)
 	}
 	cmd := &PendingCommand{Command: report.Command{ID: newID(), Action: action, Arg: arg}, AgentID: agentID, Created: time.Now()}
 	a.commands = append(a.commands, cmd)
@@ -321,6 +328,68 @@ func (a *App) storeResultsLocked(rec *AgentRec, results []report.CommandResult) 
 		}
 		a.logLocked("info", rec.ClientID, fmt.Sprintf("Команда %s на %s %s", allowedCommands[r.Action], rec.Hostname, state), trimRunes(r.Output, 300))
 	}
+}
+
+// minUpdateCmd is the first agent version that runs "update-agent".
+const minUpdateCmd = "1.0.12"
+
+func agentCanUpdateCmd(ver string) bool {
+	return ver != "" && !updater.Newer(minUpdateCmd, ver)
+}
+
+// agentOutdated: the agent is older than this NetMonitor (agents and
+// NetMonitor are released together, so this is the version to update to).
+func agentOutdated(ver string) bool {
+	return ver != "" && !updater.IsDev() && updater.Newer(version.Version, ver)
+}
+
+// apiUpdateAgents queues "update-agent" for every outdated agent that can
+// run it ("Агенты" → «Обновить все агенты»).
+func (a *App) apiUpdateAgents(w http.ResponseWriter) {
+	out := struct {
+		Queued  []string `json:"queued"`
+		Old     []string `json:"old"`     // too old for the command: they update themselves every 6 h
+		NoCmd   []string `json:"noCmd"`   // remote commands are off or no TLS
+		Offline []string `json:"offline"` // will get the command when back online
+		Target  string   `json:"target"`
+	}{Queued: []string{}, Old: []string{}, NoCmd: []string{}, Offline: []string{}, Target: version.Version}
+	a.mu.Lock()
+	stale := agentStale(a.data.Settings)
+	for _, rec := range a.agents {
+		if rec.isZabbix() || rec.Report == nil || !agentOutdated(rec.Report.AgentVersion) {
+			continue
+		}
+		name := rec.Hostname + " (" + rec.Report.AgentVersion + ")"
+		switch {
+		case !agentCanUpdateCmd(rec.Report.AgentVersion):
+			out.Old = append(out.Old, name)
+			continue
+		case !rec.Report.CommandsEnabled:
+			out.NoCmd = append(out.NoCmd, name)
+			continue
+		}
+		dup := false
+		for _, c := range a.commands {
+			if c.AgentID == rec.ID && c.Action == "update-agent" {
+				dup = true
+			}
+		}
+		if !dup {
+			if _, err := a.queueCommandLocked(rec.ID, "update-agent", ""); err != nil {
+				continue
+			}
+		}
+		out.Queued = append(out.Queued, name)
+		if time.Since(rec.LastSeen) > stale {
+			out.Offline = append(out.Offline, name)
+		}
+	}
+	a.mu.Unlock()
+	a.requestAgentSave()
+	for _, l := range [][]string{out.Queued, out.Old, out.NoCmd, out.Offline} {
+		sort.Strings(l)
+	}
+	writeJSON(w, out)
 }
 
 func (a *App) apiAgentCommand(w http.ResponseWriter, r *http.Request, id string) {

@@ -403,3 +403,8 @@ table.bk .mono { overflow-wrap: anywhere; }
 .g-sec dt { font-weight: 600; margin-top: 10px; }
 .g-sec dd { margin: 4px 0 0 0; color: var(--muted); }
 @media (max-width: 900px) { .guide { grid-template-columns: 1fr; } .g-toc { position: static; } }
+
+/* service picker in the "restart service" dialog */
+.svc-pick { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 12px; max-height: 220px; overflow: auto; }
+.svc-pick .btn { flex-direction: column; align-items: flex-start; gap: 0; text-align: left; white-space: normal; max-width: 100%; line-height: 1.35; padding-top: 4px; padding-bottom: 4px; }
+.svc-pick .svc-n { color: var(--muted); font-size: 11px; }
