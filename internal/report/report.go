@@ -98,6 +98,11 @@ type Report struct {
 	Temps         []float64  `json:"temps,omitempty"`
 	CollectedAt   time.Time  `json:"collectedAt"`
 	Errors        []string   `json:"errors,omitempty"`
+	// Partial: a quick report without the heavy part (OS, S.M.A.R.T., event
+	// log, services, backups, Hyper-V) — the first report of a newly
+	// installed agent (1.0.17+) and the installer's connection check. The
+	// server keeps the heavy data of the previous report for it.
+	Partial bool `json:"partial,omitempty"`
 
 	// Backups lists folder backups (tasks from the administrator) and
 	// auto-detected backup software (Windows Server Backup, Veeam).

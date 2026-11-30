@@ -18,6 +18,11 @@ type LinkState struct {
 	Failures int       `json:"failures"`
 	LastErr  string    `json:"lastErr,omitempty"`
 	SentTo   string    `json:"sentTo,omitempty"`
+	// EverOK: the last delivery ever, kept across restarts (1.0.17). An agent
+	// that has never delivered a report starts with a quick partial report.
+	EverOK time.Time `json:"everOk,omitempty"`
+	// Hint: the error explained (ExplainSendError) for «status».
+	Hint string `json:"hint,omitempty"`
 }
 
 func linkPath() string { return filepath.Join(Dir(), "link.json") }

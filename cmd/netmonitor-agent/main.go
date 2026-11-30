@@ -32,6 +32,10 @@ const usage = `NetMonitor Agent %s
   NetMonitorAgent.exe uninstall удалить службу
   NetMonitorAgent.exe status    состояние службы и настройки
   NetMonitorAgent.exe test      собрать данные и отправить один отчёт
+  NetMonitorAgent.exe check     [--server ...] [--key ...] [--fp ...]
+                                быстро проверить связь с NetMonitor и объяснить ошибку
+                                (код выхода: 0 — связь есть, 3 — нет ответа, 4 — DNS,
+                                5 — отпечаток, 6 — ключ, 7 — не NetMonitor/протокол)
   NetMonitorAgent.exe collect   вывести собранные данные (JSON)
   NetMonitorAgent.exe run       работать в консоли (отладка)
   NetMonitorAgent.exe update    проверить и установить обновление
@@ -127,8 +131,32 @@ func main() {
 		r := col.Collect(time.Minute, cfg.Name)
 		fmt.Printf("Отправка на %s…\n", agent.NormalizeServer(cfg.Server))
 		reply, err := cfg.Send(r)
-		check(err)
+		if err != nil {
+			_, hint := agent.ExplainSendError(err, agent.NormalizeServer(cfg.Server))
+			fmt.Println("Ошибка:", hint)
+			os.Exit(1)
+		}
 		fmt.Printf("Успешно. Сервер принял отчёт (клиент: %s, интервал %d с).\n", orDash(reply.Client), reply.Interval)
+	case "check":
+		// used by the installer right after installation (agent.iss): one
+		// quick partial report — the agent appears in NetMonitor at once —
+		// and an explanation of what is wrong if it is not delivered
+		cfg, err := agent.LoadConfig()
+		check(err)
+		applyFlags("check", cfg, args)
+		cfg.DryRun()
+		srv := agent.NormalizeServer(cfg.Server)
+		fmt.Printf("Проверка связи с %s…\n", orDash(srv))
+		r := agent.NewCollector(make(chan struct{})).CollectLight(cfg.Name)
+		reply, err := cfg.Send(r)
+		code, hint := agent.ExplainSendError(err, srv)
+		if err == nil {
+			hint = fmt.Sprintf("сервер принял отчёт (клиент: %s)", orDash(reply.Client))
+		}
+		agent.SetupLog(false)
+		log.Printf("Проверка связи с %s: %s", orDash(srv), hint)
+		fmt.Println(hint)
+		os.Exit(code)
 	case "update":
 		agent.SetupLog(true)
 		updated, err := agent.SelfUpdate()
@@ -224,6 +252,9 @@ func printStatus() {
 		}
 		if l.LastErr != "" {
 			fmt.Printf("Ошибка:    %s (неудачных попыток подряд: %d, последняя %s)\n", l.LastErr, l.Failures, l.LastTry.Local().Format("15:04:05"))
+			if l.Hint != "" && l.Hint != l.LastErr {
+				fmt.Println("Причина:  ", l.Hint)
+			}
 			fmt.Println("           Журнал:", filepath.Join(agent.Dir(), "agent.log"))
 		}
 	}

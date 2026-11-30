@@ -68,6 +68,9 @@ func (c *Config) httpClient() *http.Client {
 				want := strings.ToLower(strings.ReplaceAll(c.Fingerprint, ":", ""))
 				if want == "" {
 					c.Fingerprint = fp
+					if c.dryRun {
+						return nil
+					}
 					if err := c.Save(); err == nil {
 						log.Printf("Сохранён отпечаток сертификата сервера: %s", fp)
 					}
@@ -156,6 +159,19 @@ func Run(stop <-chan struct{}) error {
 	failures := 0
 	var pending []report.CommandResult // command results not yet delivered
 	link := LinkState{Version: version.Version, Started: time.Now()}
+	if prev := LoadLink(); prev != nil {
+		link.EverOK = prev.EverOK
+		if link.EverOK.IsZero() {
+			link.EverOK = prev.LastOK // written by agents ≤ 1.0.16
+		}
+	}
+	// A newly installed agent has never reached the server: its first reports
+	// are partial (no PowerShell, a few milliseconds) so that it appears in
+	// NetMonitor within seconds; the full report follows right after.
+	fresh := link.EverOK.IsZero()
+	if fresh {
+		log.Printf("Первый запуск: быстрый отчёт без тяжёлых данных, затем полный")
+	}
 	restart := false // an update was installed by command: restart once its result is delivered
 	var firstFail time.Time
 	var lastErr string
@@ -188,7 +204,12 @@ func Run(stop <-chan struct{}) error {
 		if c2, err := LoadConfig(); err == nil {
 			cfg = c2
 		}
-		rep := col.Collect(time.Duration(cfg.HeavyMin)*time.Minute, cfg.Name)
+		var rep *report.Report
+		if fresh {
+			rep = col.CollectLight(cfg.Name)
+		} else {
+			rep = col.Collect(time.Duration(cfg.HeavyMin)*time.Minute, cfg.Name)
+		}
 		rep.CommandsEnabled = cfg.CommandsAllowed()
 		rep.CommandResults = pending
 		rep.Probes = prober.Results()
@@ -207,10 +228,12 @@ func Run(stop <-chan struct{}) error {
 		}
 		reply, err := fo.send(cfg.SendTo, NormalizeServer(cfg.Server), standbys, failures, rep)
 		link.LastTry, link.SentTo = time.Now(), NormalizeServer(cfg.Server)
+		hint := ""
 		if err != nil {
-			link.Failures, link.LastErr = failures+1, err.Error()
+			_, hint = ExplainSendError(err, NormalizeServer(cfg.Server))
+			link.Failures, link.LastErr, link.Hint = failures+1, err.Error(), hint
 		} else {
-			link.Failures, link.LastErr, link.LastOK = 0, "", link.LastTry
+			link.Failures, link.LastErr, link.Hint, link.LastOK, link.EverOK = 0, "", "", link.LastTry, link.LastTry
 		}
 		saveLink(link)
 		quick := false
@@ -221,7 +244,7 @@ func Run(stop <-chan struct{}) error {
 			lastErr = err.Error()
 			failures++
 			if failures == 1 || failures%10 == 0 {
-				log.Printf("Ошибка отправки отчёта (%d): %v", failures, err)
+				log.Printf("Ошибка отправки отчёта (%d) на %s: %s", failures, NormalizeServer(cfg.Server), hint)
 			}
 			watch.failed(err, rep.Hostname, client, time.Now())
 		} else {
@@ -230,6 +253,11 @@ func Run(stop <-chan struct{}) error {
 			}
 			failures = 0
 			pending = nil
+			if fresh {
+				fresh = false
+				log.Printf("Сервер NetMonitor принял первый отчёт (клиент: %s). Сбор полных данных…", orNone(reply.Client))
+				quick = true // the full report right away
+			}
 			if restart {
 				log.Printf("Перезапуск после обновления")
 				return ErrRestart
@@ -366,4 +394,11 @@ func selfUpdate() (string, bool, error) {
 	}
 	log.Printf("Агент обновлён до версии %s, перезапуск", rel.Version())
 	return rel.Version(), true, nil
+}
+
+func orNone(s string) string {
+	if s == "" {
+		return "не назначен"
+	}
+	return s
 }

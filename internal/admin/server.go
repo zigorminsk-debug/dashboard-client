@@ -379,6 +379,9 @@ type agentSummary struct {
 	// Hyper-V host: virtual machines, running
 	VMs   int `json:"vms,omitempty"`
 	VMsUp int `json:"vmsUp,omitempty"`
+	// Partial: only the quick first report so far (agent 1.0.17+): the full
+	// data (OS, disks' health, services…) arrives within a few minutes
+	Partial bool `json:"partial,omitempty"`
 }
 
 type clientView struct {
@@ -401,6 +404,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	if rep := r.Report; rep != nil {
 		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
 		v.VMs, v.VMsUp = vmSummary(rep.HyperV)
+		v.Partial = rep.Partial
 		for _, d := range rep.Disks {
 			if d.FreePct < v.DiskMinPct {
 				v.DiskMinPct, v.DiskMin = d.FreePct, d.Mount
@@ -612,7 +616,72 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 		"downloadUrl": agentSetupURL(),
 		"rejected":    a.rejectedListLocked(time.Now()),
 		"setupName":   agentSetupName(),
+		"addresses":   agentAddresses(s.PublicAddress, ips),
 	}
+}
+
+type agentAddr struct {
+	IP    string `json:"ip"`
+	Title string `json:"title"`
+}
+
+// agentAddresses: every address agents may use to reach this computer — the
+// external one from the settings, VPN adapters, then the other adapters — so
+// that the install command can use the one visible from the client's server
+// (1.0.17; before, only the first VPN address was offered).
+func agentAddresses(public string, ips []string) []agentAddr {
+	var out []agentAddr
+	seen := map[string]bool{}
+	add := func(ip, title string) {
+		if ip != "" && !seen[ip] {
+			seen[ip] = true
+			out = append(out, agentAddr{ip, title})
+		}
+	}
+	add(public, "внешний адрес из настроек")
+	for _, v := range vpn.Detect() {
+		t := v.Title
+		if v.Name != "" && v.Name != v.Title {
+			t += " (" + v.Name + ")"
+		}
+		add(v.IP, "VPN: "+t)
+	}
+	for _, s := range ips {
+		p := strings.SplitN(s, " ", 2)
+		t := ""
+		if len(p) == 2 {
+			t = strings.Trim(p[1], "()")
+		}
+		add(p[0], t)
+	}
+	return out
+}
+
+// tlsErrLog receives the error log of the agent port. A Go client that
+// rejects the certificate (an agent or a workstation with the pinned
+// fingerprint of another NetMonitor — reinstalled, moved, the standby)
+// closes the handshake with «bad certificate»; before 1.0.17 such an agent
+// was invisible on the server.
+type tlsErrLog struct{ a *App }
+
+func (w tlsErrLog) Write(p []byte) (int, error) {
+	s := string(p)
+	i := strings.Index(s, "TLS handshake error from ")
+	if i < 0 || !strings.Contains(s, "bad certificate") {
+		return len(p), nil
+	}
+	rest := s[i+len("TLS handshake error from "):]
+	if j := strings.Index(rest, ": "); j > 0 {
+		rest = rest[:j]
+	}
+	host, _, err := net.SplitHostPort(strings.TrimSpace(rest))
+	if err != nil {
+		return len(p), nil
+	}
+	w.a.mu.Lock()
+	w.a.noteRejectedLocked(host, "", "", rejectCert, time.Now())
+	w.a.mu.Unlock()
+	return len(p), nil
 }
 
 func (a *App) settingsJSON() Settings {
@@ -1215,7 +1284,7 @@ func (a *App) restartAgentServer() {
 		return
 	}
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", s.AgentPort), Handler: a.agentHandler(), ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 60 * time.Second,
-		ErrorLog: log.New(io.Discard, "", 0)} // ignore TLS noise from port scanners
+		ErrorLog: log.New(tlsErrLog{a}, "", 0)} // TLS noise from port scanners is ignored, agents rejecting the certificate are noted
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		log.Printf("agent server: %v", err)

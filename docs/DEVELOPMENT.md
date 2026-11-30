@@ -225,7 +225,29 @@ TestHyperVAlerts, TestVMsText.
 Выпущено v1.0.10 (пункт 9). В 1.0.11 вошло:
 - [x] Радар: агент на сервере из списка узлов рисуется одной точкой с сервером (раньше IP 26.x был в двух местах).
 
-Выпущено v1.0.15. Ветка после 1.0.15 (будет 1.0.16):
+Выпущено v1.0.16. Ветка после 1.0.16 (будет 1.0.17):
+- [x] Владелец: «15 версия, разворачиваю агента на новом сервере, а он не появляется в списке агентов». Сервер
+      заносит в список любой дошедший отчёт (или в «Отклонённые» при неверном ключе/JSON) — значит, отчёт не
+      доходил. Возможные причины без следов на сервере: адрес в команде установки = первый VPN-адрес ПК
+      (Radmin 26.x при пустом PublicAddress, `agentInfoLocked`), а новый сервер не в этой VPN; брандмауэр;
+      отпечаток другого сервера (TLS-ошибки агентского порта шли в io.Discard); первый отчёт ждал тяжёлого
+      сбора (PowerShell 120 с + Hyper-V 150 с). Сделано:
+      `internal/agent/explain.go` — `ExplainSendError(err, server)` → код (LinkOK=0, NotSet=2, Unreachable=3,
+      DNS=4, Cert=5, Key=6, Protocol=7, Other=8) и подсказка; используется в agent.log, `status` (link.json
+      `hint`), `test` и новой команде **`check`** (быстрый частичный отчёт без сохранения конфига —
+      `Config.DryRun()`, код выхода = код причины). `installer/agent.iss`: `CurStepChanged(ssPostInstall)` (не
+      в тихом режиме) запускает `check` с параметрами мастера и показывает `CheckMessage(code)`.
+      Частичный первый отчёт: `Report.Partial`, `Collector.CollectLight`; в `Run` — пока `LinkState.EverOK`
+      пуст (ни одной доставки за всё время; для ≤1.0.16 берётся прежний LastOK), отчёты лёгкие, после первой
+      доставки — сразу полный (`quick`). Сервер: `keepHeavy` в handleReport сохраняет тяжёлые поля прошлого
+      отчёта для частичного (тревоги не закрываются); `agentSummary.Partial` → значок «сбор данных…».
+      `tlsErrLog` (ErrorLog агентского порта) ловит «bad certificate» → `noteRejectedLocked(ip, "", "",
+      rejectCert)`. `agentInfo.addresses` (`agentAddresses`: внешний, VPN, локальные) → выбор адреса в
+      `installGuide` (app.js: agentAddrs/agentAddrChosen/installCmds, localStorage `nm.agentAddr`), блок
+      «Агент не появляется в списке?». Тесты: explain_test.go, agentlink_test.go.
+- [ ] Узнать у владельца, что показал `check`/установщик на новом сервере, и закрыть вопрос.
+
+Выпущено v1.0.15. Ветка после 1.0.15 (вошло в 1.0.16):
 - [x] Владелец: «звук радара сделай погромче, на максимуме еле слышно». В `Sonar` (radar.js) master → компрессор
       (DynamicsCompressor) → limiter → выход; `GAIN_MAX = 2.4`, громкость пинга/эха поднята, по умолчанию 0.7.
       Замер в headless: было peak 0.20 / rms 0.029 на максимуме, стало peak ~1.0 (ограничено) / rms 0.24.

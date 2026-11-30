@@ -22,6 +22,8 @@ type rejectedReport struct {
 	logged  time.Time
 }
 
+const rejectCert = "агент (или рабочее место) отклонил сертификат этого NetMonitor: он установлен с отпечатком другого сервера — NetMonitor переустанавливали, перенесли или это резервный сервер"
+
 func (a *App) noteRejectedLocked(ip, host, ver, reason string, now time.Time) {
 	if a.rejected == nil {
 		a.rejected = map[string]*rejectedReport{}
@@ -44,8 +46,12 @@ func (a *App) noteRejectedLocked(ip, host, ver, reason string, now time.Time) {
 		if who == "" {
 			who = "без имени"
 		}
+		fix := "проверьте ключ в настройках агента (NetMonitorAgent.exe config --key …) — его можно скопировать в карточке клиента, вкладка «Агент мониторинга»."
+		if reason == rejectCert {
+			fix = "переустановите агент командой из карточки клиента (вкладка «Агент мониторинга», в ней отпечаток этого сервера) или выполните на сервере клиента NetMonitorAgent.exe config --server АДРЕС без --fp — отпечаток запомнится заново."
+		}
 		a.logLocked("warning", "", "Отклонён отчёт агента "+who+" ("+ip+")",
-			"Причина: "+reason+". Агент не будет на связи, пока это не исправить: проверьте ключ в настройках агента (NetMonitorAgent.exe config --key …) — его можно скопировать в карточке клиента, вкладка «Агент мониторинга».")
+			"Причина: "+reason+". Агент не будет на связи, пока это не исправить: "+fix)
 	}
 }
 
@@ -68,7 +74,7 @@ func (a *App) rejectedListLocked(now time.Time) []rejectedReport {
 		}
 		ok := false
 		for _, ag := range a.agents {
-			if strings.EqualFold(ag.Hostname, r.Host) && ag.LastSeen.After(r.At) {
+			if (strings.EqualFold(ag.Hostname, r.Host) || (r.Host == "" && ag.RemoteAddr == r.IP)) && ag.LastSeen.After(r.At) {
 				ok = true
 			}
 		}
