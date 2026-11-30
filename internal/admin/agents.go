@@ -30,6 +30,10 @@ type AgentRec struct {
 	MemHistory    []float64      `json:"memHistory"`
 	Commands      []*CommandLog  `json:"commands,omitempty"`
 	Forecasts     []DiskForecast `json:"forecasts,omitempty"`
+	// Net is the internet channel measured by the agent (isp.go), NetOutages
+	// the outages of the channel (the last 400 days).
+	Net        *NetNow            `json:"net,omitempty"`
+	NetOutages []report.NetOutage `json:"netOutages,omitempty"`
 	// Source "zabbix": the data is polled from a Zabbix agent of the host
 	// HostID (zabbix.go), not reported by NetMonitor Agent.
 	Source     string `json:"source,omitempty"`
@@ -131,6 +135,7 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 	rec.CPUHistory = appendCap(rec.CPUHistory, r.CPU, 120)
 	rec.MemHistory = appendCap(rec.MemHistory, r.MemPct, 120)
 	a.recordAgentHistoryLocked(rec, now)
+	a.recordNetLocked(rec, r, now)
 	if len(r.CommandResults) > 0 {
 		a.storeResultsLocked(rec, r.CommandResults)
 	}
@@ -291,6 +296,19 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 		case s.DiskWarnPct > 0 && d.FreePct < s.DiskWarnPct:
 			raise("disk:"+d.Mount, "warning", "мало места на "+d.Mount,
 				fmt.Sprintf("Свободно %s из %s (%.1f%%)", gb(d.Free), gb(d.Total), d.FreePct))
+		}
+	}
+	if n := rec.Net; n != nil && !n.Blocked && n.Min15 >= 10 {
+		thr := ispLossThreshold(s)
+		active := false
+		for _, al := range a.alerts {
+			if al.Key == prefix+"isploss" && al.Active {
+				active = true
+			}
+		}
+		if thr < 100 && (n.Loss15 >= thr || (active && n.Loss15 >= thr/2)) {
+			raise("isploss", "warning", fmt.Sprintf("потери в интернет-канале %.0f%%", n.Loss15),
+				fmt.Sprintf("За последние 15 минут не прошло %.1f%% соединений с контрольными адресами в интернете, средняя задержка %.0f мс. Проверьте канал провайдера и роутер; отчёт для провайдера — «Отчёты» → «Качество интернета».", n.Loss15, n.Ms15))
 		}
 	}
 	for _, p := range r.PhysDisks {

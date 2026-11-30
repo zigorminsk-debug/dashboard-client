@@ -666,6 +666,9 @@ func (a *App) mergeHandback(hb *handback) *foReturnInfo {
 		if old != nil {
 			// keep the command log and the event cursors of the main server
 			r.Commands = old.Commands
+			for _, o := range old.NetOutages { // internet outages seen by either server
+				r.NetOutages = mergeOutage(r.NetOutages, o)
+			}
 			if old.LastEventTime.After(r.LastEventTime) {
 				r.LastEventTime = old.LastEventTime
 			}

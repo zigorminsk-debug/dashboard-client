@@ -296,6 +296,12 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]bool{"ok": true})
 	case p == "history" && m == "GET":
 		a.apiHistory(w, r)
+	case p == "isp" && m == "GET":
+		a.apiISP(w, r)
+	case p == "isp/report" && m == "GET":
+		a.apiISPReport(w, r)
+	case p == "forecasts" && m == "GET":
+		a.apiForecasts(w)
 	case p == "report" && m == "GET":
 		a.apiMonthlyReport(w, r)
 	case p == "action" && m == "POST":

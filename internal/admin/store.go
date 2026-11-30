@@ -74,6 +74,9 @@ type Settings struct {
 	EventRulesOff     bool   `json:"eventRulesOff"`     // important Windows events: reboot, BSOD, disk ...
 	SQLBackupDays     int    `json:"sqlBackupDays"`
 	DiskForecastDays  int    `json:"diskForecastDays"`
+	// ISPLossPct: warning when the agent measures more than N% failed
+	// connections to the internet over 15 minutes (0 = 10%, 100+ = off).
+	ISPLossPct float64 `json:"ispLossPct"`
 
 	// Telegram bot.
 	TelegramCommands bool   `json:"telegramCommands"`

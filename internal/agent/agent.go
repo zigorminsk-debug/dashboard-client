@@ -146,6 +146,8 @@ func Run(stop <-chan struct{}) error {
 	prober, scanner := NewProber(), NewScanner()
 	go prober.Loop(stop)
 	go scanner.Loop(stop)
+	meter := newNetMeter()
+	go meter.Loop(stop)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
@@ -189,6 +191,7 @@ func Run(stop <-chan struct{}) error {
 		watch.attach(rep)
 		rep.FailoverCapable = true
 		cands.attach(rep)
+		meter.attach(rep, time.Now())
 		if failures > 0 {
 			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
 		}
@@ -214,6 +217,7 @@ func Run(stop <-chan struct{}) error {
 			}
 			failures = 0
 			pending = nil
+			meter.delivered()
 			watch.ok(rep.Hostname, time.Now())
 			if reply.WatchSet {
 				watch.apply(reply.Watch)
