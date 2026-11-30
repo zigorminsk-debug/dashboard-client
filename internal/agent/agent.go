@@ -307,7 +307,11 @@ func Run(stop <-chan struct{}) error {
 				}
 				if !(strings.HasPrefix(NormalizeServer(cfg.Server), "https://") && cfg.Fingerprint != "") {
 					for i := range reply.Probes {
-						reply.Probes[i].HW = nil // passwords of devices only over the pinned TLS channel
+						if h := reply.Probes[i].HW; h != nil {
+							// passwords of devices only over the pinned TLS channel:
+							// keep the task without them — the prober reports why
+							reply.Probes[i].HW = &report.HWProbe{Kind: h.Kind, Address: h.Address, Port: h.Port, Every: h.Every}
+						}
 					}
 				}
 				prober.Set(reply.Probes)

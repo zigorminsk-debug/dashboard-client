@@ -276,14 +276,25 @@ func (p *Prober) pollZabbix(it *probeItem, def report.Probe, res *report.ProbeRe
 	p.mu.Unlock()
 }
 
+// ErrHWInsecure: the agent talks to NetMonitor without the pinned certificate,
+// so it did not take the device password (agent.go strips it).
+var ErrHWInsecure = errors.New("агент не принял пароль устройства: он подключён к NetMonitor без закреплённого сертификата сервера (нужны адрес https:// и отпечаток /FP). " +
+	"Перенастройте агент командой с вкладки «Агент мониторинга» («Изменить настройки уже установленного агента») или переустановите его")
+
 // pollHW polls the hardware of a device (RAID, disks, sensors).
 func (p *Prober) pollHW(it *probeItem) {
 	p.mu.Lock()
 	def := *it.def.HW
 	p.mu.Unlock()
-	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
-	x, err := p.hw(ctx, def)
-	cancel()
+	var x *report.Hardware
+	var err error
+	if def.User == "" && def.Password == "" {
+		err = ErrHWInsecure // the password was dropped (Run): do not knock on the device
+	} else {
+		ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
+		x, err = p.hw(ctx, def)
+		cancel()
+	}
 	p.mu.Lock()
 	defer p.mu.Unlock()
 	it.hwBusy = false
@@ -298,7 +309,9 @@ func (p *Prober) pollHW(it *probeItem) {
 	if err != nil {
 		it.hwErr = err.Error()
 		var pe *hw.PinError
-		if err != hw.ErrAuth && !errors.As(err, &pe) {
+		if err == ErrHWInsecure {
+			it.hwNext = time.Now().Add(10 * time.Minute)
+		} else if err != hw.ErrAuth && !errors.As(err, &pe) {
 			it.hwNext = time.Now().Add(time.Minute) // network error: retry soon
 		} else if every < 30*time.Minute {
 			// a rejected password is not retried often: ESXi and BMCs lock

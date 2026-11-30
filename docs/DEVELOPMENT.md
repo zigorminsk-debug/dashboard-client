@@ -210,6 +210,12 @@ TestHyperVAlerts, TestVMsText.
   понижает важность), `hwsensor:`, `temp:hw:`, `snapshot:` (снимки старше 7 дней); категории в `watchsel.go`.
 - Связь ВМ ↔ хост: `Report.HardwareUUID` агента сравнивается с BIOS UUID ВМ из ESXi в обоих порядках байтов
   (`uuidForms`), `vmHostLocked` → «Работает на …» (`agentSummary.RunsOn`, `vmHost` в карточке агента).
+- Поиск в сети: `hw.Discover` (без логина: `RetrieveServiceContent` на /sdk, корень `/redfish/v1/`) из
+  `agent/lanscan.go` → `LanDevice.HW/HWProduct` → вкладка «Устройства», «Подключить RAID» = `POST /api/lan/{c}/hw`
+  {key, name, login, password} (`TestLanHardware`). Без закреплённого TLS агент оставляет пробу без пароля и
+  отвечает `ErrHWInsecure` (не стучится на устройство). Смена сертификата — сразу тревога `agent:<id>:hwpin`.
+  Месячный отчёт — `reportHW`. Записи оборудования не попадают в «Безопасность» (`isVirtual`).
+  Инструкция для пользователя — docs/RAID.md (держать в согласии с guide.js «raid»).
 - API: `POST /api/hw/test`, `POST /api/agents/{id}/hw-resetpin`. UI: `hwAgentPage`, `hwHTML`, `hwBadge`.
   Тесты: hw_test.go, admin/hardware_test.go, agent TestProberHW. Для ручной проверки удобно поднять поддельный
   ESXi из `esxiProps` в hw_test.go на `httptest` TLS-сервере.

@@ -311,6 +311,14 @@ func TestProberHW(t *testing.T) {
 	if r := p.Results(); r[0].HW != nil || r[0].HWErr != "connection refused" || calls.Load() != 2 {
 		t.Fatalf("error: %+v", r)
 	}
+	// no password (the channel is not pinned, agent.go dropped it): the
+	// device is not polled, the reason goes to NetMonitor
+	p.Set([]report.Probe{{ID: "e", Address: "192.168.1.10", Interval: 60, HW: &report.HWProbe{Kind: "esxi", Address: "192.168.1.10", Every: 300}}})
+	p.Tick(time.Now(), sem)
+	wait(func(it *probeItem) bool { return !it.hwBusy && it.hwErr != "" && !it.busy })
+	if r := p.Results(); r[0].HWErr != ErrHWInsecure.Error() || calls.Load() != 2 {
+		t.Fatalf("insecure: %+v calls %d", r, calls.Load())
+	}
 	// switched off
 	p.Set([]report.Probe{{ID: "e", Address: "192.168.1.10", Interval: 60}})
 	if r := p.Results(); len(r) == 1 && (r[0].HW != nil || r[0].HWErr != "") {

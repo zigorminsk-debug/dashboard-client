@@ -686,7 +686,7 @@ func (a *App) hwAgentHintLocked(h *Host, st *HostStatus, ag *AgentRec, now time.
 	msg := ""
 	switch {
 	case !s.AgentTLS:
-		msg = "опрос оборудования через агента требует TLS: включите «Шифрование TLS» в настройках приёма отчётов агентов — пароль устройства передаётся агенту только по защищённому каналу"
+		msg = "опрос оборудования через агента требует TLS: включите «Шифрование TLS» в Настройки → «Агенты на серверах клиентов» — пароль устройства передаётся агенту только по защищённому каналу"
 	case h.Login == "":
 		msg = "укажите логин и пароль устройства в карточке узла"
 	case ag != nil && ag.Report != nil && ag.Report.AgentVersion != "" && versionLess(ag.Report.AgentVersion, "1.0.20"):
