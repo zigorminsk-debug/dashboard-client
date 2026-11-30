@@ -383,6 +383,7 @@ const tgHelp = `<b>Команды NetMonitor</b>
 /vms [клиент] — виртуальные машины Hyper-V: что выключено или не отвечает
 /isp [клиент] — качество интернета за 7 дней
 /security — безопасность: подбор паролей, новые администраторы, шифровальщики
+/сроки [дней] — что истекает: лицензии, договоры, сертификаты, домены (по умолчанию 30 дней)
 /oncall — кто дежурит, график и эскалация
 /дежурю — взять дежурство на себя до конца смены (из личного чата сотрудника)
 /id — Chat ID этого чата (для списка сотрудников)
@@ -525,6 +526,9 @@ func (a *App) statusText(daily bool) string {
 		if lines := a.secDailyLinesLocked(now); len(lines) > 0 {
 			b.WriteString("\n🛡 Безопасность: " + html.EscapeString(strings.Join(lines, "; ")))
 		}
+		if lines := a.deadlineDailyLinesLocked(now); len(lines) > 0 {
+			b.WriteString("\n📅 Сроки на неделю: " + html.EscapeString(strings.Join(lines, "; ")))
+		}
 		if a.soundOff {
 			b.WriteString("\n🔇 Звук на ПК выключен")
 		}
@@ -637,6 +641,14 @@ func (a *App) tgCommand(text string) string {
 		return a.disksText()
 	case "/vms", "/vm", "/вм":
 		return a.vmsText(strings.Join(args, " "))
+	case "/deadlines", "/сроки", "/календарь":
+		days := 30
+		if len(args) > 0 {
+			if n, err := strconv.Atoi(args[0]); err == nil && n > 0 && n <= 3650 {
+				days = n
+			}
+		}
+		return a.deadlinesText(days)
 	case "/security", "/sec", "/безопасность":
 		return a.securityText()
 	case "/isp", "/интернет", "/канал":

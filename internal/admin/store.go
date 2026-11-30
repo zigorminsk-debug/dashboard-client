@@ -306,10 +306,12 @@ type Client struct {
 	// ChecksOff: groups of checks switched off by default for the client's
 	// servers (watchsel.go); IgnoreServices: services not to alert about on
 	// any server of the client (comma or new line separated).
-	ChecksOff      []string  `json:"checksOff,omitempty"`
-	IgnoreServices string    `json:"ignoreServices,omitempty"`
-	CreatedAt      time.Time `json:"createdAt"`
-	UpdatedAt      time.Time `json:"updatedAt"`
+	ChecksOff      []string `json:"checksOff,omitempty"`
+	IgnoreServices string   `json:"ignoreServices,omitempty"`
+	// Deadlines: licences, contracts, warranties… with reminders (deadlines.go)
+	Deadlines []Deadline `json:"deadlines,omitempty"`
+	CreatedAt time.Time  `json:"createdAt"`
+	UpdatedAt time.Time  `json:"updatedAt"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual

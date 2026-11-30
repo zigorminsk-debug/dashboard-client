@@ -131,6 +131,7 @@ type App struct {
 	lastDaily   string
 	expiry      map[string]ExpiryStatus
 	expiryWake  chan struct{}
+	deadlineAt  time.Time // last run of deadlineAlertsLocked
 	history     *History
 	commands    []*PendingCommand
 

@@ -174,6 +174,7 @@ function renderShell() {
   $('#nav-alerts').textContent = active.length || '';
   const ag = st.agents || [];
   const ni = $('#nav-incidents'); if (ni) ni.textContent = st.incidents || '';
+  const nd = $('#nav-deadlines'); if (nd) nd.textContent = st.deadlines || '';
   $('#nav-agents').textContent = ag.length ? ag.filter(a => a.online).length + '/' + ag.length : '';
   $('#nav-update').textContent = st.update?.available ? 'new' : '';
   // VPN adapters of this computer and VPNs required by hosts
@@ -433,7 +434,7 @@ views.client = {
     $$('#modal [data-m]').forEach(b => b.onclick = () => { closeModal(); act(() => api('POST', `clients/${c.id}/pause`, { paused: true, minutes: +b.dataset.m }), 'Включён режим обслуживания').then(() => this.refresh(true)); });
   },
   renderLive() {
-    const { client: c, hosts, agents, events, incidents, expiry, maintenance, maintActive } = this.d;
+    const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive } = this.d;
     const cv = (S.st?.clients || []).find(x => x.id === c.id);
     const s = cv ? clientState(cv) : 'unknown';
     $('#cl-title').innerHTML = `<span class="dot ${s === 'down' ? 'down' : s === 'ok' ? 'up' : s === 'warn' ? 'warn' : ''}"></span> ${esc(c.name)} ${c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий приоритет</span>' : ''}`;
@@ -447,6 +448,7 @@ views.client = {
       html += al.map(alertHTML).join('');
       html += hostsOverview(hosts || [], agents || [], c);
       if (agents?.length) html += `<div class="card"><h2>Серверы с агентом</h2>${agentTable(agents, false)}</div>`;
+      if (typeof deadlinesCard === 'function') html += deadlinesCard(c.id, deadlines);
       html += expiryCard(expiry);
       if (maintenance?.length) html += `<div class="card"><h2>Плановые окна обслуживания</h2><div class="small">${maintenance.map(esc).join('<br>')}</div></div>`;
     } else if (this.tab === 'map') {
@@ -469,6 +471,10 @@ views.client = {
     $$('#cl-live [data-node]').forEach(n => n.onclick = () => hostInfo(hosts.find(h => h.id === n.dataset.node)));
     bindQuick('#cl-live');
     bindComments('#cl-live', () => this.refresh());
+    if ($('#dl-add')) {
+      $('#dl-add').onclick = () => dlEdit(c.id, null, () => this.refresh(true));
+      dlBind('#dl-card', deadlines || [], () => this.refresh(true));
+    }
     const ec = $('#exp-check'); if (ec) ec.onclick = () => act(() => api('POST', 'expiry/check'), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 5000));
     bindAlerts('#cl-live');
     bindAgentRows('#cl-live');

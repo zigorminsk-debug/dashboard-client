@@ -322,6 +322,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAgentCommand(w, r, seg[1])
 	case seg[0] == "backups":
 		a.apiBackups(w, r, strings.Join(seg[1:], "/"))
+	case seg[0] == "deadlines":
+		a.apiDeadlines(w, r, seg)
+	case p == "deadlines.ics" && m == "GET":
+		a.apiDeadlinesICS(w, r)
 	case p == "expiry/check" && m == "POST":
 		go a.runExpiryChecks(true)
 		writeJSON(w, map[string]bool{"ok": true})
@@ -582,6 +586,7 @@ func (a *App) stateJSON() interface{} {
 		"onCall":    a.onCallSummaryLocked(now),
 		"heartbeat": a.heartbeat,
 		"incidents": a.openIncidentCountLocked(),
+		"deadlines": a.deadlinesDueLocked(now),
 		"standby":   a.standbyCopyLocked(),
 	}
 }
@@ -774,7 +779,8 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 		desc = ""
 	}
 	writeJSON(w, map[string]interface{}{"client": c, "hosts": hosts, "agents": agents, "events": events,
-		"incidents": incidents, "expiry": a.clientExpiryLocked(id), "maintenance": maint, "maintActive": desc})
+		"incidents": incidents, "expiry": a.clientExpiryLocked(id),
+		"deadlines": a.calendarLocked(id, time.Now()), "maintenance": maint, "maintActive": desc})
 }
 
 func (a *App) openIncidentCountLocked() int {
@@ -1004,6 +1010,7 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		c.CreatedAt = old.CreatedAt
 		c.AgentKey = old.AgentKey
 		c.Paused, c.PausedUntil = old.Paused, old.PausedUntil
+		c.Deadlines = old.Deadlines // edited in «Сроки», not in the client form
 		*old = c
 		// reset schedule so that changes take effect immediately
 		for _, h := range c.Hosts {

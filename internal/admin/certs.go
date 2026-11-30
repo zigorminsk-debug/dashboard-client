@@ -439,6 +439,10 @@ func (a *App) runExpiryChecks(force bool) {
 	}
 	now := time.Now()
 	a.mu.Lock()
+	if force || now.Sub(a.deadlineAt) >= 10*time.Minute {
+		a.deadlineAt = now
+		a.deadlineAlertsLocked(now)
+	}
 	s := a.data.Settings
 	certEvery := time.Duration(s.CertCheckHours) * time.Hour
 	var jobs []job
