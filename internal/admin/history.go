@@ -145,7 +145,9 @@ func (h *History) QueryRes(key string, from, to time.Time, res int) []HView {
 	fu, tu := from.Unix()-histRes[res].step, to.Unix()
 	for _, p := range s.R[res] {
 		if p.T >= fu && p.T < tu {
-			out = append(out, HView{T: p.T, Avg: round2(p.Avg()), Max: round2(float64(p.Max)), N: p.N})
+			// 4 decimals: the averages are used in calculations (availability
+			// 0.9839 must not become 0.98 — that is −0.4% for a whole hour)
+			out = append(out, HView{T: p.T, Avg: round4(p.Avg()), Max: round4(float64(p.Max)), N: p.N})
 		}
 	}
 	return out
@@ -302,3 +304,4 @@ func Forecast(pts []HView, current, limit float64, now time.Time) (time.Duration
 }
 
 func round2(v float64) float64 { return math.Round(v*100) / 100 }
+func round4(v float64) float64 { return math.Round(v*10000) / 10000 }
