@@ -1,0 +1,23 @@
+name: SHA256SUMS 1.0.25 для подписи (временная)
+on:
+  push:
+    branches: ['arena/b2c0e038-dashboard-client']
+    paths: ['.github/workflows/sums.yml']
+permissions:
+  contents: write
+jobs:
+  sums:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Скачать SHA256SUMS.txt из черновика 1.0.25
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          mkdir -p out
+          gh api -H "Accept: application/octet-stream" "repos/${{ github.repository }}/releases/assets/818045566" > out/SHA256SUMS.txt
+          echo "::notice::$(sha256sum out/SHA256SUMS.txt)"
+          head -1 out/SHA256SUMS.txt
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SHA256SUMS-1.0.25
+          path: out/SHA256SUMS.txt
+          retention-days: 7
