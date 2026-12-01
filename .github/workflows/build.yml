@@ -232,3 +232,26 @@ jobs:
             --title "NetMonitor $VERSION" \
             --notes-file notes.md \
             --target "$GITHUB_SHA"
+          if [ -n "$draft" ]; then
+            # у черновика на странице релиза нет ссылок на файлы: прямая ссылка
+            # на SHA256SUMS.txt (работает, когда вы вошли в GitHub) и копия
+            # файла в артефактах этой сборки
+            url=$(gh release view "v$VERSION" --json assets --jq '.assets[]|select(.name=="SHA256SUMS.txt")|.url' 2>/dev/null || true)
+            {
+              cat notes.md
+              echo
+              echo "### Подпись (для администратора)"
+              echo "Скачать SHA256SUMS.txt этого черновика: ${url:-вкладка Actions → эта сборка → Artifacts}"
+              echo "Если ссылка не открывается: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID → Artifacts → **SHA256SUMS-$VERSION** (zip с тем же файлом)."
+              echo "Перетащите SHA256SUMS.txt на NetMonitor.exe (флешка с ключом вставлена) — должно появиться «Релиз $VERSION подписан…»; прикрепите SHA256SUMS.txt.sig к этому черновику и нажмите Publish release."
+            } > notes-draft.md
+            gh release edit "v$VERSION" --notes-file notes-draft.md || true
+          fi
+
+      - name: SHA256SUMS.txt для подписи
+        if: needs.version.outputs.release == 'true'
+        uses: actions/upload-artifact@v7
+        with:
+          name: SHA256SUMS-${{ env.VERSION }}
+          path: dist/SHA256SUMS.txt
+          retention-days: 30
