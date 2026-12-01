@@ -48,6 +48,12 @@ type LanDevice struct {
 	SNMPProduct string `json:"snmpProduct,omitempty"` // "APC Smart-UPS 1500", "HP LaserJet MFP M428fdn"
 	New         bool   `json:"new,omitempty"`         // appeared after the first scan, not yet reviewed
 	Note        string `json:"note,omitempty"`        // administrator's note
+	// SeenBy: IDs of the agents whose scans found the device (1.0.25). When an
+	// agent leaves the client, the devices only it saw leave with it.
+	SeenBy []string `json:"seenBy,omitempty"`
+	// Orphan: found before 1.0.25 (no SeenBy) by an agent that has left the
+	// client; removed unless another agent of the client sees it (lanOrphanTTL).
+	Orphan *time.Time `json:"orphan,omitempty"`
 }
 
 // LanState is the device inventory of one client.
@@ -306,6 +312,10 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 			}
 		}
 		x.IP, x.Ms, x.LastSeen, x.Agent, x.Zabbix = d.IP, d.Ms, now, rec.Hostname, d.Zabbix
+		x.Orphan = nil
+		if !containsStr(x.SeenBy, rec.ID) {
+			x.SeenBy = append(x.SeenBy, rec.ID)
+		}
 		if d.HW != "" || !agentKnowsHW(rec) {
 			x.HW, x.HWProduct = d.HW, d.HWProduct // an older agent does not look: keep what was found
 		} else {
@@ -334,6 +344,7 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 		}
 	}
 	ls.Devices = keep
+	a.pruneLanOrphansLocked(c.ID, now)
 	ls.Scans++
 	ls.LastScan, ls.Nets = now, r.LanNets
 	sortLan(ls.Devices)
@@ -407,6 +418,7 @@ type lanAgentInfo struct {
 	Online   bool      `json:"online"`
 	LastSeen time.Time `json:"lastSeen"`
 	Global   bool      `json:"global"` // installed with the common key
+	Remote   string    `json:"remote,omitempty"`
 }
 
 type lanView struct {
@@ -432,6 +444,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		writeErr(w, 404, "клиент не найден")
 		return
 	}
+	a.pruneLanOrphansLocked(c.ID, time.Now())
 	ls := a.lan[c.ID]
 	if ls == nil {
 		ls = &LanState{Devices: []*LanDevice{}}
@@ -451,7 +464,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		}
 		for _, ag := range a.clientAgentsLocked(c.ID) {
 			v.Agents = append(v.Agents, ag.Hostname)
-			info := lanAgentInfo{ID: ag.ID, Name: ag.Hostname, LastSeen: ag.LastSeen, Global: ag.ViaGlobalKey,
+			info := lanAgentInfo{ID: ag.ID, Name: ag.Hostname, LastSeen: ag.LastSeen, Global: ag.ViaGlobalKey, Remote: ag.RemoteAddr,
 				Online: time.Since(ag.LastSeen) < agentStale(a.data.Settings)}
 			if ag.Report != nil {
 				info.Version = ag.Report.AgentVersion
@@ -662,4 +675,79 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 	default:
 	}
 	writeJSON(w, map[string]bool{"ok": true})
+}
+
+func containsStr(list []string, s string) bool {
+	for _, x := range list {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+// lanOrphanTTL: a device found before 1.0.25 by an agent that left the client
+// stays this long — the remaining agents of the client scan every hour and
+// keep the devices they see.
+const lanOrphanTTL = 3 * time.Hour
+
+// agentLeftClientLocked removes from the device list of client clientID what
+// agent rec found there: an agent was moved to another client or unassigned
+// (two servers with the same name at different clients: a server of one
+// client was attached to the other and its network appeared there).
+func (a *App) agentLeftClientLocked(rec *AgentRec, clientID string, now time.Time) {
+	ls := a.lan[clientID]
+	if ls == nil || clientID == "" {
+		return
+	}
+	keep := ls.Devices[:0]
+	removed := 0
+	for _, d := range ls.Devices {
+		switch {
+		case containsStr(d.SeenBy, rec.ID):
+			var rest []string
+			for _, id := range d.SeenBy {
+				if id != rec.ID {
+					rest = append(rest, id)
+				}
+			}
+			d.SeenBy = rest
+			if len(rest) == 0 {
+				a.resolveLocked("lan:"+clientID+":"+d.Key, "", true)
+				removed++
+				continue
+			}
+		case len(d.SeenBy) == 0 && d.Orphan == nil && strings.EqualFold(d.Agent, rec.Hostname):
+			t := now
+			d.Orphan = &t
+		}
+		keep = append(keep, d)
+	}
+	ls.Devices = keep
+	if removed > 0 {
+		cname := clientID
+		if c := a.findClient(clientID); c != nil {
+			cname = c.Name
+		}
+		a.logLocked("info", clientID, fmt.Sprintf("Агент %s больше не относится к клиенту «%s»: убрано найденных им устройств — %d", rec.Hostname, cname, removed),
+			"Устройства, которые находил только этот агент, удалены из списка «Устройства» клиента.")
+	}
+}
+
+// pruneLanOrphansLocked drops the devices of an agent that left the client
+// (found before 1.0.25) that no other agent of the client has seen since.
+func (a *App) pruneLanOrphansLocked(clientID string, now time.Time) {
+	ls := a.lan[clientID]
+	if ls == nil {
+		return
+	}
+	keep := ls.Devices[:0]
+	for _, d := range ls.Devices {
+		if d.Orphan != nil && now.Sub(*d.Orphan) >= lanOrphanTTL {
+			a.resolveLocked("lan:"+clientID+":"+d.Key, "", true)
+			continue
+		}
+		keep = append(keep, d)
+	}
+	ls.Devices = keep
 }

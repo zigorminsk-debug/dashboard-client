@@ -540,3 +540,11 @@ TestHyperVAlerts, TestVMsText.
 - [ ] Проверить на реальном сервере: `icacls` после обновления, «Отказано в доступе» обычному пользователю,
       `NetMonitorAgent.exe status` без прав администратора.
 - [ ] 1.0.25 — черновик, подписать `SHA256SUMS.txt` и опубликовать.
+- [x] Одноимённые серверы разных клиентов с общим ключом (сообщение администратора: в «Устройствах» одного клиента
+      появились устройства другого): `namesakeInLocked`/`sameComputer` (другой MachineID и UUID платы, запись моложе
+      7 дней) — `autoAssignLocked` не привязывает, `agentFixLocked` не предлагает, `sameHostElsewhereLocked` пишет
+      «другой компьютер»; значок «⚠ одноимённый» (`agentSummary.Namesake`) и предупреждение на вкладке «Устройства».
+      `LanDevice.SeenBy` — агенты, нашедшие устройство; `agentLeftClientLocked` при переназначении агента убирает его
+      устройства у прежнего клиента, старые (без `SeenBy`) — `Orphan` + `pruneLanOrphansLocked` через 3 ч.
+      Тест `TestNamesakeServerOfAnotherClient`.
+

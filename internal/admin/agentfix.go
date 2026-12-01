@@ -60,6 +60,12 @@ func (a *App) agentFixLocked(c *Client, h *Host, now time.Time, s Settings) (*Ag
 		if r.isVirtual() || r.ClientID == c.ID || now.Sub(r.LastSeen) >= agentStale(s) {
 			continue
 		}
+		if a.namesakeInLocked(r, c.ID) != nil {
+			// the client has its own server with this name: an agent of the
+			// same name elsewhere is a namesake (a server of another client
+			// in a look-alike network), not this client's server
+			continue
+		}
 		free := r.ClientID == "" || a.findClient(r.ClientID) == nil // a deleted client counts as none
 		own := agentOwnAddrs(r)
 		hn := strings.ToLower(r.Hostname)
@@ -89,7 +95,7 @@ func (a *App) agentFixLocked(c *Client, h *Host, now time.Time, s Settings) (*Ag
 	sort.Strings(unassigned)
 	if len(cands) == 0 && len(unassigned) == 1 {
 		for _, r := range a.agents {
-			if (r.ClientID == "" || a.findClient(r.ClientID) == nil) && r.ClientID != c.ID && !r.isVirtual() && r.Hostname == unassigned[0] && now.Sub(r.LastSeen) < agentStale(s) {
+			if (r.ClientID == "" || a.findClient(r.ClientID) == nil) && r.ClientID != c.ID && !r.isVirtual() && r.Hostname == unassigned[0] && now.Sub(r.LastSeen) < agentStale(s) && a.namesakeInLocked(r, c.ID) == nil {
 				cands = append(cands, cand{r, 0, "это единственный неназначенный агент на связи"})
 			}
 		}
@@ -163,6 +169,18 @@ func (a *App) autoAssignLocked(rec *AgentRec) *Client {
 	if found == nil {
 		return nil
 	}
+	if ns := a.namesakeInLocked(rec, found.ID); ns != nil {
+		// the client already has a server with this name — another computer:
+		// most likely a server of another client with the same name and the
+		// same private address (192.168.1.10 repeats across offices)
+		if !rec.namesakeLogged {
+			rec.namesakeLogged = true
+			a.logLocked("warning", "", "Агент "+rec.Hostname+" ("+rec.RemoteAddr+") не привязан к клиенту «"+found.Name+"» автоматически",
+				"Его адрес совпадает с узлом «"+host.Name+"» ("+strings.TrimSpace(host.Address)+"), но у клиента уже есть другой сервер "+ns.Hostname+
+					" ("+ns.RemoteAddr+"). Похоже, это одноимённый сервер другого клиента. Назначьте клиента вручную на странице «Агенты».")
+		}
+		return nil
+	}
 	rec.ClientID = found.ID
 	for _, al := range a.alerts {
 		if al.AgentID == rec.ID {
@@ -172,4 +190,35 @@ func (a *App) autoAssignLocked(rec *AgentRec) *Client {
 	a.logLocked("info", found.ID, "Агент "+rec.Hostname+" привязан к клиенту «"+found.Name+"» автоматически",
 		"У компьютера агента есть адрес узла «"+host.Name+"» ("+strings.TrimSpace(host.Address)+"). Агент установлен с общим ключом; отвязать — страница «Агенты», колонка «Клиент».")
 	return found
+}
+
+// namesakeInLocked returns another computer with the same name as rec among
+// the agents of client clientID (records with different MachineIDs, or any
+// other record when the computers cannot be told apart).
+func (a *App) namesakeInLocked(rec *AgentRec, clientID string) *AgentRec {
+	for _, o := range a.agents {
+		if o == rec || o.ClientID != clientID || o.isVirtual() || !strings.EqualFold(o.Hostname, rec.Hostname) {
+			continue
+		}
+		if sameComputer(o, rec) || time.Since(o.LastSeen) > 7*24*time.Hour {
+			continue // the same computer reinstalled, or a long-dead record
+		}
+		return o
+	}
+	return nil
+}
+
+// sameComputer: the same MachineID, or the same SMBIOS UUID (Windows was
+// reinstalled: a new MachineGuid, the same hardware).
+func sameComputer(x, y *AgentRec) bool {
+	if x.MachineID != "" && x.MachineID == y.MachineID {
+		return true
+	}
+	hw := func(r *AgentRec) string {
+		if r.Report == nil {
+			return ""
+		}
+		return strings.ToLower(strings.TrimSpace(r.Report.HardwareUUID))
+	}
+	return hw(x) != "" && hw(x) == hw(y)
 }

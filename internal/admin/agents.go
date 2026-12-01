@@ -47,9 +47,11 @@ type AgentRec struct {
 	peers     []*agentPeer
 	peerSeq   uint64
 	dupLogged time.Time
-	HostID    string `json:"hostId,omitempty"`
-	PollErr   string `json:"pollErr,omitempty"`
-	Via       string `json:"via,omitempty"` // who polls the Zabbix agent / hardware: "" = this computer, else agent name
+	// namesakeLogged: autoAssignLocked explained once why it did not attach
+	namesakeLogged bool
+	HostID         string `json:"hostId,omitempty"`
+	PollErr        string `json:"pollErr,omitempty"`
+	Via            string `json:"via,omitempty"` // who polls the Zabbix agent / hardware: "" = this computer, else agent name
 	// HWPin: the certificate / SSH host key of the device of a hardware
 	// record, remembered on the first poll for HWPinKey (hardware.go).
 	HWPin    string `json:"hwPin,omitempty"`
@@ -156,6 +158,9 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 		a.logLocked("info", rec.ClientID, "Подключён новый агент: "+host, "Клиент: "+cname+", адрес "+remote)
 	}
 	if client != nil {
+		if rec.ClientID != client.ID && rec.ClientID != "" {
+			a.agentLeftClientLocked(rec, rec.ClientID, now) // reinstalled with another client's key
+		}
 		rec.ClientID = client.ID
 	} else if rec.ClientID != "" {
 		// an agent with the common key assigned to a client by hand ("Агенты"

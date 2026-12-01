@@ -97,6 +97,15 @@ func (a *App) sameHostElsewhereLocked(ag *AgentRec, now time.Time, s Settings) s
 		if r == ag || r.isVirtual() || !strings.EqualFold(r.Hostname, ag.Hostname) || now.Sub(r.LastSeen) >= agentStale(s) {
 			continue
 		}
+		if ag.MachineID != "" && r.MachineID != "" && !sameComputer(ag, r) {
+			// a different computer with the same name (namesake at another client)
+			where := "не назначен"
+			if c := a.findClient(r.ClientID); c != nil {
+				where = "клиент «" + c.Name + "»"
+			}
+			return "одноимённый сервер " + r.Hostname + " (" + r.RemoteAddr + ", " + where + ") на связи, но это другой компьютер — переносить его не нужно. " +
+				"Этот сервер сам не присылает отчёты: на нём выполните NetMonitorAgent.exe status от имени администратора"
+		}
 		if r.ClientID == "" {
 			return "сервер " + r.Hostname + " присылает отчёты как агент «не назначен» (установлен с общим ключом) — привяжите его к клиенту на странице «Агенты»"
 		}
