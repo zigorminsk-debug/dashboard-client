@@ -164,3 +164,18 @@ func TestOfflineSigningFiles(t *testing.T) {
 		t.Fatal("only SHA256SUMS.txt is signed")
 	}
 }
+
+// The administrator's key is built in (1.0.24+). A changed or lost key line
+// would silently stop or open the updates, so its ID is pinned here; when the
+// key is rotated on purpose (docs/RELEASE-SIGNING.md) update this list.
+func TestBuiltInKeys(t *testing.T) {
+	want := []string{"a469f2266572"}
+	if len(TrustedKeys) != len(want) {
+		t.Fatalf("built-in keys: %d, want %d", len(TrustedKeys), len(want))
+	}
+	for i, k := range TrustedKeys {
+		if KeyID(k) != want[i] {
+			t.Fatalf("built-in key %d: id %s, want %s", i, KeyID(k), want[i])
+		}
+	}
+}
