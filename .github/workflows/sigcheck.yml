@@ -1,0 +1,59 @@
+name: Проверка подписи (временная)
+on:
+  push:
+    branches: ['arena/b2c0e038-dashboard-client']
+    paths: ['.github/workflows/sigcheck.yml']
+permissions:
+  contents: write
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with: { go-version: stable }
+      - name: Скачать файлы релизов
+        env: { GH_TOKEN: '${{ github.token }}' }
+        run: |
+          set -e
+          mkdir -p /tmp/s && cd /tmp/s
+          dl() { gh api -H "Accept: application/octet-stream" "repos/${{ github.repository }}/releases/assets/$1" > "$2"; echo "$2: $(wc -c < "$2") байт"; }
+          dl 818045566 sums25
+          dl 817568877 sums24
+          dl 818060048 sig_draft
+          dl 818048501 sig24
+      - name: Проверить
+        run: |
+          mkdir -p tools/sigchecktmp
+          cat > tools/sigchecktmp/main.go <<'GO'
+          package main
+
+          import (
+          	"fmt"
+          	"os"
+          	"strings"
+
+          	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
+          )
+
+          func main() {
+          	keys := updater.TrustedKeys
+          	rd := func(n string) []byte { b, _ := os.ReadFile("/tmp/s/" + n); return b }
+          	for _, sig := range []string{"sig_draft", "sig24"} {
+          		fmt.Printf("::notice title=%s::%s\n", sig, strings.TrimSpace(string(rd(sig))))
+          		for _, sums := range []string{"sums25", "sums24"} {
+          			ver, err := updater.SumsVersion(rd(sums))
+          			if err != nil {
+          				fmt.Printf("::error::%s: %v\n", sums, err)
+          				continue
+          			}
+          			res := "ПОДПИСЬ ВЕРНА"
+          			if err := updater.VerifySums(keys, ver, rd(sums), rd(sig)); err != nil {
+          				res = "не подходит: " + err.Error()
+          			}
+          			fmt.Printf("::notice title=%s + %s (%s)::%s\n", sig, sums, ver, res)
+          		}
+          	}
+          }
+          GO
+          go run ./tools/sigchecktmp
