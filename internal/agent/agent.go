@@ -147,6 +147,7 @@ func Run(stop <-chan struct{}) error {
 	if err != nil {
 		return err
 	}
+	go selfHash() // computed once, in the background
 	id := EnsureIdentity()
 	log.Printf("NetMonitor Agent %s запущен. Сервер: %s. Идентификатор: %s (UUID платы: %s)", version.Version, cfg.Server, id.MachineID[:12], orNone2(id.HardwareUUID))
 	col := NewCollector(stop)
@@ -215,6 +216,8 @@ func Run(stop <-chan struct{}) error {
 			rep = col.Collect(time.Duration(cfg.HeavyMin)*time.Minute, cfg.Name)
 		}
 		rep.CommandsEnabled = cfg.CommandsAllowed()
+		rep.DataDir = dataDirReport(time.Now())
+		rep.ExeSHA256 = selfHash()
 		rep.CommandResults = pending
 		rep.Probes = prober.Results()
 		scanner.Attach(rep)

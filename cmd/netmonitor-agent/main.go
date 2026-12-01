@@ -61,7 +61,9 @@ func main() {
 	args := os.Args[2:]
 	switch cmd {
 	case "service":
+		dd := agent.SecureDataDir() // before the log file is opened (A-12)
 		agent.SetupLog(false)
+		agent.LogDataDir(dd)
 		err := winapi.RunService(agent.ServiceName, func(stop <-chan struct{}) {
 			if err := agent.Run(stop); err == agent.ErrRestart {
 				// Exit without reporting STOPPED: the service control manager
@@ -76,7 +78,9 @@ func main() {
 			os.Exit(1)
 		}
 	case "run":
+		dd := agent.SecureDataDir()
 		agent.SetupLog(true)
+		agent.LogDataDir(dd)
 		stop := make(chan struct{})
 		sig := make(chan os.Signal, 1)
 		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
@@ -86,6 +90,16 @@ func main() {
 		}
 	case "install", "config":
 		needAdmin(cmd, args)
+		if dd := agent.SecureDataDir(); dd != nil {
+			if dd.Err != "" {
+				fmt.Println("ВНИМАНИЕ:", dd.Err)
+			} else {
+				fmt.Println("Права на папку", agent.Dir(), "исправлены: доступ только у SYSTEM и администраторов.")
+			}
+			for _, f := range dd.Foreign {
+				fmt.Println("ВНИМАНИЕ: в папке агента найден чужой объект:", f)
+			}
+		}
 		cfg, err := agent.LoadConfig()
 		check(err)
 		applyFlags(cmd, cfg, args)
@@ -253,8 +267,11 @@ func needAdmin(cmd string, args []string) {
 }
 
 func printStatus() {
-	cfg, _ := agent.LoadConfig()
+	cfg, err := agent.LoadConfig()
 	fmt.Println("\nСлужба:   ", winapi.ServiceState(agent.ServiceName))
+	if err != nil && os.IsPermission(err) {
+		fmt.Println("Настройки: доступны только администраторам — запустите командную строку от имени администратора")
+	}
 	if cfg != nil {
 		fmt.Println("Сервер:   ", orDash(cfg.Server))
 		k := cfg.Key

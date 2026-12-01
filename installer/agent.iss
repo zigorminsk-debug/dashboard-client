@@ -43,7 +43,14 @@ Source: "..\dist\NetMonitorAgent.exe"; DestDir: "{app}"; DestName: "NetMonitorAg
 ; Windows 7 / 8.1 / Server 2008 R2 / 2012 / 2012 R2
 Source: "..\dist\NetMonitorAgent-legacy.exe"; DestDir: "{app}"; DestName: "NetMonitorAgent.exe"; Flags: ignoreversion; Check: not IsModernWindows
 
+[Dirs]
+Name: "{commonappdata}\NetMonitorAgent"
+
 [Run]
+; Папка данных агента (ключ клиента, задания): только SYSTEM и администраторы, без наследования прав
+; от C:\ProgramData, где обычные пользователи могут читать и создавать файлы (аудит A-12). Агент
+; (команда install и каждый запуск службы) дополнительно сбрасывает владельца и права файлов внутри.
+Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NetMonitorAgent"" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F"; Flags: runhidden waituntilterminated; StatusMsg: "Защита папки данных агента..."
 Filename: "{app}\NetMonitorAgent.exe"; Parameters: "{code:InstallParams}"; Flags: runhidden waituntilterminated; StatusMsg: "Установка и запуск службы NetMonitor Agent..."
 
 [UninstallRun]

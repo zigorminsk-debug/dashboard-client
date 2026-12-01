@@ -415,6 +415,9 @@ type agentSummary struct {
 	// Dup: two different computers reported under this record in the last
 	// hour (agentid.go)
 	Dup bool `json:"dup,omitempty"`
+	// Namesake: the address of another computer with the same name attached
+	// to the same client — usually a server of another client attached here
+	Namesake string `json:"namesake,omitempty"`
 	// HWState: the worst RAID status of a hardware record; RunsOn: the
 	// server a VM with this agent runs on (hardware.go)
 	HWState string  `json:"hwState,omitempty"`
@@ -447,6 +450,11 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		v.VMs, v.VMsUp = vmSummary(rep.HyperV)
 		v.Partial = rep.Partial && v.Online // offline: the alert explains (only `check` arrived)
 		v.Dup = !r.DupAt.IsZero() && time.Since(r.DupAt) < time.Hour
+		if r.ClientID != "" && r.Source == "" {
+			if ns := a.namesakeInLocked(r, r.ClientID); ns != nil {
+				v.Namesake = firstNonEmpty(ns.RemoteAddr, "?")
+			}
+		}
 		v.ChecksTodo = !r.ChecksSet && r.Source == "" && time.Since(r.FirstSeen) < 72*time.Hour
 		for _, d := range rep.Disks {
 			if d.FreePct < v.DiskMinPct {
@@ -1317,6 +1325,9 @@ func (a *App) apiAssignAgent(w http.ResponseWriter, r *http.Request, id string) 
 	readJSON(r, &req)
 	a.mu.Lock()
 	if rec := a.agents[id]; rec != nil {
+		if rec.ClientID != req.ClientID {
+			a.agentLeftClientLocked(rec, rec.ClientID, time.Now())
+		}
 		rec.ClientID = req.ClientID
 		rec.NoAutoAssign = req.ClientID == ""
 		for _, al := range a.alerts {

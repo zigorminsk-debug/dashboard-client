@@ -136,6 +136,8 @@ type App struct {
 	history     *History
 	commands    []*PendingCommand
 
+	exeHashes exeHashCache // official SHA-256 of agent files per version (exehash.go)
+
 	lastBackup    time.Time
 	lastBackupErr string
 	backupBusy    bool

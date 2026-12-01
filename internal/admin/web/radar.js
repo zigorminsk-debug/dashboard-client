@@ -14,7 +14,7 @@ const Radar = (() => {
   let W = 0, H = 0, DPR = 1, cx = 0, cy = 0, R = 0;
   let st = null, nodes = [], sectors = [], byId = {};
   let t0 = 0, beam = 0, prevBeam = 0, rev = 0, polledRev = 0, polledLast = 0;
-  let speed = pref('speed', 'normal'), poll = pref('poll', true), sound = pref('sound', false), vol = pref('vol', 0.7), labels = pref('labels', true);
+  let speed = pref('speed', 'normal'), poll = pref('poll', true), sound = pref('sound', false), vol = pref('vol', 0.7), labels = pref('labels', true), sea = pref('sea', true);
   let hover = null, sprites = {}, audio = null, queue = [], sending = false;
   let nets = [], hlNet = null; // networks: a router and the devices behind it, each with its own colour
 
@@ -172,12 +172,208 @@ const Radar = (() => {
     return `rgba(${n >> 16 & 255},${n >> 8 & 255},${n & 255},${a})`;
   }
 
+
+  // ---- underwater world (1.0.25): the radar is the sonar screen of a
+  // submarine — around it the sea: light rays, marine snow, fish, jellyfish,
+  // seaweed on the seabed, and the submarine itself cruising past (it sends
+  // a sonar ring on every revolution of the beam). Toggle «🐟 Подводный мир».
+  const Sea = (() => {
+    let built = '', snow = [], fish = [], schools = [], jelly = [], weeds = [], corals = [], bubbles = [], rings = [], vents = [];
+    let last = 0, subX = -1, subDir = 1;
+    const rnd = (a, b) => a + Math.random() * (b - a);
+    const FISH = ['#f2a65a', '#7fd1c7', '#e8d36a', '#9fb7ff', '#f58ca0'];
+    const floor = (x, t) => H - (H * 0.06 + 16 * Math.sin(x * 0.006 + 1.3) + 9 * Math.sin(x * 0.019 + 0.4) + 4 * Math.sin(x * 0.05 + t * 0.0002));
+    function seed() {
+      built = W + 'x' + H;
+      const area = W * H / 1e6;
+      snow = Array.from({ length: Math.round(60 + 50 * area) }, () => ({ x: rnd(0, W), y: rnd(0, H), r: rnd(0.4, 1.8), v: rnd(4, 14), a: rnd(0.15, 0.55), p: rnd(0, 6) }));
+      fish = Array.from({ length: Math.round(5 + 3 * area) }, () => newFish(true));
+      schools = Array.from({ length: 2 }, () => newSchool(true));
+      jelly = Array.from({ length: 3 }, () => ({ x: rnd(0, W), y: rnd(H * 0.25, H * 0.8), s: rnd(14, 26), p: rnd(0, 6), v: rnd(5, 10), hue: rnd(280, 330) }));
+      weeds = []; corals = []; vents = [];
+      for (let x = rnd(0, 30); x < W; x += rnd(22, 70)) weeds.push({ x, h: rnd(H * 0.05, H * 0.16), p: rnd(0, 6), w: rnd(2, 4.5), c: Math.random() < 0.7 ? '#0f5a48' : '#1d6b3a' });
+      for (let i = 0; i < Math.max(3, W / 260); i++) corals.push({ x: rnd(0, W), s: rnd(14, 30), c: ['#b24a6a', '#d0785a', '#8a5bb0'][i % 3], seed: Math.random() * 1000 });
+      for (let i = 0; i < 2; i++) vents.push({ x: rnd(W * 0.05, W * 0.95), t: 0 });
+      bubbles = []; rings = [];
+      if (subX < 0) subX = -W * 0.15;
+    }
+    function newFish(any) {
+      const dir = Math.random() < 0.5 ? 1 : -1;
+      return { x: any ? rnd(0, W) : dir > 0 ? -60 : W + 60, y: rnd(H * 0.12, H * 0.82), dir, v: rnd(18, 55), s: rnd(7, 16), p: rnd(0, 6), c: FISH[Math.floor(Math.random() * FISH.length)] };
+    }
+    function newSchool(any) {
+      const dir = Math.random() < 0.5 ? 1 : -1, n = 7 + Math.floor(Math.random() * 8);
+      return { x: any ? rnd(0, W) : dir > 0 ? -140 : W + 140, y: rnd(H * 0.15, H * 0.7), dir, v: rnd(30, 60), p: rnd(0, 6),
+        m: Array.from({ length: n }, () => ({ dx: rnd(-60, 60), dy: rnd(-22, 22), p: rnd(0, 6) })) };
+    }
+    function drawFish(x, y, s, dir, c, ph, alpha) {
+      ctx.save(); ctx.translate(x, y); ctx.scale(dir, 1); ctx.globalAlpha = alpha;
+      const wag = Math.sin(ph) * s * 0.35;
+      ctx.fillStyle = c;
+      ctx.beginPath(); ctx.ellipse(0, 0, s, s * 0.45, 0, 0, TAU); ctx.fill();
+      ctx.beginPath(); ctx.moveTo(-s * 0.8, 0); ctx.lineTo(-s * 1.55, -s * 0.5 + wag); ctx.lineTo(-s * 1.55, s * 0.5 + wag); ctx.closePath(); ctx.fill();
+      ctx.fillStyle = 'rgba(2,10,24,.8)'; ctx.beginPath(); ctx.arc(s * 0.55, -s * 0.08, Math.max(1, s * 0.11), 0, TAU); ctx.fill();
+      ctx.restore();
+    }
+    function drawSub(x, y, dir, t) {
+      const L = Math.max(120, Math.min(230, W * 0.12)), h = L * 0.22;
+      ctx.save(); ctx.translate(x, y); ctx.scale(dir, 1);
+      // searchlight cone from the nose
+      ctx.globalCompositeOperation = 'lighter';
+      const cone = ctx.createRadialGradient(L * 0.5, 0, 2, L * 0.5, 0, L * 1.6);
+      cone.addColorStop(0, 'rgba(255,240,190,.28)'); cone.addColorStop(1, 'rgba(255,240,190,0)');
+      ctx.fillStyle = cone; ctx.beginPath(); ctx.moveTo(L * 0.5, -h * 0.1); ctx.lineTo(L * 2.1, -h * 2.2); ctx.lineTo(L * 2.1, h * 2.6); ctx.closePath(); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+      // hull
+      const hg = ctx.createLinearGradient(0, -h, 0, h);
+      hg.addColorStop(0, '#5d7489'); hg.addColorStop(0.45, '#344a5f'); hg.addColorStop(1, '#16222f');
+      ctx.fillStyle = hg;
+      ctx.beginPath(); ctx.ellipse(0, 0, L * 0.5, h * 0.5, 0, 0, TAU); ctx.fill();
+      // sail (conning tower) and periscope
+      ctx.beginPath(); ctx.moveTo(-L * 0.06, -h * 0.42); ctx.lineTo(-L * 0.02, -h * 1.05); ctx.lineTo(L * 0.14, -h * 1.05); ctx.lineTo(L * 0.18, -h * 0.42); ctx.closePath(); ctx.fill();
+      ctx.strokeStyle = '#4a6176'; ctx.lineWidth = Math.max(1.5, L * 0.012);
+      ctx.beginPath(); ctx.moveTo(L * 0.08, -h * 1.05); ctx.lineTo(L * 0.08, -h * 1.45); ctx.lineTo(L * 0.13, -h * 1.45); ctx.stroke();
+      // tail fins
+      ctx.fillStyle = '#22313f';
+      ctx.beginPath(); ctx.moveTo(-L * 0.36, 0); ctx.lineTo(-L * 0.5, -h * 0.75); ctx.lineTo(-L * 0.44, 0); ctx.lineTo(-L * 0.5, h * 0.75); ctx.closePath(); ctx.fill();
+      // propeller
+      const sp = Math.abs(Math.sin(t * 0.02));
+      ctx.fillStyle = '#8a9aa8';
+      ctx.beginPath(); ctx.ellipse(-L * 0.53, 0, L * 0.012, h * 0.45 * (0.3 + 0.7 * sp), 0, 0, TAU); ctx.fill();
+      // portholes
+      for (let i = 0; i < 4; i++) {
+        const px = -L * 0.2 + i * L * 0.12;
+        ctx.fillStyle = 'rgba(255,214,120,.95)'; ctx.beginPath(); ctx.arc(px, h * 0.02, h * 0.11, 0, TAU); ctx.fill();
+        ctx.strokeStyle = '#1b2733'; ctx.lineWidth = 1.2; ctx.stroke();
+      }
+      // a highlight along the top of the hull
+      ctx.strokeStyle = 'rgba(200,230,255,.25)'; ctx.lineWidth = 1.5;
+      ctx.beginPath(); ctx.ellipse(0, 0, L * 0.47, h * 0.42, 0, Math.PI * 1.15, Math.PI * 1.85); ctx.stroke();
+      ctx.restore();
+      return L;
+    }
+    function draw(now) {
+      if (built !== W + 'x' + H) seed();
+      const dt = Math.min(0.1, last ? (now - last) / 1000 : 0); last = now;
+      // water
+      const wg = ctx.createLinearGradient(0, 0, 0, H);
+      wg.addColorStop(0, '#0b4466'); wg.addColorStop(0.35, '#073252'); wg.addColorStop(1, '#020b19');
+      ctx.fillStyle = wg; ctx.fillRect(0, 0, W, H);
+      // light rays from the surface
+      ctx.save(); ctx.globalCompositeOperation = 'lighter';
+      for (let i = 0; i < 6; i++) {
+        const bx = W * (0.08 + i * 0.17) + Math.sin(now * 0.00013 + i * 1.7) * W * 0.04, w = W * (0.025 + 0.02 * ((i * 7) % 3));
+        const rg = ctx.createLinearGradient(0, 0, 0, H * 0.85);
+        rg.addColorStop(0, 'rgba(140,210,255,.07)'); rg.addColorStop(1, 'rgba(140,210,255,0)');
+        ctx.fillStyle = rg;
+        ctx.beginPath(); ctx.moveTo(bx - w * 0.4, 0); ctx.lineTo(bx + w * 0.4, 0); ctx.lineTo(bx + w * 2.2 + W * 0.05, H * 0.85); ctx.lineTo(bx - w * 0.6 + W * 0.05, H * 0.85); ctx.closePath(); ctx.fill();
+      }
+      ctx.restore();
+      // jellyfish (far, translucent)
+      for (const j of jelly) {
+        j.p += dt * 1.6; j.y -= dt * j.v * (0.4 + 0.6 * Math.max(0, Math.sin(j.p))); j.x += Math.sin(j.p * 0.3) * dt * 4;
+        if (j.y < -60) { j.y = H + 40; j.x = rnd(0, W); }
+        const pulse = 1 + 0.12 * Math.sin(j.p), s = j.s;
+        ctx.save(); ctx.globalCompositeOperation = 'lighter';
+        ctx.fillStyle = `hsla(${j.hue},80%,70%,.22)`;
+        ctx.beginPath(); ctx.ellipse(j.x, j.y, s * pulse, s * 0.7 / pulse, 0, Math.PI, 0); ctx.closePath(); ctx.fill();
+        ctx.strokeStyle = `hsla(${j.hue},80%,75%,.22)`; ctx.lineWidth = 1.2;
+        for (let k = -2; k <= 2; k++) {
+          ctx.beginPath(); ctx.moveTo(j.x + k * s * 0.3, j.y);
+          for (let q = 1; q <= 6; q++) ctx.lineTo(j.x + k * s * 0.3 + Math.sin(j.p + q * 0.8 + k) * 3, j.y + q * s * 0.32);
+          ctx.stroke();
+        }
+        ctx.restore();
+      }
+      // schools of small fish and single fish
+      for (let i = 0; i < schools.length; i++) {
+        const sc = schools[i];
+        sc.x += sc.dir * sc.v * dt; sc.p += dt * 9; sc.y += Math.sin(now * 0.0007 + i) * dt * 6;
+        if (sc.x < -220 || sc.x > W + 220) schools[i] = newSchool(false);
+        for (const m of sc.m) drawFish(sc.x + m.dx + Math.sin(sc.p * 0.2 + m.p) * 4, sc.y + m.dy + Math.cos(sc.p * 0.15 + m.p) * 3, 5, sc.dir, '#9fd8ea', sc.p + m.p, 0.55);
+      }
+      for (let i = 0; i < fish.length; i++) {
+        const f = fish[i];
+        f.x += f.dir * f.v * dt; f.p += dt * (6 + f.v * 0.08); f.y += Math.sin(f.p * 0.15) * dt * 5;
+        if (f.x < -80 || f.x > W + 80) fish[i] = newFish(false);
+        drawFish(f.x, f.y, f.s, f.dir, f.c, f.p, 0.8);
+      }
+      // the submarine crosses the scene, turns and comes back
+      const L0 = Math.max(120, Math.min(230, W * 0.12));
+      subX += subDir * Math.max(26, W / 55) * dt;
+      if (subX > W + L0 * 1.5) subDir = -1; else if (subX < -L0 * 1.5) subDir = 1;
+      const subY = cy + R * 0.42 + Math.sin(now * 0.0006) * 6;
+      drawSub(subX, subY, subDir, now);
+      if (Math.random() < dt * 9) bubbles.push({ x: subX - subDir * L0 * 0.55, y: subY + rnd(-4, 4), r: rnd(1.2, 3.5), v: rnd(18, 40), p: rnd(0, 6) });
+      for (const g of rings) {
+        g.r += dt * 160; g.a -= dt * 0.35;
+        if (g.a > 0) { ctx.strokeStyle = hexA(C.acc, g.a * 0.6); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(g.x, g.y, g.r, 0, TAU); ctx.stroke(); }
+      }
+      rings = rings.filter(g => g.a > 0);
+      sub = { x: subX, y: subY };
+      // seabed: far ridge, near floor, corals, seaweed, vents
+      ctx.fillStyle = '#04182b';
+      ctx.beginPath(); ctx.moveTo(0, H);
+      for (let x = 0; x <= W; x += 16) ctx.lineTo(x, floor(x * 0.7 + 400, now) - H * 0.035);
+      ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+      const fl = ctx.createLinearGradient(0, H * 0.85, 0, H);
+      fl.addColorStop(0, '#0a2236'); fl.addColorStop(1, '#030c16');
+      ctx.fillStyle = fl;
+      ctx.beginPath(); ctx.moveTo(0, H);
+      for (let x = 0; x <= W; x += 12) ctx.lineTo(x, floor(x, now));
+      ctx.lineTo(W, H); ctx.closePath(); ctx.fill();
+      for (const c of corals) {
+        const by = floor(c.x, now) + 2;
+        ctx.strokeStyle = c.c; ctx.lineCap = 'round';
+        const branch = (x, y, a, len, d, k) => {
+          if (d > 3 || len < 3) return;
+          const x2 = x + Math.sin(a) * len, y2 = y - Math.cos(a) * len;
+          ctx.lineWidth = Math.max(1, 4 - d); ctx.beginPath(); ctx.moveTo(x, y); ctx.lineTo(x2, y2); ctx.stroke();
+          branch(x2, y2, a - 0.45 - ((k * 13) % 5) * 0.04, len * 0.72, d + 1, k * 3 + 1);
+          branch(x2, y2, a + 0.4 + ((k * 7) % 5) * 0.04, len * 0.7, d + 1, k * 5 + 2);
+        };
+        branch(c.x, by, 0, c.s, 0, Math.floor(c.seed));
+      }
+      for (const w of weeds) {
+        const by = floor(w.x, now) + 3, sway = Math.sin(now * 0.0011 + w.p) * w.h * 0.18;
+        ctx.strokeStyle = w.c; ctx.lineWidth = w.w; ctx.lineCap = 'round';
+        ctx.beginPath(); ctx.moveTo(w.x, by);
+        ctx.bezierCurveTo(w.x + sway * 0.3, by - w.h * 0.35, w.x - sway * 0.5, by - w.h * 0.7, w.x + sway, by - w.h);
+        ctx.stroke();
+      }
+      for (const v of vents) if (Math.random() < dt * 2.5) bubbles.push({ x: v.x + rnd(-4, 4), y: floor(v.x, now), r: rnd(1, 3), v: rnd(20, 45), p: rnd(0, 6) });
+      // bubbles rise and wobble
+      ctx.strokeStyle = 'rgba(190,235,255,.55)'; ctx.lineWidth = 1;
+      for (const b of bubbles) {
+        b.y -= b.v * dt; b.p += dt * 4; b.x += Math.sin(b.p) * dt * 8;
+        ctx.beginPath(); ctx.arc(b.x, b.y, b.r, 0, TAU); ctx.stroke();
+      }
+      bubbles = bubbles.filter(b => b.y > -10).slice(-260);
+      // marine snow drifting with the current
+      ctx.fillStyle = '#d6f2ff';
+      for (const s of snow) {
+        s.y += s.v * dt * 0.35; s.x += (Math.sin(now * 0.0004 + s.p) * 6 - 3) * dt; s.p += dt;
+        if (s.y > H) { s.y = -2; s.x = rnd(0, W); }
+        if (s.x < -2) s.x = W + 2;
+        ctx.globalAlpha = s.a; ctx.beginPath(); ctx.arc(s.x, s.y, s.r, 0, TAU); ctx.fill();
+      }
+      ctx.globalAlpha = 1;
+    }
+    let sub = null;
+    // a sonar ring from the submarine on every revolution of the beam
+    function ping() { if (sub) rings.push({ x: sub.x, y: sub.y, r: 10, a: 1 }); }
+    return { draw, ping };
+  })();
+
   // ---- drawing ---------------------------------------------------------
   function drawStatic(now) {
-    // background
-    const bg = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, Math.max(W, H) * 0.75);
-    bg.addColorStop(0, '#0b1d40'); bg.addColorStop(1, '#020814');
-    ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    // background: the sea around the sonar screen, or the plain dark field
+    if (sea) Sea.draw(now);
+    else {
+      const bg = ctx.createRadialGradient(cx, cy, R * 0.2, cx, cy, Math.max(W, H) * 0.75);
+      bg.addColorStop(0, '#0b1d40'); bg.addColorStop(1, '#020814');
+      ctx.fillStyle = bg; ctx.fillRect(0, 0, W, H);
+    }
     // bezel
     ctx.beginPath(); ctx.arc(cx, cy, R * 1.075, 0, TAU);
     const rim = ctx.createLinearGradient(0, cy - R, 0, cy + R);
@@ -582,7 +778,7 @@ const Radar = (() => {
     prevBeam = beam;
     beam = (pos % 1) * TAU;
     const r = Math.floor(pos);
-    if (r !== rev) { rev = r; polledLast = polledRev; polledRev = 0; hudRev(); Sonar.ping(); }
+    if (r !== rev) { rev = r; polledLast = polledRev; polledRev = 0; hudRev(); Sonar.ping(); if (sea) Sea.ping(); }
     ctx.setTransform(DPR, 0, 0, DPR, 0, 0);
     drawStatic(now);
     drawSweep();
@@ -637,6 +833,7 @@ const Radar = (() => {
     vr.style.display = sound ? '' : 'none';
     vr.querySelector('input').value = Math.round(vol * 100);
     el.querySelector('[data-t=labels]').classList.toggle('on', labels);
+    el.querySelector('[data-t=sea]').classList.toggle('on', sea);
     hudRev();
   }
   function tip(n, mx, my) {
@@ -683,7 +880,7 @@ const Radar = (() => {
       <div class="rd-hud tl"><div class="rd-title"><img src="/favicon.png" alt="">РАДАР <span>NetMonitor</span></div><div class="rd-clock"></div><div class="rd-rev"></div><div class="rd-nets"></div></div>
       <div class="rd-hud tr">
         <div class="rd-row"><button data-speed="slow">Медленно</button><button data-speed="normal">Обычно</button><button data-speed="fast">Быстро</button></div>
-        <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку каждого узла, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound">🔈 Сонар</button></div>
+        <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку каждого узла, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound">🔈 Сонар</button><button data-t="sea" title="Подводный мир вокруг экрана сонара: подлодка, рыбы, медузы, водоросли (клавиша W)">🐟 Подводный мир</button></div>
         <div class="rd-row rd-vol"><label title="Громкость сонара">🔉 <input type="range" min="5" max="100" step="5"></label><button data-t="sndtest" title="Прослушать: пинг, эхо от узла в сети и от недоступного">▶ Проба</button></div>
         <div class="rd-row"><button data-t="full" title="Во весь экран (F)">⛶</button><button data-t="close" class="x" title="Закрыть (Esc)">✕ Закрыть</button></div>
       </div>
@@ -705,6 +902,7 @@ const Radar = (() => {
     el.querySelector('.rd-vol input').oninput = e => { vol = Math.max(0.05, Math.min(1, e.target.value / 100)); setPref('vol', vol); Sonar.setVol(vol); };
     el.addEventListener('pointerdown', () => Sonar.wake()); // browsers start audio only after a user gesture
     el.querySelector('[data-t=labels]').onclick = () => { labels = !labels; setPref('labels', labels); controls(); };
+    el.querySelector('[data-t=sea]').onclick = () => { sea = !sea; setPref('sea', sea); controls(); };
     el.querySelector('[data-t=full]').onclick = () => fullscreen(!document.fullscreenElement);
     el.querySelector('[data-t=close]').onclick = close;
     cv.onmousemove = e => { const r = cv.getBoundingClientRect(); const mx = e.clientX - r.left, my = e.clientY - r.top; hover = pick(mx, my); cv.style.cursor = hover ? 'pointer' : 'default'; tip(hover, mx, my); };
@@ -723,6 +921,7 @@ const Radar = (() => {
     else if (e.key === 'f' || e.key === 'F' || e.key === 'а' || e.key === 'А') fullscreen(!document.fullscreenElement);
     else if (e.key === ' ') { e.preventDefault(); poll = !poll; setPref('poll', poll); controls(); }
     else if (e.key === 's' || e.key === 'S' || e.key === 'ы' || e.key === 'Ы') { e.preventDefault(); setSound(!sound); }
+    else if (e.key === 'w' || e.key === 'W' || e.key === 'ц' || e.key === 'Ц') { e.preventDefault(); sea = !sea; setPref('sea', sea); controls(); }
   }
   function clock() {
     const c = el && el.querySelector('.rd-clock');
