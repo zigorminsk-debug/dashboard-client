@@ -9,10 +9,12 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/admin"
+	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
@@ -24,7 +26,24 @@ func main() {
 	dataDir := flag.String("data", "", "папка с данными (по умолчанию %APPDATA%\\NetMonitor)")
 	waitPrev := flag.Bool("wait-prev", false, "дождаться завершения предыдущего экземпляра (после обновления)")
 	showVersion := flag.Bool("version", false, "показать версию")
+	signKeygen := flag.String("sign-keygen", "", "создать ключ подписи обновлений в папке (флешке)")
+	signFile := flag.String("sign", "", "подписать SHA256SUMS.txt релиза (создаёт SHA256SUMS.txt.sig)")
+	signKey := flag.String("sign-key", "", "файл ключа подписи (по умолчанию ищется рядом с SHA256SUMS.txt и на флешках)")
 	flag.Parse()
+
+	// release signing (docs/RELEASE-SIGNING.md); dragging SHA256SUMS.txt
+	// onto NetMonitor.exe signs it too
+	if *signFile == "" && flag.NArg() == 1 && strings.EqualFold(filepath.Base(flag.Arg(0)), "SHA256SUMS.txt") {
+		*signFile = flag.Arg(0)
+	}
+	if *signKeygen != "" {
+		runKeygen(*signKeygen)
+		return
+	}
+	if *signFile != "" {
+		runSign(*signFile, *signKey)
+		return
+	}
 
 	if *showVersion {
 		fmt.Println("NetMonitor", version.Version, version.Commit)
@@ -59,6 +78,46 @@ func main() {
 		winapi.MessageBox("NetMonitor", "Ошибка: "+err.Error(), winapi.MbIconError)
 		os.Exit(1)
 	}
+}
+
+func runKeygen(dir string) {
+	pub, keyPath, err := updater.KeygenFiles(dir)
+	if err != nil {
+		winapi.MessageBox("NetMonitor — ключ подписи", "Ключ не создан: "+err.Error(), winapi.MbIconError)
+		os.Exit(1)
+	}
+	p, _ := updater.ParsePublicKey(pub)
+	winapi.MessageBox("NetMonitor — ключ подписи", "Ключ подписи обновлений создан.\n\n"+
+		"Закрытый ключ: "+keyPath+"\nНикому его не передавайте, храните вне компьютера и сделайте резервную копию: без него новые версии нельзя будет подписать.\n\n"+
+		"Открытый ключ (ключ "+updater.KeyID(p)+") — его можно публиковать, отправьте его разработчику. Он сохранён в netmonitor-sign.pub.txt, а из этого окна копируется по Ctrl+C:\n\n"+pub, winapi.MbIconInfo)
+	fmt.Println(pub)
+}
+
+func runSign(sums, key string) {
+	const title = "NetMonitor — подпись релиза"
+	keyPath, err := updater.FindKeyFile(key, sums)
+	if err != nil {
+		winapi.MessageBox(title, err.Error(), winapi.MbIconError)
+		os.Exit(1)
+	}
+	sigPath, ver, id, err := updater.SignSumsFile(sums, keyPath)
+	if err != nil {
+		winapi.MessageBox(title, "Релиз не подписан: "+err.Error(), winapi.MbIconError)
+		os.Exit(1)
+	}
+	msg := "Релиз " + ver + " подписан ключом " + id + ".\n\nФайл подписи: " + sigPath +
+		"\n\nЗагрузите его в черновик релиза v" + ver + " на GitHub («Edit» → перетащите файл) и нажмите «Publish release». Установленные копии обновятся в течение нескольких часов."
+	icon := uint32(winapi.MbIconInfo)
+	if len(updater.TrustedKeys) > 0 {
+		sumsData, _ := os.ReadFile(sums)
+		sig, _ := os.ReadFile(sigPath)
+		if updater.VerifySums(updater.TrustedKeys, ver, sumsData, sig) != nil {
+			msg += "\n\nВНИМАНИЕ: этот ключ не входит в число доверенных ключей этой версии NetMonitor — установленные программы такую подпись не примут. Проверьте, тот ли файл ключа выбран."
+			icon = winapi.MbIconWarning
+		}
+	}
+	winapi.MessageBox(title, msg, icon)
+	fmt.Println(sigPath)
 }
 
 func openRunning(dir string) {

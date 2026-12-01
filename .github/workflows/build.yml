@@ -35,10 +35,14 @@ jobs:
           fetch-depth: 0
       - id: v
         name: Вычислить версию
+        env:
+          GH_TOKEN: ${{ github.token }}
         run: |
           base=$(tr -d ' \r\n' < VERSION)
-          # номер = последний опубликованный номер + 1 (номер получают только успешные сборки)
-          last=$(git tag -l 'v*' | sed -nE 's/^v[0-9]+\.[0-9]+\.([0-9]+)$/\1/p' | sort -n | tail -1)
+          # номер = последний опубликованный номер + 1 (номер получают только успешные сборки);
+          # черновики релизов (ждут подписи) тега ещё не имеют — их номера тоже учитываются
+          drafts=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[]|select(.draft)|.tag_name' 2>/dev/null || true)
+          last=$( { git tag -l 'v*'; echo "$drafts"; } | sed -nE 's/^v[0-9]+\.[0-9]+\.([0-9]+)$/\1/p' | sort -n | tail -1)
           n=$(( ${last:-0} + 1 ))
           release=false
           if [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_EVENT_NAME" != "pull_request" ]]; then release=true; fi
@@ -200,7 +204,9 @@ jobs:
             echo "- **NetMonitorAgent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
             echo "- **NetMonitor-$VERSION.exe**, **NetMonitorAgent-$VERSION.exe**, **NetMonitorAgent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
             echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
-            echo "- Файлы **без номера версии** — те же самые файлы для автообновления копий 1.0.12 и старше; скачивать их не нужно"
+            if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
+              echo "- **SHA256SUMS.txt.sig** — подпись администратора (Ed25519): без неё установленные копии обновление не примут"
+            fi
             echo
             echo "Установленные копии обновятся автоматически в течение нескольких часов."
           } > notes.md
@@ -210,10 +216,19 @@ jobs:
           if ls dist/*.exe | grep -vE -- "-$VERSION\.exe$"; then echo "::error::в релизе должны быть только файлы с номером версии"; exit 1; fi
           (cd dist && sha256sum -c SHA256SUMS.txt)
 
+      # Подпись обновлений (A-01, docs/RELEASE-SIGNING.md): когда в программу
+      # встроен открытый ключ, релиз создаётся черновиком — администратор
+      # подписывает SHA256SUMS.txt у себя (закрытого ключа в GitHub нет),
+      # загружает SHA256SUMS.txt.sig и публикует релиз.
       - name: Создать релиз
         if: needs.version.outputs.release == 'true'
         run: |
-          gh release create "v$VERSION" dist/* \
+          draft=""
+          if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
+            draft="--draft"
+            echo "::notice::Релиз v$VERSION создан черновиком: подпишите SHA256SUMS.txt (NetMonitor.exe -sign), загрузите SHA256SUMS.txt.sig и опубликуйте"
+          fi
+          gh release create "v$VERSION" dist/* $draft \
             --title "NetMonitor $VERSION" \
             --notes-file notes.md \
             --target "$GITHUB_SHA"
