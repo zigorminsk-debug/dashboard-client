@@ -547,4 +547,9 @@ TestHyperVAlerts, TestVMsText.
       `LanDevice.SeenBy` — агенты, нашедшие устройство; `agentLeftClientLocked` при переназначении агента убирает его
       устройства у прежнего клиента, старые (без `SeenBy`) — `Orphan` + `pruneLanOrphansLocked` через 3 ч.
       Тест `TestNamesakeServerOfAnotherClient`.
+- [x] Остатки чужой сети в «Устройствах» (у НВВ — сеть 192.168.0.x Технограда): `LanState.AgentNets` — сети каждого
+      агента клиента; устройства вне сетей всех агентов, не виденные 3 ч, удаляются (`pruneLanOrphansLocked`, только
+      когда сети известны у всех агентов клиента). Тест `TestForeignNetworkLeftoversPruned`.
+- [x] Радар: «🐟 Подводный мир» (`Sea` в radar.js, клавиша W, `radar.sea`) — фон с морем и подлодкой, кольцо сонара
+      от подлодки на каждом обороте луча.
 

@@ -108,3 +108,46 @@ func TestNamesakeServerOfAnotherClient(t *testing.T) {
 		t.Fatalf("hint: %q", hint)
 	}
 }
+
+// The user's case: НВВ's list kept 192.168.0.x devices of Техноград's network
+// (left from the time the namesake reported for НВВ). Once every agent of the
+// client has scanned with 1.0.25, devices outside their networks that were
+// not seen for 3 hours are removed; fresh ones and those inside stay.
+func TestForeignNetworkLeftoversPruned(t *testing.T) {
+	a := newTestApp(t)
+	c := &Client{ID: "nvv", Name: "НВВ"}
+	a.mu.Lock()
+	a.data.Clients = []*Client{c}
+	a.data.Settings.AgentKey = "common-key"
+	old := time.Now().Add(-5 * time.Hour)
+	a.lan["nvv"] = &LanState{Scans: 10, Devices: []*LanDevice{
+		{Key: "AA:00:00:00:00:01", IP: "10.0.1.54", LastSeen: old},         // own network, not seen now: stays
+		{Key: "BB:00:00:00:00:01", IP: "192.168.0.1", LastSeen: old},       // Техноград
+		{Key: "BB:00:00:00:00:04", IP: "192.168.0.4", LastSeen: old},       // Техноград
+		{Key: "CC:00:00:00:00:01", IP: "172.16.5.5", LastSeen: time.Now()}, // seen recently: waits
+	}}
+	a.mu.Unlock()
+	r := &report.Report{AgentVersion: "1.0.25", Hostname: "SRV-DC01", MachineID: "m-nvv", CollectedAt: time.Now()}
+	a.handleReport("common-key", "26.243.9.163", r)
+	var id string
+	a.mu.Lock()
+	for k := range a.agents {
+		id = k
+	}
+	a.agents[id].ClientID = "nvv"
+	a.mu.Unlock()
+	r = &report.Report{AgentVersion: "1.0.25", Hostname: "SRV-DC01", MachineID: "m-nvv", CollectedAt: time.Now(),
+		LanScanAt: time.Now(), LanNets: []string{"10.0.1.0/24"}, LanDevices: []report.LanDevice{{IP: "10.0.1.250", MAC: "AA:00:00:00:00:FA"}}}
+	if _, err := a.handleReport("common-key", "26.243.9.163", r); err != nil {
+		t.Fatal(err)
+	}
+	a.mu.RLock()
+	var ips []string
+	for _, d := range a.lan["nvv"].Devices {
+		ips = append(ips, d.IP)
+	}
+	a.mu.RUnlock()
+	if got := strings.Join(ips, ","); got != "10.0.1.54,10.0.1.250,172.16.5.5" {
+		t.Fatalf("devices: %s", got)
+	}
+}
