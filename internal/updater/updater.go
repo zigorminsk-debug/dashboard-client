@@ -3,7 +3,9 @@ package updater
 
 import (
 	"bufio"
+	"bytes"
 	"context"
+	"crypto/ed25519"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
@@ -163,21 +165,59 @@ func Newer(a, b string) bool {
 // IsDev reports whether the running binary is a local development build.
 func IsDev() bool { return strings.HasPrefix(version.Version, "0.0.0") }
 
-// Checksum returns the expected SHA-256 of an asset from SHA256SUMS.txt.
+// fetchSmall downloads a small release file (checksums, signature).
+func fetchSmall(ctx context.Context, a *Asset, limit int64) ([]byte, error) {
+	resp, err := get(ctx, a.URL)
+	if err != nil {
+		return nil, fmt.Errorf("загрузка %s: %v", a.Name, err)
+	}
+	defer resp.Body.Close()
+	b, err := io.ReadAll(io.LimitReader(resp.Body, limit+1))
+	if err != nil {
+		return nil, fmt.Errorf("загрузка %s прервана: %v", a.Name, err)
+	}
+	if int64(len(b)) > limit {
+		return nil, fmt.Errorf("%s слишком большой", a.Name)
+	}
+	return b, nil
+}
+
+// trustedKeys is a variable for tests.
+var trustedKeys = func() []ed25519.PublicKey { return TrustedKeys }
+
+// Checksum returns the expected SHA-256 of an asset from SHA256SUMS.txt,
+// verifying the signature of the file (sign.go).
 func Checksum(ctx context.Context, r *Release, assetName string) (string, error) {
 	a := r.Asset("SHA256SUMS.txt")
 	if a == nil {
 		return "", errors.New("в релизе нет SHA256SUMS.txt")
 	}
-	resp, err := get(ctx, a.URL)
+	sums, err := fetchSmall(ctx, a, 1<<20)
 	if err != nil {
-		return "", fmt.Errorf("загрузка SHA256SUMS.txt: %v", err)
+		return "", err
 	}
-	defer resp.Body.Close()
-	sc := bufio.NewScanner(resp.Body)
+	if keys := trustedKeys(); len(keys) > 0 {
+		var sig []byte
+		if sa := r.exact(SigAsset); sa != nil {
+			if sig, err = fetchSmall(ctx, sa, 64<<10); err != nil {
+				return "", err
+			}
+		}
+		if err := VerifySums(keys, r.Version(), sums, sig); err != nil {
+			return "", err
+		}
+	}
+	return sumFor(sums, assetName)
+}
+
+func sumFor(sums []byte, assetName string) (string, error) {
+	sc := bufio.NewScanner(bytes.NewReader(sums))
 	for sc.Scan() {
 		f := strings.Fields(sc.Text())
 		if len(f) == 2 && strings.EqualFold(strings.TrimPrefix(f[1], "*"), assetName) {
+			if _, err := hex.DecodeString(f[0]); err != nil || len(f[0]) != 64 {
+				return "", fmt.Errorf("контрольная сумма для %s повреждена", assetName)
+			}
 			return strings.ToLower(f[0]), nil
 		}
 	}
