@@ -91,7 +91,7 @@ func (c *Config) Save() error {
 	}
 	b, _ := json.MarshalIndent(c, "", "  ")
 	tmp := configPath() + ".tmp"
-	if err := os.WriteFile(tmp, b, 0600); err != nil {
+	if err := writeNew(tmp, b); err != nil {
 		return err
 	}
 	return os.Rename(tmp, configPath())

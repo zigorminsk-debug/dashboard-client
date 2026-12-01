@@ -177,6 +177,21 @@ type Report struct {
 	// Security: password guessing (RDP, network logons), new
 	// administrators, signs of ransomware (agents 1.0.10+).
 	Security *SecReport `json:"security,omitempty"`
+
+	// DataDir: the agent corrected the permissions of its folder and found
+	// entries left by ordinary users (agents 1.0.25+, security audit A-12).
+	DataDir *DataDirState `json:"dataDir,omitempty"`
+
+	// ExeSHA256 of the running agent executable: the server compares it with
+	// SHA256SUMS.txt of the official release (agents 1.0.25+, A-13).
+	ExeSHA256 string `json:"exeSha256,omitempty"`
+}
+
+// DataDirState is reported for 7 days after a finding.
+type DataDirState struct {
+	Fixed   time.Time `json:"fixed,omitempty"`   // when the permissions were corrected
+	Foreign []string  `json:"foreign,omitempty"` // entries created by non-administrators (renamed / removed)
+	Err     string    `json:"err,omitempty"`     // the folder could not be protected
 }
 
 // SecReport is the security state of the server collected by the agent

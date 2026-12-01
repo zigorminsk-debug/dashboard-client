@@ -179,3 +179,13 @@ func TestBuiltInKeys(t *testing.T) {
 		}
 	}
 }
+
+func TestParseSums(t *testing.T) {
+	m := ParseSums([]byte(testSums + "zz  bad.exe\n"))
+	if len(m) != 2 || m[strings.Repeat("b", 64)] != "NetMonitorAgent-1.0.24.exe" {
+		t.Fatalf("%v", m)
+	}
+	if Newer(FirstSignedVersion, "1.0.24") || !Newer(FirstSignedVersion, "1.0.23") {
+		t.Fatal("signature is required from 1.0.24")
+	}
+}

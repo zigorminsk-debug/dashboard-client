@@ -432,6 +432,8 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	})
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
+	analyzeDataDir(r, raise)
+	a.analyzeExeHash(r, prefix, keep, raise)
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
 	a.dropOffAlertsLocked(rec) // groups switched off since (client defaults)
 
@@ -562,4 +564,23 @@ func keepHeavy(r, old *report.Report) {
 	r.Backups, r.BackupsChecked, r.Apps, r.Databases, r.DBError, r.HyperV =
 		old.Backups, old.BackupsChecked, old.Apps, old.Databases, old.DBError, old.HyperV
 	r.Partial = old.Partial
+}
+
+// analyzeDataDir: the agent found and neutralised files planted in its
+// folder by ordinary users, or could not protect the folder (A-12).
+func analyzeDataDir(r *report.Report, raise func(kind, sev, t, msg string)) {
+	d := r.DataDir
+	if d == nil {
+		return
+	}
+	if len(d.Foreign) > 0 {
+		raise("datadir", "warning", "в папке агента были чужие файлы",
+			"До исправления прав (1.0.25) обычные пользователи сервера могли читать ключ агента и подкладывать файлы в C:\\ProgramData\\NetMonitorAgent. "+
+				"Агент закрыл папку и обезвредил найденное "+d.Fixed.Local().Format("02.01.2006 15:04")+": "+strings.Join(d.Foreign, "; ")+
+				". Проверьте, кто работал на сервере; ключ клиента стоит заменить (карточка клиента → «Новый ключ»).")
+		return
+	}
+	if d.Err != "" {
+		raise("datadir", "warning", "не удалось защитить папку агента", d.Err+". Переустановите агента от имени администратора.")
+	}
 }

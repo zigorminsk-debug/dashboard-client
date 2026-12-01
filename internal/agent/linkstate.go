@@ -30,7 +30,7 @@ func linkPath() string { return filepath.Join(Dir(), "link.json") }
 func saveLink(s LinkState) {
 	b, _ := json.MarshalIndent(s, "", "  ")
 	tmp := linkPath() + ".tmp"
-	if os.WriteFile(tmp, b, 0o644) == nil {
+	if writeNew(tmp, b) == nil {
 		os.Rename(tmp, linkPath())
 	}
 }

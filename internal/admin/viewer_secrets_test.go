@@ -204,3 +204,26 @@ func TestSecurityHeaders(t *testing.T) {
 		t.Fatalf("security headers: %v", resp.Header)
 	}
 }
+
+// A-12: findings of the agent about its folder become an alert.
+func TestDataDirAlert(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.data.Settings.AgentKey = "global-key-000000000000"
+	a.mu.Unlock()
+	r := &report.Report{Hostname: "SRV", MachineID: "m1", DataDir: &report.DataDirState{Fixed: time.Now(),
+		Foreign: []string{`config.json.tmp — создан пользователем SRV\buh, переименован в config.json.tmp.foreign-1`}}}
+	if _, err := a.handleReport("global-key-000000000000", "10.0.0.1", r); err != nil {
+		t.Fatal(err)
+	}
+	id := firstAgentID(a)
+	al := activeAlert(a, "agent:"+id+":datadir")
+	if al == nil || !strings.Contains(al.Message, `SRV\buh`) {
+		t.Fatalf("alert: %+v", al)
+	}
+	r2 := &report.Report{Hostname: "SRV", MachineID: "m1"}
+	a.handleReport("global-key-000000000000", "10.0.0.1", r2)
+	if activeAlert(a, "agent:"+id+":datadir") != nil {
+		t.Fatal("resolved when the agent stops reporting it")
+	}
+}

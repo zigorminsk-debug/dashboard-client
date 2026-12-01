@@ -188,26 +188,84 @@ var trustedKeys = func() []ed25519.PublicKey { return TrustedKeys }
 // Checksum returns the expected SHA-256 of an asset from SHA256SUMS.txt,
 // verifying the signature of the file (sign.go).
 func Checksum(ctx context.Context, r *Release, assetName string) (string, error) {
-	a := r.Asset("SHA256SUMS.txt")
-	if a == nil {
-		return "", errors.New("в релизе нет SHA256SUMS.txt")
-	}
-	sums, err := fetchSmall(ctx, a, 1<<20)
+	sums, err := releaseSums(ctx, r, len(trustedKeys()) > 0)
 	if err != nil {
 		return "", err
 	}
-	if keys := trustedKeys(); len(keys) > 0 {
+	return sumFor(sums, assetName)
+}
+
+// releaseSums downloads SHA256SUMS.txt of a release; with requireSig the
+// signature must be valid (with no trusted keys nothing can be required).
+func releaseSums(ctx context.Context, r *Release, requireSig bool) ([]byte, error) {
+	a := r.Asset("SHA256SUMS.txt")
+	if a == nil {
+		return nil, errors.New("в релизе нет SHA256SUMS.txt")
+	}
+	sums, err := fetchSmall(ctx, a, 1<<20)
+	if err != nil {
+		return nil, err
+	}
+	if keys := trustedKeys(); requireSig && len(keys) > 0 {
 		var sig []byte
 		if sa := r.exact(SigAsset); sa != nil {
 			if sig, err = fetchSmall(ctx, sa, 64<<10); err != nil {
-				return "", err
+				return nil, err
 			}
 		}
 		if err := VerifySums(keys, r.Version(), sums, sig); err != nil {
-			return "", err
+			return nil, err
 		}
 	}
-	return sumFor(sums, assetName)
+	return sums, nil
+}
+
+// FirstSignedVersion: releases from this version on carry SHA256SUMS.txt.sig.
+const FirstSignedVersion = "1.0.24"
+
+// ErrNoRelease: there is no published release with this version (a test
+// build of a branch, a draft waiting for its signature).
+var ErrNoRelease = errors.New("релиз не найден")
+
+// OfficialHashes returns the SHA-256 of every file of release ver (lower-case
+// hash → file name), verified by the signature for signed versions. Used by
+// the server to check the files of the agents (A-13).
+func OfficialHashes(ctx context.Context, ver string) (map[string]string, error) {
+	resp, err := get(ctx, "https://api.github.com/repos/"+version.Repo+"/releases/tags/v"+neturl.PathEscape(strings.TrimPrefix(ver, "v")))
+	if err != nil {
+		if strings.Contains(err.Error(), "HTTP 404") {
+			return nil, ErrNoRelease
+		}
+		return nil, err
+	}
+	var r Release
+	err = json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&r)
+	resp.Body.Close()
+	if err != nil {
+		return nil, err
+	}
+	if r.Draft {
+		return nil, ErrNoRelease
+	}
+	sums, err := releaseSums(ctx, &r, !Newer(FirstSignedVersion, r.Version()))
+	if err != nil {
+		return nil, err
+	}
+	return ParseSums(sums), nil
+}
+
+// ParseSums: SHA256SUMS.txt → lower-case hash → file name.
+func ParseSums(sums []byte) map[string]string {
+	out := map[string]string{}
+	for _, line := range strings.Split(string(sums), "\n") {
+		f := strings.Fields(line)
+		if len(f) == 2 && len(f[0]) == 64 {
+			if _, err := hex.DecodeString(f[0]); err == nil {
+				out[strings.ToLower(f[0])] = strings.TrimPrefix(f[1], "*")
+			}
+		}
+	}
+	return out
 }
 
 func sumFor(sums []byte, assetName string) (string, error) {

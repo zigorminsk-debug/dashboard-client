@@ -524,3 +524,19 @@ TestHyperVAlerts, TestVMsText.
       (при плановой смене ключа обновить тест).
 - [x] 1.0.24 выходит черновиком: подписать `SHA256SUMS.txt`, загрузить `.sig`, опубликовать.
 - [ ] Проверить на реальных копиях: 1.0.24 → 1.0.25 обновляется только с подписью; без `.sig` — понятная ошибка.
+
+Ветка после 1.0.24 (будет 1.0.25): права папки агента (A-12), сверка файла агента (A-13).
+- [x] `internal/winapi/acl*.go`: `FileSDDL`, `LockDir`, `LockDirTree` (владелец Administrators, защищённый DACL
+      SYSTEM + Administrators), `IsReparsePoint`, `IsLocalAdmin` (`NetUserGetLocalGroups`, `LG_INCLUDE_INDIRECT`),
+      разбор SDDL (`SDDLLocked`, `SDDLOwner`, `TrustedOwner`) — кроссплатформенный и покрыт `TestSDDL`.
+- [x] `internal/agent/datadir.go`: `SecureDataDir` при запуске службы / `run` / `install` / `config` — закрыть папку,
+      убрать ссылки и подпапки, переименовать файлы обычных пользователей в `*.foreign-<время>`, сбросить права;
+      итог в журнал и 7 дней в отчёт (`dataDir`, состояние в `datadir.json`). Вызовы Windows подменяются в тестах (`acl`).
+- [x] `writeNew`: временные файлы конфигурации и состояния только создаются заново (`O_EXCL`).
+- [x] Установщик агента: `[Dirs]` + `icacls /inheritance:r /grant:r SYSTEM, Administrators` до `install`.
+- [x] Отчёт: `exeSha256`; сервер (`admin/exehash.go`) сверяет с `updater.OfficialHashes(версия)` (подписанный
+      `SHA256SUMS.txt`, кеш по версиям, повтор через 30 мин, черновики и тестовые сборки не проверяются),
+      оповещения `agent:<id>:exehash` (критическое) и `agent:<id>:datadir`.
+- [ ] Проверить на реальном сервере: `icacls` после обновления, «Отказано в доступе» обычному пользователю,
+      `NetMonitorAgent.exe status` без прав администратора.
+- [ ] 1.0.25 — черновик, подписать `SHA256SUMS.txt` и опубликовать.
