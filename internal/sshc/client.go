@@ -97,7 +97,9 @@ func handshake(conn net.Conn, cfg Config) (*Client, error) {
 	}
 	// KEXINIT
 	cookie := make([]byte, 16)
-	rand.Read(cookie)
+	if _, err := rand.Read(cookie); err != nil {
+		return nil, err
+	}
 	myInit := newMsg(msgKexInit).bytes(cookie).
 		str(joinList(append(append([]string{}, kexAlgos...), kexStrictC))).str(joinList(hostKeyAlgos)).
 		str(joinList(cipherAlgos)).str(joinList(cipherAlgos)).

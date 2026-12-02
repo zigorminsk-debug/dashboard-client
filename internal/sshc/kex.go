@@ -198,8 +198,11 @@ func verifyHostSig(algo string, blob, data, sigBlob []byte) error {
 		}
 		return nil
 	case "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521":
-		kr.str() // curve name
+		curveName := kr.str() // must match the key type (RFC 5656 §3.1)
 		q := kr.string()
+		if "ecdsa-sha2-"+curveName != keyType {
+			return bad
+		}
 		var curve elliptic.Curve
 		var sum []byte
 		switch keyType {
