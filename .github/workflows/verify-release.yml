@@ -1,0 +1,27 @@
+name: Проверка подписи релиза (временно)
+on:
+  push:
+    branches: ['arena/00666878-dashboard-client']
+    paths: ['.github/workflows/verify-release.yml', 'tools/verifysig/**']
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      VER: 1.0.31
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+      - name: Download
+        run: mkdir rel && cd rel && gh release download v$VER -R ${{ github.repository }} && ls -l
+      - name: Signature
+        run: go run ./tools/verifysig "$VER" rel/SHA256SUMS.txt rel/SHA256SUMS.txt.sig
+      - name: Checksums
+        run: |
+          cd rel
+          if sha256sum -c SHA256SUMS.txt; then echo "::notice::all checksums of $VER match: $(grep -c . SHA256SUMS.txt) files"; else echo "::error::checksum mismatch"; exit 1; fi
+          head -1 SHA256SUMS.txt.sig | cut -c1-40
