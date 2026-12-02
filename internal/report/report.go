@@ -1,7 +1,10 @@
 // Package report defines the data the agent sends to the administrator.
 package report
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // Disk is a logical volume.
 type Disk struct {
@@ -191,6 +194,8 @@ type Report struct {
 	Relay *RelayState `json:"relay,omitempty"`
 	// Installs: remote installations of the agent run by this main agent.
 	Installs []InstallState `json:"installs,omitempty"`
+	// SecLog: the local security log requested by NetMonitor (1.0.33).
+	SecLog *SecLogData `json:"secLog,omitempty"`
 }
 
 // DataDirState is reported for 7 days after a finding.
@@ -229,6 +234,8 @@ type SecReport struct {
 	Canaries []SecCanary `json:"canaries,omitempty"`
 	Ransom   []SecRansom `json:"ransom,omitempty"`
 	Errors   []string    `json:"errors,omitempty"`
+	// Filtered: notifications removed by the noise filters (1.0.33).
+	Filtered int `json:"filtered,omitempty"`
 }
 
 // SecFail is password guessing from one address during the last hour.
@@ -297,6 +304,152 @@ type SecRansom struct {
 type SecSettings struct {
 	Off       bool `json:"off,omitempty"`       // no security collection at all
 	CanaryOff bool `json:"canaryOff,omitempty"` // no bait files
+	// The local security log of the server (agents 1.0.33+, agent/seclog.go):
+	// kept LogDays days (0 = DefaultSecLogDays); password guessing is logged
+	// from FailsPerHour attempts per hour from one address (0 = 20), except
+	// IgnoreIPs (comma-separated, * = prefix).
+	LogDays      int    `json:"logDays,omitempty"`
+	FailsPerHour int    `json:"failsPerHour,omitempty"`
+	IgnoreIPs    string `json:"ignoreIps,omitempty"`
+	// Filters: notifications that are not a threat (background noise). The
+	// agent still writes them to its local log, marked as hidden, but does
+	// not send them to NetMonitor — no alerts, no journal entries.
+	Filters []SecFilter `json:"filters,omitempty"`
+}
+
+// DefaultSecLogDays: how long an agent keeps its security log by default.
+const DefaultSecLogDays = 90
+
+// SecFilter hides security notifications of one kind whose details match a
+// pattern. Kinds: brute (password guessing, details = address, accounts),
+// logon (a remote logon), lockout, user-created, group-add, log-cleared, av,
+// service, canary (a bait file, details = its path). Signs of ransomware in
+// shared folders, new administrators and deleted shadow copies cannot be
+// hidden.
+type SecFilter struct {
+	ID    string `json:"id"`
+	Kind  string `json:"kind"`
+	Match string `json:"match,omitempty"` // * = any text; without * — a part of a field; "" = every notification of the kind
+	Note  string `json:"note,omitempty"`  // why it is noise
+	// Scope (NetMonitor only): "all", "client:<id>" or "agent:<id>".
+	Scope   string    `json:"scope,omitempty"`
+	By      string    `json:"by,omitempty"`
+	Created time.Time `json:"created,omitempty"`
+}
+
+// SecFilterKinds are the kinds a filter may hide.
+var SecFilterKinds = []string{"brute", "logon", "lockout", "user-created", "group-add", "log-cleared", "av", "service", "canary"}
+
+// SecFilterKindOK reports whether kind can be filtered; empty matches are
+// allowed only for low-value kinds (all lockouts, all new services, all
+// remote logons) — a filter must not switch off a whole class of threats.
+func SecFilterKindOK(kind, match string) bool {
+	for _, k := range SecFilterKinds {
+		if k == kind {
+			if strings.Trim(match, "* \t") == "" { // "" or "*": every notification
+				return kind == "lockout" || kind == "service" || kind == "logon"
+			}
+			return true
+		}
+	}
+	return false
+}
+
+// Matches reports whether a notification of kind with these details is
+// hidden by the filter. The pattern is compared case-insensitively with
+// every field; "*" matches any text, a pattern without "*" may be a part of
+// a field.
+func (f SecFilter) Matches(kind string, fields ...string) bool {
+	if f.Kind != kind {
+		return false
+	}
+	p := strings.ToLower(strings.TrimSpace(f.Match))
+	if strings.Trim(p, "* \t") == "" {
+		return SecFilterKindOK(kind, "")
+	}
+	for _, v := range fields {
+		v = strings.ToLower(strings.TrimSpace(v))
+		if v == "" {
+			continue
+		}
+		if !strings.Contains(p, "*") {
+			if strings.Contains(v, p) {
+				return true
+			}
+			continue
+		}
+		if wildMatch(p, v) {
+			return true
+		}
+	}
+	return false
+}
+
+// SecFiltered returns the first filter that hides the notification.
+func SecFiltered(filters []SecFilter, kind string, fields ...string) *SecFilter {
+	for i := range filters {
+		if filters[i].Matches(kind, fields...) {
+			return &filters[i]
+		}
+	}
+	return nil
+}
+
+// wildMatch: "*" matches any sequence (iterative, no backtracking blow-up).
+func wildMatch(p, s string) bool {
+	pi, si, star, mark := 0, 0, -1, 0
+	for si < len(s) {
+		switch {
+		case pi < len(p) && p[pi] != '*' && p[pi] == s[si]:
+			pi++
+			si++
+		case pi < len(p) && p[pi] == '*':
+			star, mark = pi, si
+			pi++
+		case star >= 0:
+			pi = star + 1
+			mark++
+			si = mark
+		default:
+			return false
+		}
+	}
+	for pi < len(p) && p[pi] == '*' {
+		pi++
+	}
+	return pi == len(p)
+}
+
+// SecLogRequest: NetMonitor asks the agent for its local security log
+// (Reply.SecLog); the agent answers with Report.SecLog.
+type SecLogRequest struct {
+	ID     string `json:"id"`
+	Days   int    `json:"days"`             // the last N days
+	Hidden bool   `json:"hidden,omitempty"` // include notifications hidden by filters
+	Max    int    `json:"max,omitempty"`    // entries, newest first
+}
+
+// SecLogData is the answer to a SecLogRequest.
+type SecLogData struct {
+	ID        string        `json:"id"`
+	Days      int           `json:"days"`
+	KeepDays  int           `json:"keepDays"` // the retention set on the agent
+	Path      string        `json:"path"`     // the log folder on the server
+	Entries   []SecLogEntry `json:"entries"`
+	Total     int           `json:"total"`  // entries in the period (before Max)
+	Hidden    int           `json:"hidden"` // of them hidden by filters
+	Truncated bool          `json:"truncated,omitempty"`
+	Error     string        `json:"error,omitempty"`
+}
+
+// SecLogEntry is a line of the local security log.
+type SecLogEntry struct {
+	Time   time.Time `json:"time"`
+	Sev    string    `json:"sev"` // info | warning | critical
+	Kind   string    `json:"kind"`
+	Subj   string    `json:"subj,omitempty"`   // the address / account / service / file (for a filter)
+	Hidden string    `json:"hidden,omitempty"` // hidden by this filter (its note or pattern)
+	Text   string    `json:"text"`
 }
 
 // NetStats is the internet quality measured by the agent: every 15 seconds
@@ -596,6 +749,8 @@ type Reply struct {
 	// SecuritySet is true when Security carries the current options.
 	SecuritySet bool         `json:"securitySet,omitempty"`
 	Security    *SecSettings `json:"security,omitempty"`
+	// SecLog: send the local security log with the next report (1.0.33).
+	SecLog *SecLogRequest `json:"secLog,omitempty"`
 }
 
 // Check is the outcome of a single probe (ping, tcp/3389, http).

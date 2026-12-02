@@ -173,8 +173,10 @@ func (a *App) secOffFor(clientID string, s Settings) bool {
 }
 
 // secSettingsFor are the options sent to the agent.
-func (a *App) secSettingsFor(c *Client, s Settings) *report.SecSettings {
-	o := &report.SecSettings{Off: s.SecOff, CanaryOff: s.SecCanaryOff}
+func (a *App) secSettingsFor(c *Client, s Settings, rec *AgentRec) *report.SecSettings {
+	o := &report.SecSettings{Off: s.SecOff, CanaryOff: s.SecCanaryOff,
+		LogDays: secLogKeepFor(rec, s), FailsPerHour: secFailThreshold(s), IgnoreIPs: s.SecIgnoreIPs,
+		Filters: secFiltersFor(rec, s)}
 	if c != nil {
 		o.Off = o.Off || c.SecOff
 		o.CanaryOff = o.CanaryOff || c.SecCanaryOff
@@ -199,6 +201,8 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 		return
 	}
 	rec.Report.Security = nil // kept in rec.Sec.Last
+	// noise filters: agents 1.0.33+ have applied them, older ones not
+	report.FilterSecReport(r, secFiltersFor(rec, s))
 	if st == nil {
 		st = &SecState{Shadows: -1}
 		rec.Sec = st
@@ -503,12 +507,25 @@ type SecView struct {
 	Journal   []SecNote          `json:"journal,omitempty"`
 	Errors    []string           `json:"errors,omitempty"`
 	Threshold int                `json:"threshold"`
+	// Filtered: notifications of the last report hidden by noise filters;
+	// Filters: the filters of this server; LogDays: the retention of its
+	// local security log (seclog.go).
+	Filtered int                `json:"filtered,omitempty"`
+	Filters  []report.SecFilter `json:"filters"`
+	LogDays  int                `json:"logDays"`
+	LogOwn   bool               `json:"logOwn,omitempty"`
 }
 
 // secViewLocked builds the summary; nil when the agent sent no security
 // data (older agent).
 func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
-	v := &SecView{AgentID: rec.ID, Host: rec.Hostname, ClientID: rec.ClientID, Client: a.clientName(rec.ClientID), Threshold: secFailThreshold(s), Shadows: -1, Status: "none"}
+	v := &SecView{AgentID: rec.ID, Host: rec.Hostname, ClientID: rec.ClientID, Client: a.clientName(rec.ClientID), Threshold: secFailThreshold(s), Shadows: -1, Status: "none",
+		LogDays: secLogKeepFor(rec, s), LogOwn: rec.SecLogDays > 0, Filters: []report.SecFilter{}}
+	for _, f := range s.SecFilters {
+		if secFilterApplies(f, rec) {
+			v.Filters = append(v.Filters, f)
+		}
+	}
 	if a.secOffFor(rec.ClientID, s) {
 		v.Off = true
 		return v
@@ -519,7 +536,7 @@ func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
 	}
 	r := st.Last
 	v.At, v.Failed, v.Logons, v.Admins, v.AdminsOK, v.Shadows, v.RDP, v.Audit = r.At, r.FailedTotal, r.Logons, r.Admins, r.AdminsOK, r.Shadows, r.RDP, r.LogonAudit
-	v.Canaries, v.Ransom, v.Errors = r.Canaries, r.Ransom, r.Errors
+	v.Canaries, v.Ransom, v.Errors, v.Filtered = r.Canaries, r.Ransom, r.Errors, r.Filtered
 	v.Status = "ok"
 	bad := func(p string) { v.Problems = append(v.Problems, p); v.Status = "bad" }
 	warn := func(p string) {

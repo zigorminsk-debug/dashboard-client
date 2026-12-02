@@ -91,14 +91,25 @@ type secMonitor struct {
 
 	statePath string
 	collect   func() (*report.SecReport, []string) // nil: no OS collection
+
+	// the local security log (seclog.go); nil in tests that do not need it
+	slog      *secLog
+	slState   *secLogState
+	slPath    string
+	optsSet   bool // the options of NetMonitor have arrived (filters are known)
 	hide      func(path string)
 	extraDirs func() []string // folders checked besides the shares
 }
 
 func newSecMonitor() *secMonitor {
 	m := &secMonitor{canaries: map[string]*canaryState{}, Wake: make(chan struct{}, 1),
-		statePath: filepath.Join(Dir(), "canary.json"), collect: collectSecurityOS, hide: hideFile, extraDirs: extraCanaryDirs}
+		statePath: filepath.Join(Dir(), "canary.json"), collect: collectSecurityOS, hide: hideFile, extraDirs: extraCanaryDirs,
+		slog: newSecLog(SecLogDir()), slPath: filepath.Join(Dir(), "seclog-state.json")}
 	m.load()
+	m.slState, _ = loadSecLogState(m.slPath)
+	if m.slState.KeepDays > 0 {
+		m.slog.keepDays = m.slState.KeepDays
+	}
 	return m
 }
 
@@ -134,6 +145,54 @@ func (m *secMonitor) apply(o *report.SecSettings) {
 		o = &report.SecSettings{}
 	}
 	m.opts = *o
+	m.optsSet = true
+	if m.slog != nil {
+		days := o.LogDays
+		if days <= 0 {
+			days = report.DefaultSecLogDays
+		}
+		if m.slState != nil && m.slState.KeepDays != days {
+			m.slState.KeepDays = days
+			m.slState.save(m.slPath)
+		}
+		m.slog.setKeep(days)
+	}
+}
+
+// journal writes new notifications to the local security log.
+func (m *secMonitor) journal(now time.Time) {
+	m.mu.Lock()
+	if m.slog == nil || m.slState == nil || !m.optsSet || m.opts.Off {
+		m.mu.Unlock()
+		return
+	}
+	snap := m.snapshotLocked()
+	opts := m.opts
+	var entries []report.SecLogEntry
+	if snap != nil {
+		before, _ := json.Marshal(m.slState)
+		if m.osRep == nil {
+			snap.Shadows = -1 // no OS data yet: do not compare the shadow copies
+		}
+		entries = secNotes(snap, opts, m.slState, now)
+		after, _ := json.Marshal(m.slState)
+		if string(before) != string(after) {
+			m.slState.save(m.slPath)
+		}
+	}
+	m.mu.Unlock()
+	m.slog.write(entries)
+	m.slog.prune(now, false)
+}
+
+// readLog answers a request of NetMonitor for the local log.
+func (m *secMonitor) readLog(q *report.SecLogRequest) *report.SecLogData {
+	if m.slog == nil {
+		return &report.SecLogData{ID: q.ID, Entries: []report.SecLogEntry{}, Error: "журнал недоступен"}
+	}
+	d := m.slog.read(q.Days, q.Hidden, q.Max, time.Now())
+	d.ID = q.ID
+	return d
 }
 
 // Loop runs the checks until stop is closed.
@@ -167,6 +226,7 @@ func (m *secMonitor) Loop(stop <-chan struct{}) {
 			m.mu.Unlock()
 		}
 		m.check(now)
+		m.journal(now)
 	}
 }
 
@@ -460,20 +520,34 @@ func scanRansom(dir string) *report.SecRansom {
 	return r
 }
 
-// attach puts the latest security data into the report.
+// attach puts the latest security data into the report; notifications
+// hidden by the noise filters of NetMonitor are left out (they are only in
+// the local log, marked as hidden).
 func (m *secMonitor) attach(rep *report.Report) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if m.opts.Off {
 		return
 	}
+	s := m.snapshotLocked()
+	if s == nil {
+		return
+	}
+	report.FilterSecReport(s, m.opts.Filters)
+	rep.Security = s
+}
+
+// snapshotLocked: a copy of the current security data (nil = nothing yet).
+func (m *secMonitor) snapshotLocked() *report.SecReport {
 	var s report.SecReport
 	if m.osRep != nil {
 		s = *m.osRep
+		s.Attacks = append([]report.SecFail(nil), m.osRep.Attacks...)
+		s.Logons = append([]report.SecLogon(nil), m.osRep.Logons...)
 		s.Events = append([]report.SecEvent(nil), m.osRep.Events...)
 	} else {
-		if len(m.canaries) == 0 && len(m.events) == 0 {
-			return
+		if len(m.canaries) == 0 && len(m.events) == 0 && len(m.ransom) == 0 {
+			return nil
 		}
 		s.Shadows = -1
 	}
@@ -483,5 +557,5 @@ func (m *secMonitor) attach(rep *report.Report) {
 	}
 	sort.Slice(s.Canaries, func(i, j int) bool { return s.Canaries[i].Path < s.Canaries[j].Path })
 	s.Ransom = append([]report.SecRansom(nil), m.ransom...)
-	rep.Security = &s
+	return &s
 }
