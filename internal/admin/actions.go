@@ -331,33 +331,45 @@ var allowedCommands = map[string]string{
 	"flush-dns":       "Сброс кэша DNS",
 	"refresh":         "Обновление данных",
 	"update-agent":    "Обновление агента",
+	"install-agent":   "Установка агента на компьютер сети",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
 
 // queueCommand adds a command for an agent.
 func (a *App) queueCommandLocked(agentID, action, arg string) (*CommandLog, error) {
+	if action == "install-agent" {
+		// needs a login: only through «Установить агента» (install.go)
+		return nil, fmt.Errorf("установка агента запускается кнопкой «⬇ Агент» на вкладке клиента «Устройства»")
+	}
+	cl, _, err := a.queueLocked(agentID, action, arg, nil)
+	return cl, err
+}
+
+// queueLocked: cred (install-agent) stays only in the in-memory pending
+// command — not in CommandLog, the journal or the agent records.
+func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) (*CommandLog, *PendingCommand, error) {
 	rec := a.agents[agentID]
 	if rec == nil {
-		return nil, fmt.Errorf("агент не найден")
+		return nil, nil, fmt.Errorf("агент не найден")
 	}
 	if rec.isVirtual() {
-		return nil, fmt.Errorf("данные этого сервера получены не от агента NetMonitor (Zabbix-агент или опрос оборудования) — удалённые команды доступны только с агентом NetMonitor")
+		return nil, nil, fmt.Errorf("данные этого сервера получены не от агента NetMonitor (Zabbix-агент или опрос оборудования) — удалённые команды доступны только с агентом NetMonitor")
 	}
 	title, ok := allowedCommands[action]
 	if !ok {
-		return nil, fmt.Errorf("недопустимая команда")
+		return nil, nil, fmt.Errorf("недопустимая команда")
 	}
 	if strings.HasPrefix(action, "service-") && !cmdServiceRe.MatchString(arg) {
-		return nil, fmt.Errorf("неверное имя службы")
+		return nil, nil, fmt.Errorf("неверное имя службы")
 	}
 	if rec.Report != nil && !rec.Report.CommandsEnabled {
-		return nil, fmt.Errorf("удалённые команды не поддерживаются или запрещены на этом сервере (нужен агент 1.0.3+ и TLS)")
+		return nil, nil, fmt.Errorf("удалённые команды не поддерживаются или запрещены на этом сервере (нужен агент 1.0.3+ и TLS)")
 	}
 	if action == "update-agent" && rec.Report != nil && !agentCanUpdateCmd(rec.Report.AgentVersion) {
-		return nil, fmt.Errorf("агент %s ещё не умеет обновляться по команде (это появилось в 1.0.12). Он обновится сам: через 2 минуты после запуска службы и затем каждые 6 часов — перезапустите службу NetMonitorAgent на сервере или переустановите агент", rec.Report.AgentVersion)
+		return nil, nil, fmt.Errorf("агент %s ещё не умеет обновляться по команде (это появилось в 1.0.12). Он обновится сам: через 2 минуты после запуска службы и затем каждые 6 часов — перезапустите службу NetMonitorAgent на сервере или переустановите агент", rec.Report.AgentVersion)
 	}
-	cmd := &PendingCommand{Command: report.Command{ID: newID(), Action: action, Arg: arg}, AgentID: agentID, Created: time.Now()}
+	cmd := &PendingCommand{Command: report.Command{ID: newID(), Action: action, Arg: arg, Cred: cred}, AgentID: agentID, Created: time.Now()}
 	a.commands = append(a.commands, cmd)
 	cl := &CommandLog{ID: cmd.ID, Action: action, Arg: arg, Created: cmd.Created, Status: "pending"}
 	rec.Commands = append(rec.Commands, cl)
@@ -369,7 +381,7 @@ func (a *App) queueCommandLocked(agentID, action, arg string) (*CommandLog, erro
 		desc += ": " + arg
 	}
 	a.logLocked("info", rec.ClientID, "Команда агенту "+rec.Hostname, desc)
-	return cl, nil
+	return cl, cmd, nil
 }
 
 // takeCommandsLocked returns the commands for an agent and marks them sent.
@@ -384,6 +396,7 @@ func (a *App) takeCommandsLocked(rec *AgentRec) []report.Command {
 		}
 		if c.AgentID == rec.ID {
 			out = append(out, c.Command)
+			c.Cred = nil // the login leaves NetMonitor with this reply only
 			a.commandStatusLocked(c.AgentID, c.ID, "sent", nil)
 			continue
 		}

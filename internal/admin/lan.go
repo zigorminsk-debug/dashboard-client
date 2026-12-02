@@ -441,6 +441,13 @@ type lanView struct {
 	// No agent: why, and an agent to attach (agentfix.go)
 	AgentHint string    `json:"agentHint,omitempty"`
 	AgentFix  *AgentFix `json:"agentFix,omitempty"`
+	// Remote installation of the agent (install.go): the main agent that does
+	// it or why it is not possible, the addresses that already have an agent
+	// and the progress of the installations.
+	InstallVia string         `json:"installVia,omitempty"`
+	InstallWhy string         `json:"installWhy,omitempty"`
+	AgentIPs   []string       `json:"agentIps"`
+	Installs   []*installView `json:"installs"`
 }
 
 func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
@@ -465,7 +472,16 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		return nil
 	}
 	if len(seg) == 2 && r.Method == "GET" {
-		v := lanView{LanState: *ls, ScanOn: !c.LanScanOff, Alerts: c.LanAlerts, Agents: []string{}, Monitored: []string{}, ZabbixOn: []string{}, HWOn: []string{}}
+		v := lanView{LanState: *ls, ScanOn: !c.LanScanOff, Alerts: c.LanAlerts, Agents: []string{}, Monitored: []string{}, ZabbixOn: []string{}, HWOn: []string{}, AgentIPs: []string{}}
+		if m, why := a.installMainLocked(c, ""); m != nil {
+			v.InstallVia = m.Hostname
+		} else {
+			v.InstallWhy = why
+		}
+		if !a.data.Settings.AgentTLS {
+			v.InstallVia, v.InstallWhy = "", "включите «Шифрование TLS» для агентов (Настройки → «Агенты на серверах клиентов»): пароль передаётся только по защищённому каналу"
+		}
+		v.Installs = a.installViewsLocked(c)
 		if v.Devices == nil {
 			v.Devices = []*LanDevice{}
 		}
@@ -477,6 +493,12 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 				info.Version = ag.Report.AgentVersion
 			}
 			v.AgentInfo = append(v.AgentInfo, info)
+			if time.Since(ag.LastSeen) < agentStale(a.data.Settings) && ag.Source == "" {
+				v.AgentIPs = append(v.AgentIPs, ag.RemoteAddr)
+				if ag.Report != nil {
+					v.AgentIPs = append(v.AgentIPs, ag.Report.IPs...)
+				}
+			}
 		}
 		if len(v.Agents) == 0 {
 			now := time.Now()
@@ -543,6 +565,16 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 			}
 		}
 		a.resolveLocked("lan:"+c.ID+":"+d.Key, "", true)
+	case len(seg) == 3 && seg[2] == "install" && r.Method == "POST":
+		// «Установить агента»: the login goes to the main agent once (install.go)
+		v, err := a.startInstallLocked(c, d, req.Login, req.Password)
+		req.Password = ""
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, v)
+		return
 	case len(seg) == 3 && seg[2] == "zabbix" && r.Method == "POST":
 		// "a Zabbix agent was found — connect it": on the monitored host
 		var h *Host
