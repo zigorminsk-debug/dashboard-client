@@ -164,6 +164,38 @@ jobs:
           path: dist/
           if-no-files-found: error
 
+  fuzz:
+    # Аудит безопасности, этап 3: короткий прогон фаззеров разборщиков
+    # (SSH, SNMP, Zabbix, XML vSphere, CSV-импорт). Начальные примеры
+    # проверяются и в обычном go test; здесь — по 10 с случайных мутаций.
+    # Релиз не блокирует, но падение видно в проверках PR.
+    name: Фаззинг разборщиков
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-go@v7
+        with:
+          go-version: 'stable'
+          cache: false
+
+      - name: go test -fuzz
+        shell: bash
+        run: |
+          fail=0
+          for t in sshc:FuzzReadPacket sshc:FuzzReadVersion sshc:FuzzVerifyHostSig sshc:FuzzServerMessages \
+                   snmp:FuzzParseSNMP zabbix:FuzzDecode hw:FuzzParseXML admin:FuzzParseHostsCSV; do
+            pkg=${t%%:*}; fn=${t#*:}
+            if ! go test ./internal/$pkg -run '^$' -fuzz "^$fn\$" -fuzztime 10s -fuzzminimizetime 100x > fuzz.log 2>&1; then
+              cat fuzz.log
+              grep -E -- '--- FAIL|panic:|Failing input|_test\.go:[0-9]+|\.go:[0-9]+' fuzz.log | head -15 | sed 's/%/%25/g' | while IFS= read -r l; do echo "::error title=$fn::$l"; done
+              fail=1
+            else
+              echo "$fn: $(grep -oE 'execs: [0-9]+' fuzz.log | tail -1)"
+            fi
+          done
+          exit $fail
+
   release:
     # В main публикует релиз; в остальных ветках и PR — пробный прогон
     # (скачивает артефакт и формирует описание без публикации).

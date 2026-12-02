@@ -128,3 +128,58 @@ func TestShellFallback(t *testing.T) {
 		t.Fatalf("shell: %q %v", out, err)
 	}
 }
+
+// Strict key exchange (Terrapin countermeasure, CVE-2023-48795): with a
+// strict server the sequence numbers restart at NEWKEYS, and a message
+// injected before KEXINIT breaks the handshake instead of being skipped.
+func TestStrictKex(t *testing.T) {
+	cmds := map[string]string{"/system resource print": "version: 7.16\n"}
+	for _, tc := range []struct {
+		name          string
+		strict, noise bool
+		ok            bool
+	}{
+		{"strict", true, false, true},
+		{"strict-with-injected-message", true, true, false},
+		{"not-strict-with-ignore", false, true, true}, // old servers may send IGNORE first
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			s := &TestServer{User: "admin", Password: "p", Commands: cmds, Strict: tc.strict, NoiseInKex: tc.noise, MAC: "hmac-sha2-256-etm@openssh.com"}
+			addr := startTest(t, s)
+			ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+			defer cancel()
+			c, err := Dial(ctx, addr, Config{User: "admin", Password: "p"})
+			if !tc.ok {
+				if err == nil || !strings.Contains(err.Error(), "Terrapin") {
+					c.Close()
+					t.Fatalf("injected message accepted: %v", err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer c.Close()
+			if out, err := c.Run(ctx, "/system resource print"); err != nil || string(out) != "version: 7.16\n" {
+				t.Fatalf("run: %q %v", out, err)
+			}
+		})
+	}
+}
+
+// A hostile server sending an endless greeting line must not make the client
+// read it all into memory.
+func TestHostileGreeting(t *testing.T) {
+	s := &TestServer{Hostile: true}
+	addr := startTest(t, s)
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	start := time.Now()
+	_, err := Dial(ctx, addr, Config{User: "a", Password: "b"})
+	if err == nil || !strings.Contains(err.Error(), "слишком длинная") {
+		t.Fatalf("err %v", err)
+	}
+	if time.Since(start) > 3*time.Second {
+		t.Errorf("took %v", time.Since(start))
+	}
+}

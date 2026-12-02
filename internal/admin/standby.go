@@ -396,7 +396,7 @@ func decodeReplica(b []byte) (*replicaPayload, error) {
 		return nil, fmt.Errorf("неверная копия данных: %v", err)
 	}
 	var p replicaPayload
-	if err := json.NewDecoder(zr).Decode(&p); err != nil {
+	if err := json.NewDecoder(io.LimitReader(zr, 2<<30)).Decode(&p); err != nil { // audit: bounded
 		return nil, fmt.Errorf("неверная копия данных: %v", err)
 	}
 	if p.Data == nil || len(p.CertPEM) == 0 || len(p.KeyPEM) == 0 {

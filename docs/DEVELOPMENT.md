@@ -590,3 +590,21 @@ TestHyperVAlerts, TestVMsText.
       netmonitor.iss): AppPublisher, AppPublisherURL, AppContact, AppSupportPhone, AppSupportURL,
       VersionInfoCompany. AppId не менялся, поэтому обновление поверх старой установки работает как раньше.
 
+Выпущено v1.0.27. Ветка после 1.0.27 (будет 1.0.28): аудит безопасности — A-04 (`internal/sshc`), фаззинг (этап 3).
+- [x] A-04: разбор `internal/sshc`, вывод — в `SECURITY-FINDINGS.md`. Strict KEX (A-17): `kexStrictC/S`,
+      `transport.strictKex` (посторонние сообщения во время первого обмена — ошибка; `skipped` — счётчик IGNORE/DEBUG
+      до KEXINIT), обнуление `outSeq`/`inSeq` после NEWKEYS. `readLine` (1024 байта, 50 строк до версии) и баннер 8 КБ
+      (A-16). `collect(local, remote, idle)` пропускает чужие каналы. RSA ≤ 8192 бит, padding ≥ 4, имя кривой ECDSA.
+      Тестовый сервер: `Strict`, `NoiseInKex`, `Hostile`.
+- [x] A-14: `zabbix.decode` — заявленный размер сжатого ответа ≤ `maxValue` (16 МБ), распаковка не больше
+      заявленного. `decodeReplica` — `LimitReader` 2 ГБ.
+- [x] A-15: `hw.parseXML` — `maxXMLDepth` 256, текст через `xnode.buf`.
+- [x] Экранирование в интерфейсе проверено (всё через `esc`/`textContent`), замечаний нет.
+- [x] Этап 3: фаззеры `internal/sshc/fuzz_test.go` (4), `snmp/fuzz_test.go`, `zabbix/fuzz_test.go`,
+      `hw/xml_fuzz_test.go`, `admin/csv_fuzz_test.go`. Запуск: `go test ./internal/<пакет> -run '^$' -fuzz '^FuzzX$'
+      -fuzztime 60s -fuzzminimizetime 100x`. Без `-fuzzminimizetime` счётчик `execs` надолго замирает на «0/sec»:
+      так фаззер минимизирует новые входы (до 60 с на каждый), это не зависание. В CI — задание `fuzz`
+      («Фаззинг разборщиков», ubuntu, по 10 с на цель, релиз не блокирует). Новые фаззеры добавлять в его список.
+- [ ] Этап 2 (остаток): импорт архива переноса (`transfer`), восстановление резервной копии; CSP (A-03).
+- [ ] Этап 3 (остаток): фаззер импорта архива переноса и `.ics`.
+- [ ] Этап 4: сценарии проникновения.

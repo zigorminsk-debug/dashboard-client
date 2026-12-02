@@ -22,7 +22,12 @@ type TestServer struct {
 	// unknown commands fail with exit status 1.
 	Commands map[string]string
 	NoExec   bool // like some embedded devices: only an interactive shell
-	ln       net.Listener
+	// Strict: offer strict key exchange (OpenSSH 9.6+). NoiseInKex: send an
+	// IGNORE message before KEXINIT (what a Terrapin attacker injects).
+	Strict, NoiseInKex bool
+	// Hostile: after the greeting send an endless version line (DoS test).
+	Hostile bool
+	ln      net.Listener
 }
 
 // Start listens on a random local port and returns the address.
@@ -70,13 +75,29 @@ func (s *TestServer) serve(c net.Conn) {
 	c.SetDeadline(time.Now().Add(10 * time.Second))
 	tr := newTransport(c)
 	const sv = "SSH-2.0-FakeRouter"
+	if s.Hostile {
+		chunk := []byte(strings.Repeat("A", 64<<10))
+		for i := 0; i < 1<<14; i++ { // up to 1 GB, the client must give up long before
+			if _, err := c.Write(chunk); err != nil {
+				return
+			}
+		}
+		return
+	}
 	c.Write([]byte("Welcome banner line\r\n" + sv + "\r\n"))
 	cv, err := readVersion(tr.br)
 	if err != nil {
 		return
 	}
 	cookie := make([]byte, 16)
-	myInit := newMsg(msgKexInit).bytes(cookie).str("unknown-kex," + s.Kex).str("ssh-ed25519").
+	kexList := "unknown-kex," + s.Kex
+	if s.Strict {
+		kexList += "," + kexStrictS
+	}
+	if s.NoiseInKex {
+		tr.writePacket(newMsg(msgIgnore).str("terrapin").b)
+	}
+	myInit := newMsg(msgKexInit).bytes(cookie).str(kexList).str("ssh-ed25519").
 		str("aes256-ctr,aes128-ctr").str("aes256-ctr,aes128-ctr").str(s.MAC).str(s.MAC).
 		str("none").str("none").str("").str("").bool(false).uint32(0).b
 	tr.writePacket(myInit)
@@ -123,8 +144,15 @@ func (s *TestServer) serve(c net.Conn) {
 	}
 	tr.writePacket(m.string(sig).b)
 	tr.writePacket([]byte{msgNewKeys})
+	strict := s.Strict && strings.Contains(string(cInit), kexStrictC)
+	if strict {
+		tr.outSeq = 0
+	}
 	if p, err = tr.readMsg(); err != nil || p[0] != msgNewKeys {
 		return // client rejected the key
+	}
+	if strict {
+		tr.inSeq = 0
 	}
 	// the client picks aes128-ctr (its first preference)
 	tr.in, _ = newDirection("aes128-ctr", s.MAC, deriveKey(h, K, H, H, 'A', 16), deriveKey(h, K, H, H, 'C', 16), deriveKey(h, K, H, H, 'E', macKeyLen(s.MAC)))

@@ -109,6 +109,10 @@ func Get(ctx context.Context, addr, key string, timeout time.Duration) (string, 
 	return strings.TrimRight(val, "\n\x00"), nil
 }
 
+// maxValue limits one value of a Zabbix agent (the raw answer is read up to
+// 16 MB as well).
+const maxValue = 16 << 20
+
 // decode extracts the value from an answer.
 func decode(b []byte) (string, error) {
 	if len(b) == 0 {
@@ -142,6 +146,12 @@ func decode(b []byte) (string, error) {
 	}
 	body = body[:n]
 	if flags&0x02 != 0 {
+		// compressed answer: the declared size comes from the agent, so the
+		// output is capped by maxValue too (security audit A-14: a «zip
+		// bomb» of 16 MB could otherwise inflate to gigabytes in memory)
+		if raw > maxValue {
+			return "", fmt.Errorf("ответ Zabbix-агента слишком большой (%d байт)", raw)
+		}
 		zr, err := zlib.NewReader(bytes.NewReader(body))
 		if err != nil {
 			return "", err
@@ -149,6 +159,9 @@ func decode(b []byte) (string, error) {
 		out, err := io.ReadAll(io.LimitReader(zr, int64(raw)+1))
 		if err != nil {
 			return "", err
+		}
+		if uint64(len(out)) > raw {
+			return "", errors.New("ответ Zabbix-агента больше заявленного размера")
 		}
 		return string(out), nil
 	}

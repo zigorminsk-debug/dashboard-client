@@ -170,7 +170,7 @@ func verifyHostSig(algo string, blob, data, sigBlob []byte) error {
 	case "ssh-rsa":
 		e := kr.mpint()
 		n := kr.mpint()
-		if kr.err != nil || !e.IsInt64() || n.BitLen() < 1024 {
+		if kr.err != nil || !e.IsInt64() || n.BitLen() < 1024 || n.BitLen() > 8192 { // a huge modulus would make the check slow
 			return bad
 		}
 		pub := &rsa.PublicKey{N: n, E: int(e.Int64())}
@@ -198,8 +198,11 @@ func verifyHostSig(algo string, blob, data, sigBlob []byte) error {
 		}
 		return nil
 	case "ecdsa-sha2-nistp256", "ecdsa-sha2-nistp384", "ecdsa-sha2-nistp521":
-		kr.str() // curve name
+		curveName := kr.str() // must match the key type (RFC 5656 §3.1)
 		q := kr.string()
+		if "ecdsa-sha2-"+curveName != keyType {
+			return bad
+		}
 		var curve elliptic.Curve
 		var sum []byte
 		switch keyType {
