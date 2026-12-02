@@ -47,8 +47,6 @@ jobs:
           		fmt.Printf("::error::%s: подпись НЕ действительна: %v (версия в SHA256SUMS: %s; sig: %s)\n", ver, err, sv, strings.TrimSpace(string(sig))[:40])
           		os.Exit(1)
           	}
-          	fmt.Printf("::notice::подпись 1.0.26.sig подходит к SHA256SUMS.txt релиза %s\n", ver)
-          	os.Exit(0)
           	bad := 0
           	for _, l := range strings.Split(strings.TrimSpace(string(sums)), "\n") {
           		f := strings.Fields(l)
@@ -68,15 +66,18 @@ jobs:
           	fmt.Printf("::notice::%s: подпись действительна (ключ a469f2266572), версия в SHA256SUMS: %s, все файлы совпадают с суммами\n", ver, sv)
           }
           GO
-          gh api -H "Accept: application/octet-stream" $R/releases/assets/820905964 > sig126
-          echo "sig: $(cat sig126)"
-          for tag in v1.0.27 v1.0.26 v1.0.25 v1.0.24; do
-            id=$(gh api "$R/releases?per_page=20" --jq ".[]|select(.tag_name==\"$tag\")|.assets[]|select(.name==\"SHA256SUMS.txt\")|.id" | head -1)
-            [ -z "$id" ] && { echo "::warning::$tag: SHA256SUMS.txt не найден"; continue; }
-            d=dl/$tag; mkdir -p $d
-            gh api -H "Accept: application/octet-stream" $R/releases/assets/$id > $d/SHA256SUMS.txt
-            cp sig126 $d/SHA256SUMS.txt.sig
-            v=$(head -c 400 $d/SHA256SUMS.txt | grep -o '[0-9]\+\.[0-9]\+\.[0-9]\+' | head -1)
-            echo "== $tag sums sha256=$(sha256sum $d/SHA256SUMS.txt | cut -c1-16) ver=$v"
-            go run ./internal/zzverify $d $v || true
+          # the signature attached to v1.0.26 by mistake is the signature of 1.0.27: attach it to the draft
+          gh api -H "Accept: application/octet-stream" $R/releases/assets/820905964 > SHA256SUMS.txt.sig
+          cat SHA256SUMS.txt.sig
+          rid=465885220
+          if ! gh api $R/releases/$rid --jq '.assets[].name' | grep -qx 'SHA256SUMS.txt.sig'; then
+            gh release upload v1.0.27 SHA256SUMS.txt.sig --repo ${{ github.repository }} || {
+              curl -fsS -X POST -H "Authorization: Bearer $GH_TOKEN" -H "Content-Type: application/octet-stream" \
+                --data-binary @SHA256SUMS.txt.sig "https://uploads.github.com/$R/releases/$rid/assets?name=SHA256SUMS.txt.sig" >/dev/null; }
+          fi
+          d=dl/v1.0.27; mkdir -p $d
+          gh api $R/releases/$rid --jq '.assets[]|"\(.id) \(.name)"' | while read id name; do
+            gh api -H "Accept: application/octet-stream" $R/releases/assets/$id > "$d/$name"
           done
+          ls -la $d
+          go run ./internal/zzverify $d 1.0.27
