@@ -503,11 +503,12 @@ views.client = {
       html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты этого клиента ещё не подключались.</div>'}</div>`;
       const free = (S.st?.agents || []).filter(x => (!x.clientId || !(S.st?.clients || []).some(k => k.id === x.clientId)) && x.online && !x.source);
       if (free.length) html += `<div class="card"><h2>Неназначенные агенты на связи</h2><div class="small muted" style="margin-bottom:6px">Эти агенты установлены с общим ключом и не привязаны ни к одному клиенту, поэтому не проверяют узлы «через агента», не сканируют сеть и не получают настройки бэкапов и служб. Если сервер этого клиента среди них — выберите клиента в колонке «Клиент».</div>${agentTable(free, true)}</div>`;
-      html += installGuide(c.agentKey, c.name, c.id) + relayGuide(c);
+      html += agentTab(c);
     } else {
       html += `<div class="card">${eventsTable(events || [])}</div>`;
     }
     $('#cl-live').innerHTML = html;
+    $$('#cl-live [data-relay-on]').forEach(b => b.onclick = () => act(() => api('POST', `agents/${b.dataset.relayOn}/relay`, { port: RELAY_PORT }), 'Агент станет главным со следующим отчётом (около минуты)').then(() => poll()));
     if (this.tab === 'lan') this.loadLan(c);
     $$('#cl-live [data-host]').forEach(b => b.onclick = () => hostInfo(hosts.find(h => h.id === b.dataset.host)));
     $$('#cl-live [data-node]').forEach(n => n.onclick = () => hostInfo(hosts.find(h => h.id === n.dataset.node)));
@@ -856,18 +857,30 @@ function installGuide(key, clientName, clientId) {
 // connection to this computer. The agents behind it pin its own certificate (/FP).
 const RELAY_PORT = 8767;
 const lanIP = ips => (ips || []).find(ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) || (ips || [])[0] || '';
-function relayCmds(a, key) {
-  const st = a.relay || a.report?.relay || {}, ip = a.relayIp || lanIP(a.report?.ips);
-  if (!st.fingerprint || !ip) return '<div class="small muted">Команда установки появится, когда главный агент пришлёт отчёт с открытым портом.</div>';
+function relayCmds(a, key, ipSel) {
+  const st = a.relay || a.report?.relay || {};
+  const ips = (a.relayIps && a.relayIps.length ? a.relayIps : (a.report?.ips || []).filter(x => lanIP([x]) === x && /^(10\.|192\.168\.|172\.)/.test(x)));
+  const saved = localStorage.getItem('nm.relayAddr.' + a.id);
+  const ip = ipSel || (saved && ips.includes(saved) ? saved : '') || a.relayIp || lanIP(a.report?.ips);
+  if (!st.fingerprint) return '<div class="small muted">Команда установки появится, когда главный агент пришлёт отчёт с открытым портом (обычно через минуту).</div>';
+  if (!ip) return '<div class="small errc">У главного агента не найден адрес локальной сети (192.168.x.x, 10.x.x.x, 172.16–31.x.x) — агентам других компьютеров не к чему подключиться.</div>';
   const srv = `https://${ip}:${st.port}`;
   const setup = S.st?.agentInfo?.setupName || 'NetMonitorAgent-Setup.exe';
   const args = `/VERYSILENT /SERVER=${srv} /KEY=${key} /FP=${st.fingerprint}`;
   const cli = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
-  return `<p class="small">На другом компьютере сети запустите установщик агента с этими параметрами. Агент будет передавать данные через «${esc(a.hostname)}», доступ в интернет и к NetMonitor ему не нужен (обновления он тоже получит через главного агента).</p>
+  const sel = ips.length > 1 ? `<div class="row small" style="margin-bottom:6px"><span>Адрес главного агента в сети клиента:</span><select class="relay-addr" data-agent="${esc(a.id)}" data-key="${esc(key)}">${ips.map(x => `<option ${x === ip ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
+  return `<div class="relay-cmds">${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети запустите установщик агента с этими параметрами. Агент будет передавать данные через «${esc(a.hostname)}», доступ в интернет и к NetMonitor ему не нужен (обновления он тоже получит через главного агента).</p>
     <div class="code">${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setup)} ${esc(args)}">Копировать</button>
     <p class="small muted" style="margin-top:8px">Уже установленный агент переключается на главного агента командой (от администратора):</p>
-    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>`;
+    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button></div>`;
 }
+document.addEventListener('change', e => {
+  const el = e.target.closest && e.target.closest('.relay-addr');
+  if (!el) return;
+  localStorage.setItem('nm.relayAddr.' + el.dataset.agent, el.value);
+  const a = (S.st?.agents || []).find(x => x.id === el.dataset.agent);
+  if (a) el.closest('.relay-cmds').outerHTML = relayCmds(a, el.dataset.key, el.value);
+});
 // clientKey: the agent key of a client (the shared state has no keys — A-05; a workstation
 // with the «view» role gets none, then the main-agent buttons are hidden).
 const CKEY = {};
@@ -881,6 +894,9 @@ async function clientKey(id) {
 }
 function relayCard(a, sm, cl, key) {
   if (a.source) return '';
+  // installed with the common key and assigned to the client by hand: the agents behind it use
+  // the common key too (the main agent accepts only its own key)
+  if (a.viaGlobalKey) key = S.st?.agentInfo?.globalKey || '';
   const behind = (S.st?.agents || []).filter(x => x.viaRelay === a.id);
   if (a.relayId) {
     const m = (S.st?.agents || []).find(x => x.id === a.relayId);
@@ -889,7 +905,7 @@ function relayCard(a, sm, cl, key) {
   if (!a.relayPort) {
     return `<div class="card"><h2>Главный агент</h2><div class="small muted">Сделайте этот агент главным для сети клиента: агенты других компьютеров будут передавать данные через него по локальной сети, и доступ к NetMonitor понадобится только этому серверу.</div>
       ${key ? `<div class="row" style="margin-top:8px"><button class="btn sm primary" id="relay-on">Сделать главным агентом</button><span class="small muted">порт в локальной сети</span><input id="relay-port" type="number" min="1024" max="65535" value="${RELAY_PORT}" style="width:90px"></div>`
-        : `<div class="small muted" style="margin-top:6px">${cl ? 'Недостаточно прав: у этого рабочего места роль «только просмотр».' : 'Сначала назначьте агенту клиента: главным может быть только агент с ключом клиента.'}</div>`}</div>`;
+        : `<div class="small muted" style="margin-top:6px">${cl ? 'Недостаточно прав: у этого рабочего места роль «только просмотр».' : 'Сначала привяжите агента к клиенту (страница «Агенты»): главный агент передаёт данные компьютеров сети этого клиента.'}</div>`}</div>`;
   }
   const st = a.report?.relay;
   const state = !st ? '<span class="badge warn">ждём отчёт агента</span>'
@@ -904,9 +920,9 @@ function relayCard(a, sm, cl, key) {
       ${st ? `<div>Передано отчётов</div><div>${st.forwarded || 0}${st.updates ? ' · обновлений: ' + st.updates : ''}</div>` : ''}
       ${st?.rejected ? `<div>Отклонено</div><div>${st.rejected}${st.lastReject ? ` <span class="muted">(${esc(st.lastReject)})</span>` : ''}</div>` : ''}</div>
     ${peers ? `<table class="hi-disks" style="margin-top:8px"><tr><th>Адрес</th><th>Компьютер</th><th>Последний отчёт</th><th></th></tr>${peers}</table>` : ''}
-    ${key ? `<h3>Подключить компьютер сети</h3>${relayCmds(a, key)}
+    ${key ? `<h3>Подключить компьютер сети</h3>${a.viaGlobalKey ? '<p class="small muted">Этот агент установлен с <b>общим ключом</b>, поэтому агенты за ним ставятся с общим ключом. NetMonitor сам привяжет их к этому клиенту.</p>' : ''}${relayCmds(a, key)}
       <div class="row" style="margin-top:10px"><button class="btn sm danger" id="relay-off">Больше не главный</button></div>` : ''}
-    <div class="small muted" style="margin-top:8px">Порт открыт в брандмауэре Windows только для локальной подсети (профили «Домен» и «Частная»). Отчёты принимаются только с ключом этого клиента и только с адресов локальной сети.</div></div>`;
+    <div class="small muted" style="margin-top:8px">Порт открыт в брандмауэре Windows только для локальной подсети (профили «Домен» и «Частная»). Отчёты принимаются только с тем же ключом, что у главного агента, и только с адресов локальной сети.</div></div>`;
 }
 function bindRelay(a, done) {
   if ($('#relay-on')) $('#relay-on').onclick = () => act(() => api('POST', `agents/${a.id}/relay`, { port: +$('#relay-port').value || RELAY_PORT }), 'Агент станет главным со следующим отчётом').then(done);
@@ -916,12 +932,30 @@ function bindRelay(a, done) {
       act(() => api('POST', `agents/${a.id}/relay`, { port: 0 }), 'Готово').then(done);
   };
 }
-// relayGuide: the client's agent tab — how to connect the other computers through the main agent.
-function relayGuide(c) {
-  const mains = (S.st?.agents || []).filter(x => x.clientId === c.id && x.relayPort);
-  if (!c.agentKey) return '';
-  if (!mains.length) return `<div class="card ig"><h2>Компьютеры без доступа к NetMonitor</h2><p class="small">Если с других компьютеров сети NetMonitor не виден, сделайте один сервер с агентом <b>главным агентом</b> (на странице сервера, блок «Главный агент»). Остальные агенты будут передавать данные через него по локальной сети.</p></div>`;
-  return mains.map(m => `<div class="card ig"><h2>Через главного агента «${esc(m.hostname)}»</h2>${relayCmds(m, c.agentKey)}</div>`).join('');
+// agentTab: installation on the client's «Агент мониторинга» tab. With a main agent the commands
+// carry its LAN address first (the computers of the network report to it); the direct address of
+// NetMonitor (VPN / external) is folded — it is for computers that see NetMonitor themselves.
+// Without a main agent the tab offers to make one of the client's agents main in one click.
+const IG_DIRECT = { open: false }; // the folded direct variant stays open across the live refresh
+document.addEventListener('toggle', e => { if (e.target.classList?.contains('ig-direct')) IG_DIRECT.open = e.target.open; }, true);
+function agentTab(c) {
+  if (!c.agentKey) return installGuide(c.agentKey, c.name, c.id);
+  const all = S.st?.agents || [];
+  const mains = all.filter(x => x.clientId === c.id && x.relayPort);
+  const direct = installGuide(c.agentKey, c.name, c.id);
+  if (mains.length) {
+    return mains.map(m => {
+      const key = m.relayGlobal ? S.st?.agentInfo?.globalKey || '' : c.agentKey;
+      return `<div class="card ig"><h2>Установка агента для «${esc(c.name)}» — через главного агента «${esc(m.hostname)}»</h2>
+        <p class="small muted">Компьютеры сети клиента передают данные главному агенту по локальной сети, он пересылает их в NetMonitor. Доступ к NetMonitor и интернет им не нужны.</p>
+        ${m.relayGlobal ? '<p class="small muted">Главный агент установлен с общим ключом — в командах общий ключ, NetMonitor сам привяжет агентов к этому клиенту.</p>' : ''}${key ? relayCmds(m, key) : ''}</div>`;
+    }).join('') + `<details class="ig-direct" style="margin:12px 0"${IG_DIRECT.open ? ' open' : ''}><summary class="btn sm">Прямое подключение к NetMonitor (адрес VPN или внешний) — для самого главного агента и компьютеров, которые видят NetMonitor</summary>${direct}</details>`;
+  }
+  const cand = all.filter(x => x.clientId === c.id && !x.source && !x.viaRelay && x.online);
+  return `<div class="card ig"><h2>Агенты внутри сети клиента</h2>
+    <p class="small">Адрес в командах ниже — адрес <b>этого компьютера NetMonitor</b> (VPN или внешний): так агент подключается напрямую. Чтобы компьютеры сети клиента передавали данные локально, назначьте один сервер <b>главным агентом</b>. Тогда здесь появятся команды с его локальным адресом, и доступ к NetMonitor понадобится только ему.</p>
+    ${cand.length ? `<div class="row" style="flex-wrap:wrap;gap:6px">${cand.map(x => `<button class="btn sm primary" data-relay-on="${esc(x.id)}">Сделать главным: ${esc(x.hostname)}</button>`).join('')}</div>`
+      : '<div class="small muted">У клиента пока нет агента на связи: сначала установите агента на сервер, который видит NetMonitor (команды ниже), затем сделайте его главным.</div>'}</div>` + direct;
 }
 
 document.addEventListener('change', e => {
