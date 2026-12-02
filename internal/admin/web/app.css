@@ -32,6 +32,7 @@ nav a.active { background: var(--accent); color: var(--on-accent); font-weight: 
 .side-foot { margin-top: auto; padding: 12px; display: flex; flex-direction: column; gap: 6px; }
 main { flex: 1; overflow: auto; }
 #view { padding: 18px 22px 40px; max-width: 1600px; }
+#view.wide { max-width: none; } /* the overview and agents use the whole width */
 h1 { font-size: 22px; margin: 0; font-weight: 600; }
 h2 { font-size: 16px; margin: 0 0 10px; font-weight: 600; }
 h3 { font-size: 14px; margin: 14px 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
@@ -69,6 +70,9 @@ label.chk { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .tile span { color: var(--muted); font-size: 12px; }
 .tile.err b { color: var(--err); } .tile.warn b { color: var(--warn); } .tile.ok b { color: var(--ok); }
 .clients { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; align-items: start; }
+/* masonry (1.0.27): 1px rows, each card spans its height (masonry() in app.js) — a card goes into the column
+   that frees up first, so short cards no longer leave empty space under them */
+.clients.masonry { grid-auto-rows: 1px; row-gap: 0; }
 .ccard { container-type: inline-size; background: var(--card); border: 1px solid var(--line); border-left: 4px solid var(--ok); border-radius: var(--r); padding: 12px 14px; cursor: pointer; transition: transform .08s; box-shadow: var(--shadow); }
 .ccard:hover { transform: translateY(-1px); border-color: var(--accent); }
 .ccard.down { border-left-color: var(--err); background: linear-gradient(90deg, rgba(229,72,77,.10), var(--card) 40%); }
@@ -439,3 +443,33 @@ table.hv tr.hv-detail > td { background: rgba(127,127,127,.04); padding: 10px 14
 .wm-list { max-height: 42vh; overflow: auto; border: 1px solid var(--line, #2a3340); border-radius: 8px; padding: 6px 10px; display: flex; flex-direction: column; gap: 6px; }
 .wm-list .badge { margin-left: 4px; }
 .alert.info { border-left-color: var(--info); }
+
+/* agents grouped by the main agent (1.0.27) */
+.ag-hid { display: none !important; }
+.ag-tog { display: inline-block; width: 12px; margin-right: 4px; color: var(--muted); transition: transform .15s; }
+.ag-tog.open { transform: rotate(90deg); color: var(--accent); }
+.ag-name { color: inherit; } .ag-name:hover b { color: var(--accent); text-decoration: underline; }
+.ag-main .ag-cnt { cursor: pointer; }
+.badge.muted { background: var(--line); color: var(--muted); }
+tr.ag-kid td { background: rgba(127,127,127,.05); }
+tr.ag-kid td:nth-child(2) { padding-left: 26px; }
+.ag-arrow { color: var(--muted); margin-right: 6px; }
+.tw.stack tr.ag-kid { margin-left: 18px; border-left: 2px solid var(--line); }
+
+/* developer card (1.0.27): «О программе» → «Разработчик», data from csl.by */
+.dev-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.dev-logo { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 14px; background: linear-gradient(135deg, #ff8a1f, #e5484d); color: #fff !important; font-weight: 800; font-size: 13px; letter-spacing: .02em; text-decoration: none !important; box-shadow: var(--shadow); }
+.dev-name { font-size: 18px; font-weight: 700; } .dev-name a { color: inherit; }
+.dev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin: 10px 0; }
+.dev-it { position: relative; }
+.dev-cp { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); opacity: .5; font-size: 15px; }
+.dev-cp:hover { opacity: 1; color: var(--accent); }
+.dev-c { padding-right: 34px !important; }
+.dev-c { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--text) !important; text-decoration: none !important; background: var(--card2); transition: border-color .12s, transform .08s; }
+.dev-c:hover { border-color: var(--accent); transform: translateY(-1px); }
+.dev-c b { display: block; } .dev-c small { color: var(--muted); font-size: 12px; }
+.dev-ic { font-size: 20px; width: 26px; text-align: center; }
+.dev-svc { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dev-svc .chip { text-decoration: none; color: var(--text); }
+.dev-foot { font-size: 11.5px; color: var(--muted); padding: 2px 4px; }
+.dev-foot:hover { color: var(--accent); }
