@@ -50,6 +50,7 @@ type RouterInfo struct {
 	Temp      float64            `json:"temp,omitempty"`
 	Temps     map[string]float64 `json:"temps,omitempty"`
 	Voltage   float64            `json:"voltage,omitempty"`
+	Conns     int                `json:"conns,omitempty"` // MikroTik: entries of the connection-tracking table
 	// summary of the configuration backups (filled for the UI)
 	LastBackup  time.Time `json:"lastBackup,omitempty"`
 	LastChange  time.Time `json:"lastChange,omitempty"`
@@ -224,6 +225,7 @@ func (a *App) routerLoop() {
 			if !seen[id] {
 				delete(a.routers, id)
 				a.resolveLocked("rtemp:"+id, "", true)
+				a.resolvePrefixLocked("anom:router:"+id+":", nil)
 				changed = true
 			}
 		}
@@ -432,7 +434,8 @@ const mikrotikInfoScript = `:put ("nm|version|".[/system resource get version]);
 	`:do {:put ("nm|health|cpu-temperature=".[/system health get cpu-temperature])} on-error={};` +
 	`:do {:put ("nm|health|voltage=".[/system health get voltage])} on-error={}};` +
 	`:do {:put ("nm|fw|".[/system routerboard get current-firmware]."/".[/system routerboard get upgrade-firmware])} on-error={};` +
-	`:do {:put ("nm|latest|".[/system package update get latest-version])} on-error={}`
+	`:do {:put ("nm|latest|".[/system package update get latest-version])} on-error={};` +
+	`:do {:put ("nm|conns|".[/ip firewall connection print count-only])} on-error={}`
 
 const mikrotikUpdateScript = `:do {/system package update check-for-updates once as-value} on-error={};:delay 3s;` +
 	`:do {:put ("nm|latest|".[/system package update get latest-version])} on-error={}`
@@ -486,6 +489,10 @@ func parseMikrotik(ri *RouterInfo, out string) {
 				if fs[1] != fs[0] {
 					ri.FwUpgrade = fs[1]
 				}
+			}
+		case "conns":
+			if f, ok := parseNum(v); ok && f >= 0 {
+				ri.Conns = int(f)
 			}
 		case "latest":
 			if v != "" && numRe.MatchString(v) {
@@ -794,6 +801,10 @@ func (a *App) runRouterJob(c *Client, h Host, hostKey string, doCfg bool) {
 	}
 	if info.Temp > 0 {
 		a.history.Add("rtemp:"+h.ID, now, info.Temp)
+	}
+	// load and connections far above the usual level (threats.go)
+	if info.Error == "" {
+		a.routerAnomaliesLocked(cl, &h, info, a.data.Settings, now)
 	}
 	// firmware update
 	if info.UpdateAvail() && rs.NotifiedVer != info.Latest {

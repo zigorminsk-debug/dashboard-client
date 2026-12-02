@@ -480,6 +480,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	})
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
+	a.analyzeAnomaliesLocked(rec, s, prefix, title, keep, time.Now())
 	analyzeDataDir(r, raise)
 	a.analyzeExeHash(r, prefix, keep, raise)
 	a.relayAlerts(rec, raise)

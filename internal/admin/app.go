@@ -492,6 +492,7 @@ func (a *App) monitorLoop() {
 					snmpJobs = append(snmpJobs, job{c, *h})
 				} else if !h.SNMP && st.SNMP != nil {
 					st.SNMP = nil
+					a.resolvePrefixLocked("anom:snmp:"+h.ID+":", nil)
 				}
 				if devKind(h) == "" && st.Dev != nil {
 					st.Dev = nil
@@ -518,6 +519,7 @@ func (a *App) monitorLoop() {
 			if !seen[id] {
 				delete(a.status, id)
 				a.resolveLocked("host:"+id, "", true)
+				a.resolvePrefixLocked("anom:snmp:"+id+":", nil)
 			}
 		}
 		a.mu.Unlock()
@@ -949,6 +951,7 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 			a.resolveLocked(al.Key, fmt.Sprintf("%s: канал снова работает", cl.Name), false)
 		}
 	}
+	a.snmpAnomaliesLocked(cl, &h, res, s, now)
 	st.SNMP = res
 }
 

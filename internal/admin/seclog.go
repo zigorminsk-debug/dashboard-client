@@ -350,6 +350,10 @@ func secKindText(k string) string {
 		return "установка служб"
 	case "canary":
 		return "контрольные файлы"
+	case "threat":
+		return "признаки вредоносных программ"
+	case "anomaly":
+		return "аномалии нагрузки и трафика"
 	}
 	return k
 }

@@ -1,10 +1,12 @@
 package agent
 
 import (
+	"bytes"
 	"crypto/rand"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"log"
 	"math"
 	"os"
@@ -99,12 +101,19 @@ type secMonitor struct {
 	optsSet   bool // the options of NetMonitor have arrived (filters are known)
 	hide      func(path string)
 	extraDirs func() []string // folders checked besides the shares
+
+	// behaviour of the server and signs of malware (threat.go)
+	threat        *threatMonitor
+	collectThreat func(sinceMin int) *threatRaw // nil: no collection
+	threatAt      time.Time
+	fileChanges   int // files changed in the folders during the last ransomEvery
 }
 
 func newSecMonitor() *secMonitor {
 	m := &secMonitor{canaries: map[string]*canaryState{}, Wake: make(chan struct{}, 1),
 		statePath: filepath.Join(Dir(), "canary.json"), collect: collectSecurityOS, hide: hideFile, extraDirs: extraCanaryDirs,
-		slog: newSecLog(SecLogDir()), slPath: filepath.Join(Dir(), "seclog-state.json")}
+		slog: newSecLog(SecLogDir()), slPath: filepath.Join(Dir(), "seclog-state.json"),
+		threat: newThreatMonitor(filepath.Join(Dir(), "threat-state.json")), collectThreat: collectThreatOS}
 	m.load()
 	m.slState, _ = loadSecLogState(m.slPath)
 	if m.slState.KeepDays > 0 {
@@ -201,6 +210,7 @@ func (m *secMonitor) Loop(stop <-chan struct{}) {
 		m.collect = func() (*report.SecReport, []string) { return nil, nil }
 	}
 	nextOS := time.Now().Add(30 * time.Second)
+	nextTh := time.Now().Add(90 * time.Second)
 	t := time.NewTicker(canaryEvery)
 	defer t.Stop()
 	for {
@@ -225,8 +235,71 @@ func (m *secMonitor) Loop(stop <-chan struct{}) {
 			}
 			m.mu.Unlock()
 		}
+		if !off && !now.Before(nextTh) {
+			nextTh = now.Add(threatEvery)
+			m.runThreat(now)
+		}
 		m.check(now)
 		m.journal(now)
+	}
+}
+
+// runThreat collects the behaviour data and applies the rules; a new
+// critical finding wakes the report loop.
+func (m *secMonitor) runThreat(now time.Time) {
+	m.mu.Lock()
+	off := m.opts.Off || m.opts.ThreatOff || m.threat == nil || m.collectThreat == nil
+	if off {
+		if m.threat != nil {
+			m.threat.activity, m.threat.states, m.threat.events = nil, nil, nil
+		}
+		m.mu.Unlock()
+		return
+	}
+	since := 10
+	if !m.threatAt.IsZero() {
+		since = int(now.Sub(m.threatAt).Minutes()) + 2
+	}
+	m.mu.Unlock()
+	raw := m.collectThreat(since)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if raw == nil {
+		return
+	}
+	m.threatAt = now
+	crit := func() map[string]bool {
+		out := map[string]bool{}
+		for _, f := range m.threat.findings() {
+			if f.Sev == "critical" {
+				out[f.Key] = true
+			}
+		}
+		return out
+	}
+	before := crit()
+	m.threat.update(raw, m.fileChanges, now)
+	// turn on the process-creation audit when NetMonitor asks (every 6 h
+	// while it is off: a domain policy may switch it off again)
+	if m.opts.ProcAudit && m.threat.auditKnown && (!m.threat.procAudit || !m.threat.cmdLine) && now.Sub(m.threat.auditTried) > 6*time.Hour {
+		m.threat.auditTried = now
+		go func() {
+			if err := enableProcAudit(); err != nil {
+				log.Printf("Не удалось включить аудит создания процессов: %v", err)
+			} else {
+				log.Printf("Включён аудит создания процессов с командной строкой")
+			}
+		}()
+	}
+	for k := range crit() {
+		if !before[k] {
+			log.Printf("Признаки вредоносной программы: %s", k)
+			select {
+			case m.Wake <- struct{}{}:
+			default:
+			}
+			break
+		}
 	}
 }
 
@@ -327,11 +400,15 @@ func (m *secMonitor) check(now time.Time) {
 	if now.Sub(m.ransomAt) >= ransomEvery || tripped {
 		m.ransomAt = now
 		var found []report.SecRansom
+		recent := 0
 		for _, f := range folders {
-			if r := scanRansom(f); r != nil {
+			r, n := scanRansom(f, now)
+			recent += n
+			if r != nil {
 				found = append(found, *r)
 			}
 		}
+		m.fileChanges = recent
 		if len(found) > len(m.ransom) {
 			tripped = true
 		}
@@ -471,11 +548,15 @@ var (
 		`id-[0-9a-f]{8})$|\.id\[[0-9a-f]{8}-[0-9]{4}\]\.\[[^\]]+\]\.[a-z0-9]+$|\.id-[0-9a-f]{8}\.\[[^\]]+\]\.[a-z0-9]+$)`)
 )
 
-// scanRansom looks at two levels of a folder for ransom notes and files
-// with ransomware extensions.
-func scanRansom(dir string) *report.SecRansom {
+// scanRansom looks at two levels of a folder for ransom notes, files with
+// ransomware extensions, recently changed documents whose content no longer
+// matches their format (encrypted) and many files with the same new
+// extension appended to a document extension. It also returns how many
+// files were changed during the last ransomEvery (activity of the folder).
+func scanRansom(dir string, now time.Time) (*report.SecRansom, int) {
 	r := &report.SecRansom{Folder: dir}
-	seen := 0
+	seen, recent, checked := 0, 0, 0
+	newExt := map[string]int{}
 	var walk func(d string, depth int)
 	walk = func(d string, depth int) {
 		ents, err := os.ReadDir(d)
@@ -508,16 +589,102 @@ func scanRansom(dir string) *report.SecRansom {
 				if len(r.Samples) < 5 {
 					r.Samples = append(r.Samples, p)
 				}
+			default:
+				if m := appendedExtRe.FindStringSubmatch(n); m != nil && !benignExt[strings.ToLower(m[2])] {
+					newExt[strings.ToLower(m[2])]++
+				}
+			}
+			info, err := e.Info()
+			if err != nil {
+				continue
+			}
+			if age := now.Sub(info.ModTime()); age < ransomEvery && age > -time.Minute {
+				recent++
+				if checked < 100 && info.Size() >= 512 {
+					if want := fileMagic(n); want != nil {
+						checked++
+						if garbled(p, want) {
+							r.Garbled++
+							if len(r.GarbledSamples) < 5 {
+								r.GarbledSamples = append(r.GarbledSamples, p)
+							}
+						}
+					}
+				}
 			}
 		}
 	}
 	walk(dir, 0)
+	for ext, c := range newExt {
+		if c > r.NewExtFiles {
+			r.NewExt, r.NewExtFiles = ext, c
+		}
+	}
 	// a single file with a suspicious extension happens (".bkp", ".enc"
 	// archives); several of them or a ransom note is a sign
-	if len(r.Notes) == 0 && r.EncFiles < 5 {
-		return nil
+	if len(r.Notes) == 0 && r.EncFiles < 5 && r.Garbled < 3 && r.NewExtFiles < 20 {
+		return nil, recent
 	}
-	return r
+	if r.NewExtFiles < 20 {
+		r.NewExt, r.NewExtFiles = "", 0
+	}
+	if r.Garbled < 3 {
+		r.Garbled, r.GarbledSamples = 0, nil
+	}
+	return r, recent
+}
+
+var (
+	// report.xlsx.k8j2d: an unknown extension appended to a document
+	appendedExtRe = regexp.MustCompile(`(?i)^.+\.(docx?|xlsx?|xlsm|pptx?|pdf|jpe?g|png|txt|rtf|odt|ods|csv|xml|1cd|dbf|mdb|accdb|zip|rar|7z|sql|dwg|psd|cdr|tiff?|bmp|vsdx?|msg|eml|pst|mp4|avi|mov|bak)\.([a-z0-9_-]{2,16})$`)
+	benignExt     = map[string]bool{"bak": true, "old": true, "tmp": true, "temp": true, "orig": true, "backup": true, "lnk": true, "zip": true, "7z": true, "rar": true, "gz": true, "pdf": true, "txt": true,
+		"sig": true, "p7s": true, "p7m": true, "sgn": true, "part": true, "crdownload": true, "download": true, "copy": true, "sav": true, "xml": true, "xmp": true, "md5": true, "sha256": true, "url": true, "1": true, "2": true, "3": true}
+)
+
+// fileMagic: the first bytes a document of this type starts with.
+func fileMagic(name string) [][]byte {
+	switch strings.ToLower(filepath.Ext(name)) {
+	case ".docx", ".xlsx", ".xlsm", ".pptx", ".odt", ".ods", ".zip", ".vsdx":
+		return [][]byte{[]byte("PK\x03\x04"), []byte("PK\x05\x06")}
+	case ".doc", ".xls", ".ppt", ".msg", ".vsd":
+		return [][]byte{{0xD0, 0xCF, 0x11, 0xE0}}
+	case ".pdf":
+		return [][]byte{[]byte("%PDF")}
+	case ".jpg", ".jpeg":
+		return [][]byte{{0xFF, 0xD8, 0xFF}}
+	case ".png":
+		return [][]byte{{0x89, 'P', 'N', 'G'}}
+	case ".rar":
+		return [][]byte{[]byte("Rar!")}
+	case ".7z":
+		return [][]byte{{'7', 'z', 0xBC, 0xAF}}
+	case ".gif":
+		return [][]byte{[]byte("GIF8")}
+	}
+	return nil
+}
+
+// garbled: the file does not start like its format and looks random — the
+// typical result of encryption (a password-protected Office file is an OLE
+// container with low entropy at the start and is not counted).
+func garbled(path string, want [][]byte) bool {
+	f, err := os.Open(path)
+	if err != nil {
+		return false
+	}
+	defer f.Close()
+	b := make([]byte, 4096)
+	n, _ := io.ReadFull(f, b)
+	b = b[:n]
+	if n < 512 {
+		return false
+	}
+	for _, w := range want {
+		if bytes.HasPrefix(b, w) {
+			return false
+		}
+	}
+	return entropy(b) > 7.2
 }
 
 // attach puts the latest security data into the report; notifications
@@ -546,7 +713,7 @@ func (m *secMonitor) snapshotLocked() *report.SecReport {
 		s.Logons = append([]report.SecLogon(nil), m.osRep.Logons...)
 		s.Events = append([]report.SecEvent(nil), m.osRep.Events...)
 	} else {
-		if len(m.canaries) == 0 && len(m.events) == 0 && len(m.ransom) == 0 {
+		if len(m.canaries) == 0 && len(m.events) == 0 && len(m.ransom) == 0 && (m.threat == nil || m.threat.activity == nil && len(m.threat.events) == 0) {
 			return nil
 		}
 		s.Shadows = -1
@@ -557,5 +724,12 @@ func (m *secMonitor) snapshotLocked() *report.SecReport {
 	}
 	sort.Slice(s.Canaries, func(i, j int) bool { return s.Canaries[i].Path < s.Canaries[j].Path })
 	s.Ransom = append([]report.SecRansom(nil), m.ransom...)
+	if m.threat != nil && !m.opts.ThreatOff {
+		if a := m.threat.activity; a != nil {
+			c := *a
+			s.Activity = &c
+		}
+		s.Threats = m.threat.findings()
+	}
 	return &s
 }

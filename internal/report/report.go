@@ -236,6 +236,78 @@ type SecReport struct {
 	Errors   []string    `json:"errors,omitempty"`
 	// Filtered: notifications removed by the noise filters (1.0.33).
 	Filtered int `json:"filtered,omitempty"`
+	// Behaviour of the server and signs of malware (1.0.33, agent/threat*.go):
+	// Activity — CPU / network / connections / file changes for the anomaly
+	// baselines of NetMonitor; Threats — what the agent's rules found.
+	Activity *Activity       `json:"activity,omitempty"`
+	Threats  []ThreatFinding `json:"threats,omitempty"`
+}
+
+// Activity is the behaviour of the server during the last interval
+// (about 5 minutes) measured by the agent.
+type Activity struct {
+	At       time.Time `json:"at"`
+	Interval int       `json:"interval"` // seconds the rates are computed over (0 = first measurement)
+	// network adapters (all together)
+	OutMbps   float64 `json:"outMbps"`
+	InMbps    float64 `json:"inMbps"`
+	OutPps    float64 `json:"outPps"`
+	InPps     float64 `json:"inPps"`
+	AvgOutPkt float64 `json:"avgOutPkt,omitempty"` // bytes per outgoing packet
+	NetOK     bool    `json:"netOk,omitempty"`
+	// TCP connections
+	Conns     int `json:"conns"`     // established
+	RemoteIPs int `json:"remoteIps"` // distinct public remote addresses
+	SynSent   int `json:"synSent"`   // connection attempts without an answer
+	// files changed in the shared folders during the last 5 minutes (two
+	// levels of every folder are looked at, so this is a sample)
+	FileChanges int `json:"fileChanges"`
+	Procs       int `json:"procs"`
+	// the busiest processes by CPU and by remote addresses
+	CPUTop []ProcActivity `json:"cpuTop,omitempty"`
+	NetTop []ProcActivity `json:"netTop,omitempty"`
+	Errors []string       `json:"errors,omitempty"`
+	// how well the commands that were run can be seen: the process-creation
+	// audit (Security 4688) with command lines, Sysmon (nil = not checked yet)
+	ProcAudit    *bool `json:"procAudit,omitempty"`
+	CmdLineAudit bool  `json:"cmdLineAudit,omitempty"`
+	Sysmon       bool  `json:"sysmon,omitempty"`
+}
+
+// ProcActivity is a process of the server.
+type ProcActivity struct {
+	PID       int     `json:"pid"`
+	Name      string  `json:"name"`
+	Path      string  `json:"path,omitempty"`
+	CPU       float64 `json:"cpu"` // % of all cores
+	MemMB     float64 `json:"memMB,omitempty"`
+	Conns     int     `json:"conns,omitempty"`
+	RemoteIPs int     `json:"remoteIps,omitempty"`
+	Ports     []int   `json:"ports,omitempty"`   // most used remote ports
+	New       bool    `json:"new,omitempty"`     // first seen less than a day ago
+	UserDir   bool    `json:"userDir,omitempty"` // runs from a folder writable by users (Temp, AppData, Public…)
+}
+
+// ThreatFinding is a sign of malware found by the agent.
+type ThreatFinding struct {
+	Key    string `json:"key"`  // stable: the same finding has the same key
+	Kind   string `json:"kind"` // miner | ransomware | ddos | scan | spam | masquerade | lolbin | credential | tamper | persist
+	Sev    string `json:"sev"`  // warning | critical
+	Title  string `json:"title"`
+	Detail string `json:"detail"`
+	PID    int    `json:"pid,omitempty"`
+	Proc   string `json:"proc,omitempty"`
+	Path   string `json:"path,omitempty"`
+	Cmd    string `json:"cmd,omitempty"` // command line, passwords masked, trimmed
+	// Event: a one-time event (a command that was run) at Time; otherwise a
+	// state that lasts while the finding is in the reports (since Time).
+	Event bool      `json:"event,omitempty"`
+	Time  time.Time `json:"time"`
+}
+
+// FilterFields: what a «threat» noise filter is compared with.
+func (f ThreatFinding) FilterFields() []string {
+	return []string{f.Path, f.Proc, f.Cmd, f.Key, f.Title}
 }
 
 // SecFail is password guessing from one address during the last hour.
@@ -298,12 +370,25 @@ type SecRansom struct {
 	Notes    []string `json:"notes,omitempty"` // ransom note files
 	EncFiles int      `json:"encFiles"`        // files with ransomware extensions
 	Samples  []string `json:"samples,omitempty"`
+	// 1.0.33: recently changed documents whose content no longer matches
+	// the format (a .docx that is not a ZIP, random bytes) and many files
+	// with the same unknown extension appended to a document extension
+	// (report.xlsx.k8j2d) — unknown ransomware families.
+	Garbled        int      `json:"garbled,omitempty"`
+	GarbledSamples []string `json:"garbledSamples,omitempty"`
+	NewExt         string   `json:"newExt,omitempty"`
+	NewExtFiles    int      `json:"newExtFiles,omitempty"`
 }
 
 // SecSettings are the security options sent to the agent.
 type SecSettings struct {
 	Off       bool `json:"off,omitempty"`       // no security collection at all
 	CanaryOff bool `json:"canaryOff,omitempty"` // no bait files
+	ThreatOff bool `json:"threatOff,omitempty"` // no behaviour / malware checks (1.0.33)
+	// ProcAudit: the agent turns on the process-creation audit with command
+	// lines (auditpol + registry) so that short commands of ransomware
+	// (vssadmin, wbadmin, bcdedit) are seen (1.0.33).
+	ProcAudit bool `json:"procAudit,omitempty"`
 	// The local security log of the server (agents 1.0.33+, agent/seclog.go):
 	// kept LogDays days (0 = DefaultSecLogDays); password guessing is logged
 	// from FailsPerHour attempts per hour from one address (0 = 20), except
@@ -338,7 +423,7 @@ type SecFilter struct {
 }
 
 // SecFilterKinds are the kinds a filter may hide.
-var SecFilterKinds = []string{"brute", "logon", "lockout", "user-created", "group-add", "log-cleared", "av", "service", "canary"}
+var SecFilterKinds = []string{"brute", "logon", "lockout", "user-created", "group-add", "log-cleared", "av", "service", "canary", "threat", "anomaly"}
 
 // SecFilterKindOK reports whether kind can be filtered; empty matches are
 // allowed only for low-value kinds (all lockouts, all new services, all

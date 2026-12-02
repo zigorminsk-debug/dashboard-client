@@ -96,7 +96,17 @@ type Settings struct {
 	SecFailsPerHour int    `json:"secFailsPerHour"`
 	SecIgnoreIPs    string `json:"secIgnoreIps,omitempty"`
 	SecCanaryOff    bool   `json:"secCanaryOff,omitempty"`
-	SecLanAll       bool   `json:"secLanAll,omitempty"`
+	// SecThreatOff: no behaviour / malware rules on the agents (threats.go);
+	// AnomalyOff: no comparison of servers and devices with their usual
+	// level; AnomalyFactor: how many times above the usual level is an
+	// anomaly (0 = 4).
+	SecThreatOff bool `json:"secThreatOff,omitempty"`
+	// SecProcAudit: the agents turn on the process-creation audit with
+	// command lines (so that short ransomware commands are seen).
+	SecProcAudit  bool    `json:"secProcAudit,omitempty"`
+	AnomalyOff    bool    `json:"anomalyOff,omitempty"`
+	AnomalyFactor float64 `json:"anomalyFactor"`
+	SecLanAll     bool    `json:"secLanAll,omitempty"`
 	// SecBlacklistDays: an address stays in the black list for MikroTik this
 	// many days after its last attempt (0 = 30, blacklist.go).
 	SecBlacklistDays int `json:"secBlacklistDays"`
@@ -354,6 +364,11 @@ const dataVersion = 2
 func fixSettings(s *Settings) {
 	fixOnCall(&s.OnCall)
 	def := defaultSettings()
+	if s.AnomalyFactor < 0 || s.AnomalyFactor > 50 {
+		s.AnomalyFactor = 0
+	} else if s.AnomalyFactor > 0 && s.AnomalyFactor < 2 {
+		s.AnomalyFactor = 2
+	}
 	if s.SecLogDays <= 0 || s.SecLogDays > secLogMaxDays {
 		s.SecLogDays = def.SecLogDays
 	}

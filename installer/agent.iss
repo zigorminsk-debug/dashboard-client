@@ -139,7 +139,7 @@ begin
   if WasInstalled then
     ChecksPage.SubCaptionLabel.Caption := 'Агент уже был установлен: если оставить все галочки, сохранится выбор, сделанный в NetMonitor. ' +
       'Снятые здесь галочки заменят его.';
-  SetArrayLength(CheckID, 13);
+  SetArrayLength(CheckID, 14);
   CheckID[0] := 'disks';    ChecksPage.Add('Место на дисках — мало места, прогноз заполнения');
   CheckID[1] := 'smart';    ChecksPage.Add('Здоровье дисков — S.M.A.R.T., Storage Spaces, перегрев');
   CheckID[2] := 'load';     ChecksPage.Add('Загрузка ЦП и памяти');
@@ -149,11 +149,12 @@ begin
   CheckID[6] := 'backups';  ChecksPage.Add('Резервные копии — папки с копиями, Windows Server Backup, Veeam');
   CheckID[7] := 'av';       ChecksPage.Add('Антивирус — защита выключена');
   CheckID[8] := 'security'; ChecksPage.Add('Безопасность — подбор паролей, новые администраторы, шифровальщики');
-  CheckID[9] := 'hyperv';   ChecksPage.Add('Hyper-V — виртуальные машины');
-  CheckID[10] := 'ups';     ChecksPage.Add('ИБП по USB — работа от батареи, замена батареи');
-  CheckID[11] := 'isp';     ChecksPage.Add('Качество интернета — потери и обрывы канала');
-  CheckID[12] := 'offline'; ChecksPage.Add('Агент на связи — тревога, если агент перестал присылать отчёты');
-  for I := 0 to 12 do
+  CheckID[9] := 'threats';  ChecksPage.Add('Вредоносные программы и аномалии — майнеры, шифровальщики, DDoS-боты, необычная нагрузка и трафик');
+  CheckID[10] := 'hyperv';  ChecksPage.Add('Hyper-V — виртуальные машины');
+  CheckID[11] := 'ups';     ChecksPage.Add('ИБП по USB — работа от батареи, замена батареи');
+  CheckID[12] := 'isp';     ChecksPage.Add('Качество интернета — потери и обрывы канала');
+  CheckID[13] := 'offline'; ChecksPage.Add('Агент на связи — тревога, если агент перестал присылать отчёты');
+  for I := 0 to 13 do
     ChecksPage.Values[I] := True;
 
   SvcPage := CreateInputOptionPage(ChecksPage.ID,

@@ -1583,6 +1583,10 @@ const SETTINGS = [
     ['secFailsPerHour', 'Подбор паролей: тревога при N и более неудачных входах за час с одного адреса (0 — 20)', 'number'],
     ['secIgnoreIps', 'Не считать атакой адреса (через запятую, * в конце — начало адреса, например 192.168.5.*)', 'text'],
     ['secCanaryOff', 'Контрольные файлы-приманки в общих папках серверов (скрытый файл «!NetMonitor-canary-ИМЯ.docx»; его изменение — первый признак шифровальщика)', 'boolinv'],
+    ['secThreatOff', 'Искать вредоносные программы по поведению (агенты 1.0.33+): майнеры, подготовка шифровальщика (удаление теневых копий и бэкапов, массовое шифрование документов), кража паролей, отключение защиты, сканирование сети, DDoS- и спам-боты', 'boolinv'],
+    ['secProcAudit', 'Включать на серверах аудит создания процессов с командной строкой (журнал Security 4688): без него короткие команды шифровальщиков — удаление теневых копий и бэкапов — могут остаться незамеченными. Журнал Security будет заполняться быстрее', 'bool'],
+    ['anomalyOff', 'Аномалии: сравнивать загрузку ЦП, трафик, соединения и изменения файлов серверов, трафик интерфейсов роутеров (SNMP), ЦП и соединения MikroTik с обычным уровнем для этого времени суток (изучение — около 3 суток)', 'boolinv'],
+    ['anomalyFactor', 'Аномалия — если показатель 15 минут подряд в N раз выше обычного (2–50; 0 — 4). Меньше — чувствительнее', 'number'],
     ['secLanAll', 'Тревога о новом устройстве в сети у всех клиентов (кроме устройств со случайным MAC — телефоны в Wi-Fi)', 'bool'],
     ['secBlacklistDays', 'Чёрный список для MikroTik (Отчёты): хранить атакующий адрес N дней после последней попытки (0 — 30)', 'number'],
     ['secLogDays', 'Журнал безопасности на самих серверах (агенты 1.0.33+): хранить N дней (0 — 90). Свой срок для сервера и фильтры шума — на странице сервера → «Безопасность»', 'number'],
@@ -2708,7 +2712,8 @@ function secCard(v, a) {
       <div>Проверено</div><div>${fmtTime(v.at)}</div></div>
     ${fails.length ? `<h3>Неудачные входы за час</h3><table class="small"><tr><th>Адрес</th><th>Попыток</th><th>Учётные записи</th><th></th></tr>${fails.slice(0, 10).map(f => `<tr><td class="mono">${esc(f.ip || '—')}${f.workstation ? `<div class="muted">${esc(f.workstation)}</div>` : ''}</td><td><b>${f.count}</b><div class="muted">${(f.types || []).map(t => t === 10 ? 'RDP' : t === 3 ? 'сеть' : 'тип ' + t).join(', ')}</div></td><td>${esc((f.users || []).join(', ') || '—')}</td><td>${kindTxt[f.kind || '']}</td></tr>`).join('')}</table>` : ''}
     ${remote.length ? `<h3>Удалённые входы за сутки</h3><table class="small">${remote.slice(0, 10).map(l => `<tr><td>${fmtTime(l.time)}</td><td>${esc(l.user)}</td><td class="mono">${esc(l.ip || '—')}</td><td>${l.type === 10 ? 'RDP' : 'сеть'}${l.count > 1 ? ' ×' + l.count : ''}${l.afterFails ? ` <span class="badge err">после ${l.afterFails} неудачных</span>` : ''}</td></tr>`).join('')}</table>` : ''}
-    ${(v.ransom || []).length ? `<h3 class="errc">Признаки шифровальщика</h3><div class="small">${v.ransom.map(x => `<b>${esc(x.folder)}</b>: ${(x.notes || []).length ? 'записки о выкупе ' + esc(x.notes.map(n => n.split(/[\\/]/).pop()).join(', ')) + '; ' : ''}${x.encFiles ? 'зашифрованных файлов ' + x.encFiles : ''}`).join('<br>')}</div>` : ''}
+    ${(v.ransom || []).length ? `<h3 class="errc">Признаки шифровальщика</h3><div class="small">${v.ransom.map(x => `<b>${esc(x.folder)}</b>: ${(x.notes || []).length ? 'записки о выкупе ' + esc(x.notes.map(n => n.split(/[\\/]/).pop()).join(', ')) + '; ' : ''}${x.encFiles ? 'зашифрованных файлов ' + x.encFiles + '; ' : ''}${x.garbled ? 'недавно изменённых документов с зашифрованным содержимым ' + x.garbled + ' (' + esc((x.garbledSamples || []).map(n => n.split(/[\\/]/).pop()).join(', ')) + '); ' : ''}${x.newExtFiles ? 'файлов с новым расширением .' + esc(x.newExt) + ': ' + x.newExtFiles : ''}`).join('<br>')}</div>` : ''}
+    ${secBehaviour(v)}
     ${cn.length ? `<h3>Контрольные файлы-приманки</h3><table class="small">${cn.map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${canTxt[c.state] || esc(c.state)}${c.info ? `<div class="muted">${esc(c.info)}</div>` : ''}</td></tr>`).join('')}</table>` : ''}
     ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${v.journal.slice(0, 15).map(n => `<tr><td style="width:96px">${fmtTime(n.time)}</td><td><span class="sev ${sevC[n.sev] || ''}">${n.sev === 'critical' ? 'КРИТ.' : n.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(n.text)}</td></tr>`).join('')}</table>` : ''}
     <h3>Журнал на сервере и фильтры шума</h3>
@@ -2716,6 +2721,36 @@ function secCard(v, a) {
     <div class="row" style="margin-top:6px"><button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
     ${(v.hints || []).length ? `<div class="small muted" style="margin-top:8px">💡 ${v.hints.map(esc).join('<br>💡 ')}</div>` : ''}
     ${(v.errors || []).length ? `<div class="small muted" style="margin-top:6px">${esc(v.errors.join('; '))}</div>` : ''}</div>`;
+}
+
+// behaviour of the server: findings of the agent's rules, activity compared
+// with the usual level (threats.go), the busiest processes
+const THREAT_KIND = { miner: 'майнер', ransomware: 'шифровальщик', ddos: 'DDoS-бот', scan: 'сканирование / червь', spam: 'спам-бот', masquerade: 'маскировка', lolbin: 'подозрительная команда', credential: 'кража паролей', tamper: 'отключение защиты' };
+function secBehaviour(v) {
+  if (v.threatOff && v.anomalyOff) return '<h3>Поведение сервера</h3><div class="small muted">Проверки поведения и аномалий выключены в настройках.</div>';
+  const th = v.threats || [], an = v.anomalies || [], act = v.activity;
+  if (!th.length && !an.length && !act) return '<h3>Поведение сервера</h3><div class="small muted">Данные о поведении (процессы, сеть, файлы) присылает агент 1.0.33 и новее — первые данные через 5–10 минут после обновления.</div>';
+  const num = x => x >= 100 || x === Math.trunc(x) ? Math.round(x) : x >= 10 ? x.toFixed(1) : x.toFixed(2);
+  const unit = u => u ? ' ' + esc(u) : '';
+  const proc = p => `<td class="mono">${esc(p.name)}${p.path ? `<div class="muted" style="word-break:break-all">${esc(p.path)}</div>` : ''}</td>`;
+  const marks = p => `${p.userDir ? ' <span class="badge warn" title="Запущен из папки, куда может писать любой пользователь (Temp, AppData, Public…)">польз. папка</span>' : ''}${p.new ? ' <span class="badge warn" title="Программа впервые замечена менее суток назад">новый</span>' : ''}`;
+  let h = '<h3>Поведение сервера: вредоносные программы и аномалии</h3>';
+  if (th.length) {
+    h += `<table class="small">${th.slice(0, 15).map(t => `<tr><td style="width:96px">${fmtTime(t.time)}${t.event ? '' : '<div class="muted">длится</div>'}</td><td><span class="sev ${t.sev === 'critical' ? 'critical' : 'warning'}">${esc(THREAT_KIND[t.kind] || t.kind)}</span></td><td><b>${esc(t.title)}</b><div>${esc(t.detail || '')}</div>${t.cmd ? `<div class="mono muted" style="word-break:break-all">${esc(t.cmd)}</div>` : ''}${t.pid ? `<div class="muted">PID ${t.pid}${t.path ? ' · ' + esc(t.path) : ''}</div>` : ''}</td></tr>`).join('')}</table>`;
+  } else if (!v.threatOff && act) {
+    h += '<div class="small okc">Признаков майнеров, шифровальщиков, ботов и кражи паролей не найдено.</div>';
+  }
+  if (an.length && !v.anomalyOff) {
+    const learning = an.every(x => x.learning || x.noData);
+    h += `<table class="small" style="margin-top:6px"><tr><th>Показатель</th><th>Сейчас (15 мин)</th><th>Обычно в это время</th><th>Порог</th></tr>${an.map(x => `<tr><td>${esc(x.title)}</td><td>${x.noData ? '<span class="muted">нет данных</span>' : `<b class="${x.hit ? 'errc' : ''}">${num(x.cur)}</b>${unit(x.unit)}`}</td><td>${x.learning ? `<span class="muted" title="Обычный уровень строится по средним за час в это же время суток за 14 дней">изучаю (${x.hours} из 8 ч)</span>` : num(x.base) + unit(x.unit)}</td><td class="muted">${x.learning ? '—' : num(x.threshold) + unit(x.unit)}</td></tr>`).join('')}</table>`;
+    if (learning) h += '<div class="small muted">Сервер изучается: сравнение с обычным уровнем начнётся примерно через 3 суток наблюдения.</div>';
+  }
+  if (act) {
+    h += `<div class="small muted" style="margin-top:6px">Сеть: передача ${act.netOk ? num(act.outMbps) + ' Мбит/с, ' + num(act.outPps) + ' пак/с' : '—'}, приём ${act.netOk ? num(act.inMbps) + ' Мбит/с' : '—'} · соединений ${act.conns}, внешних адресов ${act.remoteIps}, безответных попыток ${act.synSent} · изменённых файлов в общих папках за 5 мин: ${act.fileChanges} · процессов ${act.procs}</div>`;
+    if ((act.cpuTop || []).length) h += `<table class="small" style="margin-top:4px"><tr><th>Процессор (за 5 мин)</th><th>ЦП</th><th>Память</th></tr>${act.cpuTop.map(p => `<tr>${proc(p)}<td><b>${num(p.cpu)}%</b>${marks(p)}</td><td>${p.memMB ? num(p.memMB) + ' МБ' : ''}</td></tr>`).join('')}</table>`;
+    if ((act.netTop || []).length) h += `<table class="small" style="margin-top:4px"><tr><th>Соединения</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th></tr>${act.netTop.map(p => `<tr>${proc(p)}<td>${p.conns}${marks(p)}</td><td>${p.remoteIps}</td><td class="mono">${(p.ports || []).join(', ')}</td></tr>`).join('')}</table>`;
+  }
+  return h;
 }
 
 // ---------------------------------------------------------------- local security log of a server, noise filters
@@ -2729,6 +2764,8 @@ const SEC_KINDS = {
   av: 'Находка антивируса — название угрозы или файл',
   service: 'Установка службы — имя службы',
   canary: 'Контрольный файл — путь к папке',
+  threat: 'Признак вредоносной программы — путь или имя программы, часть команды (шифровальщик и кража паролей не скрываются)',
+  anomaly: 'Аномалия — cpu, net или files (группа), netout, pps, peers, syn (показатель) или имя процесса; для роутеров — имя узла или интерфейса',
 };
 const SEC_KIND_ALL = { lockout: 1, service: 1, logon: 1 }; // may hide every notification of the kind
 function bindSecLog(a, v, refresh) {

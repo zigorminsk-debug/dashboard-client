@@ -242,7 +242,8 @@ type secLogState struct {
 	Admins       []string          `json:"admins,omitempty"`
 	AdminsBase   bool              `json:"adminsBase,omitempty"`
 	Shadows      int               `json:"shadows"`
-	Ransom       map[string]string `json:"ransom,omitempty"` // folder -> day of the last entry
+	Ransom       map[string]string `json:"ransom,omitempty"`  // folder -> day of the last entry
+	Threats      map[string]string `json:"threats,omitempty"` // finding key -> day of the last entry
 	KeepDays     int               `json:"keepDays,omitempty"`
 }
 
@@ -513,8 +514,15 @@ func secNotes(r *report.SecReport, o report.SecSettings, st *secLogState, now ti
 			text += " записки о выкупе " + strings.Join(x.Notes, ", ") + ";"
 		}
 		if x.EncFiles > 0 {
-			text += fmt.Sprintf(" файлов с расширениями шифровальщиков: %d (%s)", x.EncFiles, strings.Join(x.Samples, ", "))
+			text += fmt.Sprintf(" файлов с расширениями шифровальщиков: %d (%s);", x.EncFiles, strings.Join(x.Samples, ", "))
 		}
+		if x.Garbled > 0 {
+			text += fmt.Sprintf(" недавно изменённых документов с зашифрованным содержимым: %d (%s);", x.Garbled, strings.Join(x.GarbledSamples, ", "))
+		}
+		if x.NewExtFiles > 0 {
+			text += fmt.Sprintf(" файлов с новым расширением .%s: %d", x.NewExt, x.NewExtFiles)
+		}
+		text = strings.TrimSuffix(text, ";")
 		out = append(out, report.SecLogEntry{Time: now.UTC(), Sev: "critical", Kind: "ransom", Subj: x.Folder, Text: text})
 	}
 	for k, d := range st.Ransom {
@@ -522,7 +530,69 @@ func secNotes(r *report.SecReport, o report.SecSettings, st *secLogState, now ti
 			delete(st.Ransom, k)
 		}
 	}
+
+	// 6. behaviour and signs of malware (threat.go): an event once, a lasting
+	// state once a day; signs of ransomware and credential theft cannot be
+	// hidden by filters
+	if st.Threats == nil {
+		st.Threats = map[string]string{}
+	}
+	yesterday := now.Local().AddDate(0, 0, -1).Format("2006-01-02")
+	for _, t := range r.Threats {
+		if d, ok := st.Threats[t.Key]; ok && (t.Event || d == today) {
+			continue
+		}
+		st.Threats[t.Key] = today
+		text := ThreatText(t)
+		when := now
+		if t.Event {
+			when = t.Time
+		}
+		add(when, t.Sev, "threat", firstNonEmpty(t.Path, t.Proc, t.Key), text, report.ThreatFilter(o.Filters, t))
+	}
+	for k, d := range st.Threats {
+		if d != today && d != yesterday {
+			delete(st.Threats, k)
+		}
+	}
 	return out
+}
+
+// ThreatKindName: what the finding means, in words.
+func ThreatKindName(kind string) string {
+	switch kind {
+	case "miner":
+		return "Майнер"
+	case "ransomware":
+		return "Шифровальщик"
+	case "ddos":
+		return "DDoS-бот"
+	case "scan":
+		return "Сканирование сети / червь"
+	case "spam":
+		return "Спам-бот"
+	case "masquerade":
+		return "Маскировка под системный процесс"
+	case "lolbin":
+		return "Подозрительная команда"
+	case "credential":
+		return "Кража паролей"
+	case "tamper":
+		return "Отключение защиты"
+	}
+	return "Подозрительная активность"
+}
+
+// ThreatText is the log line of a finding.
+func ThreatText(t report.ThreatFinding) string {
+	s := ThreatKindName(t.Kind) + ": " + t.Title
+	if t.Detail != "" {
+		s += ". " + t.Detail
+	}
+	if t.PID > 0 && !strings.Contains(s, "PID") {
+		s += fmt.Sprintf(" [PID %d]", t.PID)
+	}
+	return s
 }
 
 func splitAdmin(k string) (string, string) {

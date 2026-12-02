@@ -44,6 +44,10 @@ type SecState struct {
 	// Attackers: public addresses that guessed passwords on this server,
 	// kept Settings.SecBlacklistDays after the last attempt (blacklist.go).
 	Attackers []SecAttacker `json:"attackers,omitempty"`
+	// ThreatSeen: findings of the agent already reported (threats.go);
+	// ActAt: the time of the last activity stored in the history.
+	ThreatSeen map[string]time.Time `json:"threatSeen,omitempty"`
+	ActAt      time.Time            `json:"actAt,omitempty"`
 }
 
 // SecNote is an entry of the security journal of an agent.
@@ -174,7 +178,7 @@ func (a *App) secOffFor(clientID string, s Settings) bool {
 
 // secSettingsFor are the options sent to the agent.
 func (a *App) secSettingsFor(c *Client, s Settings, rec *AgentRec) *report.SecSettings {
-	o := &report.SecSettings{Off: s.SecOff, CanaryOff: s.SecCanaryOff,
+	o := &report.SecSettings{Off: s.SecOff, CanaryOff: s.SecCanaryOff, ThreatOff: s.SecThreatOff, ProcAudit: s.SecProcAudit && !s.SecThreatOff,
 		LogDays: secLogKeepFor(rec, s), FailsPerHour: secFailThreshold(s), IgnoreIPs: s.SecIgnoreIPs,
 		Filters: secFiltersFor(rec, s)}
 	if c != nil {
@@ -197,6 +201,11 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 		// keep the alerts of the previous data for a while
 		if st != nil && st.Last != nil && now.Sub(st.Last.At) < 20*time.Minute {
 			keep[prefix+"brute"], keep[prefix+"ransom"] = true, true
+			for _, t := range st.Last.Threats {
+				if !t.Event {
+					keep[prefix+"threat:"+t.Key] = true
+				}
+			}
 		}
 		return
 	}
@@ -421,20 +430,28 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 	if len(r.Ransom) > 0 {
 		var parts []string
 		for _, x := range r.Ransom {
-			p := x.Folder + ": "
+			var sub []string
 			if len(x.Notes) > 0 {
-				p += "записки с требованием выкупа " + strings.Join(baseNames(x.Notes), ", ")
+				sub = append(sub, "записки с требованием выкупа "+strings.Join(baseNames(x.Notes), ", "))
 			}
 			if x.EncFiles > 0 {
-				if len(x.Notes) > 0 {
-					p += "; "
-				}
-				p += fmt.Sprintf("файлов с расширениями шифровальщиков: %d (%s)", x.EncFiles, strings.Join(baseNames(x.Samples), ", "))
+				sub = append(sub, fmt.Sprintf("файлов с расширениями шифровальщиков: %d (%s)", x.EncFiles, strings.Join(baseNames(x.Samples), ", ")))
 			}
-			parts = append(parts, p)
+			if x.Garbled > 0 {
+				sub = append(sub, fmt.Sprintf("недавно изменённых документов с зашифрованным содержимым: %d (%s)", x.Garbled, strings.Join(baseNames(x.GarbledSamples), ", ")))
+			}
+			if x.NewExtFiles > 0 {
+				sub = append(sub, fmt.Sprintf("файлов, к имени которых дописано новое расширение .%s: %d", x.NewExt, x.NewExtFiles))
+			}
+			parts = append(parts, x.Folder+": "+strings.Join(sub, "; "))
 		}
 		raise(prefix+"ransom", "critical", "ПРИЗНАКИ ШИФРОВАЛЬЩИКА в общих папках", strings.Join(parts, "; ")+
 			". Немедленно отключите сервер от сети, не перезагружайте его, свяжитесь с ответственным за безопасность; восстановление — из резервной копии.", false)
+	}
+
+	// 6. signs of malware found by the agent's rules (threats.go)
+	if !s.SecThreatOff {
+		a.analyzeThreatsLocked(st, r, prefix, raise, now)
 	}
 }
 
@@ -514,6 +531,13 @@ type SecView struct {
 	Filters  []report.SecFilter `json:"filters"`
 	LogDays  int                `json:"logDays"`
 	LogOwn   bool               `json:"logOwn,omitempty"`
+	// behaviour of the server (threats.go): the last activity, the findings
+	// of the agent's rules and the comparison with the usual level
+	Activity   *report.Activity       `json:"activity,omitempty"`
+	Threats    []report.ThreatFinding `json:"threats,omitempty"`
+	Anomalies  []AnomalyView          `json:"anomalies,omitempty"`
+	ThreatOff  bool                   `json:"threatOff,omitempty"`
+	AnomalyOff bool                   `json:"anomalyOff,omitempty"`
 }
 
 // secViewLocked builds the summary; nil when the agent sent no security
@@ -593,6 +617,42 @@ func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
 	}
 	if stale {
 		warn("Данные безопасности устарели (" + humanDuration(now.Sub(r.At)) + ")")
+	}
+	// behaviour and signs of malware
+	v.ThreatOff, v.AnomalyOff = s.SecThreatOff, s.AnomalyOff
+	if r.Activity != nil && now.Sub(r.Activity.At) < 30*time.Minute {
+		v.Activity = r.Activity
+		if pa := r.Activity.ProcAudit; pa != nil && !s.SecThreatOff && !r.Activity.Sysmon && (!*pa || !r.Activity.CmdLineAudit) {
+			h := "Команды шифровальщиков (vssadmin, wbadmin, bcdedit) выполняются за секунды — агент увидит их, только если включён аудит создания процессов с командной строкой (или установлен Sysmon). "
+			if s.SecProcAudit {
+				h += "Агент включает аудит сам (Настройки → Безопасность); если он снова выключен — его выключает групповая политика домена: включите «Аудит создания процессов» и «Включать командную строку в события создания процессов» в политике."
+			} else {
+				h += "Включите галочку в Настройки → Безопасность — агенты включат его сами, либо: auditpol /set /subcategory:{0CCE922B-69AE-11D9-BED3-505054503030} /success:enable и параметр реестра HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit\\ProcessCreationIncludeCmdLine_Enabled = 1. Увеличьте и размер журнала Security (например, до 256 МБ)."
+			}
+			v.Hints = append(v.Hints, h)
+		}
+	}
+	if !s.SecThreatOff && !stale {
+		v.Threats = r.Threats
+		for _, t := range r.Threats {
+			if t.Event && now.Sub(t.Time) > 24*time.Hour {
+				continue
+			}
+			p := threatHead(t.Kind) + ": " + t.Title
+			if t.Sev == "critical" {
+				bad(p)
+			} else {
+				warn(p)
+			}
+		}
+	}
+	if !s.AnomalyOff {
+		v.Anomalies = a.agentAnomaliesLocked(rec, s, now)
+		for _, x := range v.Anomalies {
+			if x.Hit && a.alertActiveLocked("agent:"+rec.ID+":anomaly:"+x.Group) {
+				warn("Необычно: " + anomPart(x))
+			}
+		}
 	}
 	// recent journal (7 days), newest first
 	for i := len(st.Journal) - 1; i >= 0; i-- {

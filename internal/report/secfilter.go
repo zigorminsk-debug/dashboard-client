@@ -80,6 +80,16 @@ func SecLogonFilter(filters []SecFilter, l SecLogon) *SecFilter {
 	return SecFiltered(filters, "logon", l.IP, l.User)
 }
 
+// ThreatFilter: a sign of malware found by the agent. Signs of ransomware
+// (destroying backups, encrypted files) and credential theft are never
+// hidden — like the bait files and the shadow copies.
+func ThreatFilter(filters []SecFilter, t ThreatFinding) *SecFilter {
+	if len(filters) == 0 || t.Kind == "ransomware" || t.Kind == "credential" {
+		return nil
+	}
+	return SecFiltered(filters, "threat", t.FilterFields()...)
+}
+
 // FilterSecReport removes the notifications hidden by filters from r and
 // returns how many were removed. Administrators, shadow copies, signs of
 // ransomware and the state of the bait files are not touched.
@@ -112,7 +122,15 @@ func FilterSecReport(r *SecReport, filters []SecFilter) int {
 		}
 		ev = append(ev, e)
 	}
-	r.Attacks, r.Logons, r.Events = att, lg, ev
+	th := r.Threats[:0:0]
+	for _, t := range r.Threats {
+		if ThreatFilter(filters, t) != nil {
+			n++
+			continue
+		}
+		th = append(th, t)
+	}
+	r.Attacks, r.Logons, r.Events, r.Threats = att, lg, ev, th
 	r.Filtered += n
 	return n
 }

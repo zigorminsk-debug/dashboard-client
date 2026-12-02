@@ -110,14 +110,14 @@ func TestCanaryAndRansom(t *testing.T) {
 	// signs of encryption: one suspicious file is not enough
 	sub := filepath.Join(share, "Бухгалтерия")
 	os.WriteFile(filepath.Join(sub, "архив.bkp"), []byte("x"), 0o644)
-	if scanRansom(share) != nil {
+	if r, _ := scanRansom(share, time.Now()); r != nil {
 		t.Fatal("one .bkp file is not ransomware")
 	}
 	for _, n := range []string{"a.xlsx.lockbit", "b.docx.lockbit", "c.1cd.id[1A2B3C4D-1234].[decrypt@mail.cc].eking", "d.pdf.locked", "e.doc.encrypted"} {
 		os.WriteFile(filepath.Join(sub, n), []byte("x"), 0o644)
 	}
 	os.WriteFile(filepath.Join(share, "HOW_TO_DECRYPT.txt"), []byte("pay"), 0o644)
-	r := scanRansom(share)
+	r, _ := scanRansom(share, time.Now())
 	if r == nil || r.EncFiles != 6 || len(r.Notes) != 1 {
 		t.Fatalf("ransom: %+v", r)
 	}
