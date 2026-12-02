@@ -41,6 +41,9 @@ type SecState struct {
 	CanaryCursor time.Time `json:"canaryCursor,omitempty"`
 	Shadows      int       `json:"shadows"`
 	Journal      []SecNote `json:"journal,omitempty"` // the last 30 days
+	// Attackers: public addresses that guessed passwords on this server,
+	// kept Settings.SecBlacklistDays after the last attempt (blacklist.go).
+	Attackers []SecAttacker `json:"attackers,omitempty"`
 }
 
 // SecNote is an entry of the security journal of an agent.
@@ -219,6 +222,7 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 			total += f.Count
 		}
 	}
+	st.trackAttackers(attacks, now, blacklistDays(s))
 	if len(attacks) > 0 {
 		sort.Slice(attacks, func(i, j int) bool { return attacks[i].Count > attacks[j].Count })
 		var parts []string
@@ -239,7 +243,7 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 		}
 		raise(prefix+"brute", sev, fmt.Sprintf("подбор паролей (%d попыток за час)", total),
 			"Неудачные входы за последний час: "+strings.Join(parts, "; ")+
-				". Что сделать: не публикуйте RDP в интернет (только через VPN), заблокируйте адреса на роутере, включите политику блокировки учётных записей, проверьте сложность паролей.", false)
+				". Что сделать: не публикуйте RDP в интернет (только через VPN), заблокируйте адреса на роутере (готовый файл для MikroTik — Отчёты → «Чёрный список для MikroTik»), включите политику блокировки учётных записей, проверьте сложность паролей.", false)
 	}
 
 	// 2. a successful logon from an attacking address

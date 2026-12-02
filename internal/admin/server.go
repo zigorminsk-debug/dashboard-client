@@ -328,6 +328,12 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiISPReport(w, r)
 	case p == "security" && m == "GET":
 		a.apiSecurity(w)
+	case p == "security/blacklist" && m == "GET":
+		a.apiBlacklist(w, r, "")
+	case (p == "security/blacklist.rsc" || p == "security/blacklist.txt" || p == "security/blacklist.zip") && m == "GET":
+		a.apiBlacklist(w, r, strings.TrimPrefix(p, "security/blacklist."))
+	case p == "security/blacklist/exclude" && m == "POST":
+		a.apiBlacklistExclude(w, r)
 	case p == "forecasts" && m == "GET":
 		a.apiForecasts(w)
 	case p == "report" && m == "GET":

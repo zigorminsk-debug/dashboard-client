@@ -96,6 +96,9 @@ type Settings struct {
 	SecIgnoreIPs    string `json:"secIgnoreIps,omitempty"`
 	SecCanaryOff    bool   `json:"secCanaryOff,omitempty"`
 	SecLanAll       bool   `json:"secLanAll,omitempty"`
+	// SecBlacklistDays: an address stays in the black list for MikroTik this
+	// many days after its last attempt (0 = 30, blacklist.go).
+	SecBlacklistDays int `json:"secBlacklistDays"`
 
 	// Telegram bot.
 	TelegramCommands bool   `json:"telegramCommands"`
@@ -160,7 +163,7 @@ func defaultSettings() Settings {
 		AlertStoppedSvc: true, AlertCritEvents: true,
 		QuietFrom: "23:00", QuietTo: "08:00", QuietVIPSound: true,
 		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12, PrinterLowPct: 10,
-		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14, SecFailsPerHour: defaultSecFails,
+		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14, SecFailsPerHour: defaultSecFails, SecBlacklistDays: defaultBlacklistDays,
 		TelegramCommands:  true,
 		DataBackupEnabled: true, DataBackupHours: 24, DataBackupKeep: 30,
 		HeartbeatSec: 60, WatchdogEnabled: true, WatchAfterMin: 10,
