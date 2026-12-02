@@ -455,3 +455,21 @@ tr.ag-kid td { background: rgba(127,127,127,.05); }
 tr.ag-kid td:nth-child(2) { padding-left: 26px; }
 .ag-arrow { color: var(--muted); margin-right: 6px; }
 .tw.stack tr.ag-kid { margin-left: 18px; border-left: 2px solid var(--line); }
+
+/* developer card (1.0.27): «О программе» → «Разработчик», data from csl.by */
+.dev-head { display: flex; align-items: center; gap: 12px; margin-bottom: 6px; }
+.dev-logo { display: grid; place-items: center; width: 64px; height: 64px; border-radius: 14px; background: linear-gradient(135deg, #ff8a1f, #e5484d); color: #fff !important; font-weight: 800; font-size: 13px; letter-spacing: .02em; text-decoration: none !important; box-shadow: var(--shadow); }
+.dev-name { font-size: 18px; font-weight: 700; } .dev-name a { color: inherit; }
+.dev-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 8px; margin: 10px 0; }
+.dev-it { position: relative; }
+.dev-cp { position: absolute; right: 8px; top: 50%; transform: translateY(-50%); opacity: .5; font-size: 15px; }
+.dev-cp:hover { opacity: 1; color: var(--accent); }
+.dev-c { padding-right: 34px !important; }
+.dev-c { position: relative; display: flex; align-items: center; gap: 10px; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; color: var(--text) !important; text-decoration: none !important; background: var(--card2); transition: border-color .12s, transform .08s; }
+.dev-c:hover { border-color: var(--accent); transform: translateY(-1px); }
+.dev-c b { display: block; } .dev-c small { color: var(--muted); font-size: 12px; }
+.dev-ic { font-size: 20px; width: 26px; text-align: center; }
+.dev-svc { display: flex; flex-wrap: wrap; gap: 6px; align-items: center; }
+.dev-svc .chip { text-decoration: none; color: var(--text); }
+.dev-foot { font-size: 11.5px; color: var(--muted); padding: 2px 4px; }
+.dev-foot:hover { color: var(--accent); }

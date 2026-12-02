@@ -583,4 +583,10 @@ TestHyperVAlerts, TestVMsText.
       (больше всего via-записей → на связи → по имени). Настоящие агенты всегда на верхнем уровне. `agentTable`
       рисует main / kid строки (kid скрыт классом `ag-hid`). Раскрытые группы хранятся в `AG_OPEN` и localStorage
       `agOpen`. Тест `TestAgentsGroupedByMain`.
+- [x] 1.0.27: разработчик в программе (просьба владельца: данные с csl.by, все контакты кликабельны). `DEV` и
+      `devCard()` в app.js: карточка «Разработчик» в «О программе» (`#/about/dev` прокручивает к ней), ссылка
+      `.dev-foot` внизу меню (index.html). Раздел руководства `dev`, раздел README «Разработчик». Ссылки: `tel:`,
+      `mailto:`, сайт, Яндекс.Карты, услуги; копирование через общий `[data-copy]`. В установщиках (agent.iss и
+      netmonitor.iss): AppPublisher, AppPublisherURL, AppContact, AppSupportPhone, AppSupportURL,
+      VersionInfoCompany. AppId не менялся, поэтому обновление поверх старой установки работает как раньше.
 

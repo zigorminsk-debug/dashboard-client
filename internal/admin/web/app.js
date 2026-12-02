@@ -1469,6 +1469,34 @@ async function checkUpdateNow() {
   await poll();
   if (location.hash === '#/about') views.about.refresh();
 }
+// Developer of NetMonitor — data from https://csl.by (contacts page). Every contact is a link:
+// tel: (call), mailto: (write), the site, the address on Yandex Maps; ⧉ copies the value.
+const DEV = {
+  name: 'CSL.BY', group: 'Группа компаний «Компьютерная безопасность»',
+  about: 'Системное администрирование и ИТ-аутсорсинг в Минске и по всей Беларуси — более 10 лет. Удалённая помощь сразу после обращения, выезд специалиста на место аварии за 1–2 часа, HelpDesk с реакцией на заявку до 15 минут.',
+  phone: '+375 29 337 14 12', tel: '+375293371412', phoneHours: 'пн–пт с 9:00 до 17:00',
+  email: 'info@csl.by', emailHours: 'в любое время',
+  site: 'https://csl.by', contacts: 'https://csl.by/contacts/',
+  address: 'г. Минск, ул. Фабрициуса, 9', map: 'https://yandex.by/maps/?text=' + encodeURIComponent('улица Фабрициуса, 9, Минск'),
+  hours: 'Понедельник — пятница с 9:00 до 17:00',
+  services: [['Системное администрирование', 'administration/'], ['Заправка картриджей', 'print/'], ['Ремонт оргтехники', 'repair/'], ['Настройка АТС', 'telephony/'],
+    ['Ремонт промышленной электроники', 'repair/electronics/'], ['Ремонт майнеров', 'repair/miners/'], ['Видеонаблюдение и СКУД', 'cctv/']],
+};
+function devCard() {
+  const d = DEV, cp = v => `<button class="link dev-cp" data-copy="${esc(v)}" title="Копировать">⧉</button>`;
+  return `<div class="card dev" id="dev"><h2>Разработчик</h2>
+    <div class="dev-head"><a class="dev-logo" href="${d.site}" target="_blank" rel="noopener" title="Сайт разработчика">${esc(d.name)}</a>
+      <div><div class="dev-name"><a href="${d.site}" target="_blank" rel="noopener">${esc(d.name)}</a></div><div class="small muted">${esc(d.group)}</div></div></div>
+    <p class="small">${esc(d.about)}</p>
+    <div class="dev-grid">
+      <div class="dev-it"><a class="dev-c" href="tel:${d.tel}" title="Позвонить"><span class="dev-ic">📞</span><span><b>${esc(d.phone)}</b><small>${esc(d.phoneHours)}</small></span></a>${cp(d.phone)}</div>
+      <div class="dev-it"><a class="dev-c" href="mailto:${d.email}?subject=${encodeURIComponent('NetMonitor')}" title="Написать письмо"><span class="dev-ic">✉</span><span><b>${esc(d.email)}</b><small>${esc(d.emailHours)}</small></span></a>${cp(d.email)}</div>
+      <div class="dev-it"><a class="dev-c" href="${d.site}" target="_blank" rel="noopener" title="Открыть сайт"><span class="dev-ic">🌐</span><span><b>csl.by</b><small>сайт компании</small></span></a>${cp(d.site)}</div>
+      <div class="dev-it"><a class="dev-c" href="${d.map}" target="_blank" rel="noopener" title="Открыть на Яндекс.Картах"><span class="dev-ic">📍</span><span><b>${esc(d.address)}</b><small>${esc(d.hours)} · на карте</small></span></a>${cp(d.address)}</div>
+    </div>
+    <div class="dev-svc"><span class="small muted">Услуги:</span> ${d.services.map(([t, p]) => `<a class="chip" href="${d.site}/services/${p}" target="_blank" rel="noopener">${esc(t)}</a>`).join('')}</div>
+    <div class="row" style="margin-top:12px"><a class="btn primary" href="tel:${d.tel}">📞 Позвонить</a><a class="btn" href="mailto:${d.email}?subject=${encodeURIComponent('NetMonitor')}">✉ Написать</a><a class="btn" href="${d.contacts}" target="_blank" rel="noopener">Все контакты на сайте</a></div></div>`;
+}
 views.about = {
   mount() { $('#view').innerHTML = '<div id="live"></div>'; this.refresh(); },
   refresh() {
@@ -1477,7 +1505,8 @@ views.about = {
     $('#live').innerHTML = `<div class="toolbar"><h1>О программе</h1></div>
       <div class="card"><div class="row"><img src="/favicon.png" width="56"><div><h2 style="margin:0">NetMonitor ${esc(st.version)}</h2>
         <div class="muted small">Мониторинг серверов и роутеров клиентов · сборка ${esc(st.buildDate || 'dev')} ${st.commit ? '· ' + esc(st.commit.slice(0, 7)) : ''}</div>
-        <div class="small"><a href="https://github.com/${esc(st.repo)}/releases" target="_blank">Релизы на GitHub</a></div></div></div></div>
+        <div class="small">Разработчик: <a href="${DEV.site}" target="_blank" rel="noopener">${esc(DEV.name)}</a> · <a href="tel:${DEV.tel}">${esc(DEV.phone)}</a> · <a href="mailto:${DEV.email}">${esc(DEV.email)}</a> · <a href="https://github.com/${esc(st.repo)}/releases" target="_blank">Релизы на GitHub</a></div></div></div></div>
+      ${devCard()}
       <div class="card"><h2>Обновления</h2>
         ${u.available ? `<div class="alert warning" style="border-left-color:var(--info)"><div>⬆</div><div class="grow"><div class="t">Доступна версия ${esc(u.latest)}</div><div class="small">Программа загрузит обновление с GitHub, установит его и перезапустится.</div></div><button class="btn primary" id="u-inst" ${u.installing ? 'disabled' : ''}>${u.installing ? 'Установка…' : 'Установить'}</button></div>`
         : `<p>${isDevBuild(st.version) ? 'Это тестовая сборка (не из релиза GitHub) — обновления для неё не устанавливаются.' : u.latest ? `Установлена последняя версия <b>${esc(st.version)}</b>.` : 'Проверка ещё не выполнялась.'}</p>`}
@@ -1487,6 +1516,7 @@ views.about = {
         <p class="small muted">Новая версия появляется на GitHub после того, как изменения приняты в основную ветку (main): сборка получает следующий номер и публикуется как релиз. Программа проверяет релизы каждые ${esc(st.settings?.updateHours || 6)} ч и по этой кнопке.</p>
         ${u.notes ? `<h3>Что нового в ${esc(u.latest)}</h3><div class="md">${md(u.notes)}</div>` : ''}</div>`;
     $('#u-check').onclick = checkUpdateNow;
+    if (location.hash === '#/about/dev') $('#dev').scrollIntoView({ block: 'start' });
     const ui = $('#u-inst'); if (ui) ui.onclick = () => act(() => api('POST', 'update/install'), 'Загрузка обновления…');
   }
 };
