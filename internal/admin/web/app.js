@@ -899,6 +899,14 @@ function installGuide(key, clientName, clientId) {
 // connection to this computer. The agents behind it pin its own certificate (/FP).
 const RELAY_PORT = 8767;
 const lanIP = ips => (ips || []).find(ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) || (ips || [])[0] || '';
+// one PowerShell line for a computer of the client network: it takes the
+// agent setup from the main agent itself (no internet, nothing to download by
+// hand; the certificate of the main agent is checked by its fingerprint) and
+// installs it with the address of the main agent
+function relayPS(srv, key, fp) {
+  const args = `'/VERYSILENT','/SERVER=${srv}','/KEY=${key}','/FP=${fp}'`;
+  return `$ErrorActionPreference='Stop'; $fp='${fp}'; $u='${srv}'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; [Net.ServicePointManager]::ServerCertificateValidationCallback={param($s,$c) (-join([Security.Cryptography.SHA256]::Create().ComputeHash($c.GetRawCertData())|%{$_.ToString('x2')})) -eq $fp}; $w=New-Object Net.WebClient; $p=[regex]::Match($w.DownloadString("$u/api/v1/release/latest"),'/api/v1/release/asset/NetMonitorAgent-Setup[^"]*').Value; if(!$p){throw 'главный агент не отдал установщик агента (нет связи с GitHub у главного агента?)'}; $f="$env:TEMP\\"+$p.Split('/')[-1]; $w.DownloadFile($u+$p,$f); [Net.ServicePointManager]::ServerCertificateValidationCallback=$null; Start-Process $f -ArgumentList ${args} -Wait; & "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
+}
 function relayCmds(a, key, ipSel) {
   const st = a.relay || a.report?.relay || {};
   const ips = (a.relayIps && a.relayIps.length ? a.relayIps : (a.report?.ips || []).filter(x => lanIP([x]) === x && /^(10\.|192\.168\.|172\.)/.test(x)));
@@ -911,7 +919,9 @@ function relayCmds(a, key, ipSel) {
   const args = `/VERYSILENT /SERVER=${srv} /KEY=${key} /FP=${st.fingerprint}`;
   const cli = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
   const sel = ips.length > 1 ? `<div class="row small" style="margin-bottom:6px"><span>Адрес главного агента в сети клиента:</span><select class="relay-addr" data-agent="${esc(a.id)}" data-key="${esc(key)}">${ips.map(x => `<option ${x === ip ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
-  return `<div class="relay-cmds">${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети запустите установщик агента с этими параметрами. Агент будет передавать данные через «${esc(a.hostname)}», доступ в интернет и к NetMonitor ему не нужен (обновления он тоже получит через главного агента).</p>
+  return `<div class="relay-cmds">${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама возьмёт установщик агента у «${esc(a.hostname)}» (скачивать ничего не нужно, интернет не нужен; сертификат главного агента проверяется по отпечатку), установит агента и проверит связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него.</p>
+    <div class="code">${esc(relayPS(srv, key, st.fingerprint))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayPS(srv, key, st.fingerprint))}">Копировать</button>
+    <p class="small muted" style="margin-top:8px">Или запустите скачанный установщик с параметрами:</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
     <p class="small muted" style="margin-top:8px">Уже установленный агент переключается на главного агента командой (от администратора):</p>
     <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>${PS_HINT}</div>`;
