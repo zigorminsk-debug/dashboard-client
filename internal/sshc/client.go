@@ -15,6 +15,23 @@ import (
 
 const clientVersion = "SSH-2.0-NetMonitor"
 
+// Strict key exchange markers (OpenSSH 9.6+, Terrapin countermeasure): the
+// client offers kexStrictC; when the server offers kexStrictS both reset the
+// sequence numbers at NEWKEYS and allow nothing but the exchange before it.
+const (
+	kexStrictC = "kex-strict-c-v00@openssh.com"
+	kexStrictS = "kex-strict-s-v00@openssh.com"
+)
+
+// Limits on what a (possibly hostile) server may send before the key
+// exchange and as a login banner: the version line is at most 255 bytes
+// (RFC 4253 4.2), lines before it are rarely longer than a few dozen.
+const (
+	maxVersionLine = 1024
+	maxPreVersion  = 50
+	maxBanner      = 8 << 10
+)
+
 // Config describes how to log in.
 type Config struct {
 	User     string
@@ -82,7 +99,7 @@ func handshake(conn net.Conn, cfg Config) (*Client, error) {
 	cookie := make([]byte, 16)
 	rand.Read(cookie)
 	myInit := newMsg(msgKexInit).bytes(cookie).
-		str(joinList(kexAlgos)).str(joinList(hostKeyAlgos)).
+		str(joinList(append(append([]string{}, kexAlgos...), kexStrictC))).str(joinList(hostKeyAlgos)).
 		str(joinList(cipherAlgos)).str(joinList(cipherAlgos)).
 		str(joinList(macAlgos)).str(joinList(macAlgos)).
 		str("none").str("none").str("").str("").bool(false).uint32(0).b
@@ -109,6 +126,12 @@ func handshake(conn net.Conn, cfg Config) (*Client, error) {
 	guess := r.bool()
 	if r.err != nil {
 		return nil, r.err
+	}
+	if contains(sKex, kexStrictS) {
+		if t.skipped > 0 || t.inSeq != 1 {
+			return nil, errors.New("ssh: сервер прислал лишние сообщения до KEXINIT при строгом обмене ключами (возможна атака Terrapin)")
+		}
+		t.strictKex = true
 	}
 	kex := pick(kexAlgos, sKex)
 	hk := pick(hostKeyAlgos, sHost)
@@ -141,12 +164,18 @@ func handshake(conn net.Conn, cfg Config) (*Client, error) {
 	if err := t.writePacket([]byte{msgNewKeys}); err != nil {
 		return nil, err
 	}
+	if t.strictKex {
+		t.outSeq = 0
+	}
 	p, err := t.readMsg()
 	if err != nil {
 		return nil, err
 	}
 	if p[0] != msgNewKeys {
 		return nil, fmt.Errorf("ssh: ожидался NEWKEYS, получено %d", p[0])
+	}
+	if t.strictKex {
+		t.inSeq, t.strictKex = 0, false
 	}
 	h := kexHash(kex)
 	sid := res.H
@@ -169,10 +198,34 @@ func handshake(conn net.Conn, cfg Config) (*Client, error) {
 	return c, nil
 }
 
+var errLongLine = errors.New("ssh: слишком длинная строка приветствия сервера")
+
+// readLine reads one line of at most max bytes (a hostile server could
+// otherwise send gigabytes without a newline).
+func readLine(br *bufio.Reader, max int) (string, error) {
+	var b []byte
+	for {
+		c, err := br.ReadByte()
+		if err != nil {
+			return string(b), err
+		}
+		if c == '\n' {
+			return string(b), nil
+		}
+		if len(b) >= max {
+			return "", errLongLine
+		}
+		b = append(b, c)
+	}
+}
+
 func readVersion(br *bufio.Reader) (string, error) {
 	other := false // the server printed something that is not an SSH greeting
-	for i := 0; i < 50; i++ {
-		line, err := br.ReadString('\n')
+	for i := 0; i < maxPreVersion; i++ {
+		line, err := readLine(br, maxVersionLine)
+		if err == errLongLine {
+			return "", err
+		}
 		line = strings.TrimRight(line, "\r\n")
 		if strings.HasPrefix(line, "SSH-") {
 			if !strings.HasPrefix(line, "SSH-2.0-") && !strings.HasPrefix(line, "SSH-1.99-") {
@@ -228,7 +281,12 @@ func (c *Client) auth(cfg Config) error {
 			return nil
 		case msgUserauthBanner:
 			r := &reader{b: p[1:]}
-			c.Banner += r.str()
+			if b := r.str(); len(c.Banner) < maxBanner {
+				if len(c.Banner)+len(b) > maxBanner {
+					b = b[:maxBanner-len(c.Banner)]
+				}
+				c.Banner += b
+			}
 			goto wait
 		case msgUserauthInfoReq:
 			if method == "password" {
@@ -380,7 +438,7 @@ func (c *Client) Run(ctx context.Context, cmd string) ([]byte, error) {
 	if dl, ok := ctx.Deadline(); ok {
 		c.t.conn.SetDeadline(dl)
 	}
-	_, remote, err := c.channel()
+	local, remote, err := c.channel()
 	if err != nil {
 		return nil, err
 	}
@@ -390,7 +448,7 @@ func (c *Client) Run(ctx context.Context, cmd string) ([]byte, error) {
 		}
 		return nil, err
 	}
-	out, status, err := c.collect(remote, nil, 0)
+	out, status, err := c.collect(local, remote, 0)
 	if err != nil {
 		return out, err
 	}
@@ -409,7 +467,7 @@ func (c *Client) Shell(ctx context.Context, cmds []string, idle time.Duration) (
 	if dl, ok := ctx.Deadline(); ok {
 		c.t.conn.SetDeadline(dl)
 	}
-	_, remote, err := c.channel()
+	local, remote, err := c.channel()
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +485,7 @@ func (c *Client) Shell(ctx context.Context, cmds []string, idle time.Duration) (
 	if err := c.t.writePacket(newMsg(msgChannelData).uint32(remote).string(input.Bytes()).b); err != nil {
 		return nil, err
 	}
-	out, _, err := c.collect(remote, nil, idle)
+	out, _, err := c.collect(local, remote, idle)
 	var ne net.Error
 	if errors.As(err, &ne) && ne.Timeout() && idle > 0 && len(out) > 0 {
 		// idle timeout: the device keeps the shell open
@@ -438,7 +496,7 @@ func (c *Client) Shell(ctx context.Context, cmds []string, idle time.Duration) (
 
 // collect reads channel data until the channel closes. With idle > 0 a
 // read deadline is applied between packets.
-func (c *Client) collect(remote uint32, _ []byte, idle time.Duration) ([]byte, uint32, error) {
+func (c *Client) collect(local, remote uint32, idle time.Duration) ([]byte, uint32, error) {
 	var out, errOut bytes.Buffer
 	var status uint32
 	consumed := 0
@@ -456,6 +514,12 @@ func (c *Client) collect(remote uint32, _ []byte, idle time.Duration) ([]byte, u
 			return append(out.Bytes(), errOut.Bytes()...), status, err
 		}
 		r := &reader{b: p[1:]}
+		if p[0] >= msgChannelWindow && p[0] <= msgChannelFailure {
+			// messages of another channel (there is only one open) are ignored
+			if ch := (&reader{b: p[1:]}).uint32(); ch != local {
+				continue
+			}
+		}
 		switch p[0] {
 		case msgChannelData:
 			r.uint32()

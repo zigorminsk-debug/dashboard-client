@@ -2,6 +2,7 @@ package hw
 
 import (
 	"encoding/xml"
+	"errors"
 	"io"
 	"strings"
 )
@@ -14,7 +15,16 @@ type xnode struct {
 	Attrs map[string]string
 	Text  string
 	Kids  []*xnode
+	buf   []byte // text being collected (Text is set when the element ends)
 }
+
+// maxXMLDepth limits nesting: find/findAll recurse over the tree, and a
+// hostile answer of 64 MB of «<a><a><a>…» would otherwise overflow the
+// goroutine stack — a fatal error that stops the whole server (security
+// audit A-15). Real vSphere answers are a few dozen levels deep.
+const maxXMLDepth = 256
+
+var errXMLDepth = errors.New("XML-ответ слишком глубоко вложен")
 
 func parseXML(r io.Reader) (*xnode, error) {
 	d := xml.NewDecoder(r)
@@ -45,16 +55,23 @@ func parseXML(r io.Reader) (*xnode, error) {
 				}
 				n.Attrs[a.Name.Local] = a.Value
 			}
+			if len(stack) > maxXMLDepth {
+				return nil, errXMLDepth
+			}
 			top := stack[len(stack)-1]
 			top.Kids = append(top.Kids, n)
 			stack = append(stack, n)
 		case xml.EndElement:
 			if len(stack) > 1 {
+				top := stack[len(stack)-1]
+				top.Text, top.buf = string(top.buf), nil
 				stack = stack[:len(stack)-1]
 			}
 		case xml.CharData:
+			// appended to a byte buffer: «Text += …» was quadratic when the
+			// text is split into many pieces by comments (CPU DoS, A-15)
 			top := stack[len(stack)-1]
-			top.Text += string(t)
+			top.buf = append(top.buf, t...)
 		}
 	}
 	return root, nil

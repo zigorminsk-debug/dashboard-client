@@ -79,6 +79,13 @@ type transport struct {
 	inSeq, outSeq uint32
 	// pending keys, activated by NEWKEYS
 	nextIn, nextOut *direction
+	// strict key exchange (kex-strict-*-v00@openssh.com, the Terrapin
+	// countermeasure, CVE-2023-48795): while strictKex is set (the initial
+	// key exchange of a strict server) any message that is not part of the
+	// exchange is an error. skipped counts the messages readMsg skipped, so
+	// the handshake can tell whether something came before KEXINIT.
+	strictKex bool
+	skipped   int
 }
 
 func newTransport(c net.Conn) *transport {
@@ -138,7 +145,6 @@ func (t *transport) readPacket() ([]byte, error) {
 		if _, err := io.ReadFull(t.br, first[:n]); err != nil {
 			return nil, err
 		}
-		enc := append([]byte(nil), first[:n]...)
 		if d != nil {
 			d.stream.XORKeyStream(first[:n], first[:n])
 		}
@@ -151,7 +157,6 @@ func (t *transport) readPacket() ([]byte, error) {
 		if _, err := io.ReadFull(t.br, pkt[n:]); err != nil {
 			return nil, err
 		}
-		_ = enc
 		if d != nil {
 			d.stream.XORKeyStream(pkt[n:], pkt[n:])
 			mac := make([]byte, d.mac.Size())
@@ -202,7 +207,7 @@ func (t *transport) readPacket() ([]byte, error) {
 
 func payloadOf(pkt []byte) ([]byte, error) {
 	pad := int(pkt[4])
-	if 5+pad > len(pkt) {
+	if pad < 4 || 5+pad > len(pkt) { // RFC 4253 6: at least 4 bytes of padding
 		return nil, errors.New("ssh: неверное выравнивание пакета")
 	}
 	p := pkt[5 : len(pkt)-pad]
@@ -222,6 +227,10 @@ func (t *transport) readMsg() ([]byte, error) {
 		}
 		switch p[0] {
 		case msgIgnore, msgDebug, msgUnimplemented, msgExtInfo:
+			if t.strictKex {
+				return nil, fmt.Errorf("ssh: сообщение %d во время строгого обмена ключами (возможна атака Terrapin)", p[0])
+			}
+			t.skipped++
 			continue
 		case msgDisconnect:
 			r := &reader{b: p[1:]}

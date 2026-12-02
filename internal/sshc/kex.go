@@ -170,7 +170,7 @@ func verifyHostSig(algo string, blob, data, sigBlob []byte) error {
 	case "ssh-rsa":
 		e := kr.mpint()
 		n := kr.mpint()
-		if kr.err != nil || !e.IsInt64() || n.BitLen() < 1024 {
+		if kr.err != nil || !e.IsInt64() || n.BitLen() < 1024 || n.BitLen() > 8192 { // a huge modulus would make the check slow
 			return bad
 		}
 		pub := &rsa.PublicKey{N: n, E: int(e.Int64())}
