@@ -623,7 +623,6 @@ function instLine(i) {
   const n = instStep(i.stage);
   return `<div class="small inst-steps">${INST_STEPS.map(([, t], k) => `<span class="${k < n ? 'done' : k === n ? 'cur' : ''}">${k < n ? '✓ ' : k === n ? '⟳ ' : ''}${t}</span>`).join(' → ')}<span class="muted"> · ${esc(INST_STAGE[i.stage] || i.stage)}</span></div>`;
 }
-function instActive(v) { return (v.installs || []).some(i => i.stage !== 'error' && i.stage !== 'online'); }
 function lanHTML(v, c) {
   const mon = new Set(v.monitored || []), zon = new Set(v.zabbixOn || []), hon = new Set(v.hwOn || []);
   const devs = v.devices || [];

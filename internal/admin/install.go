@@ -13,7 +13,7 @@ import (
 )
 
 // Remote installation of the agent (1.0.31, agent/install.go). On the
-// «Локальная сеть» tab of a client the administrator picks a found computer
+// «Устройства» tab of a client the administrator picks a found computer
 // and types an administrator login of it once. NetMonitor queues one
 // «install-agent» command for the main agent of the client network with the
 // login attached (report.Command.Cred) and forgets it:

@@ -340,7 +340,7 @@ var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
 func (a *App) queueCommandLocked(agentID, action, arg string) (*CommandLog, error) {
 	if action == "install-agent" {
 		// needs a login: only through «Установить агента» (install.go)
-		return nil, fmt.Errorf("установка агента запускается кнопкой «Установить агента» на вкладке «Локальная сеть» клиента")
+		return nil, fmt.Errorf("установка агента запускается кнопкой «⬇ Агент» на вкладке клиента «Устройства»")
 	}
 	cl, _, err := a.queueLocked(agentID, action, arg, nil)
 	return cl, err
