@@ -1,0 +1,26 @@
+name: Проверка подписи релиза (временно)
+on:
+  push:
+    branches: [arena/0488eeb0-dashboard-client]
+    paths: ['.github/workflows/verify-sig.yml', 'tools/verifysig/**']
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-go@v5
+        with:
+          go-version: 'stable'
+      - name: Скачать файлы v1.0.29
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir rel && cd rel
+          gh release download v1.0.29 -R ${{ github.repository }}
+          ls -la
+      - name: Подпись
+        run: go run ./tools/verifysig rel/SHA256SUMS.txt rel/SHA256SUMS.txt.sig 1.0.29
+      - name: Контрольные суммы файлов
+        run: |
+          cd rel
+          if sha256sum -c SHA256SUMS.txt; then echo "::notice::все файлы совпадают с SHA256SUMS.txt"; else echo "::error::контрольные суммы не совпадают"; exit 1; fi
