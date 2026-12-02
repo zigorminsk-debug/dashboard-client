@@ -40,6 +40,9 @@ const usage = `NetMonitor Agent %s
   NetMonitorAgent.exe collect   вывести собранные данные (JSON)
   NetMonitorAgent.exe run       работать в консоли (отладка)
   NetMonitorAgent.exe update    проверить и установить обновление
+  NetMonitorAgent.exe seclog    [--days 7] [--all] [--min warning] [--csv ФАЙЛ]
+                                журнал уведомлений безопасности этого сервера
+                                (--all — вместе со скрытыми фильтрами; нужны права администратора)
 
 АДРЕС — адрес компьютера администратора, например https://26.10.20.30:8766
 (можно указать IP этого компьютера в VPN: Radmin VPN, WireGuard, OpenVPN,
@@ -188,6 +191,8 @@ func main() {
 		} else {
 			fmt.Println("Установлена последняя версия", version.Version)
 		}
+	case "seclog", "journal":
+		printSecLog(args)
 	case "version", "--version", "-v":
 		fmt.Println("NetMonitor Agent", version.Version, version.Variant)
 	default:
@@ -238,6 +243,76 @@ func applyFlags(cmd string, cfg *agent.Config, args []string) {
 	if *cmds != "" {
 		cfg.AllowCommands = *cmds == "true" || *cmds == "1"
 	}
+}
+
+// printSecLog: «NetMonitorAgent.exe seclog» — the local security log
+// (agent/seclog.go), newest first.
+func printSecLog(args []string) {
+	fs := flag.NewFlagSet("seclog", flag.ExitOnError)
+	days := fs.Int("days", 7, "за сколько последних дней")
+	all := fs.Bool("all", false, "показать и уведомления, скрытые фильтрами")
+	minSev := fs.String("min", "", "минимальная важность: warning или critical")
+	csvPath := fs.String("csv", "", "сохранить в файл CSV (Excel)")
+	fs.Parse(args)
+	d := agent.ReadSecLog(*days, *all)
+	rank := map[string]int{"info": 0, "warning": 1, "critical": 2}
+	min := rank[strings.ToLower(*minSev)]
+	var list []report.SecLogEntry
+	for _, e := range d.Entries {
+		if rank[e.Sev] >= min {
+			list = append(list, e)
+		}
+	}
+	if *csvPath != "" {
+		var b strings.Builder
+		b.WriteString("\ufeffВремя;Важность;Вид;Объект;Скрыто фильтром;Описание\r\n")
+		for _, e := range list {
+			row := []string{e.Time.Local().Format("02.01.2006 15:04:05"), secSevText(e.Sev), e.Kind, e.Subj, e.Hidden, e.Text}
+			for i, v := range row {
+				if v != "" && strings.ContainsRune("=+-@\t\r", rune(v[0])) {
+					v = "'" + v // not a formula in Excel
+				}
+				row[i] = `"` + strings.ReplaceAll(v, `"`, `""`) + `"`
+			}
+			b.WriteString(strings.Join(row, ";") + "\r\n")
+		}
+		check(os.WriteFile(*csvPath, []byte(b.String()), 0o644))
+		fmt.Printf("Сохранено записей: %d → %s\n", len(list), *csvPath)
+		return
+	}
+	fmt.Printf("Журнал безопасности сервера за %d дн. (хранится %d дн., папка %s)\n", d.Days, d.KeepDays, d.Path)
+	if d.Error != "" {
+		fmt.Println("Ошибка:", d.Error)
+		if strings.Contains(strings.ToLower(d.Error), "denied") || strings.Contains(d.Error, "отказано") {
+			fmt.Println("Запустите командную строку от имени администратора: папка агента доступна только администраторам.")
+		}
+	}
+	if len(list) == 0 {
+		fmt.Println("Записей нет.")
+	}
+	for _, e := range list {
+		line := fmt.Sprintf("%s  %-8s %s", e.Time.Local().Format("02.01.2006 15:04:05"), secSevText(e.Sev), e.Text)
+		if e.Hidden != "" {
+			line += "  [скрыто: " + e.Hidden + "]"
+		}
+		fmt.Println(line)
+	}
+	if d.Truncated {
+		fmt.Println("… показаны не все записи; уменьшите --days или сохраните в CSV.")
+	}
+	if !*all && d.Hidden > 0 {
+		fmt.Printf("Скрыто фильтрами: %d (показать: seclog --all)\n", d.Hidden)
+	}
+}
+
+func secSevText(s string) string {
+	switch s {
+	case "critical":
+		return "КРИТИЧНО"
+	case "warning":
+		return "ВАЖНО"
+	}
+	return "инфо"
 }
 
 func splitList(s string) []string {

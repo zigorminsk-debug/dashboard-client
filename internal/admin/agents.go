@@ -77,6 +77,16 @@ type AgentRec struct {
 	// RelayID: the main agent this one reports through (believed headers).
 	RelayPort int    `json:"relayPort,omitempty"`
 	RelayID   string `json:"relayId,omitempty"`
+	// SecLogDays: the retention of the local security log of this server
+	// (0 = Settings.SecLogDays). secLog*: the log requested from the agent
+	// and its answer — in memory only (seclog.go).
+	SecLogDays   int `json:"secLogDays,omitempty"`
+	secLogReq    *report.SecLogRequest
+	secLogReqAt  time.Time
+	secLogSentAt time.Time
+	secLog       *report.SecLogData
+	secLogAt     time.Time
+	secLogErr    string
 }
 
 // DiskForecast predicts when a volume will be full.
@@ -210,6 +220,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 		keepHeavy(r, rec.Report)
 	}
 	rec.Report = r
+	a.takeSecLogLocked(rec, r, now)
 	if ic := r.InitChecks; ic != nil {
 		if ic.At != rec.InitChecksAt && rec.Source == "" {
 			rec.InitChecksAt = ic.At
@@ -261,7 +272,8 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 			reply.LanScanMin = defaultLanScanMin
 		}
 	}
-	reply.SecuritySet, reply.Security = true, a.secSettingsFor(client, s)
+	reply.SecuritySet, reply.Security = true, a.secSettingsFor(client, s, rec)
+	reply.SecLog = a.secLogReplyLocked(rec, now)
 	reply.RelaySet, reply.RelayPort = true, rec.RelayPort
 	reply.Commands = a.takeCommandsLocked(rec)
 	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
@@ -468,6 +480,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	})
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
+	a.analyzeAnomaliesLocked(rec, s, prefix, title, keep, time.Now())
 	analyzeDataDir(r, raise)
 	a.analyzeExeHash(r, prefix, keep, raise)
 	a.relayAlerts(rec, raise)

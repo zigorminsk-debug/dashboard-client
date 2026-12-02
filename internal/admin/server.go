@@ -328,6 +328,18 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiISPReport(w, r)
 	case p == "security" && m == "GET":
 		a.apiSecurity(w)
+	case p == "security/blacklist" && m == "GET":
+		a.apiBlacklist(w, r, "")
+	case (p == "security/blacklist.rsc" || p == "security/blacklist.txt" || p == "security/blacklist.zip") && m == "GET":
+		a.apiBlacklist(w, r, strings.TrimPrefix(p, "security/blacklist."))
+	case seg[0] == "security" && len(seg) >= 2 && len(seg) <= 3 && seg[1] == "filters":
+		a.apiSecFilters(w, r, seg)
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "seclog" && (m == "GET" || m == "POST"):
+		a.apiAgentSecLog(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "seclog-days" && m == "POST":
+		a.apiAgentSecLogDays(w, r, seg[1])
+	case p == "security/blacklist/exclude" && m == "POST":
+		a.apiBlacklistExclude(w, r)
 	case p == "forecasts" && m == "GET":
 		a.apiForecasts(w)
 	case p == "report" && m == "GET":
@@ -1326,7 +1338,8 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	s.RemoteServer, s.RemoteFP, s.RemoteToken, s.RemoteTokenEnc = old.RemoteServer, old.RemoteFP, old.RemoteToken, ""
 	// failover settings are changed on remote/failover and local/failover
 	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = old.FailoverKey, old.StandbyOff, old.FailoverOff, old.FailoverAfterSec
-	s.OnCall = old.OnCall // changed on /api/oncall
+	s.OnCall = old.OnCall         // changed on /api/oncall
+	s.SecFilters = old.SecFilters // changed on /api/security/filters
 	if r.Header.Get("X-NM-Role") != "" {
 		// audit A-07: the program started by the Winbox button is a setting
 		// of this computer; another administrator's workstation cannot set it

@@ -1496,6 +1496,7 @@ views.agent = {
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; this.refresh(); });
     bindRelay(a, () => this.refresh());
+    bindSecLog(a, d.security, () => this.refresh());
     $('#ag-del').onclick = async () => { if (await confirmBox('Удалить агента из списка?')) { await act(() => api('DELETE', 'agents/' + a.id), 'Удалено'); location.hash = '#/agents'; } };
   }
 };
@@ -1582,7 +1583,13 @@ const SETTINGS = [
     ['secFailsPerHour', 'Подбор паролей: тревога при N и более неудачных входах за час с одного адреса (0 — 20)', 'number'],
     ['secIgnoreIps', 'Не считать атакой адреса (через запятую, * в конце — начало адреса, например 192.168.5.*)', 'text'],
     ['secCanaryOff', 'Контрольные файлы-приманки в общих папках серверов (скрытый файл «!NetMonitor-canary-ИМЯ.docx»; его изменение — первый признак шифровальщика)', 'boolinv'],
+    ['secThreatOff', 'Искать вредоносные программы по поведению (агенты 1.0.33+): майнеры, подготовка шифровальщика (удаление теневых копий и бэкапов, массовое шифрование документов), кража паролей, отключение защиты, сканирование сети, DDoS- и спам-боты', 'boolinv'],
+    ['secProcAudit', 'Включать на серверах аудит создания процессов с командной строкой (журнал Security 4688): без него короткие команды шифровальщиков — удаление теневых копий и бэкапов — могут остаться незамеченными. Журнал Security будет заполняться быстрее', 'bool'],
+    ['anomalyOff', 'Аномалии: сравнивать загрузку ЦП, трафик, соединения и изменения файлов серверов, трафик интерфейсов роутеров (SNMP), ЦП и соединения MikroTik с обычным уровнем для этого времени суток (изучение — около 3 суток)', 'boolinv'],
+    ['anomalyFactor', 'Аномалия — если показатель 15 минут подряд в N раз выше обычного (2–50; 0 — 4). Меньше — чувствительнее', 'number'],
     ['secLanAll', 'Тревога о новом устройстве в сети у всех клиентов (кроме устройств со случайным MAC — телефоны в Wi-Fi)', 'bool'],
+    ['secBlacklistDays', 'Чёрный список для MikroTik (Отчёты): хранить атакующий адрес N дней после последней попытки (0 — 30)', 'number'],
+    ['secLogDays', 'Журнал безопасности на самих серверах (агенты 1.0.33+): хранить N дней (0 — 90). Свой срок для сервера и фильтры шума — на странице сервера → «Безопасность»', 'number'],
   ]],
   ['SSL-сертификаты и домены', [
     ['certWarnDays', 'Предупреждать, когда до окончания осталось дней (плюс напоминание за 14)', 'number'],
@@ -2207,6 +2214,10 @@ views.reports = {
         <label class="chk small"><input type="checkbox" id="bj-bad" ${S.bjBad ? 'checked' : ''}> только проблемы</label></div><div id="bj" class="muted small">Загрузка…</div></div>
       <div class="card section" id="sec-card"><div class="row"><h2 style="margin:0">Безопасность серверов</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="sec-bad" ${S.secBad !== false ? 'checked' : ''}> только замечания</label></div><div id="sec" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="bl-card"><div class="row"><h2 style="margin:0">Чёрный список для MikroTik</h2><span class="grow"></span>
+        <select id="bl-client" style="width:auto"><option value="all">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${S.blClient === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        <label class="small" title="Через сколько дней роутер сам удалит адрес (timeout). 0 — не удалять: список обновляется повторным импортом">срок на роутере, дн. <input type="number" id="bl-timeout" min="0" max="3650" value="${S.blTimeout || 0}" style="width:70px"></label></div>
+        <div id="bl" class="muted small">Загрузка…</div></div>
       <div class="card section" id="isp-card"><div class="row"><h2 style="margin:0">Качество интернета у клиентов</h2><span class="grow"></span>
         <div class="chips" id="isp-period">${[[1, '24 ч'], [7, 'Неделя'], [30, 'Месяц']].map(([d, t]) => `<span class="chip ${d === (S.ispDays || 7) ? 'active' : ''}" data-isp-days="${d}">${t}</span>`).join('')}</div>
         <label class="chk small"><input type="checkbox" id="isp-bad" ${S.ispBad ? 'checked' : ''}> только проблемы</label></div><div id="isp" class="muted small">Загрузка…</div></div>
@@ -2226,7 +2237,9 @@ views.reports = {
     $('#isp-bad').onchange = e => { S.ispBad = e.target.checked; this.isp(); };
     $('#fc-all').onchange = e => { S.fcAll = e.target.checked; this.fc(); };
     $('#sec-bad').onchange = e => { S.secBad = e.target.checked; this.sec(); };
-    this.jobs(); this.sec(); this.isp(); this.fc();
+    $('#bl-client').onchange = e => { S.blClient = e.target.value; this.bl(); };
+    $('#bl-timeout').onchange = e => { S.blTimeout = Math.max(0, Math.min(3650, +e.target.value || 0)); this.bl(); };
+    this.jobs(); this.sec(); this.bl(); this.isp(); this.fc();
   },
   async isp() {
     let d;
@@ -2277,6 +2290,46 @@ views.reports = {
         <td>${x.off ? '<span class="badge">выключено</span>' : x.status === 'none' ? '<span class="muted small">нет данных</span>' : `<span class="badge ${{ ok: 'ok', warn: 'warn', bad: 'err' }[x.status]}">${{ ok: 'норма', warn: 'внимание', bad: 'угроза' }[x.status]}</span>${(x.problems || []).length ? `<div class="small muted">${esc(x.problems.join('; '))}</div>` : ''}`}</td></tr>`).join('')}</table>` : '<div class="muted">Замечаний нет.</div>'}
       ${lanN ? `<h3>Новые устройства в сетях клиентов (${lanN})</h3><div class="small muted" style="margin-bottom:6px">Устройства, появившиеся после первого сканирования и ещё не отмеченные как известные. Отметить — на вкладке «Устройства» в карточке клиента.</div>
         <table><tr><th>Клиент</th><th>Устройства</th></tr>${d.lan.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a></td><td class="small">${x.devices.slice(0, 8).map(v => `${esc(v.ip)}${v.name ? ' (' + esc(v.name) + ')' : ''}${v.vendor ? ' · ' + esc(v.vendor) : ''} <span class="muted">с ${fmtTime(v.firstSeen)}</span>`).join('<br>')}${x.devices.length > 8 ? `<br>… и ещё ${x.devices.length - 8}` : ''}</td></tr>`).join('')}</table>` : ''}`;
+  },
+  // black list of the addresses that guessed passwords (blacklist.go)
+  async bl() {
+    const cid = S.blClient || 'all', to = S.blTimeout || 0;
+    const qs = `client=${encodeURIComponent(cid)}&timeout=${to}`;
+    let d;
+    try { d = await api('GET', 'security/blacklist?' + qs); } catch (e) { if ($('#bl')) $('#bl').textContent = e.message; return; }
+    const el = $('#bl'); if (!el) return;
+    const items = d.items || [], ex = d.excluded || [];
+    const typ = t => (t || []).map(x => x === 10 ? 'RDP' : x === 3 ? 'сеть' : x === 8 ? 'открытый пароль' : 'тип ' + x).join(', ');
+    el.classList.remove('muted', 'small');
+    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Адреса из интернета, с которых агенты зафиксировали подбор паролей (порог — в настройках «Безопасность»). Адрес хранится <b>${d.days} дн.</b> после последней попытки (настройка «Чёрный список: хранить адрес»). Локальные адреса, «Не считать атакой», адреса, с которых подключаются агенты, и адреса узлов в список не попадают.</div>
+      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">
+        <button class="btn primary" id="bl-zip" ${items.length ? '' : 'disabled'}>⬇ Скачать для MikroTik (архив с инструкцией)</button>
+        <button class="btn" id="bl-rsc" ${items.length ? '' : 'disabled'} title="Только скрипт netmonitor-blacklist.rsc">⬇ .rsc</button>
+        <button class="btn" id="bl-txt" ${items.length ? '' : 'disabled'} title="Адреса списком, по одному в строке — для других межсетевых экранов">⬇ .txt</button>
+        <button class="btn" id="bl-copy" ${items.length ? '' : 'disabled'} title="Скопировать скрипт, чтобы вставить в New Terminal роутера">📋 Скопировать скрипт</button></div>
+      <details class="small" style="margin-bottom:8px"><summary><b>Как добавить в MikroTik</b></summary><ol style="margin:6px 0 0 18px;padding:0">
+        <li>Скачайте архив и распакуйте. В нём <span class="mono">netmonitor-blacklist.rsc</span>, <span class="mono">blacklist.txt</span> и <span class="mono">ИНСТРУКЦИЯ.txt</span>.</li>
+        <li>Winbox → <b>Files</b> → перетащите <span class="mono">netmonitor-blacklist.rsc</span>.</li>
+        <li><b>New Terminal</b>: <span class="mono" data-copy="/import file-name=netmonitor-blacklist.rsc" style="cursor:pointer" title="Скопировать">/import file-name=netmonitor-blacklist.rsc</span>. В конце появится «NetMonitor: addresses in ${esc(d.list)}: N».<br>Без файла: «📋 Скопировать скрипт» и вставьте текст в New Terminal.</li>
+        <li>Скрипт заменяет записи списка <span class="mono">${esc(d.list)}</span>, которые добавил NetMonitor (ваши записи не трогает), и один раз добавляет первым правилом в <b>IP → Firewall → Raw</b> (prerouting) правило drop для этого списка. Так закрыт и роутер, и серверы за ним, в том числе RDP через dst-nat.</li>
+        <li>Обновляйте: скачайте свежий файл и импортируйте снова (например, раз в неделю). Отменить всё: <span class="mono">/ip firewall raw remove [find comment="NetMonitor: drop bruteforce"]</span> и <span class="mono">/ip firewall address-list remove [find list=${esc(d.list)}]</span>.</li></ol></details>
+      ${items.length ? `<table class="small"><tr><th>Адрес</th><th>Попыток за час (макс.)</th><th>Серверы</th><th>Учётные записи</th><th>Первая — последняя попытка</th><th></th></tr>
+        ${items.map(x => `<tr><td class="mono"><b>${esc(x.ip)}</b></td><td><b class="${x.peak >= 100 ? 'errc' : ''}">${x.peak}</b><div class="muted">${esc(typ(x.types))}</div></td>
+          <td>${x.servers.map(esc).join('<br>')}</td><td>${esc(x.users.join(', ')) || '—'}</td><td>${fmtTime(x.first)} — ${fmtTime(x.last)}</td>
+          <td><button class="btn sm" data-bl-ex="${esc(x.ip)}" title="Не блокировать и не считать атакой (адрес добавится в «Не считать атакой»)">Исключить</button></td></tr>`).join('')}</table>`
+        : '<div class="muted">Атакующих адресов из интернета пока нет.</div>'}
+      ${ex.length ? `<h3>Не попали в файл (${ex.length})</h3><table class="small">${ex.map(x => `<tr><td class="mono">${esc(x.ip)}</td><td>${x.peak} попыток/ч · ${x.servers.map(esc).join(', ')}</td><td class="muted">${esc(x.excluded)}</td></tr>`).join('')}</table>` : ''}`;
+    const dl = ext => window.open(`/api/security/blacklist.${ext}?${qs}`, '_blank');
+    if (items.length) {
+      $('#bl-zip').onclick = () => dl('zip'); $('#bl-rsc').onclick = () => dl('rsc'); $('#bl-txt').onclick = () => dl('txt');
+      $('#bl-copy').onclick = () => copy(d.script);
+    }
+    $$('[data-bl-ex]').forEach(b => b.onclick = async () => {
+      const ip = b.dataset.blEx;
+      if (!(await confirmBox(`Исключить ${ip}? Адрес добавится в «Не считать атакой» (настройки «Безопасность»): он не попадёт в чёрный список и не будет вызывать тревогу о подборе паролей. С роутера адрес уберётся при следующем импорте.`, 'Исключить'))) return;
+      await act(() => api('POST', 'security/blacklist/exclude', { ip }), 'Адрес исключён');
+      this.bl();
+    });
   },
   async fc() {
     let d;
@@ -2659,11 +2712,189 @@ function secCard(v, a) {
       <div>Проверено</div><div>${fmtTime(v.at)}</div></div>
     ${fails.length ? `<h3>Неудачные входы за час</h3><table class="small"><tr><th>Адрес</th><th>Попыток</th><th>Учётные записи</th><th></th></tr>${fails.slice(0, 10).map(f => `<tr><td class="mono">${esc(f.ip || '—')}${f.workstation ? `<div class="muted">${esc(f.workstation)}</div>` : ''}</td><td><b>${f.count}</b><div class="muted">${(f.types || []).map(t => t === 10 ? 'RDP' : t === 3 ? 'сеть' : 'тип ' + t).join(', ')}</div></td><td>${esc((f.users || []).join(', ') || '—')}</td><td>${kindTxt[f.kind || '']}</td></tr>`).join('')}</table>` : ''}
     ${remote.length ? `<h3>Удалённые входы за сутки</h3><table class="small">${remote.slice(0, 10).map(l => `<tr><td>${fmtTime(l.time)}</td><td>${esc(l.user)}</td><td class="mono">${esc(l.ip || '—')}</td><td>${l.type === 10 ? 'RDP' : 'сеть'}${l.count > 1 ? ' ×' + l.count : ''}${l.afterFails ? ` <span class="badge err">после ${l.afterFails} неудачных</span>` : ''}</td></tr>`).join('')}</table>` : ''}
-    ${(v.ransom || []).length ? `<h3 class="errc">Признаки шифровальщика</h3><div class="small">${v.ransom.map(x => `<b>${esc(x.folder)}</b>: ${(x.notes || []).length ? 'записки о выкупе ' + esc(x.notes.map(n => n.split(/[\\/]/).pop()).join(', ')) + '; ' : ''}${x.encFiles ? 'зашифрованных файлов ' + x.encFiles : ''}`).join('<br>')}</div>` : ''}
+    ${(v.ransom || []).length ? `<h3 class="errc">Признаки шифровальщика</h3><div class="small">${v.ransom.map(x => `<b>${esc(x.folder)}</b>: ${(x.notes || []).length ? 'записки о выкупе ' + esc(x.notes.map(n => n.split(/[\\/]/).pop()).join(', ')) + '; ' : ''}${x.encFiles ? 'зашифрованных файлов ' + x.encFiles + '; ' : ''}${x.garbled ? 'недавно изменённых документов с зашифрованным содержимым ' + x.garbled + ' (' + esc((x.garbledSamples || []).map(n => n.split(/[\\/]/).pop()).join(', ')) + '); ' : ''}${x.newExtFiles ? 'файлов с новым расширением .' + esc(x.newExt) + ': ' + x.newExtFiles : ''}`).join('<br>')}</div>` : ''}
+    ${secBehaviour(v)}
     ${cn.length ? `<h3>Контрольные файлы-приманки</h3><table class="small">${cn.map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${canTxt[c.state] || esc(c.state)}${c.info ? `<div class="muted">${esc(c.info)}</div>` : ''}</td></tr>`).join('')}</table>` : ''}
     ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${v.journal.slice(0, 15).map(n => `<tr><td style="width:96px">${fmtTime(n.time)}</td><td><span class="sev ${sevC[n.sev] || ''}">${n.sev === 'critical' ? 'КРИТ.' : n.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(n.text)}</td></tr>`).join('')}</table>` : ''}
+    <h3>Журнал на сервере и фильтры шума</h3>
+    <div class="small">Уведомления безопасности записываются и на самом сервере: хранятся <b>${v.logDays} дн.</b> ${v.logOwn ? '(свой срок этого сервера)' : '(как в настройках)'}${v.filtered ? ` · в последнем отчёте скрыто фильтрами: <b>${v.filtered}</b>` : ''}${(v.filters || []).length ? ` · фильтров: ${v.filters.length}` : ''}</div>
+    <div class="row" style="margin-top:6px"><button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
     ${(v.hints || []).length ? `<div class="small muted" style="margin-top:8px">💡 ${v.hints.map(esc).join('<br>💡 ')}</div>` : ''}
     ${(v.errors || []).length ? `<div class="small muted" style="margin-top:6px">${esc(v.errors.join('; '))}</div>` : ''}</div>`;
+}
+
+// behaviour of the server: findings of the agent's rules, activity compared
+// with the usual level (threats.go), the busiest processes
+const THREAT_KIND = { miner: 'майнер', ransomware: 'шифровальщик', ddos: 'DDoS-бот', scan: 'сканирование / червь', spam: 'спам-бот', masquerade: 'маскировка', lolbin: 'подозрительная команда', credential: 'кража паролей', tamper: 'отключение защиты' };
+function secBehaviour(v) {
+  if (v.threatOff && v.anomalyOff) return '<h3>Поведение сервера</h3><div class="small muted">Проверки поведения и аномалий выключены в настройках.</div>';
+  const th = v.threats || [], an = v.anomalies || [], act = v.activity;
+  if (!th.length && !an.length && !act) return '<h3>Поведение сервера</h3><div class="small muted">Данные о поведении (процессы, сеть, файлы) присылает агент 1.0.33 и новее — первые данные через 5–10 минут после обновления.</div>';
+  const num = x => x >= 100 || x === Math.trunc(x) ? Math.round(x) : x >= 10 ? x.toFixed(1) : x.toFixed(2);
+  const unit = u => u ? ' ' + esc(u) : '';
+  const proc = p => `<td class="mono">${esc(p.name)}${p.path ? `<div class="muted" style="word-break:break-all">${esc(p.path)}</div>` : ''}</td>`;
+  const marks = p => `${p.userDir ? ' <span class="badge warn" title="Запущен из папки, куда может писать любой пользователь (Temp, AppData, Public…)">польз. папка</span>' : ''}${p.new ? ' <span class="badge warn" title="Программа впервые замечена менее суток назад">новый</span>' : ''}`;
+  let h = '<h3>Поведение сервера: вредоносные программы и аномалии</h3>';
+  if (th.length) {
+    h += `<table class="small">${th.slice(0, 15).map(t => `<tr><td style="width:96px">${fmtTime(t.time)}${t.event ? '' : '<div class="muted">длится</div>'}</td><td><span class="sev ${t.sev === 'critical' ? 'critical' : 'warning'}">${esc(THREAT_KIND[t.kind] || t.kind)}</span></td><td><b>${esc(t.title)}</b><div>${esc(t.detail || '')}</div>${t.cmd ? `<div class="mono muted" style="word-break:break-all">${esc(t.cmd)}</div>` : ''}${t.pid ? `<div class="muted">PID ${t.pid}${t.path ? ' · ' + esc(t.path) : ''}</div>` : ''}</td></tr>`).join('')}</table>`;
+  } else if (!v.threatOff && act) {
+    h += '<div class="small okc">Признаков майнеров, шифровальщиков, ботов и кражи паролей не найдено.</div>';
+  }
+  if (an.length && !v.anomalyOff) {
+    const learning = an.every(x => x.learning || x.noData);
+    h += `<table class="small" style="margin-top:6px"><tr><th>Показатель</th><th>Сейчас (15 мин)</th><th>Обычно в это время</th><th>Порог</th></tr>${an.map(x => `<tr><td>${esc(x.title)}</td><td>${x.noData ? '<span class="muted">нет данных</span>' : `<b class="${x.hit ? 'errc' : ''}">${num(x.cur)}</b>${unit(x.unit)}`}</td><td>${x.learning ? `<span class="muted" title="Обычный уровень строится по средним за час в это же время суток за 14 дней">изучаю (${x.hours} из 8 ч)</span>` : num(x.base) + unit(x.unit)}</td><td class="muted">${x.learning ? '—' : num(x.threshold) + unit(x.unit)}</td></tr>`).join('')}</table>`;
+    if (learning) h += '<div class="small muted">Сервер изучается: сравнение с обычным уровнем начнётся примерно через 3 суток наблюдения.</div>';
+  }
+  if (act) {
+    h += `<div class="small muted" style="margin-top:6px">Сеть: передача ${act.netOk ? num(act.outMbps) + ' Мбит/с, ' + num(act.outPps) + ' пак/с' : '—'}, приём ${act.netOk ? num(act.inMbps) + ' Мбит/с' : '—'} · соединений ${act.conns}, внешних адресов ${act.remoteIps}, безответных попыток ${act.synSent} · изменённых файлов в общих папках за 5 мин: ${act.fileChanges} · процессов ${act.procs}</div>`;
+    if ((act.cpuTop || []).length) h += `<table class="small" style="margin-top:4px"><tr><th>Процессор (за 5 мин)</th><th>ЦП</th><th>Память</th></tr>${act.cpuTop.map(p => `<tr>${proc(p)}<td><b>${num(p.cpu)}%</b>${marks(p)}</td><td>${p.memMB ? num(p.memMB) + ' МБ' : ''}</td></tr>`).join('')}</table>`;
+    if ((act.netTop || []).length) h += `<table class="small" style="margin-top:4px"><tr><th>Соединения</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th></tr>${act.netTop.map(p => `<tr>${proc(p)}<td>${p.conns}${marks(p)}</td><td>${p.remoteIps}</td><td class="mono">${(p.ports || []).join(', ')}</td></tr>`).join('')}</table>`;
+  }
+  return h;
+}
+
+// ---------------------------------------------------------------- local security log of a server, noise filters
+const SEC_KINDS = {
+  brute: 'Подбор паролей — адрес, имя компьютера или учётная запись',
+  logon: 'Удалённый вход — адрес или учётная запись (вход после подбора не скрывается)',
+  lockout: 'Блокировка учётной записи',
+  'user-created': 'Новая учётная запись',
+  'group-add': 'Добавление в группу (администраторы не скрываются)',
+  'log-cleared': 'Очистка журнала Windows',
+  av: 'Находка антивируса — название угрозы или файл',
+  service: 'Установка службы — имя службы',
+  canary: 'Контрольный файл — путь к папке',
+  threat: 'Признак вредоносной программы — путь или имя программы, часть команды (шифровальщик и кража паролей не скрываются)',
+  anomaly: 'Аномалия — cpu, net или files (группа), netout, pps, peers, syn (показатель) или имя процесса; для роутеров — имя узла или интерфейса',
+};
+const SEC_KIND_ALL = { lockout: 1, service: 1, logon: 1 }; // may hide every notification of the kind
+function bindSecLog(a, v, refresh) {
+  if (!v || !$('#sl-open')) return;
+  $('#sl-open').onclick = () => secLogModal(a);
+  $('#sl-days').onclick = () => secLogDaysModal(a, v, refresh);
+  $('#sl-filters').onclick = () => secFiltersModal(a, refresh);
+}
+function secLogDaysModal(a, v, refresh) {
+  const def = S.st?.settings?.secLogDays || 90;
+  modal(`<h2>Срок хранения журнала безопасности</h2>
+    <div class="small muted">Агент на сервере <b>${esc(a.hostname)}</b> хранит записи этого срока и удаляет более старые (файлы по дням в папке агента <span class="mono">%ProgramData%\\NetMonitorAgent\\seclog</span>). Общий срок для всех серверов — ${def} дн. (Настройки → Безопасность).</div>
+    <label class="f"><span>Хранить, дней (1–3650; 0 — как в общих настройках)</span><input type="number" id="sl-d" min="0" max="3650" value="${v.logOwn ? v.logDays : 0}"></label>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="sl-no">Отмена</button><button class="btn primary" id="sl-ok">Сохранить</button></div>`);
+  $('#sl-no').onclick = closeModal;
+  $('#sl-ok').onclick = async () => {
+    const days = Math.max(0, parseInt($('#sl-d').value, 10) || 0);
+    await act(() => api('POST', 'agents/' + a.id + '/seclog-days', { days }), 'Сохранено: агент применит срок со следующим отчётом');
+    closeModal(); refresh && refresh();
+  };
+}
+const secLogUI = { id: '', timer: 0, data: null, sev: '', q: '' };
+async function secLogModal(a) {
+  const U = secLogUI;
+  if (U.id !== a.id) { U.id = a.id; U.data = null; U.sev = ''; U.q = ''; }
+  clearTimeout(U.timer);
+  modal(`<h2>Журнал безопасности сервера ${esc(a.hostname)}</h2>
+    <div class="small muted">Журнал ведёт агент на самом сервере (агенты 1.0.33+): все уведомления безопасности, в том числе скрытые фильтрами шума. На сервере его можно прочитать командой <span class="mono">NetMonitorAgent.exe seclog --days 7</span> (от имени администратора) или открыть файлы в папке <span class="mono">%ProgramData%\\NetMonitorAgent\\seclog</span>.</div>
+    <div class="row" style="margin-top:8px">
+      <label class="small">За <select id="sl-days-sel">${[1, 7, 30, 90, 365, 3650].map(d => `<option value="${d}"${d === 7 ? ' selected' : ''}>${d === 3650 ? 'весь срок' : d + ' дн.'}</option>`).join('')}</select></label>
+      <label class="small"><input type="checkbox" id="sl-hidden"> со скрытыми фильтрами</label>
+      <button class="btn sm primary" id="sl-load">⬇ Загрузить с сервера</button>
+      <span class="grow"></span>
+      <select id="sl-sev" class="small"><option value="">все</option><option value="warning">важные и критичные</option><option value="critical">только критичные</option></select>
+      <input id="sl-q" placeholder="поиск" style="width:140px">
+      <button class="btn sm" id="sl-csv">CSV</button>
+    </div>
+    <div id="sl-body" style="margin-top:8px;max-height:60vh;overflow:auto"><div class="muted small">Загрузка…</div></div>`);
+  $('.modal-box').classList.add('wide');
+  $('#sl-sev').value = U.sev; $('#sl-q').value = U.q;
+  $('#sl-sev').onchange = () => { U.sev = $('#sl-sev').value; secLogRender(a); };
+  $('#sl-q').oninput = () => { U.q = $('#sl-q').value; secLogRender(a); };
+  $('#sl-csv').onclick = () => secLogCSV(a);
+  $('#sl-load').onclick = async () => {
+    const st = await act(() => api('POST', 'agents/' + a.id + '/seclog', { days: +$('#sl-days-sel').value, hidden: $('#sl-hidden').checked }));
+    secLogPoll(a, st);
+  };
+  try { secLogPoll(a, await api('GET', 'agents/' + a.id + '/seclog')); }
+  catch (e) { $('#sl-body').innerHTML = `<div class="muted">${esc(e.message)}</div>`; }
+}
+function secLogPoll(a, st) {
+  const U = secLogUI, box = $('#sl-body');
+  if (!box || U.id !== a.id) return;
+  if (st.data) U.data = st.data, U.at = st.receivedAt;
+  if (st.pending) {
+    box.innerHTML = `<div class="small">⏳ Запрос отправлен ${fmtTime(st.requestedAt, true)}. Агент пришлёт журнал со следующим отчётом (отчёты — примерно раз в ${st.interval || 60} с; через главного агента — так же).</div>${U.data ? '<div class="small muted">Ниже — журнал, полученный ранее.</div>' + secLogTable(a) : ''}`;
+    U.timer = setTimeout(() => api('GET', 'agents/' + a.id + '/seclog').then(x => secLogPoll(a, x)).catch(() => { }), 3000);
+    return;
+  }
+  if (st.error) toast(st.error, 'err');
+  secLogRender(a);
+}
+function secLogRows() {
+  const U = secLogUI, d = U.data;
+  if (!d) return [];
+  const rank = { info: 0, warning: 1, critical: 2 }, min = rank[U.sev] || 0, q = (U.q || '').toLowerCase();
+  return (d.entries || []).filter(e => (rank[e.sev] || 0) >= min && (!q || (e.text + ' ' + (e.subj || '') + ' ' + (e.hidden || '')).toLowerCase().includes(q)));
+}
+function secLogTable(a) {
+  const d = secLogUI.data, rows = secLogRows();
+  const sevC = { critical: 'critical', warning: 'warning', info: 'info' };
+  return `<div class="small muted">Получено ${fmtTime(secLogUI.at, true)}: за ${d.days} дн. записей ${d.total}${d.hidden ? `, скрытых фильтрами ${d.hidden}` : ''}${d.truncated ? ' (показаны последние ' + d.entries.length + ')' : ''} · на сервере хранится ${d.keepDays} дн.${d.error ? ' · ошибка: ' + esc(d.error) : ''}</div>
+    ${rows.length ? `<table class="small">${rows.slice(0, 1500).map((e, i) => `<tr${e.hidden ? ' style="opacity:.6"' : ''}><td style="width:118px">${fmtTime(e.time, true)}</td><td><span class="sev ${sevC[e.sev] || ''}">${e.sev === 'critical' ? 'КРИТ.' : e.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(e.text)}${e.hidden ? `<div class="muted">🔇 скрыто: ${esc(e.hidden)}</div>` : ''}</td><td>${SEC_KINDS[e.kind] && !e.hidden && e.subj ? `<button class="btn sm" data-slhide="${i}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="muted small" style="margin-top:6px">Записей нет.</div>'}`;
+}
+function secLogRender(a) {
+  const box = $('#sl-body'); if (!box) return;
+  if (!secLogUI.data) { box.innerHTML = '<div class="muted small">Журнал ещё не загружался — выберите период и нажмите «Загрузить с сервера».</div>'; return; }
+  box.innerHTML = secLogTable(a);
+  const rows = secLogRows();
+  $$('#sl-body [data-slhide]').forEach(b => b.onclick = () => { const e = rows[+b.dataset.slhide]; secFiltersModal(a, null, { kind: e.kind, match: e.subj }); });
+}
+function secLogCSV(a) {
+  const rows = secLogRows();
+  if (!rows.length) { toast('Нет записей для сохранения', 'err'); return; }
+  const cell = v => { v = String(v == null ? '' : v); if (/^[=+\-@\t\r]/.test(v)) v = "'" + v; return '"' + v.replace(/"/g, '""') + '"'; };
+  const lines = ['Время;Важность;Вид;Объект;Скрыто фильтром;Описание'].concat(rows.map(e => [fmtTime(e.time, true), e.sev, e.kind, e.subj, e.hidden, e.text].map(cell).join(';')));
+  const blob = new Blob(['\ufeff' + lines.join('\r\n')], { type: 'text/csv;charset=utf-8' });
+  const l = document.createElement('a'); l.href = URL.createObjectURL(blob);
+  l.download = 'seclog-' + a.hostname.replace(/[^A-Za-z0-9_.-]/g, '_') + '.csv';
+  document.body.appendChild(l); l.click(); setTimeout(() => { URL.revokeObjectURL(l.href); l.remove(); }, 1000);
+}
+async function secFiltersModal(a, refresh, pre) {
+  let d;
+  try { d = await api('GET', 'security/filters'); } catch (e) { toast(e.message, 'err'); return; }
+  const applies = f => !f.scope || f.scope === 'all' || f.scope === 'agent:' + a.id || (a.clientId && f.scope === 'client:' + a.clientId);
+  const scopeTxt = f => {
+    if (!f.scope || f.scope === 'all') return 'все серверы';
+    if (f.scope.startsWith('client:')) { const c = (S.st?.clients || []).find(x => x.id === f.scope.slice(7)); return 'клиент ' + (c ? c.name : '?'); }
+    if (f.scope === 'agent:' + a.id) return 'этот сервер';
+    return 'другой сервер';
+  };
+  const list = (d.filters || []).slice().sort((x, y) => applies(y) - applies(x));
+  const cl = a.clientId && (S.st?.clients || []).find(x => x.id === a.clientId);
+  modal(`<h2>Фильтры шума уведомлений безопасности</h2>
+    <div class="small muted">Фильтр скрывает уведомления, которые не являются угрозой (например, служба <span class="mono">MpKslDrv</span>, которую Microsoft Defender ставит при каждом обновлении, или блокировки учётной записи, у которой на телефоне сохранён старый пароль). Агент <b>не присылает</b> такие уведомления в NetMonitor — нет тревог и записей в журнале NetMonitor, — но записывает их в журнал на сервере с пометкой «скрыто». Новых администраторов, удаление теневых копий и признаки шифровальщика в общих папках скрыть нельзя. В шаблоне <span class="mono">*</span> — любой текст; без <span class="mono">*</span> — часть текста.</div>
+    <table class="small" style="margin-top:8px"><tr><th>Вид</th><th>Что скрывать</th><th>Где</th><th>Почему</th><th></th></tr>
+      ${list.map(f => `<tr${applies(f) ? '' : ' style="opacity:.55"'}><td>${esc((SEC_KINDS[f.kind] || f.kind).split(' — ')[0])}</td><td class="mono">${esc(f.match || 'все')}</td><td>${esc(scopeTxt(f))}</td><td>${esc(f.note || '')}${f.by ? `<div class="muted">${esc(f.by)}, ${fmtTime(f.created)}</div>` : `<div class="muted">${fmtTime(f.created)}</div>`}</td><td><button class="btn sm danger" data-fdel="${esc(f.id)}">✕</button></td></tr>`).join('') || '<tr><td class="muted" colspan="5">Фильтров нет</td></tr>'}</table>
+    <h3>Добавить фильтр</h3>
+    <label class="f"><span>Вид уведомлений</span><select id="sf-kind">${Object.keys(SEC_KINDS).map(k => `<option value="${k}">${esc(SEC_KINDS[k])}</option>`).join('')}</select></label>
+    <label class="f"><span id="sf-mlabel">Что скрывать</span><input id="sf-match" placeholder="например MpKsl* или 192.168.1.50"></label>
+    <label class="f"><span>Почему это не угроза (для коллег)</span><input id="sf-note" placeholder="например драйвер проверки Microsoft Defender"></label>
+    <label class="f"><span>Где действует</span><select id="sf-scope"><option value="agent:${esc(a.id)}">только этот сервер (${esc(a.hostname)})</option>${cl ? `<option value="client:${esc(cl.id)}">все серверы клиента ${esc(cl.name)}</option>` : ''}<option value="all">все серверы всех клиентов</option></select></label>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="sf-close">Закрыть</button><button class="btn primary" id="sf-add">Добавить</button></div>`);
+  $('.modal-box').classList.add('wide');
+  const hint = () => { $('#sf-mlabel').textContent = SEC_KIND_ALL[$('#sf-kind').value] ? 'Что скрывать (пусто — все уведомления этого вида)' : 'Что скрывать (обязательно)'; };
+  $('#sf-kind').onchange = hint;
+  if (pre) { $('#sf-kind').value = pre.kind; $('#sf-match').value = pre.match || ''; }
+  hint();
+  let changed = false;
+  $('#sf-close').onclick = () => { closeModal(); if (changed && refresh) refresh(); };
+  $$('[data-fdel]').forEach(b => b.onclick = async () => {
+    await act(() => api('DELETE', 'security/filters/' + encodeURIComponent(b.dataset.fdel)), 'Фильтр удалён');
+    changed = true; if (refresh) refresh(); secFiltersModal(a, refresh);
+  });
+  $('#sf-add').onclick = async () => {
+    await act(() => api('POST', 'security/filters', { kind: $('#sf-kind').value, match: $('#sf-match').value, note: $('#sf-note').value, scope: $('#sf-scope').value }),
+      'Фильтр добавлен: агенты применят его со следующим отчётом');
+    if (refresh) refresh(); secFiltersModal(a, refresh);
+  };
 }
 const agentHist = { id: '', days: 7, at: 0, data: null, loading: false };
 function agentCharts(a) {

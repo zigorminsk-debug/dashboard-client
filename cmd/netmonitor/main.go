@@ -106,7 +106,9 @@ func runSign(sums, key string) {
 		os.Exit(1)
 	}
 	msg := "Релиз " + ver + " подписан ключом " + id + ".\n\nФайл подписи: " + sigPath +
-		"\n\nЗагрузите его в черновик релиза v" + ver + " на GitHub («Edit» → перетащите файл) и нажмите «Publish release». Установленные копии обновятся в течение нескольких часов."
+		"\n\nЗагрузите в черновик релиза v" + ver + " на GitHub («Edit» → перетащите файл) ТОЛЬКО файл " + filepath.Base(sigPath) +
+		" и нажмите «Publish release». Файл ключа " + filepath.Base(keyPath) + " никуда не загружайте — это закрытый ключ, он остаётся только у вас." +
+		" Установленные копии обновятся в течение нескольких часов."
 	icon := uint32(winapi.MbIconInfo)
 	if len(updater.TrustedKeys) > 0 {
 		sumsData, _ := os.ReadFile(sums)

@@ -11,6 +11,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
@@ -95,7 +96,26 @@ type Settings struct {
 	SecFailsPerHour int    `json:"secFailsPerHour"`
 	SecIgnoreIPs    string `json:"secIgnoreIps,omitempty"`
 	SecCanaryOff    bool   `json:"secCanaryOff,omitempty"`
-	SecLanAll       bool   `json:"secLanAll,omitempty"`
+	// SecThreatOff: no behaviour / malware rules on the agents (threats.go);
+	// AnomalyOff: no comparison of servers and devices with their usual
+	// level; AnomalyFactor: how many times above the usual level is an
+	// anomaly (0 = 4).
+	SecThreatOff bool `json:"secThreatOff,omitempty"`
+	// SecProcAudit: the agents turn on the process-creation audit with
+	// command lines (so that short ransomware commands are seen).
+	SecProcAudit  bool    `json:"secProcAudit,omitempty"`
+	AnomalyOff    bool    `json:"anomalyOff,omitempty"`
+	AnomalyFactor float64 `json:"anomalyFactor"`
+	SecLanAll     bool    `json:"secLanAll,omitempty"`
+	// SecBlacklistDays: an address stays in the black list for MikroTik this
+	// many days after its last attempt (0 = 30, blacklist.go).
+	SecBlacklistDays int `json:"secBlacklistDays"`
+	// SecLogDays: how long the servers keep their local security log
+	// (0 = 90; a server may have its own AgentRec.SecLogDays, seclog.go).
+	// SecFilters: noise filters of security notifications — changed on
+	// /api/security/filters only, the settings page keeps the stored value.
+	SecLogDays int                `json:"secLogDays"`
+	SecFilters []report.SecFilter `json:"secFilters"`
 
 	// Telegram bot.
 	TelegramCommands bool   `json:"telegramCommands"`
@@ -160,7 +180,7 @@ func defaultSettings() Settings {
 		AlertStoppedSvc: true, AlertCritEvents: true,
 		QuietFrom: "23:00", QuietTo: "08:00", QuietVIPSound: true,
 		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12, PrinterLowPct: 10,
-		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14, SecFailsPerHour: defaultSecFails,
+		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14, SecFailsPerHour: defaultSecFails, SecBlacklistDays: defaultBlacklistDays, SecLogDays: report.DefaultSecLogDays,
 		TelegramCommands:  true,
 		DataBackupEnabled: true, DataBackupHours: 24, DataBackupKeep: 30,
 		HeartbeatSec: 60, WatchdogEnabled: true, WatchAfterMin: 10,
@@ -344,6 +364,17 @@ const dataVersion = 2
 func fixSettings(s *Settings) {
 	fixOnCall(&s.OnCall)
 	def := defaultSettings()
+	if s.AnomalyFactor < 0 || s.AnomalyFactor > 50 {
+		s.AnomalyFactor = 0
+	} else if s.AnomalyFactor > 0 && s.AnomalyFactor < 2 {
+		s.AnomalyFactor = 2
+	}
+	if s.SecLogDays <= 0 || s.SecLogDays > secLogMaxDays {
+		s.SecLogDays = def.SecLogDays
+	}
+	if s.SecFilters == nil {
+		s.SecFilters = []report.SecFilter{}
+	}
 	if s.CertWarnDays < 1 {
 		s.CertWarnDays = def.CertWarnDays
 	}

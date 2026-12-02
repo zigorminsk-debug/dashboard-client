@@ -168,6 +168,7 @@ func Run(stop <-chan struct{}) error {
 	nextUpdate := time.Now().Add(2 * time.Minute)
 	failures := 0
 	var pending []report.CommandResult // command results not yet delivered
+	var secLogOut *report.SecLogData   // the local security log requested by NetMonitor, not yet delivered
 	link := LinkState{Version: version.Version, Started: time.Now()}
 	if prev := LoadLink(); prev != nil {
 		link.EverOK = prev.EverOK
@@ -233,6 +234,7 @@ func Run(stop <-chan struct{}) error {
 		cands.attach(rep)
 		meter.attach(rep, time.Now())
 		sec.attach(rep)
+		rep.SecLog = secLogOut
 		rep.Relay = rl.state()
 		inst.attach(rep)
 		if failures > 0 {
@@ -269,6 +271,9 @@ func Run(stop <-chan struct{}) error {
 			}
 			failures = 0
 			pending = nil
+			if rep.SecLog != nil && secLogOut == rep.SecLog {
+				secLogOut = nil
+			}
 			if fresh {
 				fresh = false
 				log.Printf("Сервер NetMonitor принял первый отчёт (клиент: %s). Сбор полных данных…", orNone(reply.Client))
@@ -285,6 +290,11 @@ func Run(stop <-chan struct{}) error {
 			}
 			if reply.SecuritySet {
 				sec.apply(reply.Security)
+			}
+			if reply.SecLog != nil && (secLogOut == nil || secLogOut.ID != reply.SecLog.ID) {
+				secLogOut = sec.readLog(reply.SecLog)
+				log.Printf("Журнал безопасности: NetMonitor запросил записи за %d дн. — отправка %d", secLogOut.Days, len(secLogOut.Entries))
+				quick = true
 			}
 			if reply.RelaySet && reply.RelayPort != cfg.RelayPort && reply.RelayPort >= 0 && reply.RelayPort < 65536 {
 				cfg.RelayPort = reply.RelayPort
