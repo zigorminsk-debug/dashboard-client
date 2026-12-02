@@ -1,0 +1,150 @@
+name: Проверка релиза
+
+# Запускается, когда релиз публикуют или меняют (в том числе когда в черновик
+# прикрепляют файлы и нажимают Update/Publish). Защита от ошибок при ручной
+# подписи (A-01, docs/RELEASE-SIGNING.md):
+#  1. удаляет из релиза всё, кроме файлов с номером версии, SHA256SUMS.txt и
+#     SHA256SUMS.txt.sig — в первую очередь случайно прикреплённый закрытый ключ
+#     netmonitor-sign.key;
+#  2. возвращает метку vX.Y.Z, если релиз опубликован с «untagged-…»;
+#  3. у опубликованного релиза проверяет подпись (ключами из программы этой
+#     версии) и контрольные суммы всех exe — ту же проверку, что делают
+#     установленные копии перед обновлением.
+# Результат — в Actions → «Проверка релиза» → Summary; ошибки видны красным.
+on:
+  release:
+    types: [published, edited, prereleased]
+  workflow_dispatch:
+    inputs:
+      release_id:
+        description: 'id релиза (пусто — последний опубликованный)'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-check-${{ github.event.release.id || inputs.release_id || 'latest' }}
+
+jobs:
+  check:
+    name: Файлы и подпись релиза
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+      REPO: ${{ github.repository }}
+      RID: ${{ github.event.release.id || inputs.release_id }}
+    steps:
+      - name: Лишние файлы и метка
+        id: rel
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [ -z "$RID" ]; then RID=$(gh api "repos/$REPO/releases/latest" --jq .id); fi
+          gh api "repos/$REPO/releases/$RID" > rel.json
+          name=$(jq -r .name rel.json); tag=$(jq -r .tag_name rel.json); draft=$(jq -r .draft rel.json)
+          ver=$(sed -nE 's/^NetMonitor ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<<"$name")
+          [ -n "$ver" ] || ver=$(sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<<"$tag")
+          if [ -z "$ver" ]; then
+            echo "::warning::релиз «$name» ($tag) — не релиз NetMonitor, пропускаю"
+            echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
+          fi
+          echo "## Релиз NetMonitor $ver (id $RID, $( [ "$draft" = true ] && echo черновик || echo опубликован ))" >> "$GITHUB_STEP_SUMMARY"
+
+          # 1. только разрешённые файлы
+          allowed="^((NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
+          leaked=false
+          while IFS=$'\t' read -r id an; do
+            [ -n "$id" ] || continue
+            if ! grep -qE "$allowed" <<<"$an"; then
+              gh api -X DELETE "repos/$REPO/releases/assets/$id"
+              if [[ "$an" == *.key || "$an" == *sign*key* ]]; then
+                leaked=true
+                echo "::error title=Закрытый ключ в релизе::Файл $an удалён из релиза $ver. Это закрытый ключ подписи — его нельзя прикреплять. Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с этим файлом, ключ надо сменить (docs/RELEASE-SIGNING.md → Смена ключа)."
+                echo "- ❌ **удалён $an — закрытый ключ подписи!** Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с ним, ключ нужно сменить." >> "$GITHUB_STEP_SUMMARY"
+              else
+                echo "::warning title=Лишний файл::Файл $an удалён из релиза $ver: в релизе только файлы с номером версии, SHA256SUMS.txt и SHA256SUMS.txt.sig"
+                echo "- удалён лишний файл $an" >> "$GITHUB_STEP_SUMMARY"
+              fi
+            fi
+          done < <(jq -r '.assets[]|[.id,.name]|@tsv' rel.json)
+
+          # 2. метка vX.Y.Z (без неё установленные копии не поймут номер версии,
+          #    а следующая сборка выдаст тот же номер)
+          if [ "$draft" != true ] && [ "$tag" != "v$ver" ]; then
+            commit=$(gh api "repos/$REPO/git/ref/tags/$tag" --jq .object.sha 2>/dev/null || jq -r .target_commitish rel.json)
+            gh api -X PATCH "repos/$REPO/releases/$RID" -f tag_name="v$ver" -f target_commitish="$commit" > /dev/null
+            if [[ "$tag" == untagged-* ]]; then gh api -X DELETE "repos/$REPO/git/refs/tags/$tag" || true; fi
+            echo "::warning title=Метка исправлена::релиз $ver был опубликован с меткой $tag — метка заменена на v$ver"
+            echo "- метка $tag заменена на v$ver" >> "$GITHUB_STEP_SUMMARY"
+            tag="v$ver"
+          fi
+
+          echo "ver=$ver" >> "$GITHUB_OUTPUT"
+          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          echo "draft=$draft" >> "$GITHUB_OUTPUT"
+          echo "leaked=$leaked" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
+        with:
+          ref: ${{ steps.rel.outputs.tag }}
+
+      # проверяющая программа берётся из main: в старых версиях её нет;
+      # доверенные ключи — из версии релиза (как у установленных копий)
+      - name: Программа проверки подписи
+        if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
+        shell: bash
+        run: |
+          if [ ! -f tools/verifysig/main.go ]; then
+            mkdir -p tools/verifysig
+            gh api "repos/$REPO/contents/tools/verifysig/main.go?ref=main" --jq .content | base64 -d > tools/verifysig/main.go
+          fi
+
+      - uses: actions/setup-go@v7
+        if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
+        with:
+          go-version: 'stable'
+          cache: false
+
+      - name: Подпись и контрольные суммы
+        if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
+        shell: bash
+        env:
+          VER: ${{ steps.rel.outputs.ver }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          set -uo pipefail
+          mkdir rel && cd rel
+          gh release download "$TAG" -R "$REPO"
+          ls -la
+          fail=0
+          if [ ! -f SHA256SUMS.txt.sig ]; then
+            echo "::error title=Релиз не подписан::В опубликованном релизе $VER нет SHA256SUMS.txt.sig — установленные копии его не установят. Подпишите SHA256SUMS.txt этого релиза (NetMonitor.exe sign SHA256SUMS.txt) и прикрепите SHA256SUMS.txt.sig (НЕ netmonitor-sign.key)."
+            echo "- ❌ **нет SHA256SUMS.txt.sig** — обновление не установится" >> "$GITHUB_STEP_SUMMARY"
+            fail=1
+          elif out=$(cd .. && go run ./tools/verifysig "$VER" rel/SHA256SUMS.txt rel/SHA256SUMS.txt.sig 2>&1); then
+            echo "$out"
+            echo "::notice title=Подпись верна::$out"
+            echo "- ✅ подпись верна: $out" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "$out"
+            echo "::error title=Подпись недействительна::$out. Скорее всего подписан SHA256SUMS.txt другой версии или сборки — скачайте SHA256SUMS.txt из этого релиза и подпишите заново."
+            echo "- ❌ **подпись недействительна:** $out" >> "$GITHUB_STEP_SUMMARY"
+            fail=1
+          fi
+          if out=$(sha256sum -c SHA256SUMS.txt 2>&1); then
+            n=$(grep -c ': OK$' <<<"$out")
+            echo "::notice title=Контрольные суммы::$n файлов совпадают с SHA256SUMS.txt"
+            echo "- ✅ контрольные суммы: $n файлов совпадают" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "$out"
+            echo "::error title=Контрольные суммы::файлы релиза не совпадают с SHA256SUMS.txt: $(grep -v ': OK$' <<<"$out" | tr '\n' ' ')"
+            echo "- ❌ **контрольные суммы не совпадают**" >> "$GITHUB_STEP_SUMMARY"
+            fail=1
+          fi
+          exit $fail
+
+      - name: Закрытый ключ был в релизе
+        if: steps.rel.outputs.leaked == 'true'
+        run: exit 1
