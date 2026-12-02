@@ -14,6 +14,9 @@ name: Проверка релиза
 on:
   release:
     types: [published, edited, prereleased]
+  push:  # TEMP: проверка 1.0.32, убрать
+    branches: ['arena/f4a96855-dashboard-client']
+    paths: ['.github/workflows/release-check.yml']
   workflow_dispatch:
     inputs:
       release_id:
@@ -90,15 +93,18 @@ jobs:
         with:
           ref: ${{ steps.rel.outputs.tag }}
 
-      # проверяющая программа берётся из main: в старых версиях её нет;
-      # доверенные ключи — из версии релиза (как у установленных копий)
+      # проверяющая программа берётся из той же версии, что и этот файл проверки
+      # (в старых релизах её нет); доверенные ключи — из версии релиза, как у
+      # установленных копий
       - name: Программа проверки подписи
         if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
         shell: bash
+        env:
+          WF_SHA: ${{ github.workflow_sha }}
         run: |
           if [ ! -f tools/verifysig/main.go ]; then
             mkdir -p tools/verifysig
-            gh api "repos/$REPO/contents/tools/verifysig/main.go?ref=main" --jq .content | base64 -d > tools/verifysig/main.go
+            gh api "repos/$REPO/contents/tools/verifysig/main.go?ref=$WF_SHA" --jq .content | base64 -d > tools/verifysig/main.go
           fi
 
       - uses: actions/setup-go@v7
