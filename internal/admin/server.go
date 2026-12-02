@@ -439,6 +439,9 @@ type agentSummary struct {
 	Relay     *report.RelayState `json:"relay,omitempty"`
 	ViaRelay  string             `json:"viaRelay,omitempty"`
 	RelayIP   string             `json:"relayIp,omitempty"` // the LAN address the agents behind it use
+	// RelayGlobal: the main agent uses the common key — the agents behind it
+	// are installed with the common key too (1.0.30)
+	RelayGlobal bool `json:"relayGlobal,omitempty"`
 }
 
 // groupAgentsLocked sets Parent of the records that are not NetMonitor Agents
@@ -567,6 +570,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	}
 	v.RunsOn = a.vmHostLocked(r)
 	v.RelayPort, v.Relay = r.RelayPort, relayStateOf(r)
+	v.RelayGlobal = r.RelayPort > 0 && r.ViaGlobalKey
 	if v.Relay != nil && r.Report != nil {
 		v.RelayIP = lanAddr(r.Report.IPs)
 	}

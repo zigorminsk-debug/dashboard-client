@@ -17,21 +17,24 @@ import (
 // X-NetMonitor-Relay-Peer (the LAN address of the sender). The headers are
 // believed only when they are consistent with what NetMonitor knows itself:
 //
-//   - the report carries a client key (not the common one) and the main agent
-//     is an agent of that very client;
+//   - the report carries the key the main agent itself uses: the key of its
+//     client, or the common key when the main agent was installed with it and
+//     assigned to the client by hand (1.0.30);
 //   - the administrator made that agent the main one (RelayPort > 0);
 //   - the request comes from the address the main agent itself reports from.
 //
 // Otherwise the headers are ignored and the report is taken as a direct one
 // (anyone holding the key could set them; then they only lose the grouping).
+// An agent with the common key behind a main agent is attached to the client
+// of the main agent (it is in that client's network).
 
 const relayHdr, relayPeerHdr = "X-NetMonitor-Relay", "X-NetMonitor-Relay-Peer"
 
 // relayOfLocked returns the main agent a report came through and the LAN
 // address of the sender ("" when the report is direct or not believable).
-func (a *App) relayOfLocked(client *Client, remote, mid, peer string) (*AgentRec, string) {
+func (a *App) relayOfLocked(client *Client, global bool, remote, mid, peer string) (*AgentRec, string) {
 	mid, peer = strings.TrimSpace(mid), strings.TrimSpace(peer)
-	if client == nil || mid == "" {
+	if (client == nil && !global) || mid == "" {
 		return nil, ""
 	}
 	ip := net.ParseIP(peer)
@@ -39,7 +42,8 @@ func (a *App) relayOfLocked(client *Client, remote, mid, peer string) (*AgentRec
 		return nil, ""
 	}
 	for _, r := range a.agents {
-		if r.Source == "" && r.ClientID == client.ID && r.MachineID == mid && r.RelayPort > 0 && r.RemoteAddr == remote {
+		sameKey := client != nil && r.ClientID == client.ID && !r.ViaGlobalKey || global && r.ViaGlobalKey && r.ClientID != ""
+		if sameKey && r.Source == "" && r.MachineID == mid && r.RelayPort > 0 && r.RemoteAddr == remote {
 			return r, ip.String()
 		}
 	}
@@ -96,9 +100,9 @@ func (a *App) apiAgentRelay(w http.ResponseWriter, r *http.Request, id string) {
 		a.mu.Unlock()
 		writeErr(w, 404, "агент не найден")
 		return
-	case req.Port > 0 && (rec.ClientID == "" || rec.ViaGlobalKey):
+	case req.Port > 0 && rec.ClientID == "":
 		a.mu.Unlock()
-		writeErr(w, 400, "главным может быть только агент, установленный с ключом клиента: агенты за ним ставятся с тем же ключом")
+		writeErr(w, 400, "сначала привяжите агента к клиенту: главный агент передаёт данные компьютеров сети этого клиента")
 		return
 	case req.Port > 0 && rec.RelayID != "":
 		a.mu.Unlock()

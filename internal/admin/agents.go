@@ -144,7 +144,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 		}
 		global = true
 	}
-	relayRec, peerIP := a.relayOfLocked(client, remote, relayMID, relayPeer)
+	relayRec, peerIP := a.relayOfLocked(client, global, remote, relayMID, relayPeer)
 	if relayRec != nil {
 		remote = peerIP // the computer itself, not its main agent
 	}
@@ -183,6 +183,13 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 		// devices, backup folders, services (before, these settings were only
 		// sent to agents installed with the client's own key)
 		client = a.findClient(rec.ClientID)
+	} else if relayRec != nil && !rec.NoAutoAssign {
+		// the common key behind a main agent: the computer is in the network
+		// of the main agent's client
+		if c := a.findClient(relayRec.ClientID); c != nil {
+			client, rec.ClientID = c, c.ID
+			a.logLocked("info", rec.ClientID, "Агент "+host+" привязан к клиенту "+c.Name+" автоматически", "Он передаёт данные через главного агента "+relayRec.Hostname+" этого клиента.")
+		}
 	}
 	if mid := strings.TrimSpace(r.MachineID); mid != "" {
 		rec.MachineID = mid

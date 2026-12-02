@@ -216,3 +216,66 @@ func TestAgentReportRelayHeaders(t *testing.T) {
 		t.Fatalf("%+v", b)
 	}
 }
+
+// A main agent installed with the common key and assigned to the client by
+// hand (the usual case for old installations): the agents behind it use the
+// common key and are attached to its client.
+func TestRelayWithCommonKey(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Техноград", AgentKey: "k1"}, {ID: "c2", Name: "НВВ", AgentKey: "k2"}}
+	a.data.Settings.AgentKey = "global"
+	a.mu.Unlock()
+	a.handleReport("global", "26.231.82.248", relayReport("SRV-DC01", "mid-dc"))
+	dc := agentByHost(a, "SRV-DC01")
+
+	// not assigned yet: cannot be main
+	w := httptest.NewRecorder()
+	a.apiAgentRelay(w, httptest.NewRequest("POST", "/", bytes.NewBufferString(`{"port":8767}`)), dc.ID)
+	if w.Code != 400 {
+		t.Fatalf("unassigned main agent allowed: %d", w.Code)
+	}
+	a.mu.Lock()
+	dc.ClientID = "c1" // «Агенты» → client
+	a.mu.Unlock()
+	w = httptest.NewRecorder()
+	a.apiAgentRelay(w, httptest.NewRequest("POST", "/", bytes.NewBufferString(`{"port":8767}`)), dc.ID)
+	if w.Code != 200 {
+		t.Fatalf("assigned common-key agent refused: %d %s", w.Code, w.Body)
+	}
+	a.handleReport("global", "26.231.82.248", relayReport("SRV-DC01", "mid-dc"))
+	if dc.ClientID != "c1" || !dc.ViaGlobalKey {
+		t.Fatalf("main agent: %+v", dc)
+	}
+
+	a.handleReportVia("global", "26.231.82.248", "mid-dc", "192.168.0.20", relayReport("BUH-PC", "mid-buh"))
+	buh := agentByHost(a, "BUH-PC")
+	if buh.RelayID != dc.ID || buh.ClientID != "c1" || buh.RemoteAddr != "192.168.0.20" {
+		t.Fatalf("agent behind a common-key main agent: relay %q client %q remote %q", buh.RelayID, buh.ClientID, buh.RemoteAddr)
+	}
+	// a client key behind a common-key main agent is not believed (the main
+	// agent accepts only its own key, so this is somebody else)
+	a.handleReportVia("k1", "26.231.82.248", "mid-dc", "192.168.0.21", relayReport("X-PC", "mid-x"))
+	if x := agentByHost(a, "X-PC"); x.RelayID != "" {
+		t.Fatal("client key believed behind a common-key main agent")
+	}
+	// the common key from another address
+	a.handleReportVia("global", "5.5.5.5", "mid-dc", "192.168.0.22", relayReport("Y-PC", "mid-y"))
+	if y := agentByHost(a, "Y-PC"); y.RelayID != "" || y.ClientID != "" {
+		t.Fatalf("forged headers with the common key: %+v", y)
+	}
+	// the admin chose «не назначен» by hand: not attached again
+	a.mu.Lock()
+	buh.ClientID, buh.NoAutoAssign = "", true
+	a.mu.Unlock()
+	a.handleReportVia("global", "26.231.82.248", "mid-dc", "192.168.0.20", relayReport("BUH-PC", "mid-buh"))
+	if buh.ClientID != "" {
+		t.Fatal("manual «не назначен» overridden")
+	}
+	a.mu.Lock()
+	sm := a.summarizeAgent(dc, a.data.Settings)
+	a.mu.Unlock()
+	if !sm.RelayGlobal {
+		t.Fatal("summary: relayGlobal not set")
+	}
+}

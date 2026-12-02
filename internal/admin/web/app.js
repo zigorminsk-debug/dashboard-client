@@ -881,6 +881,9 @@ async function clientKey(id) {
 }
 function relayCard(a, sm, cl, key) {
   if (a.source) return '';
+  // installed with the common key and assigned to the client by hand: the agents behind it use
+  // the common key too (the main agent accepts only its own key)
+  if (a.viaGlobalKey) key = S.st?.agentInfo?.globalKey || '';
   const behind = (S.st?.agents || []).filter(x => x.viaRelay === a.id);
   if (a.relayId) {
     const m = (S.st?.agents || []).find(x => x.id === a.relayId);
@@ -889,7 +892,7 @@ function relayCard(a, sm, cl, key) {
   if (!a.relayPort) {
     return `<div class="card"><h2>Главный агент</h2><div class="small muted">Сделайте этот агент главным для сети клиента: агенты других компьютеров будут передавать данные через него по локальной сети, и доступ к NetMonitor понадобится только этому серверу.</div>
       ${key ? `<div class="row" style="margin-top:8px"><button class="btn sm primary" id="relay-on">Сделать главным агентом</button><span class="small muted">порт в локальной сети</span><input id="relay-port" type="number" min="1024" max="65535" value="${RELAY_PORT}" style="width:90px"></div>`
-        : `<div class="small muted" style="margin-top:6px">${cl ? 'Недостаточно прав: у этого рабочего места роль «только просмотр».' : 'Сначала назначьте агенту клиента: главным может быть только агент с ключом клиента.'}</div>`}</div>`;
+        : `<div class="small muted" style="margin-top:6px">${cl ? 'Недостаточно прав: у этого рабочего места роль «только просмотр».' : 'Сначала привяжите агента к клиенту (страница «Агенты»): главный агент передаёт данные компьютеров сети этого клиента.'}</div>`}</div>`;
   }
   const st = a.report?.relay;
   const state = !st ? '<span class="badge warn">ждём отчёт агента</span>'
@@ -904,9 +907,9 @@ function relayCard(a, sm, cl, key) {
       ${st ? `<div>Передано отчётов</div><div>${st.forwarded || 0}${st.updates ? ' · обновлений: ' + st.updates : ''}</div>` : ''}
       ${st?.rejected ? `<div>Отклонено</div><div>${st.rejected}${st.lastReject ? ` <span class="muted">(${esc(st.lastReject)})</span>` : ''}</div>` : ''}</div>
     ${peers ? `<table class="hi-disks" style="margin-top:8px"><tr><th>Адрес</th><th>Компьютер</th><th>Последний отчёт</th><th></th></tr>${peers}</table>` : ''}
-    ${key ? `<h3>Подключить компьютер сети</h3>${relayCmds(a, key)}
+    ${key ? `<h3>Подключить компьютер сети</h3>${a.viaGlobalKey ? '<p class="small muted">Этот агент установлен с <b>общим ключом</b>, поэтому агенты за ним ставятся с общим ключом. NetMonitor сам привяжет их к этому клиенту.</p>' : ''}${relayCmds(a, key)}
       <div class="row" style="margin-top:10px"><button class="btn sm danger" id="relay-off">Больше не главный</button></div>` : ''}
-    <div class="small muted" style="margin-top:8px">Порт открыт в брандмауэре Windows только для локальной подсети (профили «Домен» и «Частная»). Отчёты принимаются только с ключом этого клиента и только с адресов локальной сети.</div></div>`;
+    <div class="small muted" style="margin-top:8px">Порт открыт в брандмауэре Windows только для локальной подсети (профили «Домен» и «Частная»). Отчёты принимаются только с тем же ключом, что у главного агента, и только с адресов локальной сети.</div></div>`;
 }
 function bindRelay(a, done) {
   if ($('#relay-on')) $('#relay-on').onclick = () => act(() => api('POST', `agents/${a.id}/relay`, { port: +$('#relay-port').value || RELAY_PORT }), 'Агент станет главным со следующим отчётом').then(done);
@@ -921,7 +924,10 @@ function relayGuide(c) {
   const mains = (S.st?.agents || []).filter(x => x.clientId === c.id && x.relayPort);
   if (!c.agentKey) return '';
   if (!mains.length) return `<div class="card ig"><h2>Компьютеры без доступа к NetMonitor</h2><p class="small">Если с других компьютеров сети NetMonitor не виден, сделайте один сервер с агентом <b>главным агентом</b> (на странице сервера, блок «Главный агент»). Остальные агенты будут передавать данные через него по локальной сети.</p></div>`;
-  return mains.map(m => `<div class="card ig"><h2>Через главного агента «${esc(m.hostname)}»</h2>${relayCmds(m, c.agentKey)}</div>`).join('');
+  return mains.map(m => {
+    const key = m.relayGlobal ? S.st?.agentInfo?.globalKey || '' : c.agentKey;
+    return `<div class="card ig"><h2>Через главного агента «${esc(m.hostname)}»</h2>${m.relayGlobal ? '<p class="small muted">Главный агент установлен с общим ключом — в командах общий ключ, NetMonitor сам привяжет агентов к этому клиенту.</p>' : ''}${key ? relayCmds(m, key) : ''}</div>`;
+  }).join('');
 }
 
 document.addEventListener('change', e => {
