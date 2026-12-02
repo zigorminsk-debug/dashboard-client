@@ -14,9 +14,6 @@ name: Проверка релиза
 on:
   release:
     types: [published, edited, prereleased]
-  push:  # TEMP: проверка 1.0.32, убрать
-    branches: ['arena/f4a96855-dashboard-client']
-    paths: ['.github/workflows/release-check.yml']
   workflow_dispatch:
     inputs:
       release_id:
