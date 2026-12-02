@@ -163,3 +163,15 @@ func lanAddr(ips []string) string {
 	}
 	return ""
 }
+
+// lanAddrs: all private IPv4 addresses of a computer (a server with several
+// networks — the administrator picks the one of the client LAN).
+func lanAddrs(ips []string) []string {
+	out := []string{}
+	for _, s := range ips {
+		if ip := net.ParseIP(s); ip != nil && ip.To4() != nil && ip.IsPrivate() {
+			out = append(out, ip.String())
+		}
+	}
+	return out
+}
