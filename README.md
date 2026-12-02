@@ -669,6 +669,11 @@ NetMonitorAgent.exe status | test | collect | run | update
 NetMonitorAgent.exe config --server https://26.10.20.30:8766 --key КЛЮЧ [--fp ОТПЕЧАТОК] [--interval 60]
 NetMonitorAgent.exe install ... | uninstall
 ```
+В PowerShell путь в кавычках запускается через `&`:
+`& "C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe" check` — без `&` PowerShell отвечает «Непредвиденная
+лексема». Готовые команды в программе (1.0.32) уже написаны для PowerShell; в обычной командной строке (cmd) уберите
+`& ` в начале. Установщик из текущей папки запускайте как `.\NetMonitorAgent-Setup-<версия>.exe …` — так
+работает и в PowerShell, и в cmd.
 
 **Безопасность.** Отчёты передаются по HTTPS с самоподписанным сертификатом администратора. Агент
 закрепляет его SHA-256 отпечаток: если отпечаток передан параметром `--fp`/`/FP`, используется он, иначе

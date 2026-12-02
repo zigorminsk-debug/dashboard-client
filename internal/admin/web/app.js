@@ -840,6 +840,9 @@ function agentUrl(addr) {
   const ai = S.st?.agentInfo || {};
   return addr ? `${ai.scheme || 'https'}://${addr}:${ai.port || 8766}` : ai.url || '';
 }
+// The commands are for PowerShell (the admin console of Windows 10 / Server
+// 2016+): a quoted path needs «& » there; cmd.exe does not accept it.
+const PS_HINT = '<p class="small muted">Команды — для PowerShell от имени администратора. В обычной командной строке (cmd) уберите «&amp; » в начале.</p>';
 function installCmds(key, srv) {
   const ai = S.st?.agentInfo || {};
   const fp = ai.fingerprint || '';
@@ -847,16 +850,16 @@ function installCmds(key, srv) {
   const psArgs = `'/VERYSILENT','/SERVER=${srv}','/KEY=${key}'${fp ? `,'/FP=${fp}'` : ''}`;
   const setup = ai.setupName || 'NetMonitorAgent-Setup.exe';
   const ps = `[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $f="$env:TEMP\\${setup}"; (New-Object Net.WebClient).DownloadFile('${ai.downloadUrl}',$f); Start-Process $f -ArgumentList ${psArgs} -Wait; & "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
-  const cli = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
-  const chk = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
+  const cli = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
+  const chk = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
   return `<h3>Вариант 1 — установщик (проще всего)</h3>
     <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a> и запустите на сервере клиента — адрес и ключ можно вставить в окне установки или запустить с параметрами (окно откроется уже заполненным):</p>
-    <div class="code">${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setup)} ${esc(args)}">Копировать</button>
+    <div class="code">.\\${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy=".\\${esc(setup)} ${esc(args)}">Копировать</button>
     <p class="small muted">В конце установщик сам проверяет связь с NetMonitor и говорит, что не так (нет ответа, неверный ключ, другой сертификат). Для тихой установки добавьте <span class="mono">/VERYSILENT</span>; чтобы разрешить удалённые команды (перезапуск службы, очистка временных файлов, перезагрузка — с подтверждением) — <span class="mono">/COMMANDS=1</span>.</p>
     <h3>Вариант 2 — PowerShell (от администратора) на сервере клиента</h3>
     <div class="code">${esc(ps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(ps)}">Копировать</button>
     <h3>Изменить настройки уже установленного агента</h3>
-    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>
+    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>${PS_HINT}
     <h3>Агент не появляется в списке?</h3>
     <p class="small">Выполните на сервере клиента (от администратора) — агент проверит связь и напишет причину:</p>
     <div class="code">${esc(chk)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(chk)}">Копировать</button>
@@ -902,12 +905,12 @@ function relayCmds(a, key, ipSel) {
   const srv = `https://${ip}:${st.port}`;
   const setup = S.st?.agentInfo?.setupName || 'NetMonitorAgent-Setup.exe';
   const args = `/VERYSILENT /SERVER=${srv} /KEY=${key} /FP=${st.fingerprint}`;
-  const cli = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
+  const cli = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
   const sel = ips.length > 1 ? `<div class="row small" style="margin-bottom:6px"><span>Адрес главного агента в сети клиента:</span><select class="relay-addr" data-agent="${esc(a.id)}" data-key="${esc(key)}">${ips.map(x => `<option ${x === ip ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
   return `<div class="relay-cmds">${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети запустите установщик агента с этими параметрами. Агент будет передавать данные через «${esc(a.hostname)}», доступ в интернет и к NetMonitor ему не нужен (обновления он тоже получит через главного агента).</p>
-    <div class="code">${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setup)} ${esc(args)}">Копировать</button>
+    <div class="code">.\\${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy=".\\${esc(setup)} ${esc(args)}">Копировать</button>
     <p class="small muted" style="margin-top:8px">Уже установленный агент переключается на главного агента командой (от администратора):</p>
-    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button></div>`;
+    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>${PS_HINT}</div>`;
 }
 document.addEventListener('change', e => {
   const el = e.target.closest && e.target.closest('.relay-addr');
