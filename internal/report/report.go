@@ -189,6 +189,8 @@ type Report struct {
 	// relay.go): it accepts the reports of the agents behind it on a LAN port
 	// and forwards them to NetMonitor.
 	Relay *RelayState `json:"relay,omitempty"`
+	// Installs: remote installations of the agent run by this main agent.
+	Installs []InstallState `json:"installs,omitempty"`
 }
 
 // DataDirState is reported for 7 days after a finding.
@@ -509,8 +511,36 @@ type BackupTask struct {
 // Command is a remote action requested by the administrator.
 type Command struct {
 	ID     string `json:"id"`
-	Action string `json:"action"` // service-restart, service-start, service-stop, clean-temp, reboot, reboot-cancel, flush-dns, refresh
+	Action string `json:"action"` // service-restart, service-start, service-stop, clean-temp, reboot, reboot-cancel, flush-dns, refresh, install-agent
 	Arg    string `json:"arg,omitempty"`
+	// Cred: the administrator's login for «install-agent» (1.0.31). Typed in
+	// once, sent once in this reply over TLS and never stored by NetMonitor or
+	// the agent (only in memory while the installation runs).
+	Cred *Credential `json:"cred,omitempty"`
+}
+
+// Credential: a Windows account with administrator rights on the target.
+type Credential struct {
+	User     string `json:"user"`
+	Password string `json:"password"`
+}
+
+// InstallTask: Command.Arg of «install-agent» — the main agent installs the
+// agent on Target (a computer of its network) through ADMIN$ and WMI.
+type InstallTask struct {
+	ID     string `json:"id"`
+	Target string `json:"target"`
+}
+
+// InstallState: progress of a remote installation, sent with the reports of
+// the main agent. Stage: download, copy, start, wait, installed, error.
+type InstallState struct {
+	ID     string    `json:"id"`
+	Target string    `json:"target"`
+	Stage  string    `json:"stage"`
+	Error  string    `json:"error,omitempty"`
+	Hint   string    `json:"hint,omitempty"`
+	At     time.Time `json:"at"`
 }
 
 // CommandResult is the outcome of a command.

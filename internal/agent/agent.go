@@ -162,6 +162,7 @@ func Run(stop <-chan struct{}) error {
 	rl.setConfig(cfg)
 	rl.apply(cfg.RelayPort)
 	defer rl.apply(0)
+	inst := newInstaller() // remote installation of agents (install.go)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
@@ -233,6 +234,7 @@ func Run(stop <-chan struct{}) error {
 		meter.attach(rep, time.Now())
 		sec.attach(rep)
 		rep.Relay = rl.state()
+		inst.attach(rep)
 		if failures > 0 {
 			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
 		}
@@ -350,6 +352,14 @@ func Run(stop <-chan struct{}) error {
 						// (even with autoupdate off); restart after the result is sent
 						res = updateNow(c)
 						restart = restart || res.OK && strings.HasPrefix(res.Output, "Агент обновлён")
+					} else if c.Action == "install-agent" {
+						// remote installation through this main agent: the login is
+						// used in memory only (install.go)
+						ri := relayInfo{key: cfg.Key}
+						if st := rl.state(); st != nil && st.Listening {
+							ri.port, ri.fp = st.Port, st.Fingerprint
+						}
+						res = inst.start(c, ri)
 					} else {
 						res = Execute(c, col)
 					}

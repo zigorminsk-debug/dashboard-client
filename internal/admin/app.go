@@ -135,6 +135,7 @@ type App struct {
 	deadlineAt  time.Time // last run of deadlineAlertsLocked
 	history     *History
 	commands    []*PendingCommand
+	installs    map[string]*installJob // remote agent installations (install.go)
 
 	exeHashes exeHashCache // official SHA-256 of agent files per version (exehash.go)
 

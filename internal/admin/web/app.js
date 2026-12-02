@@ -613,10 +613,23 @@ function agentOptions(clientId, sel) {
   return `<option value="">Любой агент клиента</option>` + names.map(n => `<option value="${esc(n)}" ${sel && sel.toLowerCase() === n.toLowerCase() ? 'selected' : ''}>${esc(n)}</option>`).join('');
 }
 // ---------------------------------------------------------------- local network devices
+// remote installation of the agent through the main agent (1.0.31, install.go)
+const INST_STEPS = [['copy', 'копирование'], ['wait', 'установка'], ['online', 'агент на связи']];
+const INST_STAGE = { queued: 'ждёт главного агента', sent: 'команда у главного агента', download: 'загрузка установщика', copy: 'копирование на компьютер', start: 'запуск установщика', wait: 'установка', installed: 'установлен, ждём связи нового агента', online: 'агент на связи', error: 'ошибка' };
+function instStep(st) { return { queued: 0, sent: 0, download: 0, copy: 0, start: 1, wait: 1, installed: 2, online: 3 }[st] ?? 0; }
+function instLine(i) {
+  if (i.stage === 'error') return `<div class="small" style="color:var(--err)">✕ Установка агента: ${esc(i.error || 'ошибка')}</div>${i.hint ? `<div class="small muted">${esc(i.hint)}</div>` : ''}`;
+  if (i.stage === 'online') return `<div class="small" style="color:var(--ok)">✓ Агент на связи${i.agentId ? `: <a href="#/agent/${esc(i.agentId)}">${esc(i.agent || 'открыть')}</a>` : ''}</div>`;
+  const n = instStep(i.stage);
+  return `<div class="small inst-steps">${INST_STEPS.map(([, t], k) => `<span class="${k < n ? 'done' : k === n ? 'cur' : ''}">${k < n ? '✓ ' : k === n ? '⟳ ' : ''}${t}</span>`).join(' → ')}<span class="muted"> · ${esc(INST_STAGE[i.stage] || i.stage)}</span></div>`;
+}
+function instActive(v) { return (v.installs || []).some(i => i.stage !== 'error' && i.stage !== 'online'); }
 function lanHTML(v, c) {
   const mon = new Set(v.monitored || []), zon = new Set(v.zabbixOn || []), hon = new Set(v.hwOn || []);
   const devs = v.devices || [];
   const newN = devs.filter(d => d.new && !mon.has(d.ip)).length;
+  const agIP = new Set(v.agentIps || []), inst = {};
+  (v.installs || []).forEach(i => { if (!inst[i.target]) inst[i.target] = i; }); // newest first
   let head = '';
   if (!v.agents?.length) head = `<div class="alert warning"><div>ℹ</div><div><div class="t">У клиента нет агента — список устройств сети собирает агент</div><div class="small">${v.agentHint ? esc(v.agentHint.charAt(0).toUpperCase() + v.agentHint.slice(1)) + '.' : ''} Агент, установленный с ключом этого клиента, привязывается сам; агент с общим ключом привязывается автоматически, если его IP указан у узла этого клиента (и ни у кого больше), иначе — вручную (страница «Агенты», колонка «Клиент»). Если агента ещё нет — установите его на сервер или компьютер в офисе клиента (вкладка «Агент мониторинга»).</div>${agentFixBtn(v)}</div></div>`;
   else if (!v.scanOn) head = `<div class="alert warning"><div>⏸</div><div><div class="t">Сканирование сети выключено</div><div class="small">Включите его в настройках клиента («Изменить» → «Локальная сеть клиента»).</div></div></div>`;
@@ -639,10 +652,11 @@ function lanHTML(v, c) {
       (d.zabbix ? (zon.has(d.ip) ? ' <span class="badge info" title="Данные получаются с Zabbix-агента">Zabbix</span>' : ` <span class="badge warn" title="На порту 10050 отвечает Zabbix-агент">Zabbix agent</span>`) : '') +
       (d.hw ? ` <span class="badge ${hon.has(d.ip) ? 'info' : 'warn'}" title="${esc(d.hwProduct || '')}">${hon.has(d.ip) ? 'RAID ✓' : d.hw === 'esxi' ? (/vcenter/i.test(d.hwProduct) ? 'vCenter' : 'ESXi') : 'iDRAC / iLO'}</span>` : '') +
       (d.snmp ? ` <span class="badge ${isMon ? 'info' : 'warn'}" title="${esc(d.snmpProduct || '')} — отвечает по SNMP (community «public»)">${d.snmp === 'ups' ? '🔋 ИБП' : '🖨 Принтер'}</span>` : '');
-    return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td class="mono">${esc(d.ip)}</td><td>${esc(d.name || '')}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}</td><td>${esc(d.vendor || '')}</td>
+    const ins = inst[d.ip], canInst = !agIP.has(d.ip) && !d.hw && !d.snmp && (!ins || ins.stage === 'error');
+    return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td class="mono">${esc(d.ip)}</td><td>${esc(d.name || '')}${agIP.has(d.ip) ? ' <span class="badge ok" title="На этом компьютере работает агент NetMonitor">агент</span>' : ''}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}${ins ? instLine(ins) : ''}</td><td>${esc(d.vendor || '')}</td>
       <td class="mono small">${esc(d.mac || '')}</td><td class="small">${d.ms ? Math.round(d.ms) + ' мс' : '<span class="muted" title="Не отвечает на ping, найдено по ARP">ARP</span>'}</td>
       <td class="small">${fmtTime(d.firstSeen)}</td><td class="small">${fmtTime(d.lastSeen)}</td><td>${st}</td>
-      <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
+      <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? 'Главный агент ' + v.installVia + ' установит на этот компьютер агента NetMonitor (нужен логин администратора компьютера)' : 'Установить агента NetMonitor на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
   }).join('');
   return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
       <span class="small muted">${v.nets?.length ? 'Сеть: ' + esc(v.nets.join(', ')) + ' · ' : ''}${v.lastScan && !String(v.lastScan).startsWith('0001') ? 'сканирование: ' + fmtTime(v.lastScan) : ''}${devs.length ? ' · найдено: ' + devs.length : ''}${newN ? ` · <b style="color:var(--err)">новых: ${newN}</b>` : ''}</span></div>
@@ -651,6 +665,28 @@ function lanHTML(v, c) {
 }
 function bindLan(c, v, reload) {
   const dev = k => (v.devices || []).find(d => d.key === k);
+  $$('[data-lan-inst]').forEach(b => b.onclick = () => {
+    const d = dev(b.dataset.lanInst); if (!d) return;
+    if (!v.installVia) {
+      modal(`<h2>⬇ Установка агента на ${esc(d.ip)}</h2><div class="alert warning"><div>⚠</div><div class="small">Сейчас установка невозможна: ${esc(v.installWhy || 'нет главного агента')}.</div></div>
+        <p class="small muted">Агента устанавливает главный агент клиента изнутри сети — VPN и белый IP компьютеру не нужны. Или установите агента вручную командой с вкладки «Агент мониторинга».</p>
+        <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">Понятно</button></div>`);
+      return;
+    }
+    modal(`<h2>⬇ Установить агента на ${esc(d.name || d.ip)}</h2>
+      <p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. Главный агент <b>${esc(v.installVia)}</b> скопирует установщик агента (последний релиз, подпись проверяется) на компьютер через общий ресурс ADMIN$ и запустит его через WMI. Новый агент будет передавать данные через главного агента — по локальной сети, без VPN.</p>
+      <div class="grid2"><label class="f"><span>Администратор компьютера</span><input id="li-user" autocomplete="off" placeholder="ДОМЕН\\admin"></label>
+      <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
+      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в NetMonitor, ни на агенте, ни в журналах. Нужна учётная запись администратора этого компьютера (обычно администратор домена). На компьютере должны быть доступны общий доступ к файлам (порт 445) и WMI — в домене они обычно открыты.</div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeModal()">Отмена</button><button class="btn primary" id="li-ok">Установить</button></div>`);
+    $('#li-ok').onclick = () => {
+      const body = { key: d.key, login: $('#li-user').value.trim(), password: $('#li-pass').value };
+      if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
+      $('#li-pass').value = '';
+      closeModal();
+      act(() => api('POST', `lan/${c.id}/install`, body), 'Установка запущена — главный агент получит команду со следующим отчётом').then(reload, () => { });
+    };
+  });
   $$('[data-lan-known]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/known`, { key: b.dataset.lanKnown }), 'Отмечено как известное').then(reload));
   $$('[data-lan-forget]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/forget`, { key: b.dataset.lanForget }), 'Убрано из списка').then(reload));
   $$('[data-lan-zbx]').forEach(b => b.onclick = async () => {
