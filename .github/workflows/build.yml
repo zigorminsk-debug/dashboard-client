@@ -40,8 +40,14 @@ jobs:
         run: |
           base=$(tr -d ' \r\n' < VERSION)
           # номер = последний опубликованный номер + 1 (номер получают только успешные сборки);
-          # черновики релизов (ждут подписи) тега ещё не имеют — их номера тоже учитываются
-          drafts=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[]|select(.draft)|.tag_name' 2>/dev/null || true)
+          # черновики релизов (ждут подписи) тега ещё не имеют — их номера тоже учитываются.
+          # Список релизов REST API GitHub отдаёт с задержкой (свежий черновик в нём
+          # бывает не виден десятки минут), GraphQL — сразу: берём оба.
+          drafts=$( {
+            gh api graphql -f query='query($o:String!,$n:String!){repository(owner:$o,name:$n){releases(first:50,orderBy:{field:CREATED_AT,direction:DESC}){nodes{tagName isDraft}}}}' \
+              -f o="${GITHUB_REPOSITORY%/*}" -f n="${GITHUB_REPOSITORY#*/}" --jq '.data.repository.releases.nodes[]|select(.isDraft)|.tagName' 2>/dev/null || true
+            gh api "repos/$GITHUB_REPOSITORY/releases?per_page=30" --jq '.[]|select(.draft)|.tag_name' 2>/dev/null || true
+          } )
           last=$( { git tag -l 'v*'; echo "$drafts"; } | sed -nE 's/^v[0-9]+\.[0-9]+\.([0-9]+)$/\1/p' | sort -n | tail -1)
           n=$(( ${last:-0} + 1 ))
           release=false
@@ -258,26 +264,46 @@ jobs:
           draft=""
           if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
             draft="--draft"
-            echo "::notice::Релиз v$VERSION создан черновиком: подпишите SHA256SUMS.txt (NetMonitor.exe -sign), загрузите SHA256SUMS.txt.sig и опубликуйте"
+            # ссылка на файл черновика меняется после каждого изменения черновика,
+            # поэтому в описании — только постоянная ссылка на артефакт этой сборки
+            {
+              cat notes.md
+              echo
+              echo "### Подпись (для администратора)"
+              echo "1. Скачайте SHA256SUMS.txt: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID → внизу Artifacts → **SHA256SUMS-$VERSION** (zip с файлом) или из файлов этого черновика (Assets)."
+              echo "2. Перетащите SHA256SUMS.txt на NetMonitor.exe (флешка с ключом вставлена) или выполните \`NetMonitor.exe sign SHA256SUMS.txt\` — должно появиться «Релиз $VERSION подписан…»."
+              echo "3. Прикрепите SHA256SUMS.txt.sig к этому черновику (карандаш «Edit») и нажмите **Publish release**."
+            } > notes-draft.md
+            cp notes-draft.md notes.md
           fi
           gh release create "v$VERSION" dist/* $draft \
             --title "NetMonitor $VERSION" \
             --notes-file notes.md \
             --target "$GITHUB_SHA"
-          if [ -n "$draft" ]; then
-            # у черновика на странице релиза нет ссылок на файлы: прямая ссылка
-            # на SHA256SUMS.txt (работает, когда вы вошли в GitHub) и копия
-            # файла в артефактах этой сборки
-            url=$(gh release view "v$VERSION" --json assets --jq '.assets[]|select(.name=="SHA256SUMS.txt")|.url' 2>/dev/null || true)
-            {
-              cat notes.md
+          # Черновик на странице Releases GitHub иногда показывает с большой
+          # задержкой (до часа и дольше), хотя он уже создан. Поэтому прямые
+          # ссылки — в итогах этой сборки (Actions → сборка → Summary) и в
+          # уведомлении; адрес берётся уже после создания (у черновика он
+          # вида …/releases/tag/untagged-…).
+          html=$(gh release view "v$VERSION" --json url --jq .url 2>/dev/null || true)
+          edit=${html/\/releases\/tag\//\/releases\/edit\/}
+          {
+            if [ -n "$draft" ]; then
+              echo "## Черновик NetMonitor $VERSION создан — ждёт подписи"
               echo
-              echo "### Подпись (для администратора)"
-              echo "Скачать SHA256SUMS.txt этого черновика: ${url:-вкладка Actions → эта сборка → Artifacts}"
-              echo "Если ссылка не открывается: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID → Artifacts → **SHA256SUMS-$VERSION** (zip с тем же файлом)."
-              echo "Перетащите SHA256SUMS.txt на NetMonitor.exe (флешка с ключом вставлена) — должно появиться «Релиз $VERSION подписан…»; прикрепите SHA256SUMS.txt.sig к этому черновику и нажмите Publish release."
-            } > notes-draft.md
-            gh release edit "v$VERSION" --notes-file notes-draft.md || true
+              echo "Если на странице Releases его ещё не видно (GitHub показывает черновики с задержкой), откройте по ссылке (нужно войти в GitHub):"
+              echo
+              echo "- **Подписать и опубликовать:** ${edit:-$html}"
+              echo "- Просмотр черновика: $html"
+              echo "- SHA256SUMS.txt для подписи: внизу этой страницы, Artifacts → **SHA256SUMS-$VERSION**"
+              echo
+              echo "Порядок: \`NetMonitor.exe sign SHA256SUMS.txt\` (должно быть «Релиз $VERSION подписан») → прикрепить SHA256SUMS.txt.sig → **Publish release**."
+            else
+              echo "## Релиз NetMonitor $VERSION опубликован: $html"
+            fi
+          } >> "$GITHUB_STEP_SUMMARY"
+          if [ -n "$draft" ]; then
+            echo "::notice title=Черновик $VERSION ждёт подписи::Подписать и опубликовать: ${edit:-$html}"
           fi
 
       - name: SHA256SUMS.txt для подписи
