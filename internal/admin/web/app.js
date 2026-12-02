@@ -273,12 +273,33 @@ views.dash = {
     } else if (!list.length) {
       html += `<div class="empty">Ничего не найдено</div>`;
     } else {
-      html += '<div class="clients">' + list.map(({ c, s }) => clientCard(c, s)).join('') + '</div>';
+      html += '<div class="clients masonry">' + list.map(({ c, s }) => clientCard(c, s)).join('') + '</div>';
     }
     $('#live').innerHTML = html;
+    masonry();
     $$('#live .ccard').forEach(el => el.onclick = e => { if (!e.target.closest('a,button,[data-copy]')) location.hash = '#/client/' + el.dataset.id; });
   }
 };
+
+// masonry: every client card spans as many 1px grid rows as it is tall (plus the gap), so the
+// grid puts the next card into the column that frees up first — no holes under short cards.
+// Re-run after each render, on window resize and when a card changes its height.
+const MASONRY_GAP = 14;
+let masonryObs = null;
+function masonry() {
+  const g = $('#live .clients.masonry'); if (!g) return;
+  const cards = [...g.children];
+  cards.forEach(el => { el.style.gridRowEnd = ''; });
+  const hs = cards.map(el => el.getBoundingClientRect().height);
+  if (hs.some(h => !h)) return; // hidden: leave the plain grid
+  cards.forEach((el, i) => { el.style.gridRowEnd = 'span ' + Math.ceil(hs[i] + MASONRY_GAP); });
+  if (window.ResizeObserver) {
+    if (masonryObs) masonryObs.disconnect();
+    let w = g.clientWidth;
+    masonryObs = new ResizeObserver(() => { if (g.clientWidth !== w) { w = g.clientWidth; requestAnimationFrame(masonry); } });
+    masonryObs.observe(g);
+  }
+}
 
 // hosts in tree order: routers (network roots) first, each followed by what is behind it
 function hostOrder(hosts) {
@@ -771,10 +792,23 @@ document.addEventListener('change', e => {
   card.querySelector('.ig-cmds').innerHTML = installCmds(card.dataset.key, srv);
 });
 
+// Agent lists are grouped by the main agent (1.0.27): Zabbix / hardware records (ESXi, vCenter,
+// iDRAC…) are shown under the agent that polls them or under the client's main server
+// (summary.parent, server.go groupAgentsLocked) and appear only when the main row is clicked.
+const AG_OPEN = new Set(JSON.parse(localStorage.getItem('agOpen') || '[]'));
 function agentTable(agents, withClient) {
-  return `<table><tr><th></th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
-    ${agents.map(a => `<tr class="clickable" data-agent="${a.id}"><td>${stateDot(a.online ? 'up' : 'down')}</td>
-      <td><b>${esc(a.hostname)}</b><div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.namesake ? ` <span class="badge warn" title="У этого клиента есть ещё один компьютер с таким же именем (адрес ${esc(a.namesake)}). Обычно один из них — одноимённый сервер другого клиента: назначьте ему правильного клиента в колонке «Клиент». Устройства, которые он нашёл, уйдут из списка «Устройства» этого клиента.">⚠ одноимённый</span>` : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
+  const ids = new Set(agents.map(a => a.id)), kids = {};
+  agents.forEach(a => { if (a.parent && a.parent !== a.id && ids.has(a.parent)) (kids[a.parent] = kids[a.parent] || []).push(a); });
+  const bad = a => !a.online || a.problems > 0 || (a.hwState && HWB[a.hwState] && HWB[a.hwState] !== 'ok');
+  const row = (a, kind) => {
+    const ks = kids[a.id] || [], open = AG_OPEN.has(a.id), nBad = ks.filter(bad).length;
+    const tog = kind === 'main' ? `<span class="ag-tog${open ? ' open' : ''}">▸</span>` : '';
+    const name = kind === 'main' ? `<a href="#/agent/${a.id}" class="ag-name" title="Открыть страницу агента"><b>${esc(a.hostname)}</b></a>`
+      : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
+    const sum = kind === 'main' ? ` <span class="badge ${nBad ? 'err' : 'muted'} ag-cnt" title="Оборудование и Zabbix-узлы этого клиента, которые показываются под этим агентом. Щёлкните строку, чтобы ${open ? 'свернуть' : 'развернуть'}">${open ? '▾' : '▸'} за ним: ${ks.length}${nBad ? ` · с проблемами: ${nBad}` : ''}</span>` : '';
+    const cls = kind === 'main' ? 'clickable ag-main' : kind === 'kid' ? `clickable ag-kid${AG_OPEN.has(a.parent) ? '' : ' ag-hid'}` : 'clickable';
+    return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td>${tog}${stateDot(a.online ? 'up' : 'down')}</td>
+      <td>${name}${sum}<div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.namesake ? ` <span class="badge warn" title="У этого клиента есть ещё один компьютер с таким же именем (адрес ${esc(a.namesake)}). Обычно один из них — одноимённый сервер другого клиента: назначьте ему правильного клиента в колонке «Клиент». Устройства, которые он нашёл, уйдут из списка «Устройства» этого клиента.">⚠ одноимённый</span>` : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
       ${withClient ? `<td>${a.source ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
       ${a.source === 'hardware' ? '<td class="muted">—</td><td class="muted">—</td>' : `<td><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
@@ -782,13 +816,29 @@ function agentTable(agents, withClient) {
       <td><div class="metric">${esc(a.diskMin)}<b>${pct(a.diskMinPct)}</b>${bar(a.diskMinPct, 15, 5, true)}</div></td>
       <td class="small">${a.uptime ? dur(a.uptime) : '—'}</td><td class="small">${a.source === 'zabbix' ? '<span class="badge info">Zabbix</span> ' : ''}${a.source === 'hardware' ? '<span class="badge info" title="Оборудование сервера: RAID, диски, датчики">Оборудование</span>' : ''}${esc(String(a.version || '').replace(/^Zabbix /, ''))}</td>
       <td class="small">${ago(a.lastSeen)}</td>
-      <td>${withClient && !a.source ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`).join('')}</table>`;
+      <td>${withClient && !a.source ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`;
+  };
+  const top = agents.filter(a => !(a.parent && a.parent !== a.id && ids.has(a.parent)));
+  return `<table><tr><th></th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
+    ${top.map(a => kids[a.id] ? row(a, 'main') + kids[a.id].map(k => row(k, 'kid')).join('') : row(a, '')).join('')}</table>`;
 }
 function clientSelect(a) {
   return `<select data-assign="${a.id}" style="min-width:150px"><option value="">— не назначен —</option>${(S.st?.clients || []).map(c => `<option value="${c.id}" ${c.id === a.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
 }
 function bindAgentRows(root) {
-  $$(root + ' [data-agent]').forEach(tr => tr.onclick = e => { if (!e.target.closest('select,button')) location.hash = '#/agent/' + tr.dataset.agent; });
+  $$(root + ' [data-agent]').forEach(tr => tr.onclick = e => {
+    if (e.target.closest('select,button,a')) return;
+    const id = tr.dataset.kids;
+    if (!id) { location.hash = '#/agent/' + tr.dataset.agent; return; }
+    // the main agent: show / hide the records behind it
+    const open = !AG_OPEN.has(id);
+    if (open) AG_OPEN.add(id); else AG_OPEN.delete(id);
+    localStorage.setItem('agOpen', JSON.stringify([...AG_OPEN]));
+    $$(root + ` [data-par="${id}"]`).forEach(k => k.classList.toggle('ag-hid', !open));
+    const tg = tr.querySelector('.ag-tog'); if (tg) tg.classList.toggle('open', open);
+    const c = tr.querySelector('.ag-cnt'); if (c) c.innerHTML = c.innerHTML.replace(/^[▸▾]/, open ? '▾' : '▸');
+    fitSoon();
+  });
   $$(root + ' [data-assign]').forEach(sel => sel.onchange = () => act(() => api('POST', `agents/${sel.dataset.assign}/assign`, { clientId: sel.value }), 'Агент назначен').then(poll));
   $$(root + ' [data-del-agent]').forEach(b => b.onclick = async () => { if (await confirmBox('Удалить агента из списка? Если он продолжит работать — снова появится.')) act(() => api('DELETE', 'agents/' + b.dataset.delAgent), 'Удалено').then(poll); });
 }
@@ -2446,6 +2496,7 @@ function route() {
   else if (views[name]) { v = name; arg = id; }
   S.view = v;
   S.gen++;
+  $('#view').classList.toggle('wide', v === 'dash' || v === 'agents');
   const navKey = { client: 'dash', edit: 'dash', agent: 'agents' }[v] || v;
   closeModal();
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === navKey));

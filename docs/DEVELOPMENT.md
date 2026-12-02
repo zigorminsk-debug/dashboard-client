@@ -574,4 +574,13 @@ TestHyperVAlerts, TestVMsText.
       - Корабль: `SPOTS` — 7 находок в координатах корпуса (`shipWorld`). Камера `cam` ограничена краями сцены.
       - Профилирование в napi-canvas: таймеры по функциям врут из-за ленивой отрисовки, мерить надо отключением
         частей и `getImageData(0,0,1,1)` для сброса. Полный кадр ≈ 36 мс в napi-canvas (старое море — 28,6 мс).
+- [x] 1.0.27: обзор без пустот и группировка агентов (просьба владельца). `masonry()` (app.js): `.clients.masonry`
+      с `grid-auto-rows: 1px; row-gap: 0`, каждой плитке `grid-row-end: span <высота+14>`. Пересчёт после каждой
+      отрисовки обзора и через ResizeObserver при смене ширины сетки. `#view.wide` (без max-width 1600) для dash
+      и agents (route()). Агенты: `agentSummary.parent/parentVia` вычисляет `groupAgentsLocked` (server.go) в
+      /api/state и в карточке клиента. Записи Source≠"" идут под агентом из `Via` (по имени в том же клиенте),
+      иначе под агентом, чья ВМ работает на этом оборудовании (`RunsOn`), иначе под главным агентом клиента
+      (больше всего via-записей → на связи → по имени). Настоящие агенты всегда на верхнем уровне. `agentTable`
+      рисует main / kid строки (kid скрыт классом `ag-hid`). Раскрытые группы хранятся в `AG_OPEN` и localStorage
+      `agOpen`. Тест `TestAgentsGroupedByMain`.
 

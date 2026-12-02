@@ -426,6 +426,73 @@ type agentSummary struct {
 	// ChecksTodo: a new agent (first seen within 3 days) whose checks have
 	// not been chosen yet — the list shows «выберите, что мониторить».
 	ChecksTodo bool `json:"checksTodo,omitempty"`
+	// Parent: the main agent this record is shown under in the agent lists
+	// (groupAgentsLocked): a Zabbix / hardware record goes under the agent
+	// that polls it (ParentVia) or else under the client's main server.
+	Parent    string `json:"parent,omitempty"`
+	ParentVia bool   `json:"parentVia,omitempty"`
+}
+
+// groupAgentsLocked sets Parent of the records that are not NetMonitor Agents
+// (Zabbix / hardware): the agent that polls them (Via), or else the agent
+// running as a VM on that hardware, or else the main agent of the client —
+// the one with most records polled through it, then online, then by name.
+// Real agents always stay on the top level.
+func (a *App) groupAgentsLocked(list []agentSummary) {
+	recs := map[string]*AgentRec{}
+	for _, r := range a.agents {
+		recs[r.ID] = r
+	}
+	byName := map[string]string{} // clientID|lower(hostname) -> agent ID (real agents)
+	viaN := map[string]int{}
+	for _, v := range list {
+		if v.Source == "" {
+			byName[v.ClientID+"|"+strings.ToLower(v.Hostname)] = v.ID
+		}
+	}
+	via := func(v agentSummary) string {
+		if r := recs[v.ID]; r != nil && r.Via != "" {
+			return byName[v.ClientID+"|"+strings.ToLower(r.Via)]
+		}
+		return ""
+	}
+	for _, v := range list {
+		if v.Source != "" {
+			if p := via(v); p != "" {
+				viaN[p]++
+			}
+		}
+	}
+	main := map[string]*agentSummary{} // clientID -> main agent
+	for i := range list {
+		v := &list[i]
+		if v.Source != "" || v.ClientID == "" {
+			continue
+		}
+		m := main[v.ClientID]
+		if m == nil || viaN[v.ID] > viaN[m.ID] || viaN[v.ID] == viaN[m.ID] && (v.Online && !m.Online || v.Online == m.Online && v.Hostname < m.Hostname) {
+			main[v.ClientID] = v
+		}
+	}
+	vmOn := map[string]string{} // hardware record -> the agent running as its VM
+	for _, v := range list {
+		if v.Source == "" && v.RunsOn != nil && vmOn[v.RunsOn.AgentID] == "" {
+			vmOn[v.RunsOn.AgentID] = v.ID
+		}
+	}
+	for i := range list {
+		v := &list[i]
+		if v.Source == "" {
+			continue
+		}
+		if p := via(*v); p != "" {
+			v.Parent, v.ParentVia = p, true
+		} else if p := vmOn[v.ID]; p != "" {
+			v.Parent = p
+		} else if m := main[v.ClientID]; m != nil {
+			v.Parent = m.ID
+		}
+	}
 }
 
 type clientView struct {
@@ -599,6 +666,7 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 		agents = append(agents, a.summarizeAgent(r, s))
 	}
 	sort.Slice(agents, func(i, j int) bool { return agents[i].Hostname < agents[j].Hostname })
+	a.groupAgentsLocked(agents)
 	var alerts []*Alert
 	for i := len(a.alerts) - 1; i >= 0; i-- {
 		alerts = append(alerts, a.alerts[i])
@@ -801,6 +869,7 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 			agents = append(agents, a.summarizeAgent(r, a.data.Settings))
 		}
 	}
+	a.groupAgentsLocked(agents)
 	var events []LogEvent
 	for i := len(a.events) - 1; i >= 0 && len(events) < 200; i-- {
 		if a.events[i].ClientID == id {
