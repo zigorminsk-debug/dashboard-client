@@ -72,6 +72,11 @@ type AgentRec struct {
 	// InitChecksAt: the installer's choice (Report.InitChecks.At) already
 	// applied — a new installation with a new choice is applied again.
 	InitChecksAt int64 `json:"initChecksAt,omitempty"`
+	// RelayPort: the administrator made this agent the main agent of its
+	// network, accepting the other agents on this LAN port (relay.go).
+	// RelayID: the main agent this one reports through (believed headers).
+	RelayPort int    `json:"relayPort,omitempty"`
+	RelayID   string `json:"relayId,omitempty"`
 }
 
 // DiskForecast predicts when a volume will be full.
@@ -116,6 +121,12 @@ func keyEq(a, b string) bool {
 
 // handleReport stores an agent report and evaluates thresholds.
 func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, error) {
+	return a.handleReportVia(key, remote, "", "", r)
+}
+
+// handleReportVia: relayMID / relayPeer — the headers of a main agent that
+// passed the report on (relay.go).
+func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report.Report) (report.Reply, error) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.data.Settings
@@ -132,6 +143,10 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 			return report.Reply{}, fmt.Errorf("неверный ключ агента")
 		}
 		global = true
+	}
+	relayRec, peerIP := a.relayOfLocked(client, remote, relayMID, relayPeer)
+	if relayRec != nil {
+		remote = peerIP // the computer itself, not its main agent
 	}
 	host := strings.TrimSpace(r.Hostname)
 	if host == "" {
@@ -173,6 +188,14 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 		rec.MachineID = mid
 	}
 	rec.ViaGlobalKey = global
+	if relayRec != nil && relayRec != rec {
+		if rec.RelayID != relayRec.ID {
+			a.logLocked("info", rec.ClientID, a.agentTitle(rec)+": передаёт данные через главного агента "+relayRec.Hostname, "Адрес в локальной сети: "+remote)
+		}
+		rec.RelayID = relayRec.ID
+	} else {
+		rec.RelayID = ""
+	}
 	rec.Hostname = host
 	rec.RemoteAddr = remote
 	rec.LastSeen = now
@@ -232,6 +255,7 @@ func (a *App) handleReport(key, remote string, r *report.Report) (report.Reply, 
 		}
 	}
 	reply.SecuritySet, reply.Security = true, a.secSettingsFor(client, s)
+	reply.RelaySet, reply.RelayPort = true, rec.RelayPort
 	reply.Commands = a.takeCommandsLocked(rec)
 	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
 	a.failoverForAgentLocked(rec, &reply)
@@ -439,6 +463,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	analyzeDataDir(r, raise)
 	a.analyzeExeHash(r, prefix, keep, raise)
+	a.relayAlerts(rec, raise)
 	a.resolvePrefixLocked(prefix, mergeKeep(keep, prefix+"offline"))
 	a.dropOffAlertsLocked(rec) // groups switched off since (client defaults)
 
@@ -549,7 +574,14 @@ func (a *App) checkAgentsOfflineLocked() {
 				why = "От агента пришёл только проверочный отчёт (установщик или команда «NetMonitorAgent.exe check»), а сама служба так и не прислала данные. " +
 					"Проверьте на сервере, что служба «NetMonitor Agent» запущена (services.msc), и журнал %ProgramData%\\NetMonitorAgent\\agent.log."
 			}
-			a.raiseLocked(alertSpec{Key: "agent:" + rec.ID + ":offline", ClientID: rec.ClientID, AgentID: rec.ID, Severity: "critical",
+			sev := "critical"
+			if rw, relayDown := a.relayOfflineWhy(rec, limit); rw != "" {
+				why += " " + rw
+				if relayDown {
+					sev = "warning" // the main agent has its own critical alert
+				}
+			}
+			a.raiseLocked(alertSpec{Key: "agent:" + rec.ID + ":offline", ClientID: rec.ClientID, AgentID: rec.ID, Severity: sev,
 				Title:   a.agentTitle(rec) + ": агент не выходит на связь",
 				Message: fmt.Sprintf("Последний отчёт: %s (%s назад). %s", rec.LastSeen.Local().Format("02.01.2006 15:04"), humanDuration(time.Since(rec.LastSeen)), why)})
 		}

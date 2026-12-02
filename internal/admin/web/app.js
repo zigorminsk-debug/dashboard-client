@@ -277,7 +277,11 @@ views.dash = {
     }
     $('#live').innerHTML = html;
     masonry();
-    $$('#live .ccard').forEach(el => el.onclick = e => { if (!e.target.closest('a,button,[data-copy]')) location.hash = '#/client/' + el.dataset.id; });
+    $$('#live .ccard').forEach(el => el.onclick = e => {
+      if (e.target.closest('a,button,[data-copy]')) return;
+      const go = e.target.closest('[data-go]'); // a problem row opens the host / server itself
+      location.hash = go ? go.dataset.go : '#/client/' + el.dataset.id;
+    });
   }
 };
 
@@ -331,7 +335,7 @@ function clientCard(c, s) {
     const st = h.status;
     const lat = st.state === 'up' ? `<span class="small muted">${st.latencyMs < 1 ? '<1' : Math.round(st.latencyMs)} мс</span>` : st.state === 'down' ? `<span class="small" style="color:var(--err)">${esc(dur((Date.now() - new Date(st.since)) / 1000))}</span>` : `<span class="small muted">${esc(STATE[st.state] || '')}</span>`;
     const err = st.state !== 'up' && st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : '';
-    return `<div class="hrow" title="${esc(st.lastError || '')}">${stateDot(st.state)}<span class="ic">${kindIcon(h.kind)}</span><div class="hmain"><div class="nm">${esc(h.name)}</div><div class="addr small muted">${hostAddr(h)}</div>${err}</div>${spark(st.history, 56, 18)}<span class="lat">${lat}</span></div>`;
+    return `<div class="hrow go" data-go="#/client/${esc(c.id)}/host/${esc(h.id)}" title="${esc((st.lastError ? st.lastError + '\n' : '') + 'Открыть узел')}">${stateDot(st.state)}<span class="ic">${kindIcon(h.kind)}</span><div class="hmain"><div class="nm">${esc(h.name)}</div><div class="addr small muted">${hostAddr(h)}</div>${err}</div>${spark(st.history, 56, 18)}<span class="lat">${lat}</span></div>`;
   };
   const ordered = hostOrder(all).map(x => x.h);
   const main = ordered.filter(h => isMainHost(h, all));
@@ -349,7 +353,7 @@ function clientCard(c, s) {
   const folded = new Set([...behindDown, ...Object.values(noVpn).flat()].map(h => h.id));
   const rest = ordered.filter(h => !shown.has(h.id) && !folded.has(h.id));
   const agents = clientAgents(c.id);
-  const agentRow = a => `<div class="hrow">${stateDot(a.online ? 'up' : 'down')}<span class="ic">⛁</span><span class="nm">${esc(a.hostname)}${a.online ? '' : ' <span class="small" style="color:var(--err)">агент не на связи</span>'}</span>
+  const agentRow = a => `<div class="hrow go" data-go="#/agent/${esc(a.id)}" title="Открыть сервер">${stateDot(a.online ? 'up' : 'down')}<span class="ic">⛁</span><span class="nm">${esc(a.hostname)}${a.online ? '' : ' <span class="small" style="color:var(--err)">агент не на связи</span>'}</span>
       <span class="metric">ЦП<b>${pct(a.cpu)}</b></span><span class="metric">ОЗУ<b>${pct(a.mem)}</b></span><span class="metric">${esc(a.diskMin || 'диск')}<b style="color:${a.diskMinPct < 10 ? 'var(--err)' : a.diskMinPct < 20 ? 'var(--warn)' : 'inherit'}">${pct(a.diskMinPct)}</b></span></div>`;
   const badAgents = agents.filter(agentProblem), okAgents = agents.length - badAgents.length;
   // summary of what is fine
@@ -366,7 +370,8 @@ function clientCard(c, s) {
   const paused = c.paused ? `<span class="badge">обслуживание${c.pausedUntil && !c.pausedUntil.startsWith('0001') ? ' до ' + fmtTime(c.pausedUntil) : ''}</span>` : '';
   const hostAl = al.filter(a => !a.hostId || !shown.has(a.hostId) || h0(a));
   function h0(a) { const h = all.find(x => x.id === a.hostId); return h && h.status.state === 'up'; } // e.g. certificate warnings on a working host
-  const alertLine = hostAl.length ? `<div class="small" style="color:${hostAl.some(a => a.severity === 'critical') ? 'var(--err)' : 'var(--warn)'};margin-top:6px">⚠ ${esc(hostAl[0].title.replace(c.name + ': ', '').replace(c.name + ' / ', ''))}${hostAl.length > 1 ? ' (+' + (hostAl.length - 1) + ')' : ''}</div>` : '';
+  const alTg = hostAl.length ? alertTarget(hostAl[0]) : null;
+  const alertLine = hostAl.length ? `<div class="small${alTg ? ' go' : ''}"${alTg ? ` data-go="${esc(alTg.href)}" title="Открыть: ${esc(alTg.label)}"` : ''} style="color:${hostAl.some(a => a.severity === 'critical') ? 'var(--err)' : 'var(--warn)'};margin-top:6px">⚠ ${esc(hostAl[0].title.replace(c.name + ': ', '').replace(c.name + ' / ', ''))}${hostAl.length > 1 ? ' (+' + (hostAl.length - 1) + ')' : ''}</div>` : '';
   const body = main.map(hostRow).join('') + probs.map(hostRow).join('') + badAgents.map(agentRow).join('');
   return `<div class="ccard ${s}" data-id="${c.id}" title="Открыть: все узлы и сведения клиента">
     <div class="head"><span class="dot ${s === 'down' ? 'down' : s === 'ok' ? 'up' : s === 'warn' ? 'warn' : ''}"></span><b>${esc(c.name)}</b>${pr}${paused}<span class="grow"></span>
@@ -381,6 +386,22 @@ views.client = {
     this.id = id;
     $('#view').innerHTML = '<div class="muted">Загрузка…</div>';
     await this.refresh(true);
+    if (this.focusHost && this.d && S.view === 'client' && this.id === id) {
+      const hid = this.focusHost;
+      this.focusHost = '';
+      history.replaceState(null, '', '#/client/' + id); // the same link works again
+      this.focus(hid);
+    }
+  },
+  // focus: scrolls to the host, highlights it and opens its window (a click on
+  // a problem of this host leads here).
+  focus(hid) {
+    const h = (this.d?.hosts || []).find(x => x.id === hid);
+    if (!h) { toast('Узел не найден — возможно, он удалён', 'err'); return; }
+    if (this.tab !== 'main') { this.tab = 'main'; this.renderLive(); }
+    const el = $(`#cl-live [data-host="${CSS.escape(hid)}"]`);
+    if (el) { el.scrollIntoView({ block: 'center' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 2600); }
+    hostInfo(h);
   },
   async refresh(full) {
     let d;
@@ -482,7 +503,7 @@ views.client = {
       html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты этого клиента ещё не подключались.</div>'}</div>`;
       const free = (S.st?.agents || []).filter(x => (!x.clientId || !(S.st?.clients || []).some(k => k.id === x.clientId)) && x.online && !x.source);
       if (free.length) html += `<div class="card"><h2>Неназначенные агенты на связи</h2><div class="small muted" style="margin-bottom:6px">Эти агенты установлены с общим ключом и не привязаны ни к одному клиенту, поэтому не проверяют узлы «через агента», не сканируют сеть и не получают настройки бэкапов и служб. Если сервер этого клиента среди них — выберите клиента в колонке «Клиент».</div>${agentTable(free, true)}</div>`;
-      html += installGuide(c.agentKey, c.name, c.id);
+      html += installGuide(c.agentKey, c.name, c.id) + relayGuide(c);
     } else {
       html += `<div class="card">${eventsTable(events || [])}</div>`;
     }
@@ -699,6 +720,7 @@ function hostInfo(h) {
   </div>${h.password ? `<button class="btn sm" style="margin-top:8px" data-copy="${esc(h.password)}">Копировать пароль</button>` : ''}
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
   ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>${agentFixBtn(h.status)}` : ''}
+  ${hostAgentHTML(h)}
   ${zabbixHTML(h)}
   ${hwHTML(h)}
   ${devHTML(h)}
@@ -715,6 +737,52 @@ function hostInfo(h) {
   $$('#hi-period .chip').forEach(c => c.onclick = () => hostHistory(h, +c.dataset.days));
   hostHistory(h, 7);
   if ($('#hi-router')) routerPanel(h);
+  if ($('#hi-agent')) hostAgentDetails(h, $('#hi-agent').dataset.agent);
+}
+
+// The agent installed on this host (agentSummary.hostId — the same computer,
+// by name or IP): the host window shows what the agent sees — load, disks,
+// security, open problems — and leads to the full server page. A server or PC
+// without an agent gets a hint: only availability is visible.
+function hostAgent(h) {
+  return (S.st?.agents || []).find(a => a.hostId === h.id && !a.source);
+}
+function hostAgentHTML(h) {
+  const a = hostAgent(h);
+  if (!a) {
+    if (!['server', 'pc'].includes(h.kind) || (S.st?.agents || []).some(x => x.hostId === h.id)) return '';
+    const cl = (S.st?.clients || []).find(c => (c.hosts || []).some(x => x.id === h.id));
+    return `<div class="hi-noagent small"><b>⛁ Агента на этом компьютере нет</b> — видна только доступность.
+      Агент NetMonitor покажет диски, журнал безопасности, службы, 1С и резервные копии.
+      ${cl ? `<a href="#/client/${esc(cl.id)}/agent" onclick="closeModal()">Как установить агента →</a>` : ''}</div>`;
+  }
+  const al = (S.st?.alerts || []).filter(x => x.active && x.agentId === a.id);
+  const diskC = a.diskMinPct < 10 ? 'errc' : a.diskMinPct < 20 ? 'warnc' : '';
+  return `<div class="hi-agent" id="hi-agent" data-agent="${esc(a.id)}">
+    <div class="row"><h3 class="grow" style="margin:0">⛁ Сервер с агентом: ${esc(a.hostname)}</h3>
+      <a class="btn sm primary" href="#/agent/${esc(a.id)}">Открыть сервер →</a></div>
+    <div class="small ${a.online ? 'muted' : 'errc'}">${a.online ? 'на связи' : 'агент не на связи с ' + fmtTime(a.lastSeen)}${a.os ? ' · ' + esc(a.os) : ''}${a.version ? ' · агент ' + esc(a.version) : ''}${a.uptime ? ' · работает ' + dur(a.uptime) : ''}${a.pendingReboot ? ' · <span class="warnc">требуется перезагрузка</span>' : ''}</div>
+    <div class="hi-ag-tiles"><div><b>${pct(a.cpu)}</b><span>ЦП</span></div><div><b>${pct(a.mem)}</b><span>ОЗУ</span></div>
+      <div><b class="${diskC}">${a.diskMinPct != null ? pct(a.diskMinPct) : '—'}</b><span>свободно ${esc(a.diskMin || 'на диске')}</span></div>
+      <div><b class="${a.problems ? 'errc' : ''}">${a.problems || 0}</b><span>проблем</span></div></div>
+    ${al.length ? `<div class="hi-ag-al">${al.slice(0, 6).map(x => `<div class="small"><span class="${x.severity === 'critical' ? 'errc' : 'warnc'}">●</span> ${esc(x.title.replace(/^[^:]*: /, ''))}${x.message ? ` <span class="muted">— ${esc(x.message.slice(0, 160))}</span>` : ''}</div>`).join('')}${al.length > 6 ? `<div class="small muted">и ещё ${al.length - 6}</div>` : ''}</div>` : ''}
+    <div id="hi-ag-more" class="small muted">Загрузка дисков и безопасности…</div></div>`;
+}
+async function hostAgentDetails(h, id) {
+  let d;
+  try { d = await api('GET', 'agents/' + id); } catch (e) { const m = $('#hi-ag-more'); if (m) m.textContent = e.message; return; }
+  const box = $('#hi-ag-more');
+  if (!box || $('#hi-agent')?.dataset.agent !== id) return; // the window was closed or changed
+  const r = d.agent?.report || {}, s = S.st?.settings || {}, v = d.security;
+  const disks = (r.disks || []).map(dk => `<tr><td><b>${esc(dk.mount)}</b> <span class="muted">${esc(dk.label || '')}</span></td><td style="width:45%">${bar(100 - dk.freePct, 100 - (s.diskWarnPct || 15), 100 - (s.diskCritPct || 5))}</td><td class="nowrap">${gb(dk.free)} из ${gb(dk.total)}</td></tr>`).join('');
+  const SEC = { ok: ['ok', 'норма'], warn: ['warn', 'внимание'], bad: ['err', 'угроза'] };
+  const sec = !v || v.off || v.status === 'none' || !SEC[v.status] ? '' :
+    `<div class="small" style="margin-top:6px"><b>Безопасность:</b> <span class="badge ${SEC[v.status][0]}">${SEC[v.status][1]}</span>${v.failed ? ` · неудачных входов за час: <b>${+v.failed}</b>` : ''}
+      ${(v.problems || []).length ? `<div style="color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${v.problems.slice(0, 4).map(esc).join('<br>')}</div>` : ''}</div>`;
+  const stopped = (r.apps || []).filter(x => !/running/i.test(x.state || '') && (/auto/i.test(x.startMode || '') || x.watched || x.state === 'NotFound')); // as on the server page
+  const apps = stopped.length ? `<div class="small" style="margin-top:6px"><b>Остановлены:</b> <span class="errc">${stopped.slice(0, 6).map(x => esc(x.display || x.name)).join(', ')}</span></div>` : '';
+  box.className = '';
+  box.innerHTML = (disks ? `<table class="hi-disks">${disks}</table>` : '<div class="small muted">Диски появятся после полного отчёта агента.</div>') + sec + apps;
 }
 
 // installGuide: how to install the agent. 1.0.17: the address for agents is
@@ -783,6 +851,79 @@ function installGuide(key, clientName, clientId) {
     <div class="ig-cmds">${installCmds(key, srv)}</div>
   </div>`;
 }
+// The main agent (1.0.29, agent/relay.go): the agents of the other computers of the client
+// network report to it over the LAN and it passes everything to NetMonitor. Only it needs a
+// connection to this computer. The agents behind it pin its own certificate (/FP).
+const RELAY_PORT = 8767;
+const lanIP = ips => (ips || []).find(ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) || (ips || [])[0] || '';
+function relayCmds(a, key) {
+  const st = a.relay || a.report?.relay || {}, ip = a.relayIp || lanIP(a.report?.ips);
+  if (!st.fingerprint || !ip) return '<div class="small muted">Команда установки появится, когда главный агент пришлёт отчёт с открытым портом.</div>';
+  const srv = `https://${ip}:${st.port}`;
+  const setup = S.st?.agentInfo?.setupName || 'NetMonitorAgent-Setup.exe';
+  const args = `/VERYSILENT /SERVER=${srv} /KEY=${key} /FP=${st.fingerprint}`;
+  const cli = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
+  return `<p class="small">На другом компьютере сети запустите установщик агента с этими параметрами. Агент будет передавать данные через «${esc(a.hostname)}», доступ в интернет и к NetMonitor ему не нужен (обновления он тоже получит через главного агента).</p>
+    <div class="code">${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setup)} ${esc(args)}">Копировать</button>
+    <p class="small muted" style="margin-top:8px">Уже установленный агент переключается на главного агента командой (от администратора):</p>
+    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>`;
+}
+// clientKey: the agent key of a client (the shared state has no keys — A-05; a workstation
+// with the «view» role gets none, then the main-agent buttons are hidden).
+const CKEY = {};
+async function clientKey(id) {
+  const c = CKEY[id];
+  if (c && Date.now() - c.at < 60e3) return c.key;
+  let key = '';
+  try { key = (await api('GET', 'clients/' + id)).client?.agentKey || ''; } catch (e) { }
+  CKEY[id] = { key, at: Date.now() };
+  return key;
+}
+function relayCard(a, sm, cl, key) {
+  if (a.source) return '';
+  const behind = (S.st?.agents || []).filter(x => x.viaRelay === a.id);
+  if (a.relayId) {
+    const m = (S.st?.agents || []).find(x => x.id === a.relayId);
+    return `<div class="card"><h2>Связь через главного агента</h2><div class="small">Этот компьютер передаёт данные через главного агента ${m ? `<a href="#/agent/${esc(m.id)}"><b>${esc(m.hostname)}</b></a>` : ''} по локальной сети (адрес ${esc(a.remoteAddr)}).</div></div>`;
+  }
+  if (!a.relayPort) {
+    return `<div class="card"><h2>Главный агент</h2><div class="small muted">Сделайте этот агент главным для сети клиента: агенты других компьютеров будут передавать данные через него по локальной сети, и доступ к NetMonitor понадобится только этому серверу.</div>
+      ${key ? `<div class="row" style="margin-top:8px"><button class="btn sm primary" id="relay-on">Сделать главным агентом</button><span class="small muted">порт в локальной сети</span><input id="relay-port" type="number" min="1024" max="65535" value="${RELAY_PORT}" style="width:90px"></div>`
+        : `<div class="small muted" style="margin-top:6px">${cl ? 'Недостаточно прав: у этого рабочего места роль «только просмотр».' : 'Сначала назначьте агенту клиента: главным может быть только агент с ключом клиента.'}</div>`}</div>`;
+  }
+  const st = a.report?.relay;
+  const state = !st ? '<span class="badge warn">ждём отчёт агента</span>'
+    : st.listening && !st.err ? `<span class="badge ok">принимает на порту ${st.port}</span>` : `<span class="badge err">не принимает</span> <span class="small errc">${esc(st.err || '')}</span>`;
+  const peers = (st?.peers || []).map(p => {
+    const ag = behind.find(x => x.remoteAddr === p.ip);
+    return `<tr><td class="mono small">${esc(p.ip)}</td><td>${ag ? `<a href="#/agent/${esc(ag.id)}">${esc(ag.hostname)}</a>` : '<span class="muted">—</span>'}</td><td class="small">${fmtTime(p.lastSeen, true)}</td><td class="small ${p.lastErr ? 'errc' : 'muted'}">${p.lastErr ? esc(p.lastErr) : 'отчётов: ' + (p.reports || 0)}</td></tr>`;
+  }).join('');
+  return `<div class="card"><h2>Главный агент ${state}</h2>
+    <div class="kv small">${st?.fingerprint ? `<div>Отпечаток</div><div class="mono copy" data-copy="${esc(st.fingerprint)}">${esc(st.fingerprint.slice(0, 32))}…</div>` : ''}
+      <div>Агентов за ним</div><div>${behind.length}</div>
+      ${st ? `<div>Передано отчётов</div><div>${st.forwarded || 0}${st.updates ? ' · обновлений: ' + st.updates : ''}</div>` : ''}
+      ${st?.rejected ? `<div>Отклонено</div><div>${st.rejected}${st.lastReject ? ` <span class="muted">(${esc(st.lastReject)})</span>` : ''}</div>` : ''}</div>
+    ${peers ? `<table class="hi-disks" style="margin-top:8px"><tr><th>Адрес</th><th>Компьютер</th><th>Последний отчёт</th><th></th></tr>${peers}</table>` : ''}
+    ${key ? `<h3>Подключить компьютер сети</h3>${relayCmds(a, key)}
+      <div class="row" style="margin-top:10px"><button class="btn sm danger" id="relay-off">Больше не главный</button></div>` : ''}
+    <div class="small muted" style="margin-top:8px">Порт открыт в брандмауэре Windows только для локальной подсети (профили «Домен» и «Частная»). Отчёты принимаются только с ключом этого клиента и только с адресов локальной сети.</div></div>`;
+}
+function bindRelay(a, done) {
+  if ($('#relay-on')) $('#relay-on').onclick = () => act(() => api('POST', `agents/${a.id}/relay`, { port: +$('#relay-port').value || RELAY_PORT }), 'Агент станет главным со следующим отчётом').then(done);
+  if ($('#relay-off')) $('#relay-off').onclick = async () => {
+    const n = (S.st?.agents || []).filter(x => x.viaRelay === a.id).length;
+    if (await confirmBox(n ? `За этим агентом ${n} агент(ов). Они перестанут выходить на связь, пока их не переключат на NetMonitor или на другого главного агента. Продолжить?` : 'Агент перестанет принимать отчёты других агентов. Продолжить?'))
+      act(() => api('POST', `agents/${a.id}/relay`, { port: 0 }), 'Готово').then(done);
+  };
+}
+// relayGuide: the client's agent tab — how to connect the other computers through the main agent.
+function relayGuide(c) {
+  const mains = (S.st?.agents || []).filter(x => x.clientId === c.id && x.relayPort);
+  if (!c.agentKey) return '';
+  if (!mains.length) return `<div class="card ig"><h2>Компьютеры без доступа к NetMonitor</h2><p class="small">Если с других компьютеров сети NetMonitor не виден, сделайте один сервер с агентом <b>главным агентом</b> (на странице сервера, блок «Главный агент»). Остальные агенты будут передавать данные через него по локальной сети.</p></div>`;
+  return mains.map(m => `<div class="card ig"><h2>Через главного агента «${esc(m.hostname)}»</h2>${relayCmds(m, c.agentKey)}</div>`).join('');
+}
+
 document.addEventListener('change', e => {
   const el = e.target.closest && e.target.closest('.ig-addr');
   if (!el) return;
@@ -804,7 +945,7 @@ function agentTable(agents, withClient) {
     const ks = kids[a.id] || [], open = AG_OPEN.has(a.id), nBad = ks.filter(bad).length;
     const tog = kind === 'main' ? `<span class="ag-tog${open ? ' open' : ''}">▸</span>` : '';
     const name = kind === 'main' ? `<a href="#/agent/${a.id}" class="ag-name" title="Открыть страницу агента"><b>${esc(a.hostname)}</b></a>`
-      : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
+      : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.viaRelay ? ' <span class="small muted">через главного агента</span>' : a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
     const sum = kind === 'main' ? ` <span class="badge ${nBad ? 'err' : 'muted'} ag-cnt" title="Оборудование и Zabbix-узлы этого клиента, которые показываются под этим агентом. Щёлкните строку, чтобы ${open ? 'свернуть' : 'развернуть'}">${open ? '▾' : '▸'} за ним: ${ks.length}${nBad ? ` · с проблемами: ${nBad}` : ''}</span>` : '';
     const cls = kind === 'main' ? 'clickable ag-main' : kind === 'kid' ? `clickable ag-kid${AG_OPEN.has(a.parent) ? '' : ' ag-hid'}` : 'clickable';
     return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td>${tog}${stateDot(a.online ? 'up' : 'down')}</td>
@@ -843,9 +984,23 @@ function bindAgentRows(root) {
   $$(root + ' [data-del-agent]').forEach(b => b.onclick = async () => { if (await confirmBox('Удалить агента из списка? Если он продолжит работать — снова появится.')) act(() => api('DELETE', 'agents/' + b.dataset.delAgent), 'Удалено').then(poll); });
 }
 
+// alertTarget: where a click on a problem leads — the server with the agent,
+// else the host (the client card opens with the host window), else the client.
+function alertTarget(a) {
+  const ag = a.agentId && (S.st?.agents || []).find(x => x.id === a.agentId);
+  if (a.agentId && (ag || !a.clientId)) return { href: '#/agent/' + a.agentId, label: ag ? (ag.source === 'hardware' ? 'оборудование' : ag.source === 'zabbix' ? 'Zabbix-узел' : 'сервер') + ' «' + ag.hostname + '»' : 'сервер' };
+  if (a.hostId && a.clientId) {
+    const h = ((S.st?.clients || []).find(c => c.id === a.clientId)?.hosts || []).find(x => x.id === a.hostId);
+    return { href: `#/client/${a.clientId}/host/${a.hostId}`, label: h ? 'узел «' + h.name + '»' : 'узел' };
+  }
+  if (a.clientId) return { href: '#/client/' + a.clientId, label: 'карточка клиента' };
+  return null;
+}
 function alertHTML(a) {
-  const cl = a.clientId ? `<a href="#/client/${a.clientId}">карточка клиента →</a>` : a.agentId ? `<a href="#/agent/${a.agentId}">сервер →</a>` : '';
-  return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}">
+  const tg = alertTarget(a);
+  const links = [tg ? `<a href="${esc(tg.href)}">${esc(tg.label)} →</a>` : '', tg && a.clientId && tg.href !== '#/client/' + a.clientId ? `<a href="#/client/${esc(a.clientId)}" class="muted">клиент →</a>` : ''].filter(Boolean).join(' · ');
+  const cl = links;
+  return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     <div>${a.active ? (a.severity === 'critical' ? '🔴' : '🟡') : '✅'}</div>
     <div class="grow"><div class="t">${esc(a.title)}</div><div class="small">${esc(a.message)}</div>
       <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
@@ -895,7 +1050,19 @@ function bindAlerts(root) {
   $$(root + ' [data-take]').forEach(b => b.onclick = () => act(() => api('POST', 'take', { id: b.dataset.take }), 'Отмечено: вы занимаетесь этой проблемой').then(poll));
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
+  $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {
+    if (e.target.closest('a,button,details,summary,input,textarea,select,[data-copy]') || getSelection().toString()) return;
+    e.stopPropagation();
+    goTo(el.dataset.go);
+  });
   bindComments(root, poll);
+}
+// goTo: opens a page; «#/client/<id>/host/<host>» on the page of that client
+// opens the host window at once (no reload).
+function goTo(href) {
+  const m = /^#\/client\/([^/]+)\/host\/([^/]+)$/.exec(href);
+  if (m && S.view === 'client' && views.client.id === m[1] && views.client.d) { views.client.focus(m[2]); return; }
+  if (location.hash === href) route(); else location.hash = href;
 }
 function eventsTable(ev) {
   if (!ev.length) return '<div class="muted">Событий нет</div>';
@@ -1186,6 +1353,8 @@ views.agent = {
       return;
     }
     const ex = agentExtras(a, r, d.backupVerdicts);
+    const ck = !a.source && cl ? await clientKey(cl.id) : '';
+    if (g !== S.gen) return;
     $('#view').innerHTML = `
       <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
@@ -1213,6 +1382,7 @@ views.agent = {
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
           ${netCard(a)}
           ${secCard(d.security, a)}
+          ${relayCard(a, sm, cl, ck)}
           <div class="card"><h2>Процессы (память)</h2><table>${(r.topProcs || []).map(p => `<tr><td>${esc(p.name)}</td><td style="text-align:right">${p.memMB.toFixed(0)} МБ</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
           ${(r.errors || []).length ? `<div class="card"><h2>Ошибки сбора</h2><div class="small pre">${esc(r.errors.join('\n'))}</div></div>` : ''}
           <div class="card"><button class="btn danger sm" id="ag-del">Удалить агента из списка</button></div>
@@ -1239,6 +1409,7 @@ views.agent = {
     if ($('#ag-watch')) $('#ag-watch').onclick = wm;
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; this.refresh(); });
+    bindRelay(a, () => this.refresh());
     $('#ag-del').onclick = async () => { if (await confirmBox('Удалить агента из списка?')) { await act(() => api('DELETE', 'agents/' + a.id), 'Удалено'); location.hash = '#/agents'; } };
   }
 };
@@ -2516,10 +2687,10 @@ function backupRulesEditor(list) {
 // ---------------------------------------------------------------- router & polling
 function route() {
   const h = location.hash.replace(/^#\/?/, '');
-  const [name, id] = h.split('/');
+  const [name, id, sub, subId] = h.split('/');
   S.editing = false;
   let v = 'dash', arg;
-  if (name === 'client' && id) { v = 'client'; arg = id; }
+  if (name === 'client' && id) { v = 'client'; arg = id; views.client.focusHost = sub === 'host' ? subId : ''; if (sub === 'agent') views.client.tab = 'agent'; }
   else if (name === 'edit' && id) { v = 'edit'; arg = id; }
   else if (name === 'new') { v = 'edit'; }
   else if (name === 'agent' && id) { v = 'agent'; arg = id; }

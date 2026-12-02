@@ -158,6 +158,10 @@ func Run(stop <-chan struct{}) error {
 	go meter.Loop(stop)
 	sec := newSecMonitor()
 	go sec.Loop(stop)
+	rl := newRelay(id.MachineID) // the main agent of the network (relay.go)
+	rl.setConfig(cfg)
+	rl.apply(cfg.RelayPort)
+	defer rl.apply(0)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
@@ -209,6 +213,8 @@ func Run(stop <-chan struct{}) error {
 		if c2, err := LoadConfig(); err == nil {
 			cfg = c2
 		}
+		rl.setConfig(cfg)
+		rl.apply(cfg.RelayPort)
 		var rep *report.Report
 		if fresh {
 			rep = col.CollectLight(cfg.Name)
@@ -226,6 +232,7 @@ func Run(stop <-chan struct{}) error {
 		cands.attach(rep)
 		meter.attach(rep, time.Now())
 		sec.attach(rep)
+		rep.Relay = rl.state()
 		if failures > 0 {
 			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
 		}
@@ -276,6 +283,14 @@ func Run(stop <-chan struct{}) error {
 			}
 			if reply.SecuritySet {
 				sec.apply(reply.Security)
+			}
+			if reply.RelaySet && reply.RelayPort != cfg.RelayPort && reply.RelayPort >= 0 && reply.RelayPort < 65536 {
+				cfg.RelayPort = reply.RelayPort
+				if err := cfg.Save(); err != nil {
+					log.Printf("Главный агент: настройка не сохранена: %v", err)
+				}
+				rl.apply(cfg.RelayPort)
+				quick = true // report the listener (fingerprint) right away
 			}
 			if reply.Client != "" {
 				client = reply.Client
@@ -395,6 +410,17 @@ func selfUpdate() (string, bool, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Minute)
 	defer cancel()
 	rel, err := updater.Latest(ctx)
+	if err != nil {
+		// no internet on this computer: take the files through the main agent
+		// it reports to (relay.go); the signature is verified here all the same
+		if cfg, cerr := LoadConfig(); cerr == nil && cfg.Server != "" && strings.HasPrefix(NormalizeServer(cfg.Server), "https://") && cfg.Fingerprint != "" {
+			vctx := updater.WithClient(ctx, cfg.httpClient())
+			if r2, err2 := updater.LatestVia(vctx, NormalizeServer(cfg.Server)); err2 == nil {
+				log.Printf("Нет связи с GitHub (%v) — обновление через главного агента %s", err, cfg.Server)
+				rel, err, ctx = r2, nil, vctx
+			}
+		}
+	}
 	if err != nil {
 		return "", false, err
 	}

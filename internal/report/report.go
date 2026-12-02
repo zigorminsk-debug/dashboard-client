@@ -185,6 +185,10 @@ type Report struct {
 	// ExeSHA256 of the running agent executable: the server compares it with
 	// SHA256SUMS.txt of the official release (agents 1.0.25+, A-13).
 	ExeSHA256 string `json:"exeSha256,omitempty"`
+	// Relay: this agent is the main agent of the client network (1.0.29,
+	// relay.go): it accepts the reports of the agents behind it on a LAN port
+	// and forwards them to NetMonitor.
+	Relay *RelayState `json:"relay,omitempty"`
 }
 
 // DataDirState is reported for 7 days after a finding.
@@ -521,6 +525,10 @@ type CommandResult struct {
 // Reply is the administrator's response to a report.
 type Reply struct {
 	OK bool `json:"ok"`
+	// RelaySet: RelayPort is the administrator's choice for this agent — 0 =
+	// not a main agent, else the LAN port to accept other agents on (1.0.29).
+	RelaySet  bool `json:"relaySet,omitempty"`
+	RelayPort int  `json:"relayPort,omitempty"`
 	// ResetID: another computer reports with the same MachineID (a VM cloned
 	// together with the agent); this one must draw a new identity (1.0.18).
 	ResetID  bool   `json:"resetId,omitempty"`
@@ -639,4 +647,26 @@ type VPNAddr struct {
 	Title string `json:"title"` // "WireGuard"
 	Name  string `json:"name"`  // adapter name
 	IP    string `json:"ip"`
+}
+
+// RelayState: the listener of a main agent (1.0.29). Fingerprint is the
+// SHA-256 of its own TLS certificate: the agents behind it pin it.
+type RelayState struct {
+	Port        int         `json:"port"`
+	Listening   bool        `json:"listening"`
+	Fingerprint string      `json:"fingerprint,omitempty"`
+	Err         string      `json:"err,omitempty"`
+	Peers       []RelayPeer `json:"peers,omitempty"`
+	Forwarded   int64       `json:"forwarded"`
+	Rejected    int64       `json:"rejected"`
+	LastReject  string      `json:"lastReject,omitempty"`
+	Updates     int64       `json:"updates,omitempty"` // update files given to the agents behind it
+}
+
+// RelayPeer: a computer that sent reports through the main agent.
+type RelayPeer struct {
+	IP       string    `json:"ip"`
+	LastSeen time.Time `json:"lastSeen"`
+	Reports  int64     `json:"reports"`
+	LastErr  string    `json:"lastErr,omitempty"`
 }

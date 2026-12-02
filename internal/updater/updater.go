@@ -79,6 +79,14 @@ func VersionedName(name, ver string) string {
 
 var client = &http.Client{Timeout: 10 * time.Minute}
 
+type clientKey struct{}
+
+// WithClient: requests made with ctx use cl (an agent behind a main agent
+// downloads updates through it with the pinned TLS certificate, 1.0.29).
+func WithClient(ctx context.Context, cl *http.Client) context.Context {
+	return context.WithValue(ctx, clientKey{}, cl)
+}
+
 func get(ctx context.Context, url string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -88,7 +96,11 @@ func get(ctx context.Context, url string) (*http.Response, error) {
 	if strings.HasPrefix(url, "https://api.github.com/") {
 		req.Header.Set("Accept", "application/vnd.github+json")
 	}
-	resp, err := client.Do(req)
+	cl := client
+	if c, ok := ctx.Value(clientKey{}).(*http.Client); ok && c != nil {
+		cl = c
+	}
+	resp, err := cl.Do(req)
 	if err != nil {
 		// *url.Error repeats the (very long, signed) download URL: keep the cause only
 		var ue *neturl.Error
@@ -130,6 +142,39 @@ func Latest(ctx context.Context) (*Release, error) {
 	}
 	return &r, nil
 }
+
+// LatestVia fetches the latest release through a main agent (relay.go of
+// the agent, 1.0.29): base is its URL, ctx carries the pinned client
+// (WithClient). The main agent only passes GitHub files on: SHA256SUMS.txt is
+// still verified by the signature and every file by its checksum here.
+func LatestVia(ctx context.Context, base string) (*Release, error) {
+	resp, err := get(ctx, base+RelayLatestPath)
+	if err != nil {
+		return nil, err
+	}
+	defer resp.Body.Close()
+	var r Release
+	if err := json.NewDecoder(io.LimitReader(resp.Body, 8<<20)).Decode(&r); err != nil {
+		return nil, err
+	}
+	for i := range r.Assets {
+		u := r.Assets[i].URL
+		if !strings.HasPrefix(u, RelayAssetPath) {
+			return nil, errors.New("главный агент вернул чужую ссылку на файл обновления")
+		}
+		r.Assets[i].URL = base + u
+	}
+	return &r, nil
+}
+
+// Paths of the update relay of a main agent.
+const (
+	RelayLatestPath = "/api/v1/release/latest"
+	RelayAssetPath  = "/api/v1/release/asset/"
+)
+
+// Fetch streams an asset of a release (the main agent passes it on).
+func Fetch(ctx context.Context, a *Asset) (*http.Response, error) { return get(ctx, a.URL) }
 
 func parts(v string) []int {
 	v = strings.TrimPrefix(strings.TrimSpace(v), "v")
