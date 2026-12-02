@@ -1,0 +1,220 @@
+package agent
+
+import (
+	"bytes"
+	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"io"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
+)
+
+func freePort(t *testing.T) int {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := ln.Addr().(*net.TCPAddr).Port
+	ln.Close()
+	return p
+}
+
+// pinnedClient trusts only the certificate with fingerprint fp (as the
+// agents behind a main agent do).
+func pinnedClient(fp string) *http.Client {
+	return (&Config{Server: "https://x", Fingerprint: fp, dryRun: true}).httpClient()
+}
+
+func TestRelayForwardsWithKeyOnly(t *testing.T) {
+	t.Setenv("NM_AGENT_DIR", t.TempDir())
+	var mu sync.Mutex
+	var got []http.Header
+	var bodies [][]byte
+	nm := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		mu.Lock()
+		got, bodies = append(got, r.Header.Clone()), append(bodies, b)
+		mu.Unlock()
+		w.Write([]byte(`{"ok":true,"client":"Техноград"}`))
+	}))
+	defer nm.Close()
+	sum := sha256.Sum256(nm.Certificate().Raw)
+	cfg := &Config{Server: nm.URL, Key: "client-key", Fingerprint: hex.EncodeToString(sum[:]), dryRun: true}
+
+	rl := newRelay("main-mid")
+	rl.setConfig(cfg)
+	port := freePort(t)
+	rl.apply(port)
+	defer rl.apply(0)
+	st := rl.state()
+	if st == nil || !st.Listening || len(st.Fingerprint) != 64 || st.Err != "" {
+		t.Fatalf("relay not listening: %+v", st)
+	}
+	base := "https://127.0.0.1:" + strconv.Itoa(port)
+	cl := pinnedClient(st.Fingerprint)
+
+	post := func(key string) (int, string) {
+		req, _ := http.NewRequest("POST", base+"/api/v1/report", bytes.NewReader([]byte(`{"hostname":"PC1"}`)))
+		req.Header.Set("Authorization", "Bearer "+key)
+		req.Header.Set("X-NetMonitor-Relay", "forged")       // must be replaced
+		req.Header.Set("X-NetMonitor-Relay-Peer", "8.8.8.8") // must be replaced
+		resp, err := cl.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer resp.Body.Close()
+		b, _ := io.ReadAll(resp.Body)
+		return resp.StatusCode, string(b)
+	}
+	if code, body := post("client-key"); code != 200 || !strings.Contains(body, "Техноград") {
+		t.Fatalf("forward: %d %s", code, body)
+	}
+	mu.Lock()
+	if len(got) != 1 {
+		t.Fatalf("NetMonitor got %d requests", len(got))
+	}
+	h := got[0]
+	if h.Get("X-NetMonitor-Relay") != "main-mid" || h.Get("X-NetMonitor-Relay-Peer") != "127.0.0.1" || h.Get("Authorization") != "Bearer client-key" {
+		t.Fatalf("headers: %v", h)
+	}
+	if string(bodies[0]) != `{"hostname":"PC1"}` {
+		t.Fatalf("body changed: %s", bodies[0])
+	}
+	mu.Unlock()
+
+	if code, _ := post("wrong"); code != 403 {
+		t.Fatalf("wrong key: %d", code)
+	}
+	mu.Lock()
+	if len(got) != 1 {
+		t.Fatal("a report with a wrong key was forwarded")
+	}
+	mu.Unlock()
+	st = rl.state()
+	if st.Forwarded != 1 || st.Rejected != 1 || len(st.Peers) != 1 || st.Peers[0].IP != "127.0.0.1" || st.Peers[0].Reports != 1 {
+		t.Fatalf("state: %+v", st)
+	}
+
+	// ping answers as NetMonitor (the installer's check)
+	resp, err := cl.Get(base + "/api/v1/ping")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p map[string]interface{}
+	json.NewDecoder(resp.Body).Decode(&p)
+	resp.Body.Close()
+	if p["service"] != "NetMonitor" || p["relay"] != true {
+		t.Fatalf("ping: %v", p)
+	}
+	// only the agent files of a release are passed on
+	resp, _ = cl.Get(base + updater.RelayAssetPath + "NetMonitor-Setup-1.0.29.exe")
+	resp.Body.Close()
+	if resp.StatusCode != 404 {
+		t.Fatalf("foreign asset: %d", resp.StatusCode)
+	}
+
+	// another certificate: the agent behind refuses (pinning)
+	if _, err := pinnedClient(strings.Repeat("0", 64)).Get(base + "/api/v1/ping"); err == nil {
+		t.Fatal("pinning did not reject another certificate")
+	}
+
+	// the same certificate after a restart
+	rl.apply(0)
+	rl.apply(port)
+	if st2 := rl.state(); st2.Fingerprint != st.Fingerprint {
+		t.Fatal("the certificate changed after a restart")
+	}
+}
+
+func TestRelayNetMonitorDown(t *testing.T) {
+	t.Setenv("NM_AGENT_DIR", t.TempDir())
+	cfg := &Config{Server: "https://127.0.0.1:" + strconv.Itoa(freePort(t)), Key: "k", Fingerprint: strings.Repeat("a", 64), dryRun: true}
+	rl := newRelay("m")
+	rl.setConfig(cfg)
+	port := freePort(t)
+	rl.apply(port)
+	defer rl.apply(0)
+	cl := pinnedClient(rl.state().Fingerprint)
+	req, _ := http.NewRequest("POST", "https://127.0.0.1:"+strconv.Itoa(port)+"/api/v1/report", strings.NewReader("{}"))
+	req.Header.Set("Authorization", "Bearer k")
+	resp, err := cl.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 502 {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	if st := rl.state(); len(st.Peers) != 1 || st.Peers[0].LastErr == "" {
+		t.Fatalf("peer error not kept: %+v", st.Peers)
+	}
+}
+
+func TestRelayPortBusy(t *testing.T) {
+	t.Setenv("NM_AGENT_DIR", t.TempDir())
+	ln, err := net.Listen("tcp", ":0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	rl := newRelay("m")
+	rl.apply(ln.Addr().(*net.TCPAddr).Port)
+	if st := rl.state(); st.Listening || !strings.Contains(st.Err, "занят") {
+		t.Fatalf("busy port: %+v", st)
+	}
+	rl.apply(0)
+	if rl.state() != nil {
+		t.Fatal("state of a stopped relay")
+	}
+}
+
+func TestLanPeer(t *testing.T) {
+	for ip, want := range map[string]bool{
+		"192.168.0.5": true, "10.1.2.3": true, "172.16.0.1": true, "127.0.0.1": true, "169.254.1.1": true, "fe80::1": true,
+		"8.8.8.8": false, "1.1.1.1": false,
+	} {
+		if got := lanPeer(net.ParseIP(ip)); got != want {
+			t.Errorf("lanPeer(%s) = %v", ip, got)
+		}
+	}
+	if lanPeer(nil) {
+		t.Error("nil")
+	}
+}
+
+func TestRelayAssetNames(t *testing.T) {
+	for n, want := range map[string]bool{
+		"NetMonitorAgent-1.0.29.exe": true, "NetMonitorAgent-legacy-1.0.29.exe": true, "SHA256SUMS.txt": true, "SHA256SUMS.txt.sig": true,
+		"NetMonitor-Setup-1.0.29.exe": false, "NetMonitorAgent.zip": false, "../x": false,
+	} {
+		if relayAsset(n) != want {
+			t.Errorf("relayAsset(%q) != %v", n, want)
+		}
+	}
+}
+
+// LatestVia accepts only links to the main agent itself.
+func TestLatestViaRejectsForeignLinks(t *testing.T) {
+	var body string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { io.WriteString(w, body) }))
+	defer srv.Close()
+	ctx := updater.WithClient(context.Background(), srv.Client())
+	body = `{"tag_name":"v1.0.29","assets":[{"name":"NetMonitorAgent-1.0.29.exe","browser_download_url":"/api/v1/release/asset/NetMonitorAgent-1.0.29.exe"}]}`
+	rel, err := updater.LatestVia(ctx, srv.URL)
+	if err != nil || rel.Assets[0].URL != srv.URL+"/api/v1/release/asset/NetMonitorAgent-1.0.29.exe" {
+		t.Fatalf("%v %+v", err, rel)
+	}
+	body = `{"tag_name":"v1.0.29","assets":[{"name":"NetMonitorAgent-1.0.29.exe","browser_download_url":"https://evil.example/a.exe"}]}`
+	if _, err := updater.LatestVia(ctx, srv.URL); err == nil {
+		t.Fatal("a foreign link was accepted")
+	}
+}

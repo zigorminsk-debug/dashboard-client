@@ -36,6 +36,10 @@ type Config struct {
 	// InitChecks: «Что мониторить» chosen in the installer (--checks-off,
 	// --svc-off), sent with every report; the server applies it once.
 	InitChecks *report.InitChecks `json:"initChecks,omitempty"`
+	// RelayPort: this agent is the main agent of the network and accepts the
+	// reports of other agents on this LAN port (relay.go); 0 — it is not.
+	// Set by the administrator in NetMonitor (Reply.RelaySet).
+	RelayPort int `json:"relayPort,omitempty"`
 
 	dryRun bool // «check»: do not save the trusted fingerprint
 }

@@ -268,6 +268,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiVMOff(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "assign" && m == "POST":
 		a.apiAssignAgent(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "relay" && m == "POST":
+		a.apiAgentRelay(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "checks" && m == "POST":
 		a.apiAgentChecks(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "hw-resetpin" && m == "POST":
@@ -431,6 +433,12 @@ type agentSummary struct {
 	// that polls it (ParentVia) or else under the client's main server.
 	Parent    string `json:"parent,omitempty"`
 	ParentVia bool   `json:"parentVia,omitempty"`
+	// RelayPort / Relay: a main agent and its listener; ViaRelay: the main
+	// agent this one reports through (relay.go, 1.0.29).
+	RelayPort int                `json:"relayPort,omitempty"`
+	Relay     *report.RelayState `json:"relay,omitempty"`
+	ViaRelay  string             `json:"viaRelay,omitempty"`
+	RelayIP   string             `json:"relayIp,omitempty"` // the LAN address the agents behind it use
 }
 
 // groupAgentsLocked sets Parent of the records that are not NetMonitor Agents
@@ -469,8 +477,11 @@ func (a *App) groupAgentsLocked(list []agentSummary) {
 		if v.Source != "" || v.ClientID == "" {
 			continue
 		}
+		if v.ViaRelay != "" {
+			continue // behind a main agent: never the main one itself
+		}
 		m := main[v.ClientID]
-		if m == nil || viaN[v.ID] > viaN[m.ID] || viaN[v.ID] == viaN[m.ID] && (v.Online && !m.Online || v.Online == m.Online && v.Hostname < m.Hostname) {
+		if m == nil || v.RelayPort > 0 && m.RelayPort == 0 || (v.RelayPort > 0) == (m.RelayPort > 0) && (viaN[v.ID] > viaN[m.ID] || viaN[v.ID] == viaN[m.ID] && (v.Online && !m.Online || v.Online == m.Online && v.Hostname < m.Hostname)) {
 			main[v.ClientID] = v
 		}
 	}
@@ -483,6 +494,9 @@ func (a *App) groupAgentsLocked(list []agentSummary) {
 	for i := range list {
 		v := &list[i]
 		if v.Source == "" {
+			if v.ViaRelay != "" && v.ViaRelay != v.ID {
+				v.Parent, v.ParentVia = v.ViaRelay, true // reports through the main agent
+			}
 			continue
 		}
 		if p := via(*v); p != "" {
@@ -491,6 +505,17 @@ func (a *App) groupAgentsLocked(list []agentSummary) {
 			v.Parent = p
 		} else if m := main[v.ClientID]; m != nil {
 			v.Parent = m.ID
+		}
+	}
+	// the lists show one level: a record under an agent that is itself
+	// behind a main agent goes under the main agent
+	idx := map[string]int{}
+	for i, v := range list {
+		idx[v.ID] = i
+	}
+	for i := range list {
+		if j, ok := idx[list[i].Parent]; ok && list[j].Parent != "" && list[j].Parent != list[i].ID {
+			list[i].Parent = list[j].Parent
 		}
 	}
 }
@@ -541,6 +566,13 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		v.HWState, v.HWText = hwWorst(r.Report.Hardware), hwStateText(r.Report.Hardware)
 	}
 	v.RunsOn = a.vmHostLocked(r)
+	v.RelayPort, v.Relay = r.RelayPort, relayStateOf(r)
+	if v.Relay != nil && r.Report != nil {
+		v.RelayIP = lanAddr(r.Report.IPs)
+	}
+	if r.RelayID != "" && a.agents[r.RelayID] != nil {
+		v.ViaRelay = r.RelayID
+	}
 	return v
 }
 
@@ -1576,7 +1608,7 @@ func (a *App) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "bad json: "+err.Error())
 		return
 	}
-	reply, err := a.handleReport(key, remote, &rep)
+	reply, err := a.handleReportVia(key, remote, r.Header.Get(relayHdr), r.Header.Get(relayPeerHdr), &rep)
 	if err != nil {
 		a.mu.Lock()
 		a.noteRejectedLocked(remote, rep.Hostname, rep.AgentVersion, err.Error(), time.Now())

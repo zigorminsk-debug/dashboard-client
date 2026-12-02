@@ -503,7 +503,7 @@ views.client = {
       html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты этого клиента ещё не подключались.</div>'}</div>`;
       const free = (S.st?.agents || []).filter(x => (!x.clientId || !(S.st?.clients || []).some(k => k.id === x.clientId)) && x.online && !x.source);
       if (free.length) html += `<div class="card"><h2>Неназначенные агенты на связи</h2><div class="small muted" style="margin-bottom:6px">Эти агенты установлены с общим ключом и не привязаны ни к одному клиенту, поэтому не проверяют узлы «через агента», не сканируют сеть и не получают настройки бэкапов и служб. Если сервер этого клиента среди них — выберите клиента в колонке «Клиент».</div>${agentTable(free, true)}</div>`;
-      html += installGuide(c.agentKey, c.name, c.id);
+      html += installGuide(c.agentKey, c.name, c.id) + relayGuide(c);
     } else {
       html += `<div class="card">${eventsTable(events || [])}</div>`;
     }
@@ -851,6 +851,79 @@ function installGuide(key, clientName, clientId) {
     <div class="ig-cmds">${installCmds(key, srv)}</div>
   </div>`;
 }
+// The main agent (1.0.29, agent/relay.go): the agents of the other computers of the client
+// network report to it over the LAN and it passes everything to NetMonitor. Only it needs a
+// connection to this computer. The agents behind it pin its own certificate (/FP).
+const RELAY_PORT = 8767;
+const lanIP = ips => (ips || []).find(ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) || (ips || [])[0] || '';
+function relayCmds(a, key) {
+  const st = a.relay || a.report?.relay || {}, ip = a.relayIp || lanIP(a.report?.ips);
+  if (!st.fingerprint || !ip) return '<div class="small muted">Команда установки появится, когда главный агент пришлёт отчёт с открытым портом.</div>';
+  const srv = `https://${ip}:${st.port}`;
+  const setup = S.st?.agentInfo?.setupName || 'NetMonitorAgent-Setup.exe';
+  const args = `/VERYSILENT /SERVER=${srv} /KEY=${key} /FP=${st.fingerprint}`;
+  const cli = `"C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
+  return `<p class="small">На другом компьютере сети запустите установщик агента с этими параметрами. Агент будет передавать данные через «${esc(a.hostname)}», доступ в интернет и к NetMonitor ему не нужен (обновления он тоже получит через главного агента).</p>
+    <div class="code">${esc(setup)} ${esc(args)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setup)} ${esc(args)}">Копировать</button>
+    <p class="small muted" style="margin-top:8px">Уже установленный агент переключается на главного агента командой (от администратора):</p>
+    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>`;
+}
+// clientKey: the agent key of a client (the shared state has no keys — A-05; a workstation
+// with the «view» role gets none, then the main-agent buttons are hidden).
+const CKEY = {};
+async function clientKey(id) {
+  const c = CKEY[id];
+  if (c && Date.now() - c.at < 60e3) return c.key;
+  let key = '';
+  try { key = (await api('GET', 'clients/' + id)).client?.agentKey || ''; } catch (e) { }
+  CKEY[id] = { key, at: Date.now() };
+  return key;
+}
+function relayCard(a, sm, cl, key) {
+  if (a.source) return '';
+  const behind = (S.st?.agents || []).filter(x => x.viaRelay === a.id);
+  if (a.relayId) {
+    const m = (S.st?.agents || []).find(x => x.id === a.relayId);
+    return `<div class="card"><h2>Связь через главного агента</h2><div class="small">Этот компьютер передаёт данные через главного агента ${m ? `<a href="#/agent/${esc(m.id)}"><b>${esc(m.hostname)}</b></a>` : ''} по локальной сети (адрес ${esc(a.remoteAddr)}).</div></div>`;
+  }
+  if (!a.relayPort) {
+    return `<div class="card"><h2>Главный агент</h2><div class="small muted">Сделайте этот агент главным для сети клиента: агенты других компьютеров будут передавать данные через него по локальной сети, и доступ к NetMonitor понадобится только этому серверу.</div>
+      ${key ? `<div class="row" style="margin-top:8px"><button class="btn sm primary" id="relay-on">Сделать главным агентом</button><span class="small muted">порт в локальной сети</span><input id="relay-port" type="number" min="1024" max="65535" value="${RELAY_PORT}" style="width:90px"></div>`
+        : `<div class="small muted" style="margin-top:6px">${cl ? 'Недостаточно прав: у этого рабочего места роль «только просмотр».' : 'Сначала назначьте агенту клиента: главным может быть только агент с ключом клиента.'}</div>`}</div>`;
+  }
+  const st = a.report?.relay;
+  const state = !st ? '<span class="badge warn">ждём отчёт агента</span>'
+    : st.listening && !st.err ? `<span class="badge ok">принимает на порту ${st.port}</span>` : `<span class="badge err">не принимает</span> <span class="small errc">${esc(st.err || '')}</span>`;
+  const peers = (st?.peers || []).map(p => {
+    const ag = behind.find(x => x.remoteAddr === p.ip);
+    return `<tr><td class="mono small">${esc(p.ip)}</td><td>${ag ? `<a href="#/agent/${esc(ag.id)}">${esc(ag.hostname)}</a>` : '<span class="muted">—</span>'}</td><td class="small">${fmtTime(p.lastSeen, true)}</td><td class="small ${p.lastErr ? 'errc' : 'muted'}">${p.lastErr ? esc(p.lastErr) : 'отчётов: ' + (p.reports || 0)}</td></tr>`;
+  }).join('');
+  return `<div class="card"><h2>Главный агент ${state}</h2>
+    <div class="kv small">${st?.fingerprint ? `<div>Отпечаток</div><div class="mono copy" data-copy="${esc(st.fingerprint)}">${esc(st.fingerprint.slice(0, 32))}…</div>` : ''}
+      <div>Агентов за ним</div><div>${behind.length}</div>
+      ${st ? `<div>Передано отчётов</div><div>${st.forwarded || 0}${st.updates ? ' · обновлений: ' + st.updates : ''}</div>` : ''}
+      ${st?.rejected ? `<div>Отклонено</div><div>${st.rejected}${st.lastReject ? ` <span class="muted">(${esc(st.lastReject)})</span>` : ''}</div>` : ''}</div>
+    ${peers ? `<table class="hi-disks" style="margin-top:8px"><tr><th>Адрес</th><th>Компьютер</th><th>Последний отчёт</th><th></th></tr>${peers}</table>` : ''}
+    ${key ? `<h3>Подключить компьютер сети</h3>${relayCmds(a, key)}
+      <div class="row" style="margin-top:10px"><button class="btn sm danger" id="relay-off">Больше не главный</button></div>` : ''}
+    <div class="small muted" style="margin-top:8px">Порт открыт в брандмауэре Windows только для локальной подсети (профили «Домен» и «Частная»). Отчёты принимаются только с ключом этого клиента и только с адресов локальной сети.</div></div>`;
+}
+function bindRelay(a, done) {
+  if ($('#relay-on')) $('#relay-on').onclick = () => act(() => api('POST', `agents/${a.id}/relay`, { port: +$('#relay-port').value || RELAY_PORT }), 'Агент станет главным со следующим отчётом').then(done);
+  if ($('#relay-off')) $('#relay-off').onclick = async () => {
+    const n = (S.st?.agents || []).filter(x => x.viaRelay === a.id).length;
+    if (await confirmBox(n ? `За этим агентом ${n} агент(ов). Они перестанут выходить на связь, пока их не переключат на NetMonitor или на другого главного агента. Продолжить?` : 'Агент перестанет принимать отчёты других агентов. Продолжить?'))
+      act(() => api('POST', `agents/${a.id}/relay`, { port: 0 }), 'Готово').then(done);
+  };
+}
+// relayGuide: the client's agent tab — how to connect the other computers through the main agent.
+function relayGuide(c) {
+  const mains = (S.st?.agents || []).filter(x => x.clientId === c.id && x.relayPort);
+  if (!c.agentKey) return '';
+  if (!mains.length) return `<div class="card ig"><h2>Компьютеры без доступа к NetMonitor</h2><p class="small">Если с других компьютеров сети NetMonitor не виден, сделайте один сервер с агентом <b>главным агентом</b> (на странице сервера, блок «Главный агент»). Остальные агенты будут передавать данные через него по локальной сети.</p></div>`;
+  return mains.map(m => `<div class="card ig"><h2>Через главного агента «${esc(m.hostname)}»</h2>${relayCmds(m, c.agentKey)}</div>`).join('');
+}
+
 document.addEventListener('change', e => {
   const el = e.target.closest && e.target.closest('.ig-addr');
   if (!el) return;
@@ -872,7 +945,7 @@ function agentTable(agents, withClient) {
     const ks = kids[a.id] || [], open = AG_OPEN.has(a.id), nBad = ks.filter(bad).length;
     const tog = kind === 'main' ? `<span class="ag-tog${open ? ' open' : ''}">▸</span>` : '';
     const name = kind === 'main' ? `<a href="#/agent/${a.id}" class="ag-name" title="Открыть страницу агента"><b>${esc(a.hostname)}</b></a>`
-      : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
+      : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.viaRelay ? ' <span class="small muted">через главного агента</span>' : a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
     const sum = kind === 'main' ? ` <span class="badge ${nBad ? 'err' : 'muted'} ag-cnt" title="Оборудование и Zabbix-узлы этого клиента, которые показываются под этим агентом. Щёлкните строку, чтобы ${open ? 'свернуть' : 'развернуть'}">${open ? '▾' : '▸'} за ним: ${ks.length}${nBad ? ` · с проблемами: ${nBad}` : ''}</span>` : '';
     const cls = kind === 'main' ? 'clickable ag-main' : kind === 'kid' ? `clickable ag-kid${AG_OPEN.has(a.parent) ? '' : ' ag-hid'}` : 'clickable';
     return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td>${tog}${stateDot(a.online ? 'up' : 'down')}</td>
@@ -1280,6 +1353,8 @@ views.agent = {
       return;
     }
     const ex = agentExtras(a, r, d.backupVerdicts);
+    const ck = !a.source && cl ? await clientKey(cl.id) : '';
+    if (g !== S.gen) return;
     $('#view').innerHTML = `
       <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
@@ -1307,6 +1382,7 @@ views.agent = {
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
           ${netCard(a)}
           ${secCard(d.security, a)}
+          ${relayCard(a, sm, cl, ck)}
           <div class="card"><h2>Процессы (память)</h2><table>${(r.topProcs || []).map(p => `<tr><td>${esc(p.name)}</td><td style="text-align:right">${p.memMB.toFixed(0)} МБ</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
           ${(r.errors || []).length ? `<div class="card"><h2>Ошибки сбора</h2><div class="small pre">${esc(r.errors.join('\n'))}</div></div>` : ''}
           <div class="card"><button class="btn danger sm" id="ag-del">Удалить агента из списка</button></div>
@@ -1333,6 +1409,7 @@ views.agent = {
     if ($('#ag-watch')) $('#ag-watch').onclick = wm;
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; this.refresh(); });
+    bindRelay(a, () => this.refresh());
     $('#ag-del').onclick = async () => { if (await confirmBox('Удалить агента из списка?')) { await act(() => api('DELETE', 'agents/' + a.id), 'Удалено'); location.hash = '#/agents'; } };
   }
 };
