@@ -438,7 +438,11 @@ func (a *App) storeResultsLocked(rec *AgentRec, results []report.CommandResult) 
 		if !r.OK {
 			state = "ОШИБКА"
 		}
-		a.logLocked("info", rec.ClientID, fmt.Sprintf("Команда %s на %s %s", allowedCommands[r.Action], rec.Hostname, state), trimRunes(r.Output, 300))
+		from := ""
+		if strings.HasPrefix(r.ID, "local-") {
+			from = " (из локальной консоли главного агента)" // agent/console.go
+		}
+		a.logLocked("info", rec.ClientID, fmt.Sprintf("Команда %s на %s %s%s", allowedCommands[r.Action], rec.Hostname, state, from), trimRunes(r.Output, 300))
 	}
 }
 

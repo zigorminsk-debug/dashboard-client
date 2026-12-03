@@ -176,7 +176,8 @@ func Run(stop <-chan struct{}) error {
 	rl.setConfig(cfg)
 	rl.apply(cfg.RelayPort)
 	defer rl.apply(0)
-	inst := newInstaller() // remote installation of agents (install.go)
+	inst := newInstaller()           // remote installation of agents (install.go)
+	go consoleBridge(stop, rl, inst) // the local console (console.go)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
@@ -253,6 +254,8 @@ func Run(stop <-chan struct{}) error {
 		rep.Relay = rl.state()
 		inst.attach(rep)
 		rep.InstallBatch = true // accepts a list of computers in one command (install.go)
+		evs, evFiles := pendingConsoleEvents(time.Now())
+		rep.ConsoleEvents = evs
 		if failures > 0 {
 			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
 		}
@@ -287,6 +290,9 @@ func Run(stop <-chan struct{}) error {
 			}
 			failures = 0
 			pending = nil
+			for _, f := range evFiles {
+				os.Remove(f) // the console events are in the NetMonitor journal now
+			}
 			if rep.SecLog != nil && secLogOut == rep.SecLog {
 				secLogOut = nil
 			}

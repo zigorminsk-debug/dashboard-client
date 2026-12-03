@@ -120,7 +120,7 @@ func remoteForbidden(p, method, role string) string {
 	}
 	// operational actions of the duty administrator: check, acknowledge,
 	// "taking" an alert and diagnostics change nothing in the configuration
-	if method == "POST" && (p == "check" || p == "ack" || p == "take" || p == "diag") {
+	if method == "POST" && (p == "check" || p == "ack" || p == "take" || p == "untake" || p == "snooze" || p == "diag") {
 		return ""
 	}
 	return "недостаточно прав: у этого рабочего места роль «только просмотр»"

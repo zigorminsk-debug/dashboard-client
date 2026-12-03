@@ -1,0 +1,539 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>NetMonitor Agent — локальная консоль</title>
+<style>
+:root {
+  --bg: #0d141d; --bg2: #121b26; --card: #16212e; --card2: #1b2837; --line: #253446;
+  --text: #e3ebf3; --muted: #8a9bb0; --accent: #2ee8a5; --accent2: #1fbf86; --on-accent: #062a1d; --link: #3ef0b0;
+  --ok: #22b366; --warn: #e8a317; --err: #e5484d; --idle: #6b7a8c; --info: #3aa0ff; --r: 10px;
+}
+body.light {
+  --bg: #eef2f6; --bg2: #e4eaf1; --card: #ffffff; --card2: #f5f8fb; --line: #d8e0e9;
+  --text: #17212c; --muted: #637387; --accent: #19c98c; --accent2: #12a874; --on-accent: #04261a; --link: #0d8f61;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; height: 100%; }
+body { background: var(--bg); color: var(--text); font: 14px/1.45 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif; }
+a { color: var(--link); text-decoration: none; cursor: pointer; }
+#app { display: flex; height: 100vh; }
+.sidebar { width: 225px; flex: none; background: var(--bg2); border-right: 1px solid var(--line); display: flex; flex-direction: column; }
+.brand { padding: 16px 16px 12px; }
+.brand b { font-size: 16px; display: block; }
+.brand small { color: var(--muted); font-size: 11px; display: block; }
+nav { display: flex; flex-direction: column; padding: 6px; gap: 2px; }
+nav a { color: var(--text); padding: 9px 12px; border-radius: 8px; display: flex; align-items: center; gap: 10px; }
+nav a i { font-style: normal; width: 18px; text-align: center; opacity: .8; }
+nav a:hover { background: var(--card); }
+nav a.active { background: var(--accent); color: var(--on-accent); font-weight: 600; }
+.count { margin-left: auto; background: var(--err); color: #fff; border-radius: 10px; padding: 0 7px; font-size: 12px; min-width: 20px; text-align: center; }
+.count:empty { display: none; }
+.count.warn { background: var(--warn); color: #241a00; }
+.side-foot { margin-top: auto; padding: 12px; display: flex; flex-direction: column; gap: 6px; font-size: 12px; color: var(--muted); }
+main { flex: 1; overflow: auto; }
+#view { padding: 18px 22px 40px; max-width: 1500px; }
+h1 { font-size: 22px; margin: 0 0 14px; font-weight: 600; }
+h2 { font-size: 16px; margin: 0 0 10px; font-weight: 600; }
+h3 { font-size: 13px; margin: 14px 0 8px; color: var(--muted); font-weight: 600; text-transform: uppercase; letter-spacing: .04em; }
+.muted { color: var(--muted); } .small { font-size: 12px; } .mono { font-family: Consolas, "Cascadia Mono", monospace; }
+.errc { color: var(--err); } .okc { color: var(--ok); } .warnc { color: var(--warn); }
+.grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(280px, 1fr)); gap: 14px; margin-bottom: 14px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: var(--r); padding: 14px 16px; margin-bottom: 14px; }
+.grid .card { margin: 0; }
+.card.ok { border-left: 4px solid var(--ok); } .card.err { border-left: 4px solid var(--err); } .card.warn { border-left: 4px solid var(--warn); } .card.idle { border-left: 4px solid var(--idle); }
+.big { font-size: 18px; font-weight: 600; margin: 2px 0 4px; }
+.kv { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; }
+.kv > div:nth-child(odd) { color: var(--muted); }
+.row { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn { background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 13px; cursor: pointer; font: inherit; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+.btn.danger { border-color: var(--err); color: var(--err); }
+.btn.sm { padding: 3px 9px; font-size: 12px; }
+.btn:disabled { opacity: .5; cursor: default; }
+input, select, textarea { background: var(--bg2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 10px; font: inherit; }
+input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+label.f { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 12px; }
+label.f + input, label.f + textarea { width: 100%; }
+.badge { display: inline-block; padding: 1px 8px; border-radius: 10px; font-size: 12px; font-weight: 600; background: var(--line); }
+.badge.ok { background: var(--ok); color: #fff; } .badge.err { background: var(--err); color: #fff; } .badge.warn { background: var(--warn); color: #241a00; } .badge.info { background: var(--info); color: #fff; }
+table { width: 100%; border-collapse: collapse; }
+th, td { text-align: left; padding: 7px 8px; border-bottom: 1px solid var(--line); vertical-align: top; }
+th { color: var(--muted); font-weight: 600; font-size: 12px; white-space: nowrap; user-select: none; }
+th[data-k] { cursor: pointer; }
+th[data-k]:hover { color: var(--text); }
+th .arr { font-size: 10px; margin-left: 3px; color: var(--accent); }
+tr:hover td { background: var(--card2); }
+.prob { display: flex; gap: 12px; align-items: flex-start; padding: 10px 0; border-bottom: 1px solid var(--line); }
+.prob:last-child { border-bottom: 0; }
+.prob .ic { font-size: 18px; line-height: 1.2; }
+.prob .body { flex: 1; }
+.prob .t { font-weight: 600; }
+pre.log { background: var(--bg2); border: 1px solid var(--line); border-radius: 8px; padding: 10px; max-height: 70vh; overflow: auto; font: 12px/1.45 Consolas, "Cascadia Mono", monospace; white-space: pre-wrap; word-break: break-word; margin: 0; }
+pre.log .e { color: var(--err); } pre.log .w { color: var(--warn); }
+#toast { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 9; max-width: 460px; }
+#toast div { background: var(--card2); border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 10px 14px; border-radius: 8px; box-shadow: 0 4px 18px rgba(0,0,0,.3); }
+#toast div.err { border-left-color: var(--err); }
+.hint { background: var(--card2); border-radius: 8px; padding: 8px 12px; font-size: 12px; color: var(--muted); margin-top: 8px; }
+.dot { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-right: 6px; vertical-align: middle; }
+.dot.ok { background: var(--ok); } .dot.err { background: var(--err); } .dot.warn { background: var(--warn); } .dot.idle { background: var(--idle); }
+.empty { color: var(--muted); padding: 16px 0; text-align: center; }
+#menu-btn { display: none; }
+@media (max-width: 800px) {
+  #app { flex-direction: column; height: auto; }
+  .sidebar { width: auto; border-right: 0; border-bottom: 1px solid var(--line); }
+  nav { flex-direction: row; flex-wrap: wrap; }
+  .side-foot { display: none; }
+  main { overflow: visible; }
+  #view { padding: 12px; }
+  .tw { overflow-x: auto; }
+}
+</style>
+</head>
+<body>
+<div id="app">
+  <aside class="sidebar">
+    <div class="brand"><b>NetMonitor Agent</b><small>локальная консоль</small><small id="b-host"></small></div>
+    <nav id="nav">
+      <a data-v="overview"><i>◉</i>Обзор<span class="count" id="c-overview"></span></a>
+      <a data-v="peers"><i>⇄</i>Агенты сети<span class="count" id="c-peers"></span></a>
+      <a data-v="network"><i>⌕</i>Сеть и установка</a>
+      <a data-v="settings"><i>⚙</i>Настройки агента</a>
+      <a data-v="log"><i>☰</i>Журнал агента</a>
+    </nav>
+    <div class="side-foot">
+      <div id="f-user"></div>
+      <div>Консоль доступна только с этого компьютера. Все изменения пишутся в журнал агента и в журнал NetMonitor.</div>
+      <button class="btn sm" id="theme">◐ Тема</button>
+      <button class="btn sm danger" id="quit">⏻ Выйти из консоли</button>
+    </div>
+  </aside>
+  <main><div id="view"></div></main>
+</div>
+<div id="toast"></div>
+<script>
+'use strict';
+const $ = s => document.querySelector(s);
+const $$ = s => Array.from(document.querySelectorAll(s));
+const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+const S = { view: 'overview', st: null, scan: null, log: null, sorts: {}, logQ: '', logN: 400, form: null };
+try { S.sorts = JSON.parse(localStorage.getItem('nmc-sorts') || '{}') || {}; } catch (e) { S.sorts = {}; }
+if (localStorage.getItem('nmc-theme') === 'light') document.body.classList.add('light');
+
+async function api(method, path, body) {
+  const opt = { method, headers: {} };
+  if (method === 'POST') {
+    opt.headers['Content-Type'] = 'application/json';
+    opt.headers['X-NetMonitor-Console'] = '1';
+    opt.body = JSON.stringify(body || {});
+  }
+  const r = await fetch('/api/' + path, opt);
+  let j = {};
+  try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
+  return j;
+}
+function toast(msg, err) {
+  const d = document.createElement('div');
+  if (err) d.className = 'err';
+  d.textContent = msg;
+  $('#toast').appendChild(d);
+  setTimeout(() => d.remove(), err ? 9000 : 5000);
+}
+async function act(fn, ok) {
+  try { const r = await fn(); toast((r && r.message) || ok || 'Готово'); await refresh(); return r; }
+  catch (e) { toast(e.message, true); return null; }
+}
+function fmtTime(s) {
+  if (!s || s.startsWith('0001')) return '—';
+  const d = new Date(s);
+  const now = new Date();
+  const p = n => String(n).padStart(2, '0');
+  const t = p(d.getHours()) + ':' + p(d.getMinutes());
+  return d.toDateString() === now.toDateString() ? t : p(d.getDate()) + '.' + p(d.getMonth() + 1) + ' ' + t;
+}
+function ago(s) {
+  if (!s || s.startsWith('0001')) return '—';
+  const sec = Math.max(0, (Date.now() - new Date(s).getTime()) / 1000);
+  if (sec < 60) return Math.round(sec) + ' с назад';
+  if (sec < 3600) return Math.round(sec / 60) + ' мин назад';
+  if (sec < 86400) return Math.round(sec / 3600) + ' ч назад';
+  return Math.round(sec / 86400) + ' дн назад';
+}
+function uptime(sec) {
+  if (!sec) return '—';
+  const d = Math.floor(sec / 86400), h = Math.floor(sec % 86400 / 3600);
+  return d ? d + ' дн ' + h + ' ч' : h + ' ч ' + Math.floor(sec % 3600 / 60) + ' мин';
+}
+const SVC = { running: 'работает', stopped: 'остановлена', pending: 'запускается / останавливается', 'not installed': 'не установлена' };
+const CMDS = { refresh: 'Обновить данные', 'update-agent': 'Обновить агента', 'flush-dns': 'Сбросить кэш DNS', 'clean-temp': 'Очистить временные файлы',
+  reboot: 'Перезагрузить (через 2 мин)', 'reboot-cancel': 'Отменить перезагрузку', 'service-restart': 'Перезапустить службу…', 'service-start': 'Запустить службу…', 'service-stop': 'Остановить службу…' };
+const STAGE = { queued: ['warn', 'ждёт отчёта агента'], sent: ['info', 'передана, ждём результат'], done: ['ok', 'выполнена'], expired: ['err', 'не доставлена'] };
+const ISTAGE = { pending: 'в очереди', download: 'скачивание установщика', copy: 'копирование', start: 'запуск', wait: 'установка', installed: 'установлен, ждём первый отчёт', error: 'ошибка' };
+
+// ---- sortable tables: click a header — ascending, descending, off ----
+function sortTable(id, cols, rows, rowHTML, empty) {
+  const s = S.sorts[id];
+  let list = rows.slice();
+  if (s && cols.find(c => c.k === s.k)) {
+    const col = cols.find(c => c.k === s.k);
+    const val = col.v || (r => r[col.k]);
+    list.sort((a, b) => {
+      let x = val(a), y = val(b);
+      if (x == null) x = ''; if (y == null) y = '';
+      const r = (typeof x === 'number' && typeof y === 'number') ? x - y : String(x).localeCompare(String(y), 'ru', { numeric: true });
+      return s.d === 'desc' ? -r : r;
+    });
+  }
+  const head = cols.map(c => c.k ? `<th data-k="${c.k}" data-t="${id}" title="Сортировать">${esc(c.t)}${s && s.k === c.k ? `<span class="arr">${s.d === 'desc' ? '▼' : '▲'}</span>` : ''}</th>` : `<th>${esc(c.t || '')}</th>`).join('');
+  return `<div class="tw"><table id="${id}"><thead><tr>${head}</tr></thead><tbody>${list.length ? list.map(rowHTML).join('') : `<tr><td colspan="${cols.length}" class="empty">${esc(empty || 'Пусто')}</td></tr>`}</tbody></table></div>`;
+}
+document.addEventListener('click', e => {
+  const th = e.target.closest('th[data-k]');
+  if (!th) return;
+  const id = th.dataset.t, k = th.dataset.k, s = S.sorts[id];
+  S.sorts[id] = !s || s.k !== k ? { k, d: 'asc' } : s.d === 'asc' ? { k, d: 'desc' } : null;
+  if (!S.sorts[id]) delete S.sorts[id];
+  localStorage.setItem('nmc-sorts', JSON.stringify(S.sorts));
+  render();
+});
+
+// ---- data ----
+async function refresh() {
+  try {
+    S.st = await api('GET', 'state');
+    if (S.view === 'network') S.scan = await api('GET', 'scan');
+  } catch (e) {
+    $('#view').innerHTML = `<div class="card err"><h2>Консоль недоступна</h2><div>${esc(e.message)}</div><div class="hint">Окно консоли закрыто или адрес устарел. Запустите консоль заново: ярлык «NetMonitor Agent — локальная консоль» или «NetMonitorAgent.exe console».</div></div>`;
+    S.st = null;
+    return;
+  }
+  render();
+}
+function peers() { return (S.st && S.st.bridge && S.st.bridge.peers) || []; }
+function relay() { return S.st && S.st.bridge && S.st.bridge.relay; }
+function peerState(p) {
+  if (p.lastErr) return ['err', 'ошибка'];
+  if (Date.now() - new Date(p.lastSeen).getTime() > 10 * 60000) return ['idle', 'молчит'];
+  return ['ok', 'на связи'];
+}
+function commands() {
+  const b = (S.st && S.st.bridge && S.st.bridge.commands) || [];
+  return b.concat((S.st && S.st.queued) || []);
+}
+
+// ---- views ----
+const views = {};
+views.overview = () => {
+  const st = S.st, c = st.config || {}, l = st.link || {}, r = relay();
+  const linkOK = l.lastTry && !l.failures && l.lastOk;
+  const linkCard = `<div class="card ${!c.server ? 'err' : linkOK ? 'ok' : l.failures ? 'err' : 'idle'}"><div class="muted small">Связь с NetMonitor</div>
+    <div class="big">${!c.server ? 'не настроена' : linkOK ? 'есть' : l.failures ? 'нет связи' : 'ещё не проверялась'}</div>
+    <div class="kv small"><div>Адрес</div><div class="mono">${esc(c.server || '—')}</div>
+      <div>Последний отчёт</div><div>${l.lastOk ? fmtTime(l.lastOk) + ' (' + ago(l.lastOk) + ')' : '—'}</div>
+      ${l.failures ? `<div>Ошибок подряд</div><div class="errc">${l.failures}</div>` : ''}</div>
+    <div class="row" style="margin-top:8px"><button class="btn sm primary" data-fix="check">Проверить связь</button><button class="btn sm" data-go="settings">Настройки</button></div></div>`;
+  const svcCard = `<div class="card ${st.service === 'running' ? 'ok' : 'err'}"><div class="muted small">Служба NetMonitorAgent</div>
+    <div class="big">${esc(SVC[st.service] || st.service)}</div>
+    <div class="kv small"><div>Версия агента</div><div>${esc((st.bridge && st.bridge.version) || (l.version) || st.version)}</div>
+      <div>Работает с</div><div>${l.started ? fmtTime(l.started) : '—'}</div></div>
+    <div class="row" style="margin-top:8px">${st.service === 'running' ? '<button class="btn sm" data-fix="svc-restart">⟳ Перезапустить</button><button class="btn sm danger" data-svc="stop">■ Остановить</button>' : st.service !== 'not installed' ? '<button class="btn sm primary" data-fix="svc-start">▶ Запустить</button>' : ''}</div></div>`;
+  const ps = peers();
+  const bad = ps.filter(p => peerState(p)[0] !== 'ok').length;
+  const relayCard = !c.relayPort ? `<div class="card idle"><div class="muted small">Главный агент</div><div class="big">нет</div><div class="small muted">Этот агент не главный. Сделать главным — в NetMonitor на странице агента. Настройки и связь этого компьютера консоль показывает и так.</div></div>`
+    : `<div class="card ${!r ? 'idle' : r.listening && !r.err ? (bad ? 'warn' : 'ok') : 'err'}"><div class="muted small">Главный агент · порт ${c.relayPort}</div>
+      <div class="big">${!r ? 'нет данных от службы' : r.listening && !r.err ? 'принимает отчёты' : 'не принимает'}</div>
+      <div class="kv small"><div>Агентов сети</div><div>${ps.length}${bad ? ` <span class="warnc">(с проблемами: ${bad})</span>` : ''}</div>
+        ${r ? `<div>Передано отчётов</div><div>${r.forwarded || 0}${r.updates ? ' · обновлений: ' + r.updates : ''}</div>` : ''}
+        ${r && r.rejected ? `<div>Отклонено</div><div>${r.rejected}</div>` : ''}
+        ${r && r.err ? `<div>Ошибка</div><div class="errc">${esc(r.err)}</div>` : ''}</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-go="peers">Агенты сети</button><button class="btn sm" data-fix="firewall" title="Правило брандмауэра Windows для порта главного агента: только локальная подсеть, профили «Домен» и «Частная»">Открыть порт в брандмауэре</button></div></div>`;
+  const hostCard = `<div class="card"><div class="muted small">Этот компьютер</div><div class="big">${esc(st.host)}</div>
+    <div class="kv small"><div>Сети</div><div class="mono">${esc((st.nets || []).join(', ') || '—')}</div>
+      ${r && r.nets && r.nets.length ? `<div>Профили</div><div>${r.nets.map(n => `${esc(n.alias)}: <span class="${n.category === 'Public' ? 'warnc' : ''}">${esc(n.category === 'Public' ? 'общественная' : n.category === 'Private' ? 'частная' : n.category === 'DomainAuthenticated' ? 'домен' : n.category)}</span>`).join('<br>')}</div>` : ''}
+      <div>Папка данных</div><div class="mono">${esc(st.dir)}</div></div></div>`;
+  const probs = st.problems || [];
+  const icon = { err: '🔴', warn: '🟠', info: 'ℹ️' };
+  const plist = probs.length ? probs.map(p => `<div class="prob"><div class="ic">${icon[p.sev] || '•'}</div><div class="body"><div class="t">${esc(p.title)}</div>${p.text ? `<div class="small muted">${esc(p.text)}</div>` : ''}</div>
+      ${p.fix ? `<button class="btn sm ${p.sev === 'err' ? 'primary' : ''}" data-fix="${esc(p.fix)}" data-arg="${esc(p.arg || '')}">${esc(p.label || 'Исправить')}</button>` : ''}</div>`).join('')
+    : '<div class="prob"><div class="ic">🟢</div><div class="body"><div class="t">Проблем не найдено</div><div class="small muted">Агент на связи с NetMonitor' + (c.relayPort ? ', агенты сети передают отчёты' : '') + '.</div></div></div>';
+  return `<h1>Обзор</h1><div class="grid">${linkCard}${svcCard}${relayCard}${hostCard}</div>
+    <div class="card"><h2>Что исправить</h2>${plist}</div>
+    <div id="check-out"></div>`;
+};
+
+views.peers = () => {
+  const c = S.st.config || {};
+  if (!c.relayPort) return `<h1>Агенты сети</h1><div class="card idle"><h2>Этот агент не главный</h2><div class="small muted">Агенты других компьютеров передают данные через главного агента. Сделайте этот агент главным в NetMonitor (страница агента → «Сделать главным агентом»), и здесь появятся агенты сети, команды им и их ошибки. Установить агентов можно на вкладке «Сеть и установка» после этого.</div></div>`;
+  const cols = [
+    { k: 'st', t: 'Состояние', v: p => peerState(p)[0] === 'ok' ? 2 : peerState(p)[0] === 'idle' ? 1 : 0 },
+    { k: 'host', t: 'Компьютер', v: p => p.host || '' }, { k: 'ip', t: 'Адрес', v: p => p.ip.split('.').map(x => x.padStart(3, '0')).join('.') },
+    { k: 'version', t: 'Версия' }, { k: 'lastSeen', t: 'Последний отчёт' }, { k: 'reports', t: 'Отчётов', v: p => p.reports || 0 },
+    { k: 'cpu', t: 'ЦП', v: p => p.cpu || 0 }, { k: 'memPct', t: 'Память', v: p => p.memPct || 0 },
+    { k: 'minFreePct', t: 'Мин. свободно', v: p => p.minFreeDisk ? p.minFreePct : 999 }, { k: 'stopped', t: 'Остановл. служб', v: p => p.stopped || 0 },
+    { k: 'uptimeSec', t: 'Работает', v: p => p.uptimeSec || 0 }, { t: 'Действия' }];
+  const row = p => {
+    const s = peerState(p);
+    const err = p.lastErr || (p.errors || []).join('; ');
+    return `<tr><td><span class="dot ${s[0]}"></span>${s[1]}</td><td><b>${esc(p.host || '—')}</b>${p.os ? `<div class="small muted">${esc(p.os)}</div>` : ''}${err ? `<div class="small errc">${esc(err)}</div>` : ''}${p.pendingReboot ? '<div class="small warnc">ждёт перезагрузки</div>' : ''}</td>
+      <td class="mono small">${esc(p.ip)}</td><td class="small">${esc(p.version || '—')}</td><td class="small">${fmtTime(p.lastSeen)}<div class="muted">${ago(p.lastSeen)}</div></td><td class="small">${p.reports || 0}</td>
+      <td class="small">${p.version ? Math.round(p.cpu || 0) + '%' : '—'}</td><td class="small">${p.version ? Math.round(p.memPct || 0) + '%' : '—'}</td>
+      <td class="small ${p.minFreeDisk && p.minFreePct < 10 ? 'errc' : ''}">${p.minFreeDisk ? esc(p.minFreeDisk) + ' ' + Math.round(p.minFreePct) + '%' : '—'}</td>
+      <td class="small ${p.stopped ? 'warnc' : ''}">${p.version ? p.stopped || 0 : '—'}</td><td class="small">${uptime(p.uptimeSec)}</td>
+      <td><div class="row"><select data-cmd-ip="${esc(p.ip)}" ${p.version && !p.commandsEnabled ? 'disabled title="На этом компьютере запрещены удалённые команды"' : ''}><option value="">Команда…</option>${Object.keys(CMDS).map(k => `<option value="${k}">${esc(CMDS[k])}</option>`).join('')}</select>
+        <button class="btn sm" data-reinstall="${esc(p.ip)}" title="Переустановить агента на этом компьютере через сеть (ADMIN$ и WMI): он снова будет передавать отчёты через этот главный агент">⬇ Переустановить</button></div></td></tr>`;
+  };
+  const cc = commands();
+  const ccols = [{ k: 'at', t: 'Время' }, { k: 'host', t: 'Агент', v: x => (x.host || '') + x.ip }, { k: 'action', t: 'Команда', v: x => CMDS[x.action] || x.action },
+    { k: 'user', t: 'Кто' }, { k: 'stage', t: 'Состояние' }, { k: 'output', t: 'Результат' }, { t: '' }];
+  const crow = x => {
+    const sg = STAGE[x.stage] || ['', x.stage];
+    const res = x.stage === 'done' ? `<span class="${x.ok ? 'okc' : 'errc'}">${x.ok ? '✔' : '✖'}</span> ${esc(x.output || '')}` : esc(x.output || '');
+    return `<tr><td class="small">${fmtTime(x.at)}</td><td class="small">${esc(x.host || '')} <span class="mono muted">${esc(x.ip)}</span></td><td class="small">${esc((CMDS[x.action] || x.action).replace('…', ''))}${x.arg ? ' «' + esc(x.arg) + '»' : ''}</td>
+      <td class="small muted">${esc(x.user || '')}</td><td><span class="badge ${sg[0]}">${esc(sg[1])}</span></td><td class="small" style="white-space:pre-wrap">${res}</td>
+      <td>${x.stage === 'queued' ? `<button class="btn sm" data-cancel="${esc(x.id)}">Отменить</button>` : ''}</td></tr>`;
+  };
+  return `<h1>Агенты сети</h1>
+    <div class="card"><h2>Компьютеры, которые передают отчёты через этот главный агент</h2>
+      ${sortTable('t-peers', cols, peers(), row, S.st.bridgeAlive || S.st.bridge ? 'Пока ни один агент сети не передавал отчёты через этот главный агент. Установите агентов: вкладка «Сеть и установка».' : 'Служба агента не передаёт данные консоли — запустите или перезапустите её на вкладке «Обзор».')}
+      <div class="hint">Команда передаётся агенту с его следующим отчётом (обычно в течение минуты) и выполняется, только если на том компьютере разрешены удалённые команды. Не доставленная за 30 минут команда отменяется. Агент, который молчит или передаёт отчёты не сюда, можно переустановить через сеть — кнопка «⬇ Переустановить» (нужна учётная запись администратора того компьютера).</div></div>
+    <div class="card"><h2>Команды из консоли</h2>${sortTable('t-cmds', ccols, cc, crow, 'Команд ещё не было')}</div>`;
+};
+
+views.network = () => {
+  const sc = S.scan || { devices: [], running: false };
+  const known = {};
+  peers().forEach(p => { known[p.ip] = p; });
+  const cols = [{ t: '' }, { k: 'ip', t: 'Адрес', v: d => d.ip.split('.').map(x => x.padStart(3, '0')).join('.') }, { k: 'name', t: 'Имя' }, { k: 'vendor', t: 'Производитель', v: d => d.vendor || d.mac || '' },
+    { k: 'kind', t: 'Что это', v: d => kind(d) }, { k: 'agent', t: 'Агент', v: d => known[d.ip] ? 1 : 0 }, { k: 'ms', t: 'Пинг', v: d => d.ms || 0 }];
+  const row = d => {
+    const p = known[d.ip];
+    return `<tr><td><input type="checkbox" data-pick="${esc(d.ip)}" ${S.picked && S.picked[d.ip] ? 'checked' : ''}></td><td class="mono small">${esc(d.ip)}</td><td>${esc(d.name || '—')}</td>
+      <td class="small">${esc(d.vendor || '')}<div class="mono muted">${esc(d.mac || '')}</div></td><td class="small">${esc(kind(d))}</td>
+      <td class="small">${p ? `<span class="okc">✔ через этот главный</span>${p.host ? ' · ' + esc(p.host) : ''}` : d.smb ? '<span class="muted">нет отчётов сюда</span>' : '<span class="muted">—</span>'}</td><td class="small">${d.ms ? d.ms.toFixed(1) + ' мс' : 'ARP'}</td></tr>`;
+  };
+  const ins = S.st.installs || [];
+  const icol = [{ k: 'target', t: 'Компьютер' }, { k: 'stage', t: 'Этап' }, { k: 'error', t: 'Ошибка / подсказка' }, { k: 'at', t: 'Время' }];
+  const irow = j => `<tr><td class="mono">${esc(j.target)}</td><td><span class="badge ${j.stage === 'error' ? 'err' : j.stage === 'installed' ? 'ok' : 'info'}">${esc(ISTAGE[j.stage] || j.stage)}</span></td>
+    <td class="small">${j.error ? `<div class="errc">${esc(j.error)}</div>` : ''}${j.hint ? `<div class="muted">${esc(j.hint)}</div>` : ''}</td><td class="small">${fmtTime(j.at)}</td></tr>`;
+  const f = S.form || {};
+  return `<h1>Сеть и установка агентов</h1>
+    <div class="card"><h2>Установить или переустановить агента на компьютеры сети</h2>
+      ${!(S.st.config || {}).relayPort ? '<div class="hint">Установка через консоль работает на главном агенте: новые агенты передают отчёты через него. Сначала сделайте этот агент главным в NetMonitor.</div>' : ''}
+      <label class="f">Компьютеры — IP-адреса или имена, через запятую или с новой строки (отметьте их в списке ниже)</label>
+      <textarea id="i-targets" rows="2" placeholder="192.168.1.20, 192.168.1.21, BUH-PC">${esc(f.targets || '')}</textarea>
+      <div class="row" style="margin-top:6px"><div style="flex:1;min-width:200px"><label class="f">Учётная запись администратора тех компьютеров</label><input id="i-user" placeholder="DOMAIN\\admin или .\\Администратор" value="${esc(f.user || '')}" autocomplete="off"></div>
+        <div style="flex:1;min-width:200px"><label class="f">Пароль (не сохраняется, только на время установки)</label><input id="i-pass" type="password" autocomplete="new-password"></div></div>
+      <div class="row" style="margin-top:10px"><button class="btn primary" id="i-go">⬇ Установить / переустановить</button>
+        <span class="small muted">Установщик скачивается с GitHub (подпись проверяется), копируется в ADMIN$ и запускается через WMI. Уже установленный агент обновляется и переключается на этот главный агент. Одновременно — 3 компьютера.</span></div>
+      ${ins.length ? `<h3>Ход установки</h3>${sortTable('t-inst', icol, ins, irow)}` : ''}
+      <div class="hint">Нужно: на компьютере открыт общий доступ к файлам (порт 445, ADMIN$) и WMI; учётная запись — администратор этого компьютера (локальной учётной записи мешает UAC — используйте доменную или встроенного «Администратора»).</div></div>
+    <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Устройства локальной сети</h2>
+      <div class="row">${sc.at ? `<span class="small muted">сканирование ${fmtTime(sc.at)}${sc.nets && sc.nets.length ? ' · ' + esc(sc.nets.join(', ')) : ''}</span>` : ''}<button class="btn sm" id="pick-smb" title="Отметить компьютеры с общим доступом к файлам (порт 445), которые не передают отчёты через этот главный агент">Отметить Windows без агента</button><button class="btn sm primary" id="scan" ${sc.running ? 'disabled' : ''}>${sc.running ? 'Сканирование…' : '⌕ Сканировать сеть'}</button></div></div>
+      ${sc.devices.length || sc.running || sc.at ? sortTable('t-scan', cols, sc.devices, row, sc.running ? 'Идёт сканирование (до минуты)…' : 'Устройств не найдено') : '<div class="empty">Нажмите «Сканировать сеть»: консоль найдёт компьютеры и устройства в сетях этого компьютера и покажет, на каких уже есть агент.</div>'}</div>`;
+};
+function kind(d) {
+  if (d.hw === 'esxi') return 'ESXi ' + (d.hwProduct || '');
+  if (d.hw === 'redfish') return 'BMC ' + (d.hwProduct || '');
+  if (d.snmp === 'ups') return 'ИБП ' + (d.snmpProduct || '');
+  if (d.snmp === 'printer') return 'Принтер ' + (d.snmpProduct || '');
+  if (d.smb) return 'Windows / общие файлы';
+  if (d.zabbix) return 'Zabbix-агент';
+  return '';
+}
+
+views.settings = () => {
+  const c = S.st.config || {}, st = S.st;
+  return `<h1>Настройки агента</h1>
+    ${st.configError ? `<div class="card err">Файл настроек не читается: ${esc(st.configError)}</div>` : ''}
+    <div class="card"><h2>Подключение к NetMonitor</h2>
+      <label class="f">Адрес NetMonitor</label><input id="s-server" value="${esc(c.server || '')}" placeholder="https://26.1.2.3:8766">
+      <label class="f">Ключ агента ${c.keySet ? `(сейчас: ${esc(c.keyHint || 'задан')})` : '<span class="errc">(не задан)</span>'}</label><input id="s-key" placeholder="${c.keySet ? 'оставьте пустым, чтобы не менять' : 'ключ из NetMonitor: «Агенты» → «Установка агента»'}" autocomplete="off">
+      <label class="f">Отпечаток сертификата NetMonitor (SHA-256; пусто — принять при первом подключении)</label><input id="s-fp" class="mono" value="${esc(c.fingerprint || '')}">
+      <label class="f">Имя компьютера в NetMonitor (пусто — имя Windows)</label><input id="s-name" value="${esc(c.name || '')}">
+      <label class="row" style="margin-top:12px"><input type="checkbox" id="s-cmds" ${c.allowCommands ? 'checked' : ''}> Разрешить удалённые команды администратора (перезапуск служб, очистка, перезагрузка; только по TLS)</label>
+      <div class="row" style="margin-top:14px"><button class="btn" id="s-check">Проверить связь с этими настройками</button><button class="btn primary" id="s-save">Сохранить и перезапустить службу</button></div>
+      <div id="check-out"></div>
+      <div class="hint">При смене адреса без нового отпечатка сертификат нового сервера будет принят при первом подключении. Проверка отправляет один короткий отчёт и ничего не сохраняет.</div></div>
+    <div class="grid"><div class="card"><h2>Служба</h2><div class="big">${esc(SVC[st.service] || st.service)}</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-svc="start">▶ Запустить</button><button class="btn sm" data-svc="restart">⟳ Перезапустить</button><button class="btn sm danger" data-svc="stop">■ Остановить</button></div></div>
+    <div class="card"><h2>Задаётся в NetMonitor</h2><div class="kv small">
+      <div>Главный агент</div><div>${c.relayPort ? 'да, порт ' + c.relayPort : 'нет'}</div>
+      <div>Интервал отчётов</div><div>${c.interval || '—'} с</div>
+      <div>Автообновление</div><div>${c.autoUpdate ? 'включено' : 'выключено'}</div>
+      <div>Резервные серверы</div><div class="mono">${esc((c.failover || []).join(', ') || '—')}</div>
+      <div>Удалённые команды</div><div>${c.commandsAllowed ? 'разрешены' : 'запрещены' + (c.allowCommands ? ' (нужен https)' : '')}</div></div>
+      <div class="hint">Эти настройки NetMonitor присылает агенту сам; изменить их — в NetMonitor на странице агента.</div></div></div>`;
+};
+
+views.log = () => {
+  const lines = (S.log && S.log.lines) || [];
+  const cls = l => /ошибк|не удалось|error|failed|отклон|ВНИМАНИЕ/i.test(l) ? 'e' : /предупр|warning|нет связи|молчит/i.test(l) ? 'w' : '';
+  return `<h1>Журнал агента</h1><div class="card"><div class="row" style="margin-bottom:10px">
+      <input id="l-q" placeholder="Фильтр: ошибка, главный агент, 192.168…" value="${esc(S.logQ)}" style="flex:1;min-width:220px">
+      <select id="l-n">${[200, 400, 1000, 2000].map(n => `<option ${S.logN === n ? 'selected' : ''}>${n}</option>`).join('')}</select>
+      <button class="btn sm" id="l-reload">⟳ Обновить</button></div>
+    <pre class="log" id="l-pre">${lines.length ? lines.map(l => `<span class="${cls(l)}">${esc(l)}</span>`).join('\n') : 'Пусто'}</pre>
+    <div class="small muted" style="margin-top:6px">${esc((S.log && S.log.path) || '')} · новые записи внизу</div></div>`;
+};
+
+async function loadLog() {
+  try { S.log = await api('GET', 'log?n=' + S.logN + '&q=' + encodeURIComponent(S.logQ)); } catch (e) { toast(e.message, true); }
+  if (S.view === 'log') { render(); const p = $('#l-pre'); if (p) p.scrollTop = p.scrollHeight; }
+}
+
+// ---- render & events ----
+function keepForm() {
+  if ($('#i-targets')) S.form = { targets: $('#i-targets').value, user: $('#i-user').value };
+}
+function render() {
+  if (!S.st) return;
+  const busy = document.activeElement && ['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement.tagName) && $('#view').contains(document.activeElement);
+  if (busy && S.rendered === S.view) { counts(); return; } // do not disturb typing
+  keepForm();
+  const out = $('#check-out') ? $('#check-out').innerHTML : '';
+  $('#view').innerHTML = views[S.view]();
+  if (out && $('#check-out')) $('#check-out').innerHTML = out;
+  S.rendered = S.view;
+  $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.v === S.view));
+  $('#b-host').textContent = S.st.host + ' · ' + S.st.version;
+  $('#f-user').textContent = S.st.user ? 'Пользователь: ' + S.st.user : '';
+  counts();
+  bind();
+}
+function counts() {
+  const pr = S.st.problems || [];
+  const e = pr.filter(p => p.sev === 'err').length, w = pr.filter(p => p.sev === 'warn').length;
+  const c = $('#c-overview');
+  c.textContent = e || w || '';
+  c.className = 'count' + (e ? '' : ' warn');
+  const bad = peers().filter(p => peerState(p)[0] !== 'ok').length;
+  $('#c-peers').textContent = bad || '';
+}
+function go(v) {
+  S.view = v;
+  location.hash = v;
+  if (v === 'log') loadLog();
+  if (v === 'network') api('GET', 'scan').then(s => { S.scan = s; render(); }).catch(() => {});
+  render();
+}
+function formCfg() {
+  return { server: $('#s-server').value, key: $('#s-key').value, fingerprint: $('#s-fp').value, name: $('#s-name').value, allowCommands: $('#s-cmds').checked };
+}
+function showCheck(r) {
+  const el = $('#check-out');
+  const html = `<div class="card ${r.ok ? 'ok' : 'err'}" style="margin-top:12px"><b>${r.ok ? '✔ Связь есть' : '✖ Нет связи'}</b> <span class="mono small muted">${esc(r.server || '')}</span><div class="small" style="margin-top:4px;white-space:pre-wrap">${esc(r.hint)}</div></div>`;
+  if (el) el.innerHTML = html; else toast(r.hint, !r.ok);
+}
+async function fix(kind, arg) {
+  switch (kind) {
+    case 'settings': return go('settings');
+    case 'peers': return go('peers');
+    case 'network':
+      S.form = Object.assign({}, S.form, arg ? { targets: arg } : {});
+      return go('network');
+    case 'check': {
+      toast('Проверка связи…');
+      try { showCheck(await api('POST', 'check', {})); } catch (e) { toast(e.message, true); }
+      return refresh();
+    }
+    case 'svc-start': return act(() => api('POST', 'service', { action: 'start' }), 'Служба запущена');
+    case 'svc-restart': return act(() => api('POST', 'service', { action: 'restart' }), 'Служба перезапущена');
+    case 'firewall': return act(() => api('POST', 'firewall', {}));
+    case 'netprivate':
+      if (!confirm('Сделать сеть «' + arg + '» частной? Так делают в офисной сети за маршрутизатором; в общественной сети (кафе, гостиница) этого делать нельзя.')) return;
+      return act(() => api('POST', 'netprivate', { alias: arg }));
+  }
+}
+function bind() {
+  $$('[data-fix]').forEach(b => b.onclick = () => fix(b.dataset.fix, b.dataset.arg));
+  $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
+  $$('[data-svc]').forEach(b => b.onclick = () => {
+    if (b.dataset.svc === 'stop' && !confirm('Остановить службу агента? Этот компьютер и агенты сети за ним пропадут из NetMonitor, пока служба не запущена.')) return;
+    act(() => api('POST', 'service', { action: b.dataset.svc }));
+  });
+  $$('[data-cmd-ip]').forEach(s => s.onchange = async () => {
+    const a = s.value, ip = s.dataset.cmdIp;
+    s.value = '';
+    if (!a) return;
+    let arg = '';
+    if (a.startsWith('service-')) {
+      arg = prompt('Имя службы Windows (как в services.msc → «Имя службы»), например Spooler:', '');
+      if (!arg) return;
+    }
+    if (a === 'reboot' && !confirm('Перезагрузить компьютер ' + ip + ' через 2 минуты? Пользователи увидят предупреждение.')) return;
+    act(() => api('POST', 'peer', { ip, action: a, arg }));
+  });
+  $$('[data-cancel]').forEach(b => b.onclick = () => act(() => api('POST', 'peer-cancel', { id: b.dataset.cancel }), 'Команда отменена'));
+  $$('[data-reinstall]').forEach(b => b.onclick = () => fix('network', b.dataset.reinstall));
+  if ($('#s-check')) $('#s-check').onclick = async () => {
+    $('#check-out').innerHTML = '<div class="hint">Проверка связи…</div>';
+    try { showCheck(await api('POST', 'check', formCfg())); } catch (e) { $('#check-out').innerHTML = ''; toast(e.message, true); }
+  };
+  if ($('#s-save')) $('#s-save').onclick = async () => {
+    const body = Object.assign(formCfg(), { restart: true });
+    const r = await act(() => api('POST', 'config', body));
+    if (r) { S.rendered = ''; render(); }
+  };
+  if ($('#scan')) $('#scan').onclick = async () => {
+    try { await api('POST', 'scan', {}); S.scan = Object.assign({}, S.scan || { devices: [] }, { running: true }); render(); pollScan(); } catch (e) { toast(e.message, true); }
+  };
+  $$('[data-pick]').forEach(cb => cb.onchange = () => {
+    S.picked = S.picked || {};
+    if (cb.checked) S.picked[cb.dataset.pick] = 1; else delete S.picked[cb.dataset.pick];
+    syncTargets();
+  });
+  if ($('#pick-smb')) $('#pick-smb').onclick = () => {
+    const known = {};
+    peers().forEach(p => { known[p.ip] = 1; });
+    S.picked = {};
+    ((S.scan && S.scan.devices) || []).forEach(d => { if (d.smb && !known[d.ip]) S.picked[d.ip] = 1; });
+    $$('[data-pick]').forEach(cb => { cb.checked = !!S.picked[cb.dataset.pick]; });
+    syncTargets();
+  };
+  if ($('#i-go')) $('#i-go').onclick = async () => {
+    const targets = $('#i-targets').value.split(/[\s,;]+/).filter(Boolean);
+    if (!targets.length) return toast('Укажите компьютеры', true);
+    const user = $('#i-user').value.trim();
+    if (!user) return toast('Укажите учётную запись администратора', true);
+    const r = await act(() => api('POST', 'install', { targets, user, password: $('#i-pass').value }));
+    if (r) { $('#i-pass').value = ''; S.picked = {}; S.form = { targets: '', user }; S.rendered = ''; render(); }
+  };
+  if ($('#l-reload')) $('#l-reload').onclick = loadLog;
+  if ($('#l-n')) $('#l-n').onchange = () => { S.logN = +$('#l-n').value; loadLog(); };
+  if ($('#l-q')) $('#l-q').onkeydown = e => { if (e.key === 'Enter') { S.logQ = $('#l-q').value; loadLog(); } };
+}
+function syncTargets() {
+  const t = $('#i-targets');
+  if (!t) return;
+  const typed = t.value.split(/[\s,;]+/).filter(x => x && !/^\d+\.\d+\.\d+\.\d+$/.test(x));
+  t.value = typed.concat(Object.keys(S.picked || {})).join(', ');
+  S.form = Object.assign({}, S.form, { targets: t.value });
+}
+async function pollScan() {
+  for (let i = 0; i < 120; i++) {
+    await new Promise(r => setTimeout(r, 2000));
+    try { S.scan = await api('GET', 'scan'); } catch (e) { return; }
+    if (!S.scan.running) { S.rendered = ''; render(); return; }
+  }
+}
+$$('#nav a').forEach(a => a.onclick = () => go(a.dataset.v));
+$('#quit').onclick = async () => {
+  if (!confirm('Закрыть локальную консоль? Агент продолжит работать.')) return;
+  try { await api('POST', 'quit', {}); } catch (e) { /* closed */ }
+  document.body.innerHTML = '<div style="padding:40px;font:16px sans-serif">Консоль закрыта. Агент продолжает работать. Окно браузера можно закрыть.</div>';
+  S.closed = true;
+};
+$('#theme').onclick = () => {
+  document.body.classList.toggle('light');
+  localStorage.setItem('nmc-theme', document.body.classList.contains('light') ? 'light' : 'dark');
+};
+const h = location.hash.slice(1);
+if (views[h]) S.view = h;
+refresh().then(() => { if (S.view === 'log') loadLog(); if (S.view === 'network') go('network'); });
+setInterval(() => { if (!S.closed && !document.hidden) refresh(); }, 4000);
+</script>
+</body>
+</html>

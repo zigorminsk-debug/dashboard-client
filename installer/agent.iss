@@ -51,6 +51,11 @@ Source: "..\dist\NetMonitorAgent-legacy.exe"; DestDir: "{app}"; DestName: "NetMo
 [Dirs]
 Name: "{commonappdata}\NetMonitorAgent"
 
+[Icons]
+; The local console of the agent (internal/agent/console.go): settings, connection, the agents of the
+; network behind a main agent. It asks for administrator rights itself.
+Name: "{autoprograms}\NetMonitor Agent — локальная консоль"; Filename: "{app}\NetMonitorAgent.exe"; Parameters: "console"; WorkingDir: "{app}"; Comment: "Связь с NetMonitor, настройки агента, агенты сети за главным агентом"
+
 [Run]
 ; Папка данных агента (ключ клиента, задания): только SYSTEM и администраторы, без наследования прав
 ; от C:\ProgramData, где обычные пользователи могут читать и создавать файлы (аудит A-12). Агент

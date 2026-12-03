@@ -26,6 +26,13 @@ function vpnUp(h) {
 }
 const STATE = { up: 'Доступен', down: 'Недоступен', unknown: 'Проверка…', paused: 'Обслуживание', disabled: 'Отключён' };
 const SEV = { critical: 'СБОЙ', warning: 'ПРЕДУПР.', info: 'ИНФО', ok: 'ОК' };
+// One scheme in all views (1.0.43): 🔴 a new accident (nobody acknowledged it),
+// 🟠 an accident in work (acknowledged, taken or snoozed), 🟡 a warning.
+const alRank = a => (a.severity === 'critical' ? 0 : 2) + (a.acked ? 1 : 0);
+const alSort = (x, y) => alRank(x) - alRank(y) || new Date(y.since) - new Date(x.since);
+const isSnoozed = a => !!a.snoozeUntil && new Date(a.snoozeUntil) > Date.now();
+const alIcon = a => !a.active ? '✅' : a.severity === 'critical' ? (a.acked ? '🟠' : '🔴') : '🟡';
+const stDot = s => ({ down: 'down', work: 'work', warn: 'warn', ok: 'up' }[s] || '');
 
 // ---------------------------------------------------------------- helpers
 async function api(method, url, body) {
@@ -221,7 +228,11 @@ function clientAgents(id) { return (S.st?.agents || []).filter(a => a.clientId =
 function clientState(c) {
   if (c.paused) return 'paused';
   const al = clientAlerts(c.id);
-  if ((c.hosts || []).some(h => h.status.state === 'down') || al.some(a => a.severity === 'critical')) return 'down';
+  // a down host whose alert is acknowledged is «в работе», a host behind a fallen router follows the router
+  const acked = new Set(al.filter(a => a.acked && a.hostId).map(a => a.hostId));
+  const down = (c.hosts || []).filter(h => h.status.state === 'down');
+  if (al.some(a => a.severity === 'critical' && !a.acked) || down.some(h => !h.status.dependent && !acked.has(h.id))) return 'down';
+  if (down.length || al.some(a => a.severity === 'critical')) return 'work';
   if (al.length || (c.hosts || []).some(h => h.status.fails > 0 || h.status.lastError)) return 'warn';
   if ((c.hosts || []).length && (c.hosts || []).every(h => ['unknown', 'disabled'].includes(h.status.state)) && !clientAgents(c.id).length) return 'unknown';
   return 'ok';
@@ -241,7 +252,11 @@ function renderShell() {
   $('#ver').textContent = 'версия ' + st.version;
   const active = (st.alerts || []).filter(a => a.active);
   const crit = active.filter(a => a.severity === 'critical' && !a.acked);
-  $('#nav-alerts').textContent = active.length || '';
+  // «новых / всего»: the number in red only while something is not acknowledged
+  const fresh = active.filter(a => !a.acked).length, na = $('#nav-alerts');
+  na.textContent = active.length ? (fresh ? fresh + ' / ' + active.length : active.length) : '';
+  na.className = 'count' + (fresh ? (active.some(a => !a.acked && a.severity === 'critical') ? '' : ' warn') : ' muted');
+  na.title = `Новых (не подтверждены): ${fresh}\nВсего активных: ${active.length}`;
   const ns = $('#nav-sec'); if (ns && typeof secAlerts === 'function') ns.textContent = secAlerts(st).length || '';
   const ag = st.agents || [];
   const ni = $('#nav-incidents'); if (ni) ni.textContent = st.incidents || '';
@@ -280,8 +295,8 @@ function renderShell() {
   }
   const b = $('#banner');
   if (crit.length) {
-    b.innerHTML = `<div class="banner"><span>🔴 ${crit.length === 1 ? esc(crit[0].title) : 'Неподтверждённых сбоев: ' + crit.length}</span><span class="grow"></span>${st.soundOff ? '<span class="small">звук выключен в трее</span>' : ''}<a class="btn sm" href="#/alerts">Подробнее</a><button class="btn sm" id="ack-all">Подтвердить все</button></div>`;
-    $('#ack-all').onclick = () => act(() => api('POST', 'ack', { id: '' }), 'Тревоги подтверждены').then(poll);
+    b.innerHTML = `<div class="banner"><span>🔴 ${crit.length === 1 && alertTarget(crit[0]) ? `<a href="${esc(alertTarget(crit[0]).href)}" style="color:inherit;text-decoration:underline">${esc(crit[0].title)}</a>` : crit.length === 1 ? esc(crit[0].title) : 'Неподтверждённых сбоев: ' + crit.length}</span><span class="grow"></span>${st.soundOff ? '<span class="small">звук выключен в трее</span>' : ''}<a class="btn sm" href="#/alerts">Подробнее</a><button class="btn sm" id="ack-all">Подтвердить все</button></div>`;
+    $('#ack-all').onclick = async () => { if (await confirmBox(`Подтвердить все тревоги (${active.filter(a => !a.acked).length})? Сирена и эскалация по ним остановятся.`, 'Подтвердить все')) act(() => api('POST', 'ack', { id: '' }), 'Тревоги подтверждены').then(poll); };
   } else b.innerHTML = '';
   document.title = (active.length ? `(${active.length}) ` : '') + 'NetMonitor';
 }
@@ -290,6 +305,29 @@ function setConn(ok) {
   const c = $('#conn');
   c.className = 'pill ' + (ok ? 'ok' : 'err');
   c.textContent = ok ? '● Служба работает' : '● Нет связи с программой';
+}
+
+// ---------------------------------------------------------------- unsaved changes
+// setDirty: a form (settings, client) has changes that are not saved yet — the
+// floating bar «Сохранить / Отменить», a question before leaving the page.
+function setDirty(on, save) {
+  S.dirty = !!on;
+  let bar = $('#dirty-bar');
+  if (!on) { if (bar) bar.remove(); return; }
+  if (!bar) {
+    bar = document.createElement('div'); bar.id = 'dirty-bar'; bar.className = 'dirty-bar';
+    bar.innerHTML = '<span>✎ Есть несохранённые изменения</span><span class="grow"></span><button class="btn sm" id="dirty-undo">Отменить</button><button class="btn primary sm" id="dirty-save">💾 Сохранить</button>';
+    $('main').appendChild(bar);
+    $('#dirty-undo').onclick = () => { setDirty(false); route(); };
+  }
+  if (save) $('#dirty-save').onclick = save;
+}
+window.addEventListener('beforeunload', e => { if (S.dirty) { e.preventDefault(); e.returnValue = ''; } });
+// watchDirty: every change inside the view marks the form as changed
+function watchDirty(save, sel) {
+  const v = $('#view');
+  const on = e => { if (!sel || e.target.closest(sel)) setDirty(true, save); };
+  v.oninput = on; v.onchange = on;
 }
 
 // ---------------------------------------------------------------- views
@@ -303,12 +341,14 @@ views.dash = {
         <div class="chips" id="flt">
           <span class="chip" data-f="all">Все</span><span class="chip" data-f="problems">Проблемы</span><span class="chip" data-f="paused">Обслуживание</span>
         </div>
+        <select id="dsort" style="width:auto" title="Порядок карточек">${[['state', 'Сначала проблемы'], ['name', 'По названию'], ['prio', 'По приоритету'], ['probs', 'По числу проблем']].map(([v, t]) => `<option value="${v}" ${(S.dsort || 'state') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
         <button class="btn radar-btn" data-ui="radar" title="Радар на весь экран: основные серверы клиентов, цвет — проблемы за сервером, наведите мышь — список проблем (клавиша R)">◎ Радар</button>
         <button class="btn" id="chk-all" title="Проверить все узлы сейчас">⟳ Проверить</button>
         <a class="btn primary" href="#/new">＋ Клиент</a>
       </div><div id="live"></div>`;
     $('#q').oninput = e => { S.q = e.target.value; this.refresh(); };
     $$('#flt .chip').forEach(ch => ch.onclick = () => { S.filter = ch.dataset.f; this.refresh(); });
+    $('#dsort').onchange = e => { S.dsort = e.target.value; try { localStorage.setItem('nm-dsort', S.dsort); } catch (x) { } this.refresh(); };
     $('#chk-all').onclick = () => act(() => api('POST', 'check', { id: '' }), 'Проверка запущена');
     this.refresh();
   },
@@ -322,23 +362,32 @@ views.dash = {
       hostsTotal++; if (h.status.state === 'up') hostsUp++; if (h.status.state === 'down') down++;
     }));
     const active = (st.alerts || []).filter(a => a.active);
-    const crit = active.filter(a => a.severity === 'critical').length;
+    const critNew = active.filter(a => a.severity === 'critical' && !a.acked).length;
+    const critWork = active.filter(a => a.severity === 'critical' && a.acked).length;
+    const warnN = active.length - critNew - critWork;
     const ag = st.agents || [];
     const q = S.q.trim().toLowerCase();
     let list = clients.map(c => ({ c, s: clientState(c) }));
-    if (S.filter === 'problems') list = list.filter(x => x.s === 'down' || x.s === 'warn');
+    if (S.filter === 'problems') list = list.filter(x => x.s === 'down' || x.s === 'work' || x.s === 'warn');
     if (S.filter === 'paused') list = list.filter(x => x.s === 'paused');
     if (q) list = list.filter(({ c }) => [c.name, c.address, c.tags, c.phone, ...(c.hosts || []).flatMap(h => [h.name, h.address, h.vpnIp, h.vpnNetwork])].join(' ').toLowerCase().includes(q));
-    const order = { down: 0, warn: 1, unknown: 2, ok: 3, paused: 4 };
-    list.sort((a, b) => order[a.s] - order[b.s] || (b.c.priority === 'vip') - (a.c.priority === 'vip') || a.c.name.localeCompare(b.c.name));
+    const order = { down: 0, work: 1, warn: 2, unknown: 3, ok: 4, paused: 5 }, prio = { vip: 0, high: 1 };
+    const nProbs = c => clientAlerts(c.id).length + (c.hosts || []).filter(h => h.status.state === 'down').length;
+    const byName = (a, b) => a.c.name.localeCompare(b.c.name, 'ru');
+    const srt = S.dsort || 'state';
+    list.sort(srt === 'name' ? byName : srt === 'prio' ? (a, b) => (prio[a.c.priority] ?? 2) - (prio[b.c.priority] ?? 2) || order[a.s] - order[b.s] || byName(a, b)
+      : srt === 'probs' ? (a, b) => nProbs(b.c) - nProbs(a.c) || order[a.s] - order[b.s] || byName(a, b)
+      : (a, b) => order[a.s] - order[b.s] || (b.c.priority === 'vip') - (a.c.priority === 'vip') || byName(a, b));
 
     let html = `<div class="tiles">
-      <div class="tile"><b>${clients.length}</b><span>клиентов</span></div>
-      <div class="tile ${down ? 'err' : 'ok'}"><b>${hostsUp}<small class="muted" style="font-size:15px"> / ${hostsTotal}</small></b><span>узлов доступно</span></div>
-      <div class="tile ${crit ? 'err' : ''}"><b>${crit}</b><span>активных сбоев</span></div>
-      <div class="tile ${active.length - crit ? 'warn' : ''}"><b>${active.length - crit}</b><span>предупреждений</span></div>
-      <div class="tile"><b>${ag.filter(a => a.online).length}<small class="muted" style="font-size:15px"> / ${ag.length}</small></b><span>агентов на связи</span></div>
+      <a class="tile go" href="#/" data-flt="all" title="Показать всех клиентов"><b>${clients.length}</b><span>клиентов</span></a>
+      <a class="tile go ${down ? 'err' : 'ok'}" href="#/" data-flt="problems" title="Показать только клиентов с проблемами"><b>${hostsUp}<small class="muted" style="font-size:15px"> / ${hostsTotal}</small></b><span>узлов доступно</span></a>
+      <a class="tile go ${critNew ? 'err' : ''}" href="#/alerts/new" title="Открыть новые (не подтверждённые) сбои"><b>${critNew}</b><span>новых сбоев</span></a>
+      <a class="tile go ${critWork ? 'work' : ''}" href="#/alerts/work" title="Сбои, которые подтверждены, взяты в работу или отложены"><b>${critWork}</b><span>сбоев в работе</span></a>
+      <a class="tile go ${warnN ? 'warn' : ''}" href="#/alerts/warning" title="Открыть предупреждения"><b>${warnN}</b><span>предупреждений</span></a>
+      <a class="tile go" href="#/agents" title="Открыть список агентов"><b>${ag.filter(a => a.online).length}<small class="muted" style="font-size:15px"> / ${ag.length}</small></b><span>агентов на связи</span></a>
     </div>`;
+    if (typeof awayCard === 'function') html += awayCard(); // ux.js: «Пока вас не было»
     if (!clients.length) {
       html += `<div class="card empty"><div class="big">🛰</div><h2>Клиентов пока нет</h2><p>Добавьте первого клиента: его серверы, роутеры и контакты для оперативного устранения сбоев.</p><a class="btn primary" href="#/new">＋ Добавить клиента</a></div>`;
     } else if (!list.length) {
@@ -347,6 +396,8 @@ views.dash = {
       html += '<div class="clients masonry">' + list.map(({ c, s }) => clientCard(c, s)).join('') + '</div>';
     }
     $('#live').innerHTML = html;
+    $$('#live [data-flt]').forEach(t => t.onclick = e => { e.preventDefault(); S.filter = t.dataset.flt; this.refresh(); });
+    if (typeof bindAway === 'function') bindAway('#live');
     masonry();
     $$('#live .ccard').forEach(el => el.onclick = e => {
       if (e.target.closest('a,button,[data-copy]')) return;
@@ -445,7 +496,7 @@ function clientCard(c, s) {
   const alertLine = hostAl.length ? `<div class="small${alTg ? ' go' : ''}"${alTg ? ` data-go="${esc(alTg.href)}" title="Открыть: ${esc(alTg.label)}"` : ''} style="color:${hostAl.some(a => a.severity === 'critical') ? 'var(--err)' : 'var(--warn)'};margin-top:6px">⚠ ${esc(hostAl[0].title.replace(c.name + ': ', '').replace(c.name + ' / ', ''))}${hostAl.length > 1 ? ' (+' + (hostAl.length - 1) + ')' : ''}</div>` : '';
   const body = main.map(hostRow).join('') + probs.map(hostRow).join('') + badAgents.map(agentRow).join('');
   return `<div class="ccard ${s}" data-id="${c.id}" title="Открыть: все узлы и сведения клиента">
-    <div class="head"><span class="dot ${s === 'down' ? 'down' : s === 'ok' ? 'up' : s === 'warn' ? 'warn' : ''}"></span><b>${esc(c.name)}</b>${pr}${paused}<span class="grow"></span>
+    <div class="head"><span class="dot ${stDot(s)}"></span><b>${esc(c.name)}</b>${pr}${paused}<span class="grow"></span>
       ${c.phone ? `<span class="small muted copy" data-copy="${esc(c.phone)}" title="Скопировать телефон">📞 ${esc(c.phone)}</span>` : ''}</div>
     ${body || summary ? body + summary : '<div class="small muted">Нет узлов для мониторинга</div>'}${alertLine}
   </div>`;
@@ -515,6 +566,7 @@ views.client = {
         <button class="btn" id="cl-pause"></button>
         <a class="btn primary" href="#/edit/${c.id}">✎ Редактировать</a>
         <button class="btn danger" id="cl-del">Удалить</button></div>
+      <div id="cl-alerts"></div>
       ${top.length ? `<div class="cl-top">${top.join('')}</div>` : ''}
       ${missing.length ? `<div class="cl-missing small muted">Не заполнены ${missing.join(' и ')} — <a href="#/edit/${c.id}">добавить</a></div>` : ''}
       <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
@@ -550,7 +602,7 @@ views.client = {
     const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive } = this.d;
     const cv = (S.st?.clients || []).find(x => x.id === c.id);
     const s = cv ? clientState(cv) : 'unknown';
-    $('#cl-title').innerHTML = `<span class="dot ${s === 'down' ? 'down' : s === 'ok' ? 'up' : s === 'warn' ? 'warn' : ''}"></span> ${esc(c.name)} ${c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий приоритет</span>' : ''}`;
+    $('#cl-title').innerHTML = `<span class="dot ${stDot(s)}"></span> ${esc(c.name)} ${c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий приоритет</span>' : ''}`;
     $('#cl-pause').textContent = c.paused ? '▶ Возобновить' : '⏸ Обслуживание';
     $$('#cl-tabs a').forEach(a => a.classList.toggle('active', a.dataset.t === this.tab));
     const al = clientAlerts(c.id);
@@ -558,7 +610,6 @@ views.client = {
     if (this.tab === 'main') {
       if (c.paused) html += `<div class="alert warning"><div>⏸</div><div><div class="t">Режим обслуживания${c.pausedUntil && !c.pausedUntil.startsWith('0001') ? ' до ' + fmtTime(c.pausedUntil) : ''}</div><div class="small muted">Уведомления по клиенту отключены</div></div></div>`;
       else if (maintActive) html += `<div class="alert warning"><div>🛠</div><div><div class="t">Плановое окно обслуживания: ${esc(maintActive)}</div><div class="small muted">Проверки и уведомления приостановлены по расписанию</div></div></div>`;
-      html += al.map(alertHTML).join('');
       html += hostsOverview(hosts || [], agents || [], c);
       if (agents?.length) html += `<div class="card"><h2>Серверы с агентом</h2>${agentTable(agents, false)}</div>`;
       if (typeof deadlinesCard === 'function') html += deadlinesCard(c.id, deadlines);
@@ -579,6 +630,8 @@ views.client = {
       html += `<div class="card">${eventsTable(events || [])}</div>`;
     }
     $('#cl-live').innerHTML = html;
+    const ca = $('#cl-alerts'); // the problems come first, above the contacts and the notes (1.0.43)
+    if (ca) { ca.innerHTML = al.slice().sort(alSort).map(x => alertHTML(x)).join(''); bindAlerts('#cl-alerts'); }
     $$('#cl-live [data-relay-on]').forEach(b => b.onclick = () => act(() => api('POST', `agents/${b.dataset.relayOn}/relay`, { port: RELAY_PORT }), 'Агент станет главным со следующим отчётом (около минуты)').then(() => poll()));
     if (this.tab === 'lan') this.loadLan(c);
     $$('#cl-live [data-host]').forEach(b => b.onclick = () => hostInfo(hosts.find(h => h.id === b.dataset.host)));
@@ -882,7 +935,12 @@ function hostInfo(h) {
   if (!h) return;
   const kv = (k, v, cp) => v ? `<div>${k}</div><div>${cp ? `<span class="copy" data-copy="${esc(v)}">${esc(v)}</span>` : esc(v)}</div>` : '';
   $('.modal-box').classList.add('wide');
-  modal(`<h2>${kindIcon(h.kind)} ${esc(h.name)}</h2><div class="kv">
+  const hal = (S.st?.alerts || []).filter(a => a.active && a.hostId === h.id).sort(alSort);
+  const hcl = (S.st?.clients || []).find(c => (c.hosts || []).some(x => x.id === h.id));
+  modal(`<h2>${kindIcon(h.kind)} ${esc(h.name)}</h2>
+  ${hal.length ? `<div class="hi-alerts">${hal.map(a => alertHTML(a)).join('')}</div>` : ''}
+  <div class="row hi-top"><span id="hi-qa">${quickActions(h)}</span>${hcl && !hcl.paused && canMute() ? `<button class="btn sm" id="hi-pause" title="Обслуживание клиента «${esc(hcl.name)}» на 1 час: проверки и уведомления приостановлены">⏸ Обслуживание 1 ч</button>` : ''}</div>
+  <div class="kv">
     ${kv('Тип', (KINDS[h.kind] || KINDS.other)[1])}${kv('Модель', h.model)}${kv('Подключение', CONN[h.conn] + (isVpnConn(h) ? ': ' + vpnTitle(h.vpn) : h.conn === 'agent' ? ' — ' + (h.agent || 'любой агент клиента') : ''))}
     ${kv(h.conn === 'agent' ? 'IP в локальной сети' : 'Белый IP / DNS', h.address, true)}${isVpnConn(h) ? kv('IP в сети VPN', h.vpnIp, true) + kv('VPN-адаптер', h.vpnAdapter) + kv('Сеть VPN', h.vpnNetwork) : ''}${kv('Последняя проверка', h.status.viaLabel)}
     ${kv('TCP-порты', h.tcpPorts)}${kv('HTTP', h.httpUrl)}${kv('Логин', h.login, true)}${kv('Пароль', h.password ? '••••••' : '')}
@@ -896,12 +954,14 @@ function hostInfo(h) {
   ${h.status.snmp ? `<h3>SNMP</h3>${snmpHTML(h.status.snmp)}${h.status.snmp.sysDescr ? `<div class="small muted">${esc(h.status.snmp.sysDescr)}</div>` : ''}` : ''}
   ${h.cfg && h.conn !== 'agent' ? '<div id="hi-router"><h3>Состояние и копии конфигурации</h3><div class="muted small">Загрузка…</div></div>' : ''}
   <div class="row" style="margin-top:12px"><h3 class="grow" style="margin:0">История</h3><span id="hi-period">${periodChips(7)}</span></div><div id="hi-hist"></div>
-  <div class="row" style="justify-content:flex-end;margin-top:14px"><span id="hi-qa">${quickActions(h)}</span>
+  <div class="row" style="justify-content:flex-end;margin-top:14px">
     ${h.conn !== 'vpn' && h.address ? `<button class="btn" data-copy="mstsc /v:${esc(h.address)}">RDP-команда</button>` : ''}
     ${isVpnConn(h) && h.vpnIp ? `<button class="btn" data-copy="mstsc /v:${esc(h.vpnIp)}">RDP через ${esc(vpnShort(h.vpn))}</button>` : ''}
     <button class="btn" id="hi-diag" title="Выяснить причину недоступности">🔎 Диагностика</button><button class="btn" id="hi-check">⟳ Проверить</button><button class="btn primary" data-ui="close">Закрыть</button></div>`);
   $('#hi-check').onclick = () => { act(() => api('POST', 'check', { id: h.id }), 'Проверка запущена'); closeModal(); };
   $('#hi-diag').onclick = () => diagnose(h.id, h.name);
+  bindAlerts('#modal .hi-alerts');
+  const hp = $('#hi-pause'); if (hp) hp.onclick = () => { closeModal(); act(() => api('POST', `clients/${hcl.id}/pause`, { paused: true, minutes: 60 }), `«${hcl.name}»: обслуживание на 1 час`).then(poll); };
   bindQuick('#modal');
   $$('#hi-period .chip').forEach(c => c.onclick = () => hostHistory(h, +c.dataset.days));
   hostHistory(h, 7);
@@ -1130,7 +1190,7 @@ function relayCard(a, sm, cl, key) {
     : st.listening && !st.err ? `<span class="badge ok">принимает на порту ${st.port}</span>` : `<span class="badge err">не принимает</span> <span class="small errc">${esc(st.err || '')}</span>`;
   const peers = (st?.peers || []).map(p => {
     const ag = behind.find(x => x.remoteAddr === p.ip);
-    return `<tr><td class="mono small">${esc(p.ip)}</td><td>${ag ? `<a href="#/agent/${esc(ag.id)}">${esc(ag.hostname)}</a>` : '<span class="muted">—</span>'}</td><td class="small">${fmtTime(p.lastSeen, true)}</td><td class="small ${p.lastErr ? 'errc' : 'muted'}">${p.lastErr ? esc(p.lastErr) : 'отчётов: ' + (p.reports || 0)}</td></tr>`;
+    return `<tr><td class="mono small">${esc(p.ip)}</td><td>${ag ? `<a href="#/agent/${esc(ag.id)}">${esc(ag.hostname)}</a>` : p.host ? esc(p.host) : '<span class="muted">—</span>'}${p.version ? ` <span class="small muted">${esc(p.version)}</span>` : ''}</td><td class="small">${fmtTime(p.lastSeen, true)}</td><td class="small ${p.lastErr ? 'errc' : 'muted'}">${p.lastErr ? esc(p.lastErr) : 'отчётов: ' + (p.reports || 0)}</td></tr>`;
   }).join('');
   return `<div class="card"><h2>Главный агент ${state}</h2>
     <div class="kv small">${st?.fingerprint ? `<div>Отпечаток</div><div class="mono copy" data-copy="${esc(st.fingerprint)}">${esc(st.fingerprint.slice(0, 32))}…</div>` : ''}
@@ -1200,19 +1260,19 @@ function agentTable(agents, withClient) {
       : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.viaRelay ? ' <span class="small muted">через главного агента</span>' : a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
     const sum = kind === 'main' ? ` <span class="badge ${nBad ? 'err' : 'muted'} ag-cnt" title="Оборудование и Zabbix-узлы этого клиента, которые показываются под этим агентом. Щёлкните строку, чтобы ${open ? 'свернуть' : 'развернуть'}">${open ? '▾' : '▸'} за ним: ${ks.length}${nBad ? ` · с проблемами: ${nBad}` : ''}</span>` : '';
     const cls = kind === 'main' ? 'clickable ag-main' : kind === 'kid' ? `clickable ag-kid${AG_OPEN.has(a.parent) ? '' : ' ag-hid'}` : 'clickable';
-    return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td>${tog}${stateDot(a.online ? 'up' : 'down')}</td>
+    return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td data-sort="${a.online ? (bad(a) ? 1 : 2) : 0}">${tog}${stateDot(a.online ? 'up' : 'down')}</td>
       <td>${name}${sum}<div class="small muted">${esc(a.remoteAddr)}</div>${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.namesake ? ` <span class="badge warn" title="У этого клиента есть ещё один компьютер с таким же именем (адрес ${esc(a.namesake)}). Обычно один из них — одноимённый сервер другого клиента: назначьте ему правильного клиента в колонке «Клиент». Устройства, которые он нашёл, уйдут из списка «Устройства» этого клиента.">⚠ одноимённый</span>` : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
       ${withClient ? `<td>${a.source ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
-      ${a.source === 'hardware' ? '<td class="muted">—</td><td class="muted">—</td>' : `<td><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
+      ${a.source === 'hardware' ? '<td class="muted">—</td><td class="muted">—</td>' : `<td data-sort="${a.cpu ?? ''}"><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
       <td><div class="metric"><b>${pct(a.mem)}</b>${bar(a.mem, 80, 92)}</div></td>`}
-      <td><div class="metric">${esc(a.diskMin)}<b>${pct(a.diskMinPct)}</b>${bar(a.diskMinPct, 15, 5, true)}</div></td>
-      <td class="small">${a.uptime ? dur(a.uptime) : '—'}</td><td class="small">${a.source === 'zabbix' ? '<span class="badge info">Zabbix</span> ' : ''}${a.source === 'hardware' ? '<span class="badge info" title="Оборудование сервера: RAID, диски, датчики">Оборудование</span>' : ''}${esc(String(a.version || '').replace(/^Zabbix /, ''))}</td>
-      <td class="small">${ago(a.lastSeen)}</td>
+      <td data-sort="${a.diskMinPct ?? ''}"><div class="metric">${esc(a.diskMin)}<b>${pct(a.diskMinPct)}</b>${bar(a.diskMinPct, 15, 5, true)}</div></td>
+      <td class="small" data-sort="${a.uptime || ''}">${a.uptime ? dur(a.uptime) : '—'}</td><td class="small">${a.source === 'zabbix' ? '<span class="badge info">Zabbix</span> ' : ''}${a.source === 'hardware' ? '<span class="badge info" title="Оборудование сервера: RAID, диски, датчики">Оборудование</span>' : ''}${esc(String(a.version || '').replace(/^Zabbix /, ''))}</td>
+      <td class="small" data-sort="${a.lastSeen ? -new Date(a.lastSeen) : ''}">${ago(a.lastSeen)}</td>
       <td>${withClient && !a.source ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`;
   };
   const top = agents.filter(a => !(a.parent && a.parent !== a.id && ids.has(a.parent)));
-  return `<table><tr><th></th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
+  return `<table><tr><th title="Состояние">●</th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
     ${top.map(a => kids[a.id] ? row(a, 'main') + kids[a.id].map(k => row(k, 'kid')).join('') : row(a, '')).join('')}</table>`;
 }
 function clientSelect(a) {
@@ -1248,23 +1308,61 @@ function alertTarget(a) {
   if (a.clientId) return { href: '#/client/' + a.clientId, label: 'карточка клиента' };
   return null;
 }
-function alertHTML(a) {
+// alertHTML: one alert. opt.full (the «Тревоги» page): a checkbox for the group
+// actions, «⚡ Что делать» and the phone of the client, the quick actions of the
+// host (RDP / Веб / Winbox) — everything to start fixing without leaving the page.
+function alertHTML(a, opt) {
+  opt = opt && typeof opt === 'object' ? opt : {};
   const tg = alertTarget(a);
   const links = [tg ? `<a href="${esc(tg.href)}">${esc(tg.label)} →</a>` : '', tg && a.clientId && tg.href !== '#/client/' + a.clientId ? `<a href="#/client/${esc(a.clientId)}" class="muted">клиент →</a>` : ''].filter(Boolean).join(' · ');
   const cl = links;
+  const cv = a.clientId ? (S.st?.clients || []).find(c => c.id === a.clientId) : null;
+  const host = cv && a.hostId ? (cv.hosts || []).find(h => h.id === a.hostId) : null;
+  const sn = a.active && isSnoozed(a);
+  const help = opt.full && a.active && cv && (cv.instructions || cv.phone) ? `<div class="al-help small">
+      ${cv.instructions ? `<details${a.severity === 'critical' && !a.acked ? ' open' : ''}><summary>⚡ Что делать при сбое — ${esc(cv.name)}</summary><div class="instr">${esc(cv.instructions)}</div></details>` : ''}
+      ${cv.phone ? `<span>📞 <a href="tel:${esc(cv.phone.replace(/[^+\d]/g, ''))}">${esc(cv.phone)}</a> <span class="copy" data-copy="${esc(cv.phone)}">копировать</span></span>` : ''}</div>` : '';
+  const qa = opt.full && a.active && host ? quickActions(host) : '';
+  const rb = a.active && typeof runbookHTML === 'function' ? runbookHTML(a) : '';
   return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
-    <div>${a.active ? (a.severity === 'critical' ? '🔴' : '🟡') : '✅'}</div>
+    ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
+    <div>${alIcon(a)}</div>
     <div class="grow"><div class="t">${esc(a.title)}</div><div class="small">${esc(a.message)}</div>
-      <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
+      <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${sn ? ' · <span class="badge work">⏰ отложено до ' + fmtTime(a.snoozeUntil) + '</span>' : a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
       ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
+      ${help}
       ${a.diag ? diagSummary(a.diag, a.hostId) : ''}
+      ${rb}
+      ${qa ? `<div class="row al-qa">${qa}</div>` : ''}
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано">💬</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
-    ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
     ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
+    ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
+    ${a.active ? `<button class="btn sm" data-snooze="${a.id}" title="Отложить: до выбранного времени без сирены и эскалации, потом тревога снова станет новой">⏰</button>` : ''}
+    ${a.active && a.takenBy ? `<button class="btn sm" data-untake="${a.id}" title="Вы больше не занимаетесь проблемой — тревога снова станет новой, её возьмёт другой администратор">↩ Снять с себя</button>` : ''}
+    ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
     ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}</div></div>`;
+}
+// snoozeMenu: «⏰ Отложить» one or several alerts
+function snoozeMenu(ids) {
+  const now = new Date(), morning = new Date(now);
+  const qt = S.st?.settings?.quietEnabled && /^\d\d:\d\d$/.test(S.st.settings.quietTo || '') ? S.st.settings.quietTo : '09:00';
+  morning.setHours(+qt.slice(0, 2), +qt.slice(3), 0, 0);
+  if (morning <= now) morning.setDate(morning.getDate() + 1);
+  const toMorning = Math.round((morning - now) / 60000);
+  modal(`<h2>⏰ Отложить${ids.length > 1 ? ' (' + ids.length + ')' : ''}</h2>
+    <p class="small muted">До выбранного времени тревога не звонит, не эскалируется и считается «в работе» (оранжевая). Потом она снова станет новой. Если проблема устранится раньше — тревога просто закроется.</p>
+    <div class="row">${[[60, '1 час'], [240, '4 часа'], [toMorning, 'До утра (' + qt + ')'], [1440, 'Сутки']].map(([m, t]) => `<button class="btn" data-sm="${m}">${t}</button>`).join('')}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button></div>`);
+  $$('#modal [data-sm]').forEach(b => b.onclick = async () => {
+    closeModal();
+    let ok = 0;
+    for (const id of ids) { try { await api('POST', 'snooze', { id, minutes: +b.dataset.sm }); ok++; } catch (e) { toast(e.message, 'err'); } }
+    if (ok) toast(ok > 1 ? 'Отложено тревог: ' + ok : 'Тревога отложена', 'ok');
+    poll();
+  });
 }
 // «🔕 Не отслеживать» a backup source (alerts, the agent page, the overview of all backups):
 // the name goes to the setting «Не отслеживать резервные копии» (backupjobs/ignore).
@@ -1332,6 +1430,9 @@ async function diagnose(hostId, name) {
 function bindAlerts(root) {
   $$(root + ' [data-ack]').forEach(b => b.onclick = () => act(() => api('POST', 'ack', { id: b.dataset.ack })).then(poll));
   $$(root + ' [data-take]').forEach(b => b.onclick = () => act(() => api('POST', 'take', { id: b.dataset.take }), 'Отмечено: вы занимаетесь этой проблемой').then(poll));
+  $$(root + ' [data-untake]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'untake', { id: b.dataset.untake }), 'Тревога снова новая — её увидят другие администраторы').then(poll); });
+  $$(root + ' [data-snooze]').forEach(b => b.onclick = e => { e.stopPropagation(); snoozeMenu([b.dataset.snooze]); });
+  $$(root + ' [data-pause1h]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', `clients/${b.dataset.pause1h}/pause`, { paused: true, minutes: 60 }), `«${b.dataset.cname}»: обслуживание на 1 час`).then(poll); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {
@@ -1351,7 +1452,7 @@ function goTo(href) {
 function eventsTable(ev) {
   if (!ev.length) return '<div class="muted">Событий нет</div>';
   return `<table><tr><th style="width:120px">Время</th><th style="width:80px"></th><th>Событие</th></tr>${ev.map(e => `<tr><td class="small">${fmtTime(e.time, true)}</td><td><span class="sev ${e.severity}">${SEV[e.severity] || e.severity}</span></td>
-    <td><b>${esc(e.title)}</b>${e.client && !e.title.includes(e.client) ? ` <span class="muted small">· ${esc(e.client)}</span>` : ''}${e.message ? `<div class="small muted">${esc(e.message)}</div>` : ''}</td></tr>`).join('')}</table>`;
+    <td>${e.clientId ? `<a href="#/client/${esc(e.clientId)}" class="ev-go" title="Открыть клиента"><b>${esc(e.title)}</b></a>` : `<b>${esc(e.title)}</b>`}${e.client && !e.title.includes(e.client) ? ` <span class="muted small">· ${esc(e.client)}</span>` : ''}${e.message ? `<div class="small muted">${esc(e.message)}</div>` : ''}</td></tr>`).join('')}</table>`;
 }
 
 // ---------------------------------------------------------------- client edit
@@ -1424,6 +1525,7 @@ views.edit = {
       this.renderHosts();
     };
     $('#save').onclick = $('#save2').onclick = () => this.save();
+    watchDirty(() => this.save());
   },
   renderExtra() {
     $('#maint').innerHTML = maintEditor(this.c.maintenance);
@@ -1610,6 +1712,8 @@ views.edit = {
     c.contacts = c.contacts.filter(x => Object.values(x).some(v => v));
     let r;
     try { r = await act(() => api('POST', 'clients', c), 'Сохранено'); } catch (e) { return; } // error shown in a toast
+    if (!r) return;
+    setDirty(false);
     S.editing = false;
     location.hash = '#/client/' + r.id;
   }
@@ -1702,14 +1806,92 @@ views.agent = {
 };
 
 // ---------------------------------------------------------------- alerts / agents / events
+// «Тревоги» (1.0.43): the order «новые сбои → в работе → предупреждения», filters,
+// grouping by client, group actions; every alert carries what is needed to fix it.
+const AL_F = [['all', 'Все'], ['new', '🔴 Новые сбои'], ['work', '🟠 Сбои в работе'], ['warning', '🟡 Предупреждения'], ['unacked', 'Не подтверждены'], ['taken', '🛠 Взяты в работу'], ['snoozed', '⏰ Отложенные']];
+const AL_TEST = { all: () => true, new: a => a.severity === 'critical' && !a.acked, work: a => a.severity === 'critical' && a.acked, warning: a => a.severity !== 'critical',
+  unacked: a => !a.acked, taken: a => !!a.takenBy, snoozed: a => isSnoozed(a) };
 views.alerts = {
-  mount() { $('#view').innerHTML = `<div class="toolbar"><h1>Тревоги</h1><span class="grow"></span><button class="btn" id="ack-all2">Подтвердить все</button></div><div id="live"></div>`; $('#ack-all2').onclick = () => act(() => api('POST', 'ack', { id: '' }), 'Подтверждено').then(poll); this.refresh(); },
+  f: 'all', client: '', q: '', sel: new Set(),
+  mount(arg) {
+    if (AL_TEST[arg]) this.f = arg;
+    if (arg === 'critical') this.f = 'new';
+    this.sort = localStorage.getItem('nm-al-sort') || 'rank';
+    this.group = localStorage.getItem('nm-al-group') === '1';
+    const cl = S.st?.clients || [];
+    $('#view').innerHTML = `<div class="toolbar"><h1>Тревоги</h1><span class="grow"></span>
+        <input class="search" id="al-q" placeholder="Поиск по тексту…" value="${esc(this.q)}">
+        <select id="al-cl" style="width:200px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+        <select id="al-sort" style="width:auto" title="Порядок">${[['rank', 'Сначала важные'], ['new', 'Сначала свежие'], ['old', 'Сначала давние'], ['client', 'По клиенту']].map(([v, t]) => `<option value="${v}" ${this.sort === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
+        <label class="chk small"><input type="checkbox" id="al-grp" ${this.group ? 'checked' : ''}> по клиентам</label>
+        <button class="btn" id="ack-all2">Подтвердить все</button></div>
+      <div class="chips" id="al-f" style="margin-bottom:10px"></div>
+      <div id="al-bulk"></div><div id="live"></div>`;
+    $('#al-q').oninput = e => { this.q = e.target.value; this.refresh(); };
+    $('#al-cl').onchange = e => { this.client = e.target.value; this.refresh(); };
+    $('#al-sort').onchange = e => { this.sort = e.target.value; localStorage.setItem('nm-al-sort', this.sort); this.refresh(); };
+    $('#al-grp').onchange = e => { this.group = e.target.checked; localStorage.setItem('nm-al-group', this.group ? '1' : ''); this.refresh(); };
+    $('#ack-all2').onclick = async () => {
+      const n = (S.st?.alerts || []).filter(a => a.active && !a.acked).length;
+      if (!n) { toast('Неподтверждённых тревог нет'); return; }
+      if (await confirmBox(`Подтвердить все тревоги (${n})? Сирена и эскалация по ним остановятся.`, 'Подтвердить все')) act(() => api('POST', 'ack', { id: '' }), 'Подтверждено').then(poll);
+    };
+    this.refresh();
+  },
+  match(a) {
+    if (this.client && a.clientId !== this.client) return false;
+    const q = this.q.trim().toLowerCase();
+    if (!q) return true;
+    const cn = ((S.st?.clients || []).find(c => c.id === a.clientId) || {}).name || '';
+    return (a.title + ' ' + a.message + ' ' + cn + ' ' + (a.takenBy || '')).toLowerCase().includes(q);
+  },
   refresh() {
     const al = S.st?.alerts || [];
-    const active = al.filter(a => a.active), resolved = al.filter(a => !a.active).slice(0, 40);
-    $('#live').innerHTML = `<h3>Активные (${active.length})</h3>${active.map(alertHTML).join('') || '<div class="card muted">Всё работает ✅</div>'}
-      <h3>Недавно устранённые</h3>${resolved.map(alertHTML).join('') || '<div class="muted">—</div>'}`;
+    const base = al.filter(a => a.active && this.match(a));
+    const cnt = k => base.filter(AL_TEST[k]).length;
+    $('#al-f').innerHTML = AL_F.map(([k, t]) => `<span class="chip ${this.f === k ? 'active' : ''}" data-f="${k}">${t}${k === 'all' || cnt(k) ? ' <b>' + cnt(k) + '</b>' : ''}</span>`).join('');
+    $$('#al-f .chip').forEach(ch => ch.onclick = () => { this.f = ch.dataset.f; this.refresh(); });
+    const cname = id => ((S.st?.clients || []).find(c => c.id === id) || {}).name || '';
+    const ord = { rank: alSort, new: (x, y) => new Date(y.since) - new Date(x.since), old: (x, y) => new Date(x.since) - new Date(y.since),
+      client: (x, y) => (cname(x.clientId) || '\uffff').localeCompare(cname(y.clientId) || '\uffff', 'ru') || alSort(x, y) }[this.sort] || alSort;
+    const active = base.filter(AL_TEST[this.f] || AL_TEST.all).sort(ord);
+    const ids = new Set(active.map(a => a.id));
+    [...this.sel].forEach(id => { if (!ids.has(id)) this.sel.delete(id); });
+    const one = a => alertHTML(a, { full: true, sel: true, checked: this.sel.has(a.id) });
+    let body;
+    if (this.group && active.length) {
+      const groups = {};
+      active.forEach(a => (groups[a.clientId || ''] = groups[a.clientId || ''] || []).push(a));
+      body = Object.entries(groups).sort((x, y) => Math.min(...x[1].map(alRank)) - Math.min(...y[1].map(alRank)) || (cname(x[0]) || '\uffff').localeCompare(cname(y[0]) || '\uffff', 'ru'))
+        .map(([cid, list]) => { const cv = (S.st?.clients || []).find(c => c.id === cid);
+          return `<div class="al-group"><h3>${cv ? `<a href="#/client/${esc(cid)}">${esc(cv.name)}</a>` : 'Без клиента'} <span class="muted small">${list.length}</span>${cv && cv.phone ? ` <a class="small" href="tel:${esc(cv.phone.replace(/[^+\d]/g, ''))}">📞 ${esc(cv.phone)}</a>` : ''}</h3>${list.map(one).join('')}</div>`; }).join('');
+    } else body = active.map(one).join('');
+    const resolved = al.filter(a => !a.active && this.match(a)).slice(0, 40);
+    $('#live').innerHTML = `<div class="row" style="margin:4px 0 6px"><h3 class="grow" style="margin:0">Активные (${active.length}${active.length !== base.length ? ' из ' + base.length : ''})</h3>
+        ${active.length ? `<label class="chk small"><input type="checkbox" id="al-all" ${active.length && active.every(a => this.sel.has(a.id)) ? 'checked' : ''}> отметить все показанные</label>` : ''}</div>
+      ${body || `<div class="card muted">${base.length ? 'Под этот фильтр ничего не подходит' : 'Всё работает ✅'}</div>`}
+      <h3>Недавно устранённые</h3>${resolved.map(a => alertHTML(a)).join('') || '<div class="muted">—</div>'}`;
     bindAlerts('#live');
+    $$('#live [data-sel]').forEach(c => c.onchange = () => { c.checked ? this.sel.add(c.dataset.sel) : this.sel.delete(c.dataset.sel); this.bulk(); });
+    const all = $('#al-all'); if (all) all.onchange = () => { active.forEach(a => all.checked ? this.sel.add(a.id) : this.sel.delete(a.id)); this.refresh(); };
+    this.bulk();
+  },
+  // the bar of the group actions over the selected alerts
+  bulk() {
+    const el = $('#al-bulk'); if (!el) return;
+    const ids = [...this.sel];
+    if (!ids.length) { el.innerHTML = ''; return; }
+    el.innerHTML = `<div class="bulkbar"><b>Выбрано: ${ids.length}</b><span class="grow"></span>
+      <button class="btn sm" data-b="ack">Подтвердить</button><button class="btn sm" data-b="take">Беру в работу</button><button class="btn sm" data-b="snooze">⏰ Отложить</button><button class="btn sm" data-b="none">Снять отметку</button></div>`;
+    $$('#al-bulk [data-b]').forEach(b => b.onclick = async () => {
+      const k = b.dataset.b;
+      if (k === 'none') { this.sel.clear(); this.refresh(); return; }
+      if (k === 'snooze') { snoozeMenu(ids); this.sel.clear(); return; }
+      let ok = 0;
+      for (const id of ids) { try { await api('POST', k, { id }); ok++; } catch (e) { } }
+      toast((k === 'ack' ? 'Подтверждено: ' : 'Взято в работу: ') + ok, 'ok');
+      this.sel.clear(); poll();
+    });
   }
 };
 views.agents = {
@@ -1756,7 +1938,7 @@ const SETTINGS = [
     ['defaultInterval', 'Интервал проверки по умолчанию, с', 'number'],
     ['defaultTimeout', 'Таймаут ответа, мс', 'number'],
     ['failThreshold', 'Сбоев подряд до тревоги', 'number'],
-  ]],
+  ], 'У отдельного узла можно задать свои интервал, таймаут и число сбоев — в редактировании клиента. Плановые окна обслуживания — там же.'],
   ['Уведомления и звук', [
     ['soundEnabled', 'Звуковой сигнал при сбое', 'bool'],
     ['soundRepeatMin', 'Повторять сигнал, пока сбой не подтверждён, каждые N мин (0 — не повторять)', 'number'],
@@ -1770,7 +1952,7 @@ const SETTINGS = [
     ['quietVipSound', 'VIP-клиенты будят всегда (звук и уведомление со звуком)', 'bool'],
     ['quietFrom', 'Начало', 'time'],
     ['quietTo', 'Окончание', 'time'],
-  ]],
+  ], 'Кнопка «⏰ До утра» у тревоги откладывает её до окончания тихих часов.'],
   ['Telegram', [
     ['telegramEnabled', 'Дублировать уведомления в Telegram', 'bool'],
     ['telegramCommands', 'Управление через бота: кнопки «Подтвердить», «Обслуживание 1 ч», команды /status /ack /pause', 'bool'],
@@ -1782,10 +1964,10 @@ const SETTINGS = [
     ['certWarnDays', 'Предупреждать, когда до окончания осталось дней (плюс напоминание за 14)', 'number'],
     ['certCritDays', 'Сбой, когда осталось дней', 'number'],
     ['certCheckHours', 'Проверять сертификаты каждые N часов', 'number'],
-  ]],
+  ], 'Какие сайты и домены проверять — в редактировании клиента → «SSL-сертификаты и домены».'],
   ['ИБП и принтеры', [
     ['printerLowPct', 'Принтеры: тревога, когда тонера (чернил) осталось N% и меньше (1–50)', 'number'],
-  ]],
+  ], 'ИБП и принтеры добавляются как узлы клиента (редактирование клиента → «Узлы»), сводка — «Инвентаризация».'],
   ['Резервные копии, службы, 1С/SQL и прогнозы (данные агентов)', [
     ['backupMaxAgeHours', 'Windows Server Backup / Veeam: копия должна быть не старше, ч', 'number'],
     ['backupTasksOff', 'Проверять задания Планировщика Windows, похожие на бэкапы (скрипты выгрузки 1С, SQL, архивации): ошибка запуска — тревога', 'boolinv'],
@@ -1797,14 +1979,16 @@ const SETTINGS = [
     ['diskForecastDays', 'Предупреждать, если по прогнозу диск заполнится раньше чем через N дней (0 — выкл.)', 'number'],
     ['ispLossPct', 'Интернет у клиента: предупреждать, если за 15 минут не прошло больше N% соединений (агенты 1.0.9+; 0 — 10%, 100 — не проверять)', 'number'],
     ['hvSnapDays', 'Hyper-V: предупреждать о контрольной точке ВМ старше N дней (агенты 1.0.13+; 0 — 7 дней, 1000 — не проверять)', 'number'],
-  ]],
-  ['Агенты на серверах клиентов', [
+  ], 'Правила копий для отдельного клиента (папки, срок) — в редактировании клиента → «Резервные копии»; кнопка 🔕 у тревоги добавляет копию в список «Не отслеживать». Всё отключённое — на странице «Исключения».'],
+  ['Подключение агентов', [
     ['agentListen', 'Принимать отчёты агентов', 'bool'],
     ['agentPort', 'Порт для агентов', 'number'],
     ['agentTls', 'Шифрование TLS (рекомендуется)', 'bool'],
     ['publicAddress', 'Адрес этого ПК для агентов (белый IP, DNS или IP этого ПК в VPN). Пусто — определить автоматически', 'text'],
     ['agentInterval', 'Интервал отчётов агентов, с', 'number'],
     ['agentOfflineMin', 'Тревога, если агент молчит дольше, мин', 'number'],
+  ], 'Установка агента — страница «Агенты» или карточка клиента → «Агент мониторинга» (там же массовая установка по сети).'],
+  ['Пороги серверов: диски, ЦП, память, службы', [
     ['diskWarnPct', 'Предупреждение: свободно на диске меньше, %', 'number'],
     ['diskCritPct', 'Сбой: свободно на диске меньше, %', 'number'],
     ['cpuWarnPct', 'Предупреждение: загрузка ЦП выше, % (5 отчётов подряд)', 'number'],
@@ -1812,7 +1996,7 @@ const SETTINGS = [
     ['alertStoppedSvc', 'Предупреждать об остановленных службах с автозапуском', 'bool'],
     ['ignoredServices', 'Игнорируемые службы (через запятую, * — шаблон)', 'text'],
     ['alertCritEvents', 'Предупреждать о новых критических событиях в журнале', 'bool'],
-  ]],
+  ], 'Это общие значения для всех серверов. Свои пороги отдельного диска — на странице сервера (⚙ у диска); что проверять на конкретном сервере — там же, «⚙ Что мониторить»; службы клиента — в редактировании клиента. Всё отключённое собрано на странице «Исключения».'],
   ['Резервная копия базы NetMonitor', [
     ['dataBackupEnabled', 'Автоматически сохранять копию клиентов, настроек и журнала инцидентов', 'bool'],
     ['dataBackupHours', 'Каждые N часов', 'number'],
@@ -1853,7 +2037,7 @@ views.settings = {
     this.server = Object.assign({}, s);
     if (client && S.local.sound) Object.assign(s, S.local.sound);
     const sections = SETTINGS.filter(([title]) => client ? editable || LOCAL_SECTIONS.includes(title) : editable)
-      .map(([title, fields]) => [title, client ? fields.filter(f => f[0] !== 'guiPort') : fields]);
+      .map(([title, fields, hint]) => [title, client ? fields.filter(f => f[0] !== 'guiPort') : fields, hint]);
     const here = title => client && LOCAL_SECTIONS.includes(title) ? ' <span class="badge">этот компьютер</span>' : '';
     $('#view').innerHTML = `<div class="toolbar"><h1>Настройки${client ? ' <span class="small muted">· сервер ' + esc(S.local.state?.serverName || S.local.server) + '</span>' : ''}</h1><span class="grow"></span>${sections.length ? '<button class="btn primary" id="ss">💾 Сохранить</button>' : ''}</div>
       <div class="card section" id="rm-card"><h2>Сервер и рабочие места</h2><div id="rm-block"></div></div>
@@ -1861,19 +2045,21 @@ views.settings = {
       <div class="card section"><div class="row"><h2 class="grow" style="margin:0">🛡 Безопасность</h2><a class="btn primary" href="#/security">Открыть «Безопасность»</a></div>
         <p class="small muted" style="margin:6px 0 0">Настройки безопасности (аудит создания процессов, поиск вредоносных программ, приманки, аномалии, подбор паролей), журналы серверов и чёрный список для MikroTik — в отдельном пункте меню «Безопасность».</p></div>
       ${!editable && !client ? '<div class="card section muted">Настройки сервера доступны только рабочим местам с полными правами.</div>' : ''}
-      ${sections.map(([title, fields]) => `<div class="card section"><h2>${title}${here(title)}</h2><div class="grid2">${fields.map(([k, label, t]) => t === 'bool' || t === 'boolinv'
+      ${sections.map(([title, fields, hint]) => `<div class="card section" id="set-${SETTINGS.findIndex(x => x[0] === title)}"><h2>${title}${here(title)}</h2>${hint ? `<p class="small muted set-hint">ℹ ${esc(hint)}</p>` : ''}<div class="grid2">${fields.map(([k, label, t]) => t === 'bool' || t === 'boolinv'
         ? `<label class="chk"><input type="checkbox" data-s="${k}" ${t === 'boolinv' ? 'data-inv="1"' : ''} ${(t === 'boolinv' ? !s[k] : s[k]) ? 'checked' : ''}> ${label}</label>`
         : `<label class="f"><span>${label}</span><input data-s="${k}" type="${t === 'number' ? 'number' : t === 'password' ? 'password' : t === 'time' ? 'time' : 'text'}" value="${esc(s[k] ?? '')}" ${t === 'password' ? 'autocomplete="new-password"' : ''}></label>`).join('')}</div>
         ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" id="t-notify">Проверить уведомление</button></div>` : ''}
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
         ${title === 'Резервная копия базы NetMonitor' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Контроль работы NetMonitor' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
-        ${title.startsWith('Агенты') && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button>${s.agentKey ? `<span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span>` : ''}</div>` : ''}
+        ${title === 'Подключение агентов' && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button>${s.agentKey ? `<span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span>` : ''}</div>` : ''}
       </div>`).join('')}
       <div class="card section"><h2>Данные: перенос и выгрузка</h2><div id="tr-block"></div><div class="row">
         ${isBrowserRemote() ? '' : '<button class="btn" id="od">📁 Открыть папку данных</button>'}
         <span class="grow"></span>${isBrowserRemote() ? '' : `<button class="btn danger" id="quit">Завершить программу${client ? ' на этом компьютере' : ''}</button>`}</div></div>`;
     if ($('#ss')) $('#ss').onclick = () => this.save();
+    this.toc();
+    watchDirty(() => this.save(), '[data-s]');
     if ($('#bk-block')) backupsBlock();
     if ($('#wd-block')) watchBlock();
     remoteBlock();
@@ -1887,6 +2073,40 @@ views.settings = {
     on('#od', () => api('POST', 'opendata'));
     on('#quit', async () => { if (await confirmBox(client ? 'Завершить NetMonitor на этом компьютере? Уведомления сюда приходить не будут, мониторинг на сервере продолжится.' : 'Завершить NetMonitor? Мониторинг будет остановлен до следующего запуска.', 'Завершить')) api('POST', 'quit'); });
   },
+  // toc: the contents on the left and the search over all settings (1.0.43)
+  toc() {
+    const cards = $$('#view .card.section');
+    cards.forEach((c, i) => { if (!c.id) c.id = 'set-x' + i; });
+    const box = document.createElement('div');
+    box.className = 'set-layout';
+    const nav = document.createElement('aside');
+    nav.className = 'set-toc';
+    nav.innerHTML = `<input class="search" id="set-q" placeholder="Найти настройку…" value="${esc(this.q || '')}">` +
+      cards.map(c => `<a href="#" data-to="${c.id}">${esc((c.querySelector('h2') || {}).textContent || '')}</a>`).join('') +
+      '<a href="#/exceptions" class="set-exc">🔕 Исключения и отключения →</a>';
+    const body = document.createElement('div');
+    body.className = 'set-body';
+    cards[0].parentNode.insertBefore(box, cards[0]);
+    cards.forEach(c => body.appendChild(c));
+    box.appendChild(nav); box.appendChild(body);
+    $$('.set-toc [data-to]').forEach(a => a.onclick = e => { e.preventDefault(); const el = document.getElementById(a.dataset.to); if (el) { el.scrollIntoView({ behavior: 'smooth', block: 'start' }); el.classList.add('flash'); setTimeout(() => el.classList.remove('flash'), 1600); } });
+    const q = $('#set-q');
+    q.oninput = () => { this.q = q.value; this.filter(); };
+    if (this.q) this.filter();
+    if (this.focusKey) { const el = $(`[data-s="${CSS.escape(this.focusKey)}"]`); this.focusKey = ''; if (el) { const l = el.closest('label') || el; l.scrollIntoView({ block: 'center' }); l.classList.add('flash'); setTimeout(() => l.classList.remove('flash'), 2600); el.focus(); } }
+  },
+  filter() {
+    const q = (this.q || '').trim().toLowerCase();
+    $$('#view .card.section').forEach(c => {
+      const title = ((c.querySelector('h2') || {}).textContent || '').toLowerCase();
+      const fields = $$('.grid2 > label', c);
+      let any = !q || title.includes(q);
+      fields.forEach(l => { const hit = !q || title.includes(q) || l.textContent.toLowerCase().includes(q); l.style.display = hit ? '' : 'none'; any = any || hit; });
+      if (!fields.length && q && c.textContent.toLowerCase().includes(q)) any = true;
+      c.style.display = any ? '' : 'none';
+      const a = $(`.set-toc [data-to="${c.id}"]`); if (a) a.style.display = any ? '' : 'none';
+    });
+  },
   async save() {
     const s = Object.assign({}, this.s);
     $$('[data-s]').forEach(el => { const k = el.dataset.s; s[k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.type === 'number' ? parseFloat(el.value) || 0 : el.value.trim(); });
@@ -1895,9 +2115,10 @@ views.settings = {
       LOCAL_KEYS.forEach(k => { loc[k] = s[k]; s[k] = this.server[k]; });
       await act(() => apiOrig('POST', 'local/sound', loc));
       S.local.sound = loc;
-      if (!canEditServer()) { toast('Настройки этого компьютера сохранены', 'ok'); return; }
+      if (!canEditServer()) { setDirty(false); toast('Настройки этого компьютера сохранены', 'ok'); return; }
     }
     const r = await act(() => api('POST', 'settings', s), 'Настройки сохранены');
+    setDirty(false);
     if (r && r.message) toast(r.message);
     this.s = s;
     if (S.st) S.st.settings = s;
@@ -2061,7 +2282,8 @@ function commentBox(incidentId, title, done) {
 }
 function incidentRow(i, withClient) {
   const d = i.durationSec;
-  return `<div class="incident ${i.severity} ${i.active ? 'open' : ''}">
+  const tg = alertTarget(i); // the same fields as an alert: clientId, hostId, agentId
+  return `<div class="incident ${i.severity} ${i.active ? 'open' : ''}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     <div class="ic">${i.active ? (i.severity === 'critical' ? '🔴' : '🟡') : i.closed === 'silent' ? '⚪' : '✅'}</div>
     <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}</div>
       <div class="small muted">${fmtTime(i.start)} — ${i.active ? 'продолжается' : fmtTime(i.end)} · ${dur(d)}${i.ackedAt ? ' · подтверждено через ' + dur((new Date(i.ackedAt) - new Date(i.start)) / 1000) : ''}${i.closed === 'silent' ? ' · закрыт без уведомления (обслуживание/зависимость)' : ''}${withClient && i.client ? ` · <a href="#/client/${i.clientId}">${esc(i.client)}</a>` : ''}</div>
@@ -2070,6 +2292,12 @@ function incidentRow(i, withClient) {
       ${commentsHTML(i.comments)}</div>
     <button class="btn sm" data-comment="${i.id}" data-title="${esc(i.title)}">💬</button></div>`;
 }
+// a click on an incident opens its host / server (links and buttons inside work as usual)
+document.addEventListener('click', e => {
+  const el = e.target.closest && e.target.closest('.incident[data-go]');
+  if (!el || e.target.closest('a,button,details,summary,input,textarea,[data-copy]') || getSelection().toString()) return;
+  goTo(el.dataset.go);
+});
 function bindComments(root, done) {
   $$(root + ' [data-comment]').forEach(b => b.onclick = () => commentBox(b.dataset.comment, b.dataset.title, done));
 }
@@ -2369,18 +2597,23 @@ views.incidents = {
     $('#view').innerHTML = `<div class="toolbar"><h1>Журнал инцидентов</h1><span class="grow"></span>
       <input class="search" id="iq" placeholder="Поиск по тексту и комментариям…" value="${esc(this.q)}">
       <select id="icl" style="width:220px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-      <select id="idays" style="width:140px">${[[7, '7 дней'], [30, '30 дней'], [90, '90 дней'], [365, 'Год']].map(([d, t]) => `<option value="${d}" ${d === this.days ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <select id="idays" style="width:140px">${[[7, '7 дней'], [30, '30 дней'], [90, '90 дней'], [365, 'Год']].map(([d, t]) => `<option value="${d}" ${d === this.days ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <select id="isort" style="width:auto" title="Порядок">${[['new', 'Сначала новые'], ['old', 'Сначала старые'], ['long', 'Самые долгие'], ['open', 'Сначала открытые'], ['client', 'По клиенту']].map(([v, t]) => `<option value="${v}" ${(this.sort || 'new') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
       <div id="live"></div>`;
     $('#iq').oninput = e => { this.q = e.target.value; this.refresh(); };
     $('#icl').onchange = e => { this.client = e.target.value; this.refresh(); };
     $('#idays').onchange = e => { this.days = +e.target.value; this.refresh(); };
+    $('#isort').onchange = e => { this.sort = e.target.value; this.refresh(); };
     this.refresh();
   },
   async refresh() {
-    if (document.activeElement && ['SELECT', 'INPUT'].includes(document.activeElement.tagName) && document.activeElement.id !== 'iq') return;
+    if (document.activeElement && ['SELECT', 'INPUT'].includes(document.activeElement.tagName) && !['iq', 'isort', 'icl', 'idays'].includes(document.activeElement.id)) return;
     const g = S.gen;
     const list = await api('GET', `incidents?limit=500&days=${this.days}&client=${encodeURIComponent(this.client)}&q=${encodeURIComponent(this.q)}`);
     if (g !== S.gen || S.view !== 'incidents') return;
+    const srt = { old: (a, b) => new Date(a.start) - new Date(b.start), long: (a, b) => b.durationSec - a.durationSec, open: (a, b) => b.active - a.active || new Date(b.start) - new Date(a.start),
+      client: (a, b) => (a.client || '\uffff').localeCompare(b.client || '\uffff', 'ru') || new Date(b.start) - new Date(a.start) }[this.sort];
+    if (srt) list.sort(srt);
     const total = list.reduce((s, i) => s + (i.severity === 'critical' ? i.durationSec : 0), 0);
     $('#live').innerHTML = `<div class="tiles"><div class="tile"><b>${list.length}</b><span>инцидентов за период</span></div>
       <div class="tile ${list.some(i => i.active) ? 'err' : 'ok'}"><b>${list.filter(i => i.active).length}</b><span>открыто сейчас</span></div>
@@ -3121,6 +3354,13 @@ function backupRulesEditor(list) {
 
 // ---------------------------------------------------------------- router & polling
 function route() {
+  // unsaved changes of the settings or of a client (1.0.43): ask before leaving
+  if (S.dirty && location.hash !== S.curHash) {
+    if (!confirm('Есть несохранённые изменения. Уйти без сохранения?')) { history.replaceState(null, '', S.curHash || '#/'); return; }
+    setDirty(false);
+  }
+  S.curHash = location.hash;
+  $('#view').oninput = $('#view').onchange = null; // watchDirty of the previous page
   const h = location.hash.replace(/^#\/?/, '');
   const [name, id, sub, subId] = h.split('/');
   S.editing = false;
@@ -3196,6 +3436,7 @@ async function init() {
   if (localStorage.getItem('nm-theme') === 'light') document.body.classList.add('light');
   $('#theme-btn').onclick = () => { document.body.classList.toggle('light'); localStorage.setItem('nm-theme', document.body.classList.contains('light') ? 'light' : 'dark'); };
   try { S.st = await api('GET', 'state'); S.st.settings = await api('GET', 'settings').catch(() => ({})); setConn(true); renderShell(); } catch (e) { setConn(false); }
+  try { S.dsort = localStorage.getItem('nm-dsort') || 'state'; } catch (e) { }
   route();
   setInterval(poll, 3000);
   setInterval(async () => { try { if (S.st) S.st.settings = await api('GET', 'settings'); } catch (e) { } }, 30000);

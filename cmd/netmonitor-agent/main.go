@@ -32,6 +32,10 @@ const usage = `NetMonitor Agent %s
                                 изменить настройки и перезапустить службу
   NetMonitorAgent.exe uninstall удалить службу
   NetMonitorAgent.exe status    состояние службы и настройки
+  NetMonitorAgent.exe console   [--port N] [--no-browser]
+                                локальная консоль в браузере (только с этого компьютера):
+                                связь с NetMonitor, настройки и служба агента; на главном
+                                агенте — агенты сети, команды им, установка агентов
   NetMonitorAgent.exe test      собрать данные и отправить один отчёт
   NetMonitorAgent.exe check     [--server ...] [--key ...] [--fp ...]
                                 быстро проверить связь с NetMonitor и объяснить ошибку
@@ -166,12 +170,7 @@ func main() {
 		cfg.DryRun()
 		srv := agent.NormalizeServer(cfg.Server)
 		fmt.Printf("Проверка связи с %s…\n", orDash(srv))
-		r := agent.NewCollector(make(chan struct{})).CollectLight(cfg.Name)
-		reply, err := cfg.Send(r)
-		code, hint := agent.ExplainSendError(err, srv)
-		if err == nil {
-			hint = fmt.Sprintf("сервер принял отчёт (клиент: %s)", orDash(reply.Client))
-		}
+		code, hint := agent.CheckLink(cfg)
 		agent.SetupLog(false)
 		log.Printf("Проверка связи с %s: %s", orDash(srv), hint)
 		fmt.Println(hint)
@@ -191,6 +190,23 @@ func main() {
 		} else {
 			fmt.Println("Установлена последняя версия", version.Version)
 		}
+	case "console", "ui":
+		// the local console (agent/console.go): the agent folder and the
+		// service need administrator rights
+		needAdmin(cmd, args)
+		fs := flag.NewFlagSet(cmd, flag.ExitOnError)
+		port := fs.Int("port", 0, "порт на 127.0.0.1 (0 — любой свободный)")
+		noBrowser := fs.Bool("no-browser", false, "не открывать браузер, только показать адрес")
+		fs.Parse(args)
+		if *port < 0 || *port > 65535 {
+			check(fmt.Errorf("неверный порт %d", *port))
+		}
+		agent.SetupLog(false)
+		stop := make(chan struct{})
+		sig := make(chan os.Signal, 1)
+		signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
+		go func() { <-sig; close(stop) }()
+		check(agent.RunConsole(agent.ConsoleOptions{Listen: fmt.Sprintf("127.0.0.1:%d", *port), OpenBrowser: !*noBrowser, Out: os.Stdout}, stop))
 	case "seclog", "journal":
 		printSecLog(args)
 	case "version", "--version", "-v":
