@@ -253,6 +253,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]bool{"ok": true})
 	case p == "backupjobs" && m == "GET":
 		a.apiBackupJobs(w, r)
+	case p == "backupjobs/ignore" && m == "POST":
+		a.apiBackupIgnore(w, r)
 	case p == "events" && m == "GET":
 		a.apiEvents(w, r)
 	case p == "settings" && m == "GET":

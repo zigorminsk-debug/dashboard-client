@@ -38,7 +38,8 @@ import (
 const (
 	defaultBlacklistDays = 30
 	maxAttackersPerAgent = 2000
-	mikrotikList         = "netmonitor-bruteforce"
+	mikrotikList         = "BL" // 1.0.36; before — netmonitor-bruteforce (mikrotikOldList)
+	mikrotikOldList      = "netmonitor-bruteforce"
 	mikrotikRuleComment  = "NetMonitor: drop bruteforce"
 )
 
@@ -356,6 +357,10 @@ func mikrotikScript(list []*BlackEntry, scope string, timeoutDays int, now time.
 		}
 		w("")
 		w("%s", wrap(fmt.Sprintf("/%s firewall address-list remove [find list=%s comment~\"^NetMonitor\"]", fam, mikrotikList)))
+		// a router that imported an older file: its NetMonitor entries of the old
+		// list go, its raw rule is switched to the new list (no-op otherwise)
+		w("%s", wrap(fmt.Sprintf("/%s firewall address-list remove [find list=%s comment~\"^NetMonitor\"]", fam, mikrotikOldList)))
+		w("%s", wrap(fmt.Sprintf("/%s firewall raw set [find comment=\"%s\"] src-address-list=%s", fam, mikrotikRuleComment, mikrotikList)))
 		for _, e := range entries {
 			ip := net.ParseIP(e.IP) // rebuilt: nothing from the agent goes into the script as is
 			if ip == nil {
@@ -415,15 +420,17 @@ func blacklistInstruction(scope string, n, days, timeoutDays int, now time.Time)
 		"2. Откройте Files и перетащите в окно файл netmonitor-blacklist.rsc.\r\n" +
 		"3. Откройте New Terminal и выполните:\r\n" +
 		"       /import file-name=netmonitor-blacklist.rsc\r\n" +
-		"   В конце будет строка «NetMonitor: addresses in netmonitor-bruteforce: N».\r\n" +
+		"   В конце будет строка «NetMonitor: addresses in BL: N».\r\n" +
 		"   Можно без файла: откройте .rsc в Блокноте, скопируйте весь текст и вставьте в New Terminal.\r\n" +
 		"4. Проверьте:\r\n" +
-		"       /ip firewall address-list print count-only where list=netmonitor-bruteforce\r\n" +
+		"       /ip firewall address-list print count-only where list=BL\r\n" +
 		"       /ip firewall raw print where comment=\"NetMonitor: drop bruteforce\"\r\n" +
 		"   Правило должно быть первым в IP → Firewall → Raw. В столбцах Bytes/Packets видно, что оно срабатывает.\r\n\r\n" +
 		"ЧТО ДЕЛАЕТ СКРИПТ\r\n" +
-		"- Удаляет записи списка netmonitor-bruteforce, которые NetMonitor добавил раньше (комментарий начинается\r\n" +
+		"- Удаляет записи списка BL, которые NetMonitor добавил раньше (комментарий начинается\r\n" +
 		"  с «NetMonitor»), и добавляет текущие. Записи, добавленные вами вручную, не трогает.\r\n" +
+		"  Если раньше импортировался файл со списком netmonitor-bruteforce (до 1.0.36), его записи NetMonitor\r\n" +
+		"  удаляются, а правило Raw переключается на список BL.\r\n" +
 		"- Один раз добавляет первым правилом в IP → Firewall → Raw (prerouting): action=drop для этого списка.\r\n" +
 		"  Raw отбрасывает пакеты до NAT и отслеживания соединений, поэтому закрыт и сам роутер, и серверы за ним\r\n" +
 		"  (в том числе RDP, проброшенный через dst-nat), и нагрузка на роутер минимальна.\r\n" +
@@ -437,7 +444,8 @@ func blacklistInstruction(scope string, n, days, timeoutDays int, now time.Time)
 		"«Чёрный список для MikroTik») и импортируйте его заново, например раз в неделю — список заменится целиком.\r\n\r\n" +
 		"КАК ОТМЕНИТЬ\r\n" +
 		"       /ip firewall raw remove [find comment=\"NetMonitor: drop bruteforce\"]\r\n" +
-		"       /ip firewall address-list remove [find list=netmonitor-bruteforce]\r\n" +
+		"       /ip firewall address-list remove [find list=BL comment~\"^NetMonitor\"]\r\n" +
+		"(записи списка BL, добавленные вручную, останутся).\r\n" +
 		"Чтобы адрес больше не попадал в список, нажмите «Исключить» у него в NetMonitor\r\n" +
 		"(адрес добавится в «Не считать атакой»).\r\n\r\n" +
 		"ВАЖНО\r\n" +
