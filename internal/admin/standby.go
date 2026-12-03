@@ -464,7 +464,7 @@ func (f *foWorkstation) restartListener() {
 		var ln net.Listener
 		if ln, err = net.Listen("tcp", ":"+strconv.Itoa(port)); err == nil {
 			srv := &http.Server{Handler: f.handler(), ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 120 * time.Second,
-				ErrorLog: log.New(io.Discard, "", 0)}
+				IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaderBytes, ErrorLog: log.New(io.Discard, "", 0)}
 			tl := tls.NewListener(ln, &tls.Config{Certificates: []tls.Certificate{cert}, MinVersion: tls.VersionTLS12})
 			f.mu.Lock()
 			f.srv, f.port, f.listenErr = srv, port, ""

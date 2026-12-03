@@ -373,7 +373,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 .client{page-break-before:always}.client:first-of-type{page-break-before:auto}
 @media print{body{background:#fff}.page{box-shadow:none;margin:0;max-width:none;padding:0}.bar{display:none}h2{break-after:avoid}tr{break-inside:avoid}}
 </style></head><body>
-<div class="bar"><button onclick="print()">Печать / сохранить в PDF</button><span>Совет: в окне печати выберите «Сохранить как PDF»</span></div>
+<div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>Совет: в окне печати выберите «Сохранить как PDF»</span></div>
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Период: {{.Period}}</div></div>
 <div class="muted" style="text-align:right"><span class="logo">NetMonitor</span><br>сформирован {{.Generated}}</div></div>
@@ -420,7 +420,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 {{else}}<p class="good">За период инцидентов не было.</p>{{end}}
 </div>{{end}}
 <p class="muted" style="margin-top:30px;font-size:11px">Доступность рассчитана по результатам автоматических проверок; периоды обслуживания не учитываются. NetMonitor {{.Version}}</p>
-</div></body></html>`))
+</div><script src="/print.js"></script></body></html>`))
 
 // apiMonthlyReport renders the printable report:
 // /api/report?client=ID|all&month=2026-11

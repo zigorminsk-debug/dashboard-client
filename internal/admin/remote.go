@@ -145,7 +145,7 @@ func (a *App) remoteHandler() http.Handler {
 		r.Header.Del("X-NM-UID")
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
-		securityHeaders(w)
+		securityHeaders(w, "'none'")
 		w.Header().Set("X-NetMonitor-Version", version.Version)
 		s := a.Settings()
 		isAPI := strings.HasPrefix(r.URL.Path, "/api/")

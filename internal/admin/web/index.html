@@ -13,7 +13,7 @@
     <div class="brand"><img src="/favicon.png" alt=""><div><b>NetMonitor</b><small id="ver"></small></div></div>
     <nav id="nav">
       <a href="#/" data-r="dash"><i>▦</i>Обзор</a>
-      <a href="#" id="radar-nav" class="radar-nav" onclick="Radar.show();return false" title="Радар на весь экран (клавиша R)"><i>◎</i>Радар</a>
+      <a href="#" id="radar-nav" class="radar-nav" data-ui="radar" title="Радар на весь экран (клавиша R)"><i>◎</i>Радар</a>
       <a href="#/alerts" data-r="alerts"><i>⚠</i>Тревоги <span class="count" id="nav-alerts"></span></a>
       <a href="#/agents" data-r="agents"><i>⛁</i>Агенты <span class="count muted" id="nav-agents"></span></a>
       <a href="#/incidents" data-r="incidents"><i>✎</i>Инциденты <span class="count warn" id="nav-incidents"></span></a>
@@ -27,7 +27,7 @@
       <a href="#/about" data-r="about"><i>ⓘ</i>О программе <span class="count info" id="nav-update"></span></a>
     </nav>
     <div class="side-foot">
-      <div id="oncall-badge" class="pill" style="display:none;cursor:pointer" onclick="location.hash='#/oncall'"></div>
+      <div id="oncall-badge" class="pill" style="display:none;cursor:pointer" data-ui="oncall"></div>
       <div id="quiet-badge" class="pill" style="display:none">🌙 Тихие часы</div>
       <div id="hb-badge" class="pill" style="display:none"></div>
       <div id="vpn-badge" class="pill">VPN…</div>

@@ -42,6 +42,13 @@ type tgMessage struct {
 	From    *tgUser    `json:"from"`
 	Text    string     `json:"text"`
 	ReplyTo *tgMessage `json:"reply_to_message"`
+	// a forwarded message (Bot API 7+: forward_origin, older: forward_date)
+	ForwardOrigin json.RawMessage `json:"forward_origin,omitempty"`
+	ForwardDate   int64           `json:"forward_date,omitempty"`
+}
+
+func (m *tgMessage) forwarded() bool {
+	return m.ForwardDate != 0 || (len(m.ForwardOrigin) > 0 && string(m.ForwardOrigin) != "null")
 }
 
 type tgUpdate struct {
@@ -272,7 +279,9 @@ func (a *App) handleTgUpdate(token string, u tgUpdate) {
 			chatID = cb.Message.Chat.ID
 		}
 		answer := "Доступ запрещён"
-		if tgAllowed(s, chatID, cb.From.ID) {
+		// A-26: the chat of the message with the button must be a listed
+		// one (a button of an alert forwarded to another group is refused)
+		if tgAllowed(s, chatID) {
 			answer = a.tgCallback(cb.Data, cb.From)
 		}
 		a.tgCall(token, "answerCallbackQuery", map[string]interface{}{"callback_query_id": cb.ID, "text": answer}, nil, 15*time.Second)
@@ -287,8 +296,22 @@ func (a *App) handleTgUpdate(token string, u tgUpdate) {
 	if m.From != nil {
 		from = m.From.ID
 	}
-	if !tgAllowed(s, m.Chat.ID, from) {
+	// A-26: the chat itself must be listed. A listed employee writing in
+	// someone else's group used to get the answer (client cards with
+	// addresses, contacts and AnyDesk IDs) posted to all of that group. In a
+	// private chat the chat ID is the ID of the person, so the staff list
+	// still works there.
+	if !tgAllowed(s, m.Chat.ID) {
 		a.sendTelegramTo(chat, "⛔ Доступ запрещён.\nChat ID этого чата: <code>"+chat+"</code> — добавьте его в настройки NetMonitor (Telegram → Chat ID), если это ваш чат.", nil, false)
+		return
+	}
+	if m.forwarded() {
+		// A-26: a forwarded text is someone else's words — «/pause …» or
+		// «/ack all» sent by a stranger and forwarded by an employee is not
+		// a command of the employee
+		if strings.HasPrefix(strings.TrimSpace(m.Text), "/") {
+			a.sendTelegramTo(chat, "Пересланные сообщения не выполняются как команды — наберите команду сами.", nil, true)
+		}
 		return
 	}
 	if f := strings.Fields(strings.ToLower(m.Text)); len(f) > 0 {

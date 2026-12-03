@@ -26,11 +26,19 @@ const maxXMLDepth = 256
 
 var errXMLDepth = errors.New("XML-ответ слишком глубоко вложен")
 
+// maxXMLNodes limits the elements of an answer: every element is a node of
+// about 150 bytes, so 64 MB of «<a/>» from a hostile device took several
+// gigabytes of memory (A-25). Real vSphere answers hold tens of thousands.
+const maxXMLNodes = 200000
+
+var errXMLNodes = errors.New("XML-ответ содержит слишком много элементов")
+
 func parseXML(r io.Reader) (*xnode, error) {
 	d := xml.NewDecoder(r)
 	d.Strict = false
 	root := &xnode{Name: "#root"}
 	stack := []*xnode{root}
+	nodes := 0
 	for {
 		tok, err := d.Token()
 		if err == io.EOF {
@@ -57,6 +65,9 @@ func parseXML(r io.Reader) (*xnode, error) {
 			}
 			if len(stack) > maxXMLDepth {
 				return nil, errXMLDepth
+			}
+			if nodes++; nodes > maxXMLNodes {
+				return nil, errXMLNodes
 			}
 			top := stack[len(stack)-1]
 			top.Kids = append(top.Kids, n)

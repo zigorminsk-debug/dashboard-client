@@ -122,7 +122,7 @@ function devTestModal(h, r) {
   modal(`<h2>SNMP: ${esc(h.name || h.address)}</h2><p style="color:var(--ok)">✔ Устройство отвечает</p>
     ${r.ups ? upsKV(r.ups) : ''}${r.printer ? printerKV(r.printer) : ''}
     <p class="small muted">После сохранения карточки NetMonitor будет опрашивать устройство раз в минуту; тревоги — в общем списке и в Telegram.</p>
-    <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
+    <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">OK</button></div>`);
 }
 
 // upsAgentCard: UPSes on USB of the agent's server (agent page).

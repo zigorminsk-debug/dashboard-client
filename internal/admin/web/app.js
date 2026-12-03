@@ -136,6 +136,23 @@ document.addEventListener('mouseover', e => {
 }, true);
 function modal(html) { $('#modal-body').innerHTML = html; $('#modal').classList.remove('hidden'); }
 function closeModal() { $('#modal').classList.add('hidden'); $('.modal-box').classList.remove('wide'); }
+// Audit A-03: the interface runs under Content-Security-Policy script-src
+// 'self' — no inline handlers (onclick="…") in the templates. An element names
+// its action in data-ui; one listener runs it.
+const UI_ACTIONS = {
+  close: () => closeModal(),
+  radar: () => { if (typeof Radar !== 'undefined') Radar.show(); }, // radar.js: const Radar
+  oncall: () => { location.hash = '#/oncall'; },
+  focard: () => setTimeout(() => { const c = $('#fo-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 300),
+  open: el => { const u = el.dataset.url || ''; if (u.startsWith('/')) window.open(u, '_blank'); },
+};
+document.addEventListener('click', e => {
+  const el = e.target.closest && e.target.closest('[data-ui]');
+  const f = el && UI_ACTIONS[el.dataset.ui];
+  if (!f) return;
+  if (el.dataset.ui !== 'focard') e.preventDefault(); // the link keeps going to #/settings
+  f(el);
+});
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
 function confirmBox(text, okText = 'Удалить') {
   return new Promise(res => {
@@ -232,7 +249,7 @@ views.dash = {
         <div class="chips" id="flt">
           <span class="chip" data-f="all">Все</span><span class="chip" data-f="problems">Проблемы</span><span class="chip" data-f="paused">Обслуживание</span>
         </div>
-        <button class="btn radar-btn" onclick="Radar.show()" title="Радар на весь экран: луч по кругу опрашивает все узлы (клавиша R)">◎ Радар</button>
+        <button class="btn radar-btn" data-ui="radar" title="Радар на весь экран: луч по кругу опрашивает все узлы (клавиша R)">◎ Радар</button>
         <button class="btn" id="chk-all" title="Проверить все узлы сейчас">⟳ Проверить</button>
         <a class="btn primary" href="#/new">＋ Клиент</a>
       </div><div id="live"></div>`;
@@ -472,7 +489,7 @@ views.client = {
     if (c.paused) { act(() => api('POST', `clients/${c.id}/pause`, { paused: false }), 'Мониторинг возобновлён').then(() => this.refresh(true)); return; }
     modal(`<h2>Режим обслуживания</h2><p class="muted">На время работ уведомления и звук по клиенту «${esc(c.name)}» будут отключены.</p>
       <div class="row">${[[60, '1 час'], [240, '4 часа'], [720, '12 часов'], [1440, 'Сутки'], [0, 'До отмены']].map(([m, t]) => `<button class="btn" data-m="${m}">${t}</button>`).join('')}</div>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeModal()">Отмена</button></div>`);
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button></div>`);
     $$('#modal [data-m]').forEach(b => b.onclick = () => { closeModal(); act(() => api('POST', `clients/${c.id}/pause`, { paused: true, minutes: +b.dataset.m }), 'Включён режим обслуживания').then(() => this.refresh(true)); });
   },
   renderLive() {
@@ -669,7 +686,7 @@ function bindLan(c, v, reload) {
     if (!v.installVia) {
       modal(`<h2>⬇ Установка агента на ${esc(d.ip)}</h2><div class="alert warning"><div>⚠</div><div class="small">Сейчас установка невозможна: ${esc(v.installWhy || 'нет главного агента')}.</div></div>
         <p class="small muted">Агента устанавливает главный агент клиента изнутри сети — VPN и белый IP компьютеру не нужны. Или установите агента вручную командой с вкладки «Агент мониторинга».</p>
-        <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">Понятно</button></div>`);
+        <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">Понятно</button></div>`);
       return;
     }
     modal(`<h2>⬇ Установить агента на ${esc(d.name || d.ip)}</h2>
@@ -677,7 +694,7 @@ function bindLan(c, v, reload) {
       <div class="grid2"><label class="f"><span>Администратор компьютера</span><input id="li-user" autocomplete="off" placeholder="ДОМЕН\\admin"></label>
       <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
       <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в NetMonitor, ни на агенте, ни в журналах. Нужна учётная запись администратора этого компьютера (обычно администратор домена). На компьютере должны быть доступны общий доступ к файлам (порт 445) и WMI — в домене они обычно открыты.</div>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeModal()">Отмена</button><button class="btn primary" id="li-ok">Установить</button></div>`);
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить</button></div>`);
     $('#li-ok').onclick = () => {
       const body = { key: d.key, login: $('#li-user').value.trim(), password: $('#li-pass').value };
       if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
@@ -705,7 +722,7 @@ function bindLan(c, v, reload) {
       <div class="small muted" style="margin-top:6px">${esxi
         ? 'Заведите на ESXi отдельного пользователя: <b>Управление → Безопасность и пользователи → Пользователи → Добавить</b>, затем <b>Хост → Действия → Разрешения → Добавить</b> → этот пользователь, роль <b>Read-only</b>. RAID виден, если в «Монитор → Оборудование → Хранилище» есть контроллер и диски (нужен CIM-провайдер производителя — он есть в образах Dell/HPE/Lenovo).'
         : 'Заведите пользователя с правами только на чтение: iDRAC — <b>iDRAC Settings → Users → Local Users</b>, роль <b>Read Only</b>; iLO — <b>Administration → User Administration</b>, только «Login». Redfish должен быть включён (по умолчанию включён).'}</div>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeModal()">Отмена</button><button class="btn primary" id="lh-ok">Подключить</button></div>`);
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="lh-ok">Подключить</button></div>`);
     $('#lh-ok').onclick = () => {
       const body = { key: d.key, name: $('#lh-name')?.value.trim() || '', login: $('#lh-login').value.trim(), password: $('#lh-pass').value };
       if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
@@ -721,7 +738,7 @@ function bindLan(c, v, reload) {
       <label class="f"><span>Тип</span><select id="la-kind">${Object.entries(KINDS).map(([k, [ic, t]]) => `<option value="${k}" ${k === (d.zabbix && guess === 'other' ? 'server' : guess) ? 'selected' : ''}>${ic} ${t}</option>`).join('')}</select></label></div>
       ${d.snmp ? `<div class="small" style="margin-top:8px">${d.snmp === 'ups' ? '🔋' : '🖨'} <b>${esc(d.snmpProduct || '')}</b> отвечает по SNMP — агент будет опрашивать ${d.snmp === 'ups' ? 'заряд батареи, нагрузку, работу от батареи и необходимость замены батареи' : 'уровень тонера, счётчик страниц и ошибки (замятие, нет бумаги, открыта крышка)'}.</div>` : ''}
       ${d.zabbix ? `<label class="chk" style="margin-top:8px"><input type="checkbox" id="la-zbx" checked> <b>Найден Zabbix agent — получать с него данные мониторинга</b> (CPU, память, диски, службы; в Server= Zabbix-агента должен быть IP компьютера с агентом NetMonitor)</label>` : ''}
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" onclick="closeModal()">Отмена</button><button class="btn primary" id="la-ok">Добавить</button></div>`);
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="la-ok">Добавить</button></div>`);
     $('#la-ok').onclick = () => { const name = $('#la-name').value.trim(), kind = $('#la-kind').value, zabbix = !!$('#la-zbx')?.checked; closeModal(); act(() => api('POST', `lan/${c.id}/add`, { key: d.key, name, kind, zabbix }), 'Устройство добавлено в мониторинг').then(() => { poll(); reload(); }); };
   });
 }
@@ -742,7 +759,7 @@ function vpnAdaptersModal() {
     <p class="small muted">Через эти адаптеры NetMonitor проверяет узлы с подключением «Через VPN». Тип VPN определяется по имени и драйверу адаптера. Если ваш VPN не распознан, выберите у узла «Другой VPN» и укажите имя адаптера из этого списка.</p>
     <table><tr><th>Адаптер</th><th>VPN</th><th>IP</th><th>Драйвер</th></tr>${ads.map(a => `<tr><td><span class="copy" data-copy="${esc(a.name)}">${esc(a.name)}</span></td><td>${a.kind ? `<span class="badge vpn">${esc(a.title)}</span>` : '<span class="muted">—</span>'}</td><td class="mono">${esc(a.net || a.ip)}</td><td class="small muted">${esc(a.desc || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Активных адаптеров нет</td></tr>'}</table>
     <p class="small muted">Поддерживаются: ${vpnKinds().filter(k => k.id !== 'other').map(k => esc(k.title)).join(', ')}.</p>
-    <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
+    <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">Закрыть</button></div>`);
   $('.modal-box').classList.add('wide');
 }
 function hostInfo(h) {
@@ -766,7 +783,7 @@ function hostInfo(h) {
   <div class="row" style="justify-content:flex-end;margin-top:14px"><span id="hi-qa">${quickActions(h)}</span>
     ${h.conn !== 'vpn' && h.address ? `<button class="btn" data-copy="mstsc /v:${esc(h.address)}">RDP-команда</button>` : ''}
     ${isVpnConn(h) && h.vpnIp ? `<button class="btn" data-copy="mstsc /v:${esc(h.vpnIp)}">RDP через ${esc(vpnShort(h.vpn))}</button>` : ''}
-    <button class="btn" id="hi-diag" title="Выяснить причину недоступности">🔎 Диагностика</button><button class="btn" id="hi-check">⟳ Проверить</button><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
+    <button class="btn" id="hi-diag" title="Выяснить причину недоступности">🔎 Диагностика</button><button class="btn" id="hi-check">⟳ Проверить</button><button class="btn primary" data-ui="close">Закрыть</button></div>`);
   $('#hi-check').onclick = () => { act(() => api('POST', 'check', { id: h.id }), 'Проверка запущена'); closeModal(); };
   $('#hi-diag').onclick = () => diagnose(h.id, h.name);
   bindQuick('#modal');
@@ -790,7 +807,7 @@ function hostAgentHTML(h) {
     const cl = (S.st?.clients || []).find(c => (c.hosts || []).some(x => x.id === h.id));
     return `<div class="hi-noagent small"><b>⛁ Агента на этом компьютере нет</b> — видна только доступность.
       Агент NetMonitor покажет диски, журнал безопасности, службы, 1С и резервные копии.
-      ${cl ? `<a href="#/client/${esc(cl.id)}/agent" onclick="closeModal()">Как установить агента →</a>` : ''}</div>`;
+      ${cl ? `<a href="#/client/${esc(cl.id)}/agent" data-ui="close">Как установить агента →</a>` : ''}</div>`;
   }
   const al = (S.st?.alerts || []).filter(x => x.active && x.agentId === a.id);
   const diskC = a.diskMinPct < 10 ? 'errc' : a.diskMinPct < 20 ? 'warnc' : '';
@@ -1118,7 +1135,7 @@ function diagDetails(d) {
 async function diagnose(hostId, name) {
   $('.modal-box').classList.add('wide');
   modal(`<h2>🔎 Диагностика${name ? ': ' + esc(name) : ''}</h2><div id="dg-body"><div class="muted">Проверяем интернет этого компьютера, DNS, ping, порты, маршрут и агента клиента… Обычно это 5–20 секунд.</div><div class="dg-spin"></div></div>
-    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn primary" data-ui="close">Закрыть</button></div>`);
   let d;
   try { d = await api('POST', 'diag', { id: hostId }); } catch (e) { $('#dg-body').innerHTML = `<div class="alert critical">${esc(e.message)}</div>`; return; }
   for (let i = 0; i < 60 && d && d.running; i++) {
@@ -1341,7 +1358,7 @@ views.edit = {
           <div>Найдено</div><div>контроллеров ${r.controllers}, массивов ${r.volumes}, дисков ${r.disks}, датчиков ${r.sensors}${r.datastores ? `, хранилищ ${r.datastores}` : ''}${r.vms ? `, ВМ ${r.vms}` : ''}</div></div>
           ${(r.notes || []).map(n => `<div class="alert warning" style="margin-top:8px"><div>⚠</div><div class="small">${esc(n)}</div></div>`).join('')}
           <p class="small muted">После сохранения карточки сервер появится на странице «Агенты» с таблицей контроллеров, массивов и дисков; тревоги — в группе «Здоровье дисков».</p>
-          <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
+          <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">OK</button></div>`);
       } catch (e) { toast(e.message, 'err'); }
       b.disabled = false; b.textContent = 'Проверить оборудование';
     });
@@ -1354,7 +1371,7 @@ views.edit = {
         const i = r.info || {};
         modal(`<h2>SSH: ${esc(h.name || h.address)}</h2><p style="color:var(--ok)">✔ Вход выполнен</p>
           ${h.cfgType === 'cmd' ? '' : routerKV(i)}<div class="small muted" style="margin-top:8px">Ключ сервера: <span class="mono">${esc(r.hostKey || '')}</span> — запомнится при первой копии; если он потом изменится, NetMonitor предупредит.</div>
-          <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
+          <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" data-ui="close">OK</button></div>`);
       } catch (e) { toast(e.message, 'err'); }
       b.disabled = false; b.textContent = 'Проверить SSH';
     });
@@ -1367,7 +1384,7 @@ views.edit = {
         if (h.kind === 'ups' || h.kind === 'printer') { devTestModal(h, r); b.disabled = false; b.textContent = 'Проверить SNMP'; return; }
         modal(`<h2>SNMP: ${esc(r.sysName || h.name)}</h2><div class="small muted">${esc(r.sysDescr || '')}</div><p>Работает: ${dur(r.uptimeSec)}</p>
           <table><tr><th>Интерфейс</th><th>Описание</th><th>Линк</th></tr>${(r.ifs || []).map(i => `<tr><td class="mono">${esc(i.name)}</td><td>${esc(i.alias || '')}</td><td><span class="badge ${i.up ? 'ok' : 'err'}">${i.up ? 'up' : 'down'}</span></td></tr>`).join('')}</table>
-          <p class="small muted">Впишите нужные имена в поле «Контролируемые интерфейсы».</p><div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
+          <p class="small muted">Впишите нужные имена в поле «Контролируемые интерфейсы».</p><div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">OK</button></div>`);
       } catch (e) { toast(e.message, 'err'); }
       b.disabled = false; b.textContent = 'Проверить SNMP';
     });
@@ -1381,7 +1398,7 @@ views.edit = {
         modal(`<h2>Zabbix-агент: ${esc(i.hostname || h.name)}</h2><p style="color:var(--ok)">✔ Агент отвечает (${esc(r.address)}, ${Math.round(i.ms || 0)} мс)</p>
           <div class="kv"><div>Версия агента</div><div>${esc(i.version || '—')}</div><div>Имя хоста</div><div>${esc(i.hostname || '—')}</div><div>ОС</div><div>${esc(i.os || '—')}</div></div>
           <p class="small muted">После сохранения карточки данные (ЦП, память, диски, службы) появятся на странице «Агенты» в течение минуты.</p>
-          <div class="row" style="justify-content:flex-end"><button class="btn primary" onclick="closeModal()">OK</button></div>`);
+          <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">OK</button></div>`);
       } catch (e) { toast(e.message, 'err'); }
       b.disabled = false; b.textContent = 'Проверить Zabbix';
     });
@@ -1862,7 +1879,7 @@ function commentsHTML(list) {
 function commentBox(incidentId, title, done) {
   modal(`<h2>💬 Комментарий к инциденту</h2><p class="small muted">${esc(title || '')}</p>
     <textarea id="cm-text" placeholder="Что сделано: перезагрузили роутер, звонили провайдеру (заявка №…), заменили диск…" style="min-height:110px"></textarea>
-    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" onclick="closeModal()">Отмена</button><button class="btn primary" id="cm-ok">Сохранить</button></div>`);
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="cm-ok">Сохранить</button></div>`);
   setTimeout(() => $('#cm-text')?.focus(), 30);
   $('#cm-ok').onclick = async () => {
     const text = $('#cm-text').value.trim(); if (!text) return;
@@ -1959,7 +1976,7 @@ async function showDiff(h, file) {
   modal(`<h2>${esc(h.name)}: изменения конфигурации</h2>
     <p class="small muted">${d.a ? fmtTime(d.a.at) : '—'} → ${fmtTime(d.b.at)} · <span style="color:var(--ok)">добавлено строк: ${d.added}</span> · <span style="color:var(--err)">удалено: ${d.removed}</span></p>
     <div class="diff">${body || '<div class="muted">Различий нет.</div>'}</div>
-    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="df-back">← Назад</button><button class="btn primary" onclick="closeModal()">Закрыть</button></div>`);
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="df-back">← Назад</button><button class="btn primary" data-ui="close">Закрыть</button></div>`);
   $('.modal-box').classList.add('wide');
   $('#df-back').onclick = () => hostInfo(S.st.clients.flatMap(c => c.hosts).find(x => x.id === h.id) || h);
 }
@@ -1975,7 +1992,7 @@ function zabbixHTML(h) {
   return `<h3>Zabbix-агент</h3><div class="kv"><div>Состояние</div><div>${z.ok ? '<span class="badge ok">данные поступают</span>' : '<span class="badge err">ошибка</span>'} ${z.version ? esc(z.version) : ''}</div>
     <div>Опрос</div><div>${z.via ? 'агентом ' + esc(z.via) : 'с этого компьютера'}, ${fmtTime(z.at, true)}</div></div>
     ${z.error ? `<div class="pre small" style="color:var(--err)">${esc(z.error)}</div>` : ''}
-    ${z.agentId ? `<a class="btn sm" href="#/agent/${esc(z.agentId)}" onclick="closeModal()" style="margin-top:6px">ЦП, память, диски, службы →</a>` : ''}`;
+    ${z.agentId ? `<a class="btn sm" href="#/agent/${esc(z.agentId)}" data-ui="close" style="margin-top:6px">ЦП, память, диски, службы →</a>` : ''}`;
 }
 function hwBadge(h) {
   const z = h.status?.hw;
@@ -1990,7 +2007,7 @@ function hwHTML(h) {
   return `<h3>Оборудование и RAID</h3><div class="kv"><div>Состояние</div><div>${z.ok ? hwB(z.state || 'unknown', 'данные поступают · ' + (HWT[z.state] || 'нет данных RAID')) : '<span class="badge err">ошибка</span>'} ${esc(z.product || '')}</div>
     <div>Опрос</div><div>${esc(HW_SHORT[z.kind] || z.kind || '')}, ${z.via ? 'агентом ' + esc(z.via) : 'с этого компьютера'}, ${fmtTime(z.at, true)}</div></div>
     ${z.error ? `<div class="pre small" style="color:var(--err)">${esc(z.error)}</div>` : ''}
-    ${z.agentId ? `<a class="btn sm" href="#/agent/${esc(z.agentId)}" onclick="closeModal()" style="margin-top:6px">Контроллеры, массивы, диски →</a>` : ''}`;
+    ${z.agentId ? `<a class="btn sm" href="#/agent/${esc(z.agentId)}" data-ui="close" style="margin-top:6px">Контроллеры, массивы, диски →</a>` : ''}`;
 }
 // the page of a hardware record (Source "hardware", hardware.go)
 function hwAgentPage(d, cl, sm) {
@@ -2680,7 +2697,7 @@ function netCard(a) {
   const downSec = outs.reduce((t, o) => t + ((isZeroT(o.end) ? Date.now() : +new Date(o.end)) - Math.max(+new Date(o.start), day)) / 1000, 0);
   const thr = S.st?.settings?.ispLossPct || 10;
   const lossCls = n.loss15 >= thr ? 'errc' : n.loss15 >= 1 ? 'warnc' : '';
-  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Интернет из сети клиента</h2>${a.clientId ? `<button class="btn sm" onclick="window.open('/api/isp/report?client=${a.clientId}&days=30','_blank')">📄 Отчёт для провайдера</button>` : ''}</div>
+  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Интернет из сети клиента</h2>${a.clientId ? `<button class="btn sm" data-ui="open" data-url="/api/isp/report?client=${esc(encodeURIComponent(a.clientId))}&amp;days=30">📄 Отчёт для провайдера</button>` : ''}</div>
     <div class="kv" style="margin-top:8px"><div>Задержка (15 мин)</div><div><b>${n.ms15 ? n.ms15.toFixed(0) + ' мс' : '—'}</b>${n.ms ? ` <span class="muted small">сейчас ${n.ms.toFixed(0)} мс, джиттер ${n.jit.toFixed(0)} мс</span>` : ''}</div>
       <div>Потери (15 мин)</div><div class="${lossCls}"><b>${(n.loss15 || 0).toFixed(1)}%</b></div>
       <div>Обрывы за сутки</div><div>${outs.length ? `<b class="errc">${outs.length}</b> · без связи ${dur(downSec)}` : '<span class="okc">не было</span>'}</div>

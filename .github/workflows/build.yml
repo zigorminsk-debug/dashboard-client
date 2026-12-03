@@ -190,7 +190,8 @@ jobs:
         run: |
           fail=0
           for t in sshc:FuzzReadPacket sshc:FuzzReadVersion sshc:FuzzVerifyHostSig sshc:FuzzServerMessages \
-                   snmp:FuzzParseSNMP zabbix:FuzzDecode hw:FuzzParseXML admin:FuzzParseHostsCSV; do
+                   snmp:FuzzParseSNMP zabbix:FuzzDecode hw:FuzzParseXML admin:FuzzParseHostsCSV \
+                   admin:FuzzOpenTransfer admin:FuzzICSLine jsonlimit:FuzzCheck admin:FuzzPeekReportMeta; do
             pkg=${t%%:*}; fn=${t#*:}
             if ! go test ./internal/$pkg -run '^$' -fuzz "^$fn\$" -fuzztime 10s -fuzzminimizetime 100x > fuzz.log 2>&1; then
               cat fuzz.log

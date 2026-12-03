@@ -40,7 +40,7 @@ ESXi, iDRAC и серверов всех клиентов, а агенты ра�
 
 | Вход | Код | Аутентификация сейчас | Что проверить в первую очередь |
 |---|---|---|---|
-| Интерфейс `127.0.0.1:GUIPort` | `server.go` `guiHandler` | токен в cookie (SameSite=Strict), проверка Host (DNS rebinding), `X-NetMonitor: 1` для не-GET | все GET без побочных эффектов; `?t=` в URL (история, Referer); `GUIAddr`/`-dev` отключают проверки; CSP отсутствует |
+| Интерфейс `127.0.0.1:GUIPort` | `server.go` `guiHandler` | токен в cookie (SameSite=Strict), проверка Host (DNS rebinding), `X-NetMonitor: 1` для не-GET | все GET без побочных эффектов; `?t=` в URL (история, Referer); `GUIAddr`/`-dev` отключают проверки; CSP с 1.0.34 (A-03) |
 | API агентов `:AgentPort` (8766) | `server.go` `agentHandler`, `agents.go` `handleReport` | `Authorization: Bearer <ключ>` | лимиты тела и частоты, сравнение ключей за постоянное время, изоляция клиентов, общий ключ, TLS по умолчанию |
 | Резервный сервер / рабочие места | `standby.go`, `failover.go`, `remote.go` | закреплённый сертификат + ключи | подмена роли через заголовки, повтор запросов, выдача базы с паролями роли «просмотр» |
 | Задания агенту (`Reply.Probes`, команды, обновление) | `lan.go`, `agents.go`, `agent/agent.go`, `agent/lan.go` | ответ сервера по TLS с закреплённым отпечатком | агент на http:// не получает пароли (`ErrHWInsecure`); команды только по https (`CommandsAllowed`); какие ещё поля опасны без TLS |
@@ -169,6 +169,9 @@ Go native fuzzing (`go test -fuzz`), по 30 минут на цель локал
    файл обновления.
 10. Telegram: команда из неразрешённого чата, пересланное сообщение, бот в группе.
 
+**Выполнен в 1.0.34.** Результаты по каждому сценарию — в [SECURITY-FINDINGS.md](SECURITY-FINDINGS.md), раздел
+«Этап 4». Удались атаки 2, 5 и 8 (A-25, «раздутый» JSON/XML) и 10 (A-26, Telegram); A-27 — усиление агента.
+
 ### Этап 5. Исправления и закрепление (по результатам)
 - Каждая находка — отдельный PR с тестом. Критичные и высокие исправляются до следующего релиза, средние — в
   течение месяца, низкие — в план.
@@ -205,10 +208,13 @@ Go native fuzzing (`go test -fuzz`), по 30 минут на цель локал
 |---|---|---|---|---|---|---|---|
 | A-01 | обновления | целостность обновления проверяется по `SHA256SUMS.txt` из того же релиза; подписи нет | высокий | — | подпись Ed25519 офлайн-ключом (1.0.23, [RELEASE-SIGNING.md](RELEASE-SIGNING.md)) | `TestChecksumRequiresSignature`, `TestBuiltInKeys` | исправлено (ключ `a469f2266572` встроен в 1.0.24) |
 | A-02 | сборка | legacy-агент собирается Go 1.20 (поддержка закончилась, CVE в `net/http`, `crypto/tls`) | средний | `govulncheck` | решение по legacy | — | предварительно |
-| A-03 | интерфейс | нет `Content-Security-Policy`, `nosniff`, `Referrer-Policy`; токен в URL `?t=` | низкий | — | заголовки, обработчики без inline | — | предварительно |
+| A-03 | интерфейс | нет `Content-Security-Policy`, `nosniff`, `Referrer-Policy`; токен в URL `?t=` | низкий | — | заголовки (1.0.22), обработчики без inline и CSP `script-src 'self'` (1.0.34) | `TestContentSecurityPolicy`, `TestNoInlineScripts` | исправлено |
 | A-04 | SSH | собственная реализация SSH (`internal/sshc`) не проходила внешнюю проверку | требует проверки | — | разбор + фаззинг + тесты с OpenSSH | — | предварительно |
 | A-12 | агент | папка `C:\ProgramData\NetMonitorAgent` наследует права: пользователи читают ключ клиента и создают файлы | высокий | `icacls` на сервере клиента | агент и установщик закрывают папку (1.0.25) | `TestSDDL`, `TestSecureDataDir`, `TestLockDirTree` | исправлено |
 | A-13 | агент | подмена `NetMonitorAgent.exe` не обнаруживалась | средний | — | SHA-256 файла в отчёте, сверка с подписанным `SHA256SUMS.txt` (1.0.25) | `TestExeHashAlert` | исправлено |
+| A-25 | порт агентов, HW, импорт | несколько КБ gzip без ключа «раздувались» в 1,69 ГБ при разборе отчёта; то же с XML ESXi, JSON Redfish, файлом переноса; список отказов без предела | высокий | `TestPentestReportAmplification` на старом коде | ключ до разбора, `internal/jsonlimit`, предел узлов XML, 200 отказов и 30 событий в час, `IdleTimeout`/`MaxHeaderBytes` (1.0.34) | `TestPentest*`, `TestParseXMLNodeLimit`, `FuzzCheck` | исправлено |
+| A-26 | Telegram | доступ по отправителю, а не по чату: ответы в чужой группе; пересланные команды | средний | `TestPentestTelegram` на старом коде | доступ по чату, пересланные не выполняются (1.0.34) | `TestPentestTelegram` | исправлено |
+| A-27 | агент | переход по перенаправлению на другой адрес и с https на http | низкий | — | `sameOriginRedirect` (1.0.34) | `TestAgentRefusesForeignRedirect` | исправлено |
 
 Предварительные пункты A-01…A-04 выявлены при подготовке плана по обзору кода и подлежат подтверждению на этапах 1–2.
 

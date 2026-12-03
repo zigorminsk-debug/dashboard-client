@@ -162,7 +162,8 @@ async function importDialog(file, password = '') {
         <span class="small muted" id="im-mode-d">Новое добавится, совпадающее (по названию) обновится, ничего не удаляется.</span></label>
       <div class="tr-opts" style="margin-top:0">
         ${pv.hasServer ? `<label class="chk"><input type="checkbox" id="im-srv"><span>Установить ключи агентов и сертификат из файла <span class="muted small">— этот компьютер заменяет старый сервер, агенты подключатся без перенастройки</span></span></label>` : ''}
-        ${pv.hasSettings ? `<label class="chk"><input type="checkbox" id="im-set"><span>Загрузить настройки программы</span></label>` : ''}
+        ${pv.hasSettings ? `<label class="chk"><input type="checkbox" id="im-set"><span>Загрузить настройки программы <span class="muted small">— кроме настроек этого компьютера: рабочие места, путь к Winbox, резервный сервер</span></span></label>
+          ${(pv.settingsChanges || []).length ? `<div class="small warn-t" style="margin:4px 0 0 24px">С настройками изменится:<ul style="margin:2px 0 0 18px;padding:0">${pv.settingsChanges.map(x => `<li>${esc(x)}</li>`).join('')}</ul>Загружайте настройки только из своего файла.</div>` : ''}` : ''}
       </div>
     </div>
     <p class="small muted">Перед загрузкой текущие данные сохраняются в папку данных (data.before-import-*.json).</p>

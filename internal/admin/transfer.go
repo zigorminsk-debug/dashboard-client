@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"net/url"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -17,6 +18,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 )
 
@@ -76,7 +78,8 @@ func (a *App) buildTransfer(req exportReq) (*transferPayload, error) {
 		machineSettings(&s, Settings{})
 		s.DataBackupPasswordEnc = ""
 		if !req.Secrets {
-			s.TelegramToken, s.DataBackupPassword = "", ""
+			// the heartbeat address usually contains a secret token
+			s.TelegramToken, s.DataBackupPassword, s.HeartbeatURL = "", "", ""
 		}
 		if !req.Server {
 			s.AgentKey = ""
@@ -127,15 +130,60 @@ func exportClient(c *Client, secrets, keys bool) *Client {
 
 // machineSettings copies the values that belong to this installation (and must
 // not travel with an export / import) from cur into s.
+//
+// Audit A-24: the program started by the Winbox button, the secret and the
+// switches of the standby server, the workstations and their keys are not
+// taken from a file — otherwise an export file (or a remote workstation
+// importing one) would name a program to start on this computer or let a
+// stranger in.
 func machineSettings(s *Settings, cur Settings) {
+	localOnlySettings(s, cur)
+	s.OpenInAppWindow, s.AutoStart = cur.OpenInAppWindow, cur.AutoStart
+	if cur.GUIPort != 0 {
+		s.GUIPort = cur.GUIPort
+	}
+}
+
+// localOnlySettings: the settings that only the administrator at this
+// computer may change (see apiSaveSettings, remoteForbidden "remote/",
+// "local/").
+func localOnlySettings(s *Settings, cur Settings) {
 	s.GUIToken = cur.GUIToken
 	s.Role = cur.Role
 	s.RemoteAllow = cur.RemoteAllow
 	s.RemoteUsers = cur.RemoteUsers
 	s.RemoteServer, s.RemoteFP, s.RemoteToken, s.RemoteTokenEnc = cur.RemoteServer, cur.RemoteFP, cur.RemoteToken, ""
-	if cur.GUIPort != 0 {
-		s.GUIPort = cur.GUIPort
+	s.WinboxPath = cur.WinboxPath
+	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = cur.FailoverKey, cur.StandbyOff, cur.FailoverOff, cur.FailoverAfterSec
+}
+
+// cleanImportedFilters applies the checks of the filter editor to the noise
+// filters from a file (A-24): known kinds, a pattern where one is required,
+// no control characters, at most maxSecFilters.
+func cleanImportedFilters(in []report.SecFilter) []report.SecFilter {
+	out := []report.SecFilter{}
+	seen := map[string]bool{}
+	for _, f := range in {
+		f.Kind = strings.TrimSpace(f.Kind)
+		f.Match, f.Note, f.By = cleanFilterText(f.Match), cleanFilterText(f.Note), cleanFilterText(f.By)
+		f.Scope = strings.TrimSpace(f.Scope)
+		if f.Scope == "" {
+			f.Scope = "all"
+		}
+		if f.Scope != "all" && !strings.HasPrefix(f.Scope, "client:") && !strings.HasPrefix(f.Scope, "agent:") {
+			continue
+		}
+		k := f.Kind + "\x00" + strings.ToLower(f.Match) + "\x00" + f.Scope
+		if !report.SecFilterKindOK(f.Kind, f.Match) || seen[k] || len(out) >= maxSecFilters {
+			continue
+		}
+		seen[k] = true
+		if f.ID == "" {
+			f.ID = newID()
+		}
+		out = append(out, f)
 	}
+	return out
 }
 
 // sealTransfer encodes the payload: plain JSON or an encrypted container.
@@ -161,6 +209,9 @@ func openTransfer(b []byte, password string) (*transferPayload, bool, error) {
 			return nil, encrypted, err
 		}
 		b = plain
+	}
+	if err := checkImportShape(b); err != nil {
+		return nil, encrypted, err
 	}
 	var probe struct {
 		Format string          `json:"format"`
@@ -447,8 +498,48 @@ func (a *App) importPreview(p *transferPayload, encrypted bool) map[string]inter
 		"from": p.From, "created": p.Created, "app": p.App, "encrypted": encrypted,
 		"clients": list, "hosts": hosts, "local": len(a.data.Clients),
 		"hasSettings": p.Settings != nil, "hasServer": p.CertPEM != "" && p.KeyPEM != "",
-		"hasPasswords": hasPasswords(p),
+		"hasPasswords":    hasPasswords(p),
+		"settingsChanges": settingsChanges(p.Settings, a.data.Settings),
 	}
+}
+
+// settingsChanges lists the imported settings that decide where the alerts
+// and the data go and who may command the bot — shown before the import so
+// that a file from a stranger does not silently redirect them (A-24).
+func settingsChanges(in *Settings, cur Settings) []string {
+	out := []string{}
+	if in == nil {
+		return out
+	}
+	if in.TelegramChat != "" && in.TelegramChat != cur.TelegramChat {
+		out = append(out, "чат Telegram для уведомлений: "+trimRunes(in.TelegramChat, 40))
+	}
+	if in.TelegramToken != "" && in.TelegramToken != cur.TelegramToken {
+		out = append(out, "бот Telegram (другой токен)")
+	}
+	if in.HeartbeatURL != "" && in.HeartbeatURL != cur.HeartbeatURL {
+		out = append(out, "адрес сигнала «я жив»: "+trimRunes(heartbeatHost(in.HeartbeatURL), 60))
+	}
+	if d := strings.TrimSpace(in.DataBackupDir); d != "" && !strings.EqualFold(d, strings.TrimSpace(cur.DataBackupDir)) {
+		out = append(out, "папка резервных копий: "+trimRunes(d, 80))
+	}
+	if n := len(in.OnCall.Staff); n > 0 && n != len(cur.OnCall.Staff) {
+		out = append(out, fmt.Sprintf("дежурные (могут управлять ботом): %d", n))
+	}
+	if n := len(cleanImportedFilters(in.SecFilters)); n != len(cur.SecFilters) {
+		out = append(out, fmt.Sprintf("фильтры шума безопасности: %d (сейчас %d)", n, len(cur.SecFilters)))
+	}
+	if in.SecOff != cur.SecOff && in.SecOff {
+		out = append(out, "контроль безопасности серверов будет выключен")
+	}
+	return out
+}
+
+func heartbeatHost(u string) string {
+	if pu, err := url.Parse(strings.TrimSpace(u)); err == nil && pu.Host != "" {
+		return pu.Scheme + "://" + pu.Host + "/…"
+	}
+	return "…"
 }
 
 func hasPasswords(p *transferPayload) bool {
@@ -518,6 +609,10 @@ func (a *App) applyImport(p *transferPayload, req importReq) (importResult, erro
 		if s.TelegramToken == "" {
 			s.TelegramToken = cur.TelegramToken
 		}
+		if s.HeartbeatURL == "" {
+			s.HeartbeatURL = cur.HeartbeatURL
+		}
+		s.SecFilters = cleanImportedFilters(s.SecFilters)
 		if s.DataBackupPassword == "" && s.DataBackupPasswordEnc != "" {
 			s.DataBackupPassword = unprotect(s.DataBackupPasswordEnc)
 		}

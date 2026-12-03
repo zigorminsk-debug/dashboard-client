@@ -715,7 +715,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 .point{page-break-before:always}.point:first-of-type{page-break-before:auto}
 @media print{body{background:#fff}.page{box-shadow:none;margin:0;max-width:none;padding:0}.bar{display:none}tr{break-inside:avoid}}
 </style></head><body>
-<div class="bar"><button onclick="print()">Печать / сохранить в PDF</button><span>Отчёт можно приложить к обращению к провайдеру</span></div>
+<div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>Отчёт можно приложить к обращению к провайдеру</span></div>
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Период: {{.Period}}</div></div>
 <div class="muted" style="text-align:right"><span class="logo">NetMonitor</span><br>сформирован {{.Generated}}</div></div>
@@ -749,7 +749,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 {{$m := .MaxHour}}{{range .Hours}}{{if .N}}<tr><td>{{hh .Hour}}</td><td class="n">{{f1 .Ms}} мс</td><td><span class="hb" style="width:{{w .Ms $m}}%"></span></td><td class="n">{{f1 .Loss}}%</td></tr>{{end}}{{end}}</table>{{end}}
 </div>{{end}}
 <p class="muted" style="margin-top:30px;font-size:11px">Обрыв — отсутствие ответа от всех контрольных адресов два раза подряд и дольше (проверка каждые 15 секунд). Задержка — время установления TCP-соединения. Потери — доля неудачных попыток соединения. NetMonitor {{.Version}}</p>
-</div></body></html>`))
+</div><script src="/print.js"></script></body></html>`))
 
 // GET /api/isp/report?client=ID&days=30|month=2026-11 — the printable
 // report for the ISP.
