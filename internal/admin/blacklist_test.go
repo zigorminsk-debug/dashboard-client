@@ -83,7 +83,9 @@ func TestBlacklistMikrotik(t *testing.T) {
 		`:do { /ip firewall address-list add list=BL address=185.10.10.10 timeout=30d comment="NetMonitor `,
 		`/ipv6 firewall address-list add list=BL address=2001:db8:1::5 `,
 		`chain=prerouting src-address-list=BL action=drop comment="NetMonitor: drop bruteforce" place-before=[:pick [/ip firewall raw find] 0]`,
-		"SERVER-1", "scope: Alfa", `:do { /ipv6 firewall address-list remove`,
+		// the comment: only NetMonitor and the date the address was entered (its first attack)
+		`address=185.10.10.10 timeout=30d comment="NetMonitor ` + now.Add(-40*time.Minute).Format("2006-01-02") + `" } on-error={}`,
+		"scope: Alfa", `:do { /ipv6 firewall address-list remove`,
 	} {
 		if !strings.Contains(scr, want) {
 			t.Errorf("script must contain %q:\n%s", want, scr)
@@ -92,6 +94,11 @@ func TestBlacklistMikrotik(t *testing.T) {
 	for i, r := range scr {
 		if r > 127 {
 			t.Fatalf("non-ASCII at %d: %q", i, scr[i:])
+		}
+	}
+	for _, bad := range []string{"SERVER-1", "SRV-DC01", "peak"} {
+		if strings.Contains(scr, bad) {
+			t.Errorf("the address comment must not list servers or counters: %q", bad)
 		}
 	}
 	if strings.Contains(scr, "reset-configuration") || strings.Contains(scr, "192.168.1.50") {

@@ -176,7 +176,6 @@ type BlackEntry struct {
 	Users    []string  `json:"users"`
 	Types    []int     `json:"types"`
 	Servers  []string  `json:"servers"` // "Клиент / сервер"
-	Hosts    []string  `json:"-"`       // server names (for the script comment)
 	Clients  []string  `json:"clients"`
 	Excluded string    `json:"excluded,omitempty"` // why it is not in the file
 }
@@ -246,7 +245,6 @@ func (a *App) blacklistLocked(clientID string, now time.Time) (in, out []*BlackE
 			e.Users = mergeStrings(e.Users, x.Users, 8)
 			e.Types = mergeInts(e.Types, x.Types)
 			e.Servers = mergeStrings(e.Servers, []string{title}, 50)
-			e.Hosts = mergeStrings(e.Hosts, []string{rec.Hostname}, 50)
 			if cname != "" {
 				e.Clients = mergeStrings(e.Clients, []string{cname}, 50)
 			}
@@ -370,11 +368,13 @@ func mikrotikScript(list []*BlackEntry, scope string, timeoutDays int, now time.
 			if v4 := ip.To4(); v4 != nil {
 				addr = v4.String()
 			}
-			hosts := strings.Join(e.Hosts, " ")
-			if len(e.Hosts) > 3 {
-				hosts = strings.Join(e.Hosts[:3], " ") + fmt.Sprintf(" +%d", len(e.Hosts)-3)
+			// the comment: only NetMonitor and the date the address was entered
+			// (its first attack) — no server names, no counters
+			added := e.First
+			if added.IsZero() {
+				added = e.Last
 			}
-			cm := rosSafe(fmt.Sprintf("NetMonitor %s peak %d/h %s", e.Last.UTC().Format("2006-01-02"), e.Peak, hosts), 120)
+			cm := "NetMonitor " + added.UTC().Format("2006-01-02")
 			w(":do { /%s firewall address-list add list=%s address=%s%s comment=\"%s\" } on-error={}", fam, mikrotikList, addr, timeout, cm)
 		}
 		w("%s", wrap(fmt.Sprintf(":if ([:len [/%s firewall raw find comment=\"%s\"]] = 0) do={ :if ([:len [/%s firewall raw find]] > 0) do={ /%s firewall raw add chain=prerouting src-address-list=%s action=drop comment=\"%s\" place-before=[:pick [/%s firewall raw find] 0] } else={ /%s firewall raw add chain=prerouting src-address-list=%s action=drop comment=\"%s\" } }",
