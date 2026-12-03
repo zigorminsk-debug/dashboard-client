@@ -131,6 +131,7 @@ func main() {
 		}
 	case "uninstall":
 		needAdmin(cmd, args)
+		agent.RemoveShortcuts()
 		if err := winapi.RemoveService(agent.ServiceName); err != nil {
 			fmt.Println(err)
 		} else {

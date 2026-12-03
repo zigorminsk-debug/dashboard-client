@@ -197,7 +197,27 @@ func itoa(v int) string {
 const (
 	HKEY_CURRENT_USER  = uintptr(0x80000001)
 	HKEY_LOCAL_MACHINE = uintptr(0x80000002)
+	HKEY_USERS         = uintptr(0x80000003)
 )
+
+// RegSubKeys lists the names of the subkeys (nil when the key cannot be opened).
+func RegSubKeys(root uintptr, path string) []string {
+	var h syscall.Handle
+	if err := syscall.RegOpenKeyEx(syscall.Handle(root), u16(path), 0, syscall.KEY_READ, &h); err != nil {
+		return nil
+	}
+	defer syscall.RegCloseKey(h)
+	var out []string
+	for i := uint32(0); i < 10000; i++ {
+		buf := make([]uint16, 256)
+		n := uint32(len(buf))
+		if err := syscall.RegEnumKeyEx(h, i, &buf[0], &n, nil, nil, nil, nil); err != nil {
+			break
+		}
+		out = append(out, syscall.UTF16ToString(buf[:n]))
+	}
+	return out
+}
 
 // RegSetString writes a REG_SZ value, creating the key when necessary.
 func RegSetString(root uintptr, path, name, value string) error {

@@ -16,6 +16,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
@@ -178,6 +179,9 @@ func Run(stop <-chan struct{}) error {
 	defer rl.apply(0)
 	inst := newInstaller()           // remote installation of agents (install.go)
 	go consoleBridge(stop, rl, inst) // the local console (console.go)
+	var shortcutMain atomic.Bool     // shortcuts of the console for the administrators (shortcuts.go)
+	shortcutMain.Store(cfg.RelayPort > 0)
+	go shortcutLoop(stop, &shortcutMain)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
@@ -233,6 +237,7 @@ func Run(stop <-chan struct{}) error {
 		}
 		rl.setConfig(cfg)
 		rl.apply(cfg.RelayPort)
+		shortcutMain.Store(cfg.RelayPort > 0) // the desktop shortcut of a main agent
 		var rep *report.Report
 		if fresh {
 			rep = col.CollectLight(cfg.Name)
