@@ -201,3 +201,93 @@ func TestInstallAgentRefused(t *testing.T) {
 		t.Fatalf("commands queued: %+v", a.commands)
 	}
 }
+
+// Several computers, one login: one command per main agent with the list;
+// computers that cannot be installed are listed with the reason.
+func TestInstallAgentBatch(t *testing.T) {
+	a, dc := installSetup(t)
+	a.mu.Lock()
+	ls := a.lan["c1"]
+	ls.Devices = append(ls.Devices, &LanDevice{Key: "cc", IP: "192.168.0.21", Name: "KASSA"}, &LanDevice{Key: "dd", IP: "192.168.0.22"})
+	a.mu.Unlock()
+	body := `{"keys":["aa:bb","cc","dd","ip:192.168.0.9","zz"],"login":"CORP\\admin","password":"` + instSecret + `"}`
+	// an older main agent takes one computer per command
+	w := lanPost(a, "install-batch", body)
+	var res installBatchResult
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Started) != 0 || len(res.Skipped) != 5 || !strings.Contains(w.Body.String(), "по одному") {
+		t.Fatalf("old main agent: %d %s", w.Code, w.Body)
+	}
+	rep := relayReport("SRV-DC01", "mid-dc")
+	rep.AgentVersion, rep.CommandsEnabled, rep.InstallBatch = "1.0.40", true, true
+	rep.Relay = &report.RelayState{Port: 8767, Listening: true, Fingerprint: "ab12"}
+	a.handleReport("k1", "26.231.82.248", rep)
+	_ = dc
+
+	w = lanPost(a, "install-batch", body)
+	res = installBatchResult{}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &res) != nil {
+		t.Fatalf("batch: %d %s", w.Code, w.Body)
+	}
+	if len(res.Started) != 3 || len(res.Skipped) != 2 || len(res.Mains) != 1 || strings.Contains(w.Body.String(), instSecret) {
+		t.Fatalf("result: %s", w.Body)
+	}
+	why := map[string]string{}
+	for _, s := range res.Skipped {
+		why[s.IP] = s.Why
+	}
+	if why["192.168.0.9"] == "" || why["zz"] == "" {
+		t.Fatalf("skipped: %+v", res.Skipped)
+	}
+	// already running
+	if w := lanPost(a, "install-batch", `{"keys":["aa:bb"],"login":"x","password":"y"}`); !strings.Contains(w.Body.String(), "уже выполняется") {
+		t.Fatalf("duplicate: %s", w.Body)
+	}
+	reply, _ := a.handleReport("k1", "26.231.82.248", rep)
+	if len(reply.Commands) != 1 || reply.Commands[0].Cred == nil || reply.Commands[0].Cred.Password != instSecret {
+		t.Fatalf("one command with the login: %+v", reply.Commands)
+	}
+	var task report.InstallTask
+	if json.Unmarshal([]byte(reply.Commands[0].Arg), &task) != nil || len(task.Batch) != 3 || task.Batch[1].Target != "192.168.0.21" || strings.Contains(reply.Commands[0].Arg, instSecret) {
+		t.Fatalf("task: %s", reply.Commands[0].Arg)
+	}
+	if reply, _ = a.handleReport("k1", "26.231.82.248", rep); len(reply.Commands) != 0 {
+		t.Fatal("command sent twice")
+	}
+	// progress per computer
+	rep.Installs = []report.InstallState{{ID: task.Batch[0].ID, Target: task.Batch[0].Target, Stage: "wait", At: time.Now()},
+		{ID: task.Batch[1].ID, Target: task.Batch[1].Target, Stage: "pending", At: time.Now()},
+		{ID: task.Batch[2].ID, Target: task.Batch[2].Target, Stage: "error", Error: "нет прав", At: time.Now()}}
+	a.handleReport("k1", "26.231.82.248", rep)
+	got := map[string]string{}
+	for _, i := range lanGet(t, a).Installs {
+		got[i.Target] = i.Stage
+	}
+	if got["192.168.0.20"] != "wait" || got["192.168.0.21"] != "pending" || got["192.168.0.22"] != "error" {
+		t.Fatalf("progress: %v", got)
+	}
+	// limits
+	keys := make([]string, installBatchMax+1)
+	for i := range keys {
+		keys[i] = "aa:bb"
+	}
+	kb, _ := json.Marshal(keys)
+	if w := lanPost(a, "install-batch", `{"keys":`+string(kb)+`,"login":"a","password":"b"}`); w.Code != 400 {
+		t.Fatalf("51 computers: %d", w.Code)
+	}
+	if w := lanPost(a, "install-batch", `{"keys":["cc"],"login":"a"}`); w.Code != 400 {
+		t.Fatalf("no password: %d", w.Code)
+	}
+	if remoteForbidden("lan/c1/install-batch", "POST", "view") == "" {
+		t.Fatal("view role allowed")
+	}
+	a.mu.RLock()
+	all, _ := json.Marshal(a.agents)
+	ev, _ := json.Marshal(a.events)
+	cmds, _ := json.Marshal(a.commands)
+	a.mu.RUnlock()
+	for _, b := range [][]byte{all, ev, cmds} {
+		if bytes.Contains(b, []byte(instSecret)) {
+			t.Fatal("password kept")
+		}
+	}
+}

@@ -43,6 +43,7 @@ type LanDevice struct {
 	Zabbix    bool      `json:"zabbix,omitempty"`    // a Zabbix agent answers on TCP 10050
 	HW        string    `json:"hw,omitempty"`        // "esxi" / "redfish": ESXi or iDRAC/iLO (hw.Discover)
 	HWProduct string    `json:"hwProduct,omitempty"` // "VMware ESXi 7.0.3 …", "Dell iDRAC (Redfish 1.11)"
+	SMB       bool      `json:"smb,omitempty"`       // Windows file sharing (TCP 445) answers: remote install possible
 	// SNMP: "ups" / "printer" answering SNMP «public» (devmon.Identify)
 	SNMP        string `json:"snmp,omitempty"`
 	SNMPProduct string `json:"snmpProduct,omitempty"` // "APC Smart-UPS 1500", "HP LaserJet MFP M428fdn"
@@ -315,6 +316,9 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 			}
 		}
 		x.IP, x.Ms, x.LastSeen, x.Agent, x.Zabbix = d.IP, d.Ms, now, rec.Hostname, d.Zabbix
+		if d.SMB || agentKnowsSMB(rec) {
+			x.SMB = d.SMB // older agents do not check port 445: keep what a newer one found
+		}
 		x.Orphan = nil
 		if !containsStr(x.SeenBy, rec.ID) {
 			x.SeenBy = append(x.SeenBy, rec.ID)
@@ -532,7 +536,8 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		return
 	}
 	var req struct {
-		Key    string `json:"key"`
+		Key    string   `json:"key"`
+		Keys   []string `json:"keys"` // install-batch
 		Name   string `json:"name"`
 		Kind   string `json:"kind"`
 		Note   string `json:"note"`
@@ -543,6 +548,28 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	if len(seg) == 3 && seg[2] == "install-batch" && r.Method == "POST" {
+		// «Установить агента на выбранные»: one login for all, sent to every
+		// main agent once with the list of its computers (install.go)
+		var devs []*LanDevice
+		var missing []installSkip
+		for _, k := range req.Keys {
+			if d := find(k); d != nil {
+				devs = append(devs, d)
+			} else {
+				missing = append(missing, installSkip{IP: k, Why: "устройство больше не в списке"})
+			}
+		}
+		res, err := a.startInstallBatchLocked(c, devs, req.Login, req.Password)
+		req.Password = ""
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		res.Skipped = append(res.Skipped, missing...)
+		writeJSON(w, res)
 		return
 	}
 	d := find(req.Key)

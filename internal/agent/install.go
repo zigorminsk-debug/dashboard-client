@@ -37,6 +37,12 @@ import (
 // The login lives only in memory of this goroutine: it is not written to the
 // config, the log or a command line (PowerShell reads it from stdin).
 // Progress goes to NetMonitor with every report (Report.Installs).
+//
+// Batch installation (1.0.40): one command may carry a list of computers
+// (InstallTask.Batch) with one login. The installer is taken once, the
+// computers wait in a queue («pending») and at most installMax are installed
+// at a time; a failure on one computer does not stop the others. The login is
+// dropped when the last computer of the batch is done.
 
 // remoteOps: the Windows operations (install_windows.go); a fake in tests.
 type remoteOps interface {
@@ -51,7 +57,8 @@ const (
 	remoteSetupName = `NetMonitorAgent-Setup.exe`
 	remoteSetupPath = `C:\Windows\Temp\` + remoteSetupName // ADMIN$\Temp
 	installKeep     = 2 * time.Hour
-	installMax      = 3 // at a time
+	installMax      = 3  // installed at a time; the rest wait in the queue
+	installQueueMax = 50 // computers queued or being installed
 )
 
 // installArgRe: the key and the fingerprint go into the command line of the
@@ -72,6 +79,7 @@ func validInstallTarget(t string) bool {
 type installer struct {
 	mu   sync.Mutex
 	jobs map[string]*report.InstallState
+	sem  chan struct{} // installMax slots (made on first use)
 	ops  remoteOps
 	// setup returns the path of the verified agent installer (download)
 	setup func(ctx context.Context) (string, error)
@@ -90,60 +98,151 @@ type relayInfo struct {
 	key  string
 }
 
-// start validates the command and runs the installation in the background.
+// start validates the command and queues the installations (one computer,
+// or the list of a batch) to run in the background.
 func (in *installer) start(c report.Command, ri relayInfo) report.CommandResult {
 	res := report.CommandResult{ID: c.ID, Action: c.Action, Time: time.Now().UTC()}
 	var t report.InstallTask
-	if err := json.Unmarshal([]byte(c.Arg), &t); err != nil || t.ID == "" {
+	if err := json.Unmarshal([]byte(c.Arg), &t); err != nil || (t.ID == "" && len(t.Batch) == 0) {
 		res.Output = "Ошибка: неверная команда установки"
 		return res
 	}
-	fail := func(msg string) report.CommandResult {
-		in.set(t.ID, t.Target, "error", msg, "")
+	tasks := t.Batch
+	if len(tasks) == 0 {
+		tasks = []report.InstallTarget{{ID: t.ID, Target: t.Target}}
+	}
+	failAll := func(msg string) report.CommandResult {
+		for _, x := range tasks {
+			if x.ID != "" {
+				in.set(x.ID, x.Target, "error", msg, "")
+			}
+		}
 		res.Output = "Ошибка: " + msg
 		return res
 	}
 	switch {
-	case !validInstallTarget(t.Target):
-		return fail("недопустимый адрес компьютера")
+	case len(tasks) > installQueueMax:
+		return failAll(fmt.Sprintf("слишком много компьютеров в одной команде (больше %d)", installQueueMax))
 	case c.Cred == nil || strings.TrimSpace(c.Cred.User) == "":
-		return fail("не передана учётная запись администратора")
+		return failAll("не передана учётная запись администратора")
 	case strings.ContainsAny(c.Cred.User+c.Cred.Password, "\r\n\x00"):
-		return fail("недопустимые символы в логине или пароле")
+		return failAll("недопустимые символы в логине или пароле")
 	case ri.port <= 0 || ri.fp == "":
-		return fail("этот агент не работает как главный агент (порт для агентов сети не открыт)")
+		return failAll("этот агент не работает как главный агент (порт для агентов сети не открыт)")
 	case ri.key == "":
-		return fail("у главного агента не настроен ключ")
+		return failAll("у главного агента не настроен ключ")
 	case !installArgRe.MatchString(ri.key) || !installArgRe.MatchString(ri.fp):
-		return fail("ключ или отпечаток главного агента содержит недопустимые символы")
+		return failAll("ключ или отпечаток главного агента содержит недопустимые символы")
 	}
 	in.mu.Lock()
-	running := 0
+	busy := 0
 	for _, j := range in.jobs {
 		if j.Stage != "installed" && j.Stage != "error" {
-			running++
+			busy++
 		}
 	}
-	if running >= installMax {
-		in.mu.Unlock()
-		return fail("главный агент уже выполняет несколько установок — повторите позже")
+	var run []report.InstallTarget
+	var bad, dup []string
+	seen := map[string]bool{}
+	for _, x := range tasks {
+		switch {
+		case x.ID == "" || seen[x.ID]:
+			continue
+		case !validInstallTarget(x.Target):
+			bad = append(bad, x.ID)
+		case in.jobs[x.ID] != nil:
+			dup = append(dup, x.Target) // the same command delivered again
+		default:
+			run = append(run, x)
+		}
+		seen[x.ID] = true
 	}
-	if j := in.jobs[t.ID]; j != nil {
+	if busy+len(run) > installQueueMax {
 		in.mu.Unlock()
-		res.OK, res.Output = true, "Установка уже выполняется"
-		return res
+		return failAll(fmt.Sprintf("в очереди главного агента уже %d компьютеров (не больше %d) — повторите, когда они установятся", busy, installQueueMax))
 	}
 	in.mu.Unlock()
+	for _, x := range tasks {
+		for _, id := range bad {
+			if x.ID == id {
+				in.set(x.ID, x.Target, "error", "недопустимый адрес компьютера", "")
+			}
+		}
+	}
+	if len(run) == 0 {
+		if len(dup) > 0 {
+			res.OK, res.Output = true, "Установка уже выполняется"
+			return res
+		}
+		res.Output = "Ошибка: недопустимый адрес компьютера"
+		return res
+	}
 	cred := *c.Cred
 	c.Cred = nil
-	in.set(t.ID, t.Target, "download", "", "")
-	go in.run(t, cred, ri)
-	res.OK, res.Output = true, "Установка агента на "+t.Target+" запущена"
+	for _, x := range run {
+		in.set(x.ID, x.Target, "pending", "", "")
+	}
+	go in.runBatch(run, cred, ri)
+	res.OK = true
+	if len(run) == 1 {
+		res.Output = "Установка агента на " + run[0].Target + " запущена"
+	} else {
+		res.Output = fmt.Sprintf("Установка агента на %d компьютеров запущена (по %d одновременно)", len(run), installMax)
+	}
+	if len(bad) > 0 {
+		res.Output += fmt.Sprintf("; пропущено недопустимых адресов: %d", len(bad))
+	}
 	return res
 }
 
-func (in *installer) run(t report.InstallTask, cred report.Credential, ri relayInfo) {
+// slots: the semaphore of the installations running at a time.
+func (in *installer) slots() chan struct{} {
+	in.mu.Lock()
+	defer in.mu.Unlock()
+	if in.sem == nil {
+		in.sem = make(chan struct{}, installMax)
+	}
+	return in.sem
+}
+
+// runBatch takes the installer once and installs on the computers of the
+// batch, at most installMax at a time (together with other batches).
+func (in *installer) runBatch(tasks []report.InstallTarget, cred report.Credential, ri relayInfo) {
 	defer func() { cred = report.Credential{} }()
+	log.Printf("Удалённая установка агента: компьютеров %d (учётная запись %s)", len(tasks), cred.User)
+	for _, t := range tasks {
+		in.set(t.ID, t.Target, "download", "", "")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
+	local, err := in.setup(ctx)
+	cancel()
+	if err != nil {
+		for _, t := range tasks {
+			msg, hint := "установщик агента не получен: "+err.Error(),
+				"Главный агент сам скачивает установщик с GitHub (подпись и контрольная сумма проверяются). Проверьте, что с этого сервера открывается https://github.com."
+			in.set(t.ID, t.Target, "error", msg, hint)
+		}
+		log.Printf("Удалённая установка: установщик не получен: %v", err)
+		return
+	}
+	for _, t := range tasks {
+		in.set(t.ID, t.Target, "pending", "", "")
+	}
+	sem := in.slots()
+	var wg sync.WaitGroup
+	for _, t := range tasks {
+		sem <- struct{}{}
+		wg.Add(1)
+		go func(t report.InstallTarget) {
+			defer func() { <-sem; wg.Done() }()
+			in.runOne(t, local, cred, ri)
+		}(t)
+	}
+	wg.Wait()
+}
+
+// runOne installs the agent on one computer with the installer already taken.
+func (in *installer) runOne(t report.InstallTarget, local string, cred report.Credential, ri relayInfo) {
 	log.Printf("Удалённая установка агента на %s (учётная запись %s)", t.Target, cred.User)
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Minute)
 	defer cancel()
@@ -152,12 +251,6 @@ func (in *installer) run(t report.InstallTask, cred report.Credential, ri relayI
 		msg, hint := explainInstall(err, t.Target)
 		in.set(t.ID, t.Target, "error", msg, hint)
 		log.Printf("Удалённая установка на %s: %s", t.Target, msg)
-	}
-	local, err := in.setup(ctx)
-	if err != nil {
-		failed(&installErr{"установщик агента не получен: " + err.Error(),
-			"Главный агент сам скачивает установщик с GitHub (подпись и контрольная сумма проверяются). Проверьте, что с этого сервера открывается https://github.com."})
-		return
 	}
 	srvIP := in.localIP(t.Target)
 	if srvIP == "" {
@@ -177,7 +270,7 @@ func (in *installer) run(t report.InstallTask, cred report.Credential, ri relayI
 	stage("start")
 	cmdline := fmt.Sprintf(`"%s" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SERVER=https://%s:%d /KEY=%s /FP=%s`,
 		remoteSetupPath, srvIP, ri.port, ri.key, ri.fp)
-	err = in.ops.run(ctx, t.Target, cred, cmdline, func() { stage("wait") })
+	err := in.ops.run(ctx, t.Target, cred, cmdline, func() { stage("wait") })
 	in.ops.remove(t.Target)
 	if err != nil {
 		failed(err)

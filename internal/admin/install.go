@@ -28,6 +28,12 @@ import (
 //
 // The progress comes back with the reports of the main agent
 // (Report.Installs); «агент на связи» — a new agent reports from that address.
+//
+// Batch installation (1.0.40): the administrator ticks several computers and
+// types one login (usually a domain administrator). For every main agent one
+// «install-agent» command goes with the list (InstallTask.Batch) and the login
+// attached once; the main agent installs at most 3 at a time. A main agent
+// without Report.InstallBatch (older) gets the single-computer command only.
 
 // minInstallAgent: the first agent version that installs other agents.
 const minInstallAgent = "1.0.31"
@@ -133,17 +139,22 @@ func (a *App) agentAtLocked(ip string, since time.Time) *AgentRec {
 	return nil
 }
 
-// startInstallLocked validates the request and queues the command.
-func (a *App) startInstallLocked(c *Client, d *LanDevice, user, password string) (*installView, error) {
-	user = strings.TrimSpace(user)
+// installLoginErr checks the settings and the login of an installation.
+func (a *App) installLoginErr(user, password string) error {
 	switch {
 	case !a.data.Settings.AgentTLS:
-		return nil, fmt.Errorf("пароль передаётся главному агенту только по защищённому каналу — включите «Шифрование TLS» в Настройки → «Агенты на серверах клиентов»")
+		return fmt.Errorf("пароль передаётся главному агенту только по защищённому каналу — включите «Шифрование TLS» в Настройки → «Агенты на серверах клиентов»")
 	case user == "" || password == "":
-		return nil, fmt.Errorf("укажите логин и пароль администратора этого компьютера")
+		return fmt.Errorf("укажите логин и пароль администратора этого компьютера")
 	case len(user) > 256 || len(password) > 256 || strings.ContainsAny(user+password, "\r\n\x00"):
-		return nil, fmt.Errorf("недопустимые символы в логине или пароле")
-	case net.ParseIP(d.IP).To4() == nil:
+		return fmt.Errorf("недопустимые символы в логине или пароле")
+	}
+	return nil
+}
+
+// installTargetLocked checks one computer and picks the main agent for it.
+func (a *App) installTargetLocked(c *Client, d *LanDevice) (*AgentRec, error) {
+	if net.ParseIP(d.IP).To4() == nil {
 		return nil, fmt.Errorf("у устройства нет IPv4-адреса")
 	}
 	if r := a.agentAtLocked(d.IP, time.Now().Add(-agentStale(a.data.Settings))); r != nil {
@@ -163,12 +174,11 @@ func (a *App) startInstallLocked(c *Client, d *LanDevice, user, password string)
 	if lanIPsHave(main.Report.IPs, d.IP) || main.RemoteAddr == d.IP {
 		return nil, fmt.Errorf("это компьютер самого главного агента")
 	}
-	id := newID()
-	arg, _ := json.Marshal(report.InstallTask{ID: id, Target: d.IP})
-	cl, cmd, err := a.queueLocked(main.ID, "install-agent", string(arg), &report.Credential{User: user, Password: password})
-	if err != nil {
-		return nil, err
-	}
+	return main, nil
+}
+
+// pruneInstallsLocked forgets the installations older than installJobKeep.
+func (a *App) pruneInstallsLocked() {
 	if a.installs == nil {
 		a.installs = map[string]*installJob{}
 	}
@@ -177,10 +187,131 @@ func (a *App) startInstallLocked(c *Client, d *LanDevice, user, password string)
 			delete(a.installs, k)
 		}
 	}
+}
+
+// startInstallLocked validates the request and queues the command.
+func (a *App) startInstallLocked(c *Client, d *LanDevice, user, password string) (*installView, error) {
+	user = strings.TrimSpace(user)
+	if err := a.installLoginErr(user, password); err != nil {
+		return nil, err
+	}
+	main, err := a.installTargetLocked(c, d)
+	if err != nil {
+		return nil, err
+	}
+	id := newID()
+	arg, _ := json.Marshal(report.InstallTask{ID: id, Target: d.IP})
+	cl, cmd, err := a.queueLocked(main.ID, "install-agent", string(arg), &report.Credential{User: user, Password: password})
+	if err != nil {
+		return nil, err
+	}
+	a.pruneInstallsLocked()
 	a.installs[id] = &installJob{ID: id, ClientID: c.ID, MainID: main.ID, CmdID: cl.ID, Target: d.IP, User: user, Created: cmd.Created}
 	a.logLocked("info", c.ID, "Удалённая установка агента на "+devTitle(d),
 		fmt.Sprintf("Выполняет главный агент %s (учётная запись %s; пароль не сохраняется).", main.Hostname, user))
 	return a.installViewLocked(c, id), nil
+}
+
+// installBatchMax: computers in one batch request.
+const installBatchMax = 50
+
+// installSkip: a computer of a batch that was not queued, and why.
+type installSkip struct {
+	IP   string `json:"ip"`
+	Name string `json:"name,omitempty"`
+	Why  string `json:"why"`
+}
+
+// installBatchResult: the answer to a batch request.
+type installBatchResult struct {
+	Started []*installView `json:"started"`
+	Skipped []installSkip  `json:"skipped"`
+	Mains   []string       `json:"mains"` // the main agents that got a command
+}
+
+// startInstallBatchLocked queues the installation on several computers with
+// one login: one command per main agent with the list of its computers.
+func (a *App) startInstallBatchLocked(c *Client, devs []*LanDevice, user, password string) (*installBatchResult, error) {
+	user = strings.TrimSpace(user)
+	if err := a.installLoginErr(user, password); err != nil {
+		return nil, err
+	}
+	if len(devs) == 0 {
+		return nil, fmt.Errorf("не выбрано ни одного компьютера")
+	}
+	if len(devs) > installBatchMax {
+		return nil, fmt.Errorf("за один раз можно установить агента не больше чем на %d компьютеров", installBatchMax)
+	}
+	out := &installBatchResult{Started: []*installView{}, Skipped: []installSkip{}, Mains: []string{}}
+	type group struct {
+		main *AgentRec
+		devs []*LanDevice
+	}
+	groups := map[string]*group{}
+	var order []string
+	seen := map[string]bool{}
+	for _, d := range devs {
+		if seen[d.IP] {
+			continue
+		}
+		seen[d.IP] = true
+		main, err := a.installTargetLocked(c, d)
+		if err != nil {
+			out.Skipped = append(out.Skipped, installSkip{IP: d.IP, Name: d.Name, Why: err.Error()})
+			continue
+		}
+		g := groups[main.ID]
+		if g == nil {
+			g = &group{main: main}
+			groups[main.ID] = g
+			order = append(order, main.ID)
+		}
+		g.devs = append(g.devs, d)
+	}
+	a.pruneInstallsLocked()
+	for _, mid := range order {
+		g := groups[mid]
+		if !g.main.Report.InstallBatch && len(g.devs) > 1 {
+			// an older main agent understands one computer per command
+			why := fmt.Sprintf("главный агент %s версии %s устанавливает по одному компьютеру — он обновится сам (в течение получаса после выхода версии) или нажмите «⬆ Обновить агент» на его странице; пока можно ставить кнопкой «⬇ Агент» по одному",
+				g.main.Hostname, g.main.Report.AgentVersion)
+			for _, d := range g.devs {
+				out.Skipped = append(out.Skipped, installSkip{IP: d.IP, Name: d.Name, Why: why})
+			}
+			continue
+		}
+		task := report.InstallTask{}
+		ids := make([]string, len(g.devs))
+		for i, d := range g.devs {
+			ids[i] = newID()
+			if len(g.devs) == 1 && !g.main.Report.InstallBatch {
+				task.ID, task.Target = ids[i], d.IP
+			} else {
+				task.Batch = append(task.Batch, report.InstallTarget{ID: ids[i], Target: d.IP})
+			}
+		}
+		arg, _ := json.Marshal(task)
+		cl, cmd, err := a.queueLocked(g.main.ID, "install-agent", string(arg), &report.Credential{User: user, Password: password})
+		if err != nil {
+			for _, d := range g.devs {
+				out.Skipped = append(out.Skipped, installSkip{IP: d.IP, Name: d.Name, Why: err.Error()})
+			}
+			continue
+		}
+		names := make([]string, len(g.devs))
+		for i, d := range g.devs {
+			a.installs[ids[i]] = &installJob{ID: ids[i], ClientID: c.ID, MainID: g.main.ID, CmdID: cl.ID, Target: d.IP, User: user, Created: cmd.Created}
+			names[i] = devTitle(d)
+			if v := a.installViewLocked(c, ids[i]); v != nil {
+				out.Started = append(out.Started, v)
+			}
+		}
+		out.Mains = append(out.Mains, g.main.Hostname)
+		a.logLocked("info", c.ID, fmt.Sprintf("Удалённая установка агента на %d компьютеров", len(g.devs)),
+			fmt.Sprintf("Выполняет главный агент %s (учётная запись %s; пароль не сохраняется): %s.", g.main.Hostname, user, trimRunes(strings.Join(names, ", "), 900)))
+	}
+	password = ""
+	return out, nil
 }
 
 func lanIPsHave(ips []string, ip string) bool {
@@ -261,4 +392,10 @@ func (a *App) installViewsLocked(c *Client) []*installView {
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].At.After(out[j].At) })
 	return out
+}
+
+// agentKnowsSMB: the agent checks port 445 when it scans the network — the
+// same agents that accept a batch installation (1.0.40).
+func agentKnowsSMB(rec *AgentRec) bool {
+	return rec != nil && rec.Report != nil && rec.Report.InstallBatch
 }

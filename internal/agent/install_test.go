@@ -3,7 +3,9 @@ package agent
 import (
 	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -20,7 +22,10 @@ type fakeOps struct {
 	cmdline string
 	cred    report.Credential
 	failRun error
+	failFor map[string]error // per computer
 	block   chan struct{}
+	cur     int
+	peak    int // installations at a time
 }
 
 func (f *fakeOps) note(s string) { f.mu.Lock(); f.calls = append(f.calls, s); f.mu.Unlock() }
@@ -35,13 +40,24 @@ func (f *fakeOps) copyFile(l, t string) error { f.note("copy " + t); return nil 
 func (f *fakeOps) run(ctx context.Context, t string, c report.Credential, cmd string, started func()) error {
 	f.mu.Lock()
 	f.cmdline = cmd
+	f.cur++
+	if f.cur > f.peak {
+		f.peak = f.cur
+	}
+	fail := f.failRun
+	if e, ok := f.failFor[t]; ok {
+		fail = e
+	}
 	f.mu.Unlock()
 	started()
 	if f.block != nil {
 		<-f.block
 	}
+	f.mu.Lock()
+	f.cur--
+	f.mu.Unlock()
 	f.note("run " + t)
-	return f.failRun
+	return fail
 }
 func (f *fakeOps) remove(t string)     { f.note("remove " + t) }
 func (f *fakeOps) disconnect(t string) { f.note("disconnect " + t) }
@@ -144,10 +160,16 @@ func TestInstallerErrorsAndLimit(t *testing.T) {
 		}
 		waitStage(t, in, id, "wait")
 	}
-	if res := in.start(installCmd("e4", "127.0.0.1", cred), ri); res.OK {
+	// the 4th waits in the queue (1.0.40; it was refused before)
+	if res := in.start(installCmd("e4", "127.0.0.1", cred), ri); !res.OK {
+		t.Fatalf("4th: %+v", res)
+	}
+	time.Sleep(100 * time.Millisecond)
+	if st := waitStage(t, in, "e4", "pending", "wait"); st.Stage != "pending" {
 		t.Fatal("more than 3 installations at a time")
 	}
 	close(ops.block)
+	waitStage(t, in, "e4", "error")
 	st := waitStage(t, in, "e1", "error")
 	if !strings.Contains(st.Error, "WMI") || !strings.Contains(st.Hint, "netsh advfirewall") {
 		t.Fatalf("explanation: %+v", st)
@@ -161,5 +183,94 @@ func TestInstallerErrorsAndLimit(t *testing.T) {
 	in2.start(installCmd("d1", "127.0.0.1", cred), ri)
 	if st := waitStage(t, in2, "d1", "error"); !strings.Contains(st.Error, "установщик") || !strings.Contains(st.Hint, "github") {
 		t.Fatalf("download error: %+v", st)
+	}
+}
+
+// One command, many computers: the installer is taken once, at most 3 run at
+// a time, the others wait; a failure does not stop the rest.
+func TestInstallerBatch(t *testing.T) {
+	var logBuf bytes.Buffer
+	log.SetOutput(&logBuf)
+	defer log.SetOutput(os.Stderr)
+	ops := &fakeOps{block: make(chan struct{}), failFor: map[string]error{"10.0.0.3": errors.New("Access is denied. (0x80070005)")}}
+	var setups int
+	var smu sync.Mutex
+	in := &installer{jobs: map[string]*report.InstallState{}, ops: ops,
+		setup: func(context.Context) (string, error) {
+			smu.Lock()
+			setups++
+			smu.Unlock()
+			return "/tmp/setup.exe", nil
+		}, localIP: func(string) string { return "10.0.0.1" }}
+	ri := relayInfo{port: 8767, fp: "ab", key: "k1"}
+	task := report.InstallTask{}
+	for i := 2; i <= 8; i++ {
+		ip := "10.0.0." + string(rune('0'+i))
+		task.Batch = append(task.Batch, report.InstallTarget{ID: "b" + ip, Target: ip})
+	}
+	task.Batch = append(task.Batch, report.InstallTarget{ID: "bad", Target: "pc'; calc"})
+	arg, _ := json.Marshal(task)
+	secret := "Batch-S3cret"
+	cmd := report.Command{ID: "c1", Action: "install-agent", Arg: string(arg), Cred: &report.Credential{User: "CORP\\adm", Password: secret}}
+	res := in.start(cmd, ri)
+	if !res.OK || !strings.Contains(res.Output, "7 компьютеров") {
+		t.Fatalf("start: %+v", res)
+	}
+	if st := waitStage(t, in, "bad", "error"); !strings.Contains(st.Error, "адрес") {
+		t.Fatalf("bad address: %+v", st)
+	}
+	waitStage(t, in, "b10.0.0.2", "wait")
+	time.Sleep(150 * time.Millisecond)
+	r := &report.Report{}
+	in.attach(r)
+	pending := 0
+	for _, s := range r.Installs {
+		if s.Stage == "pending" {
+			pending++
+		}
+	}
+	if pending != 4 {
+		t.Fatalf("queued: %d (%+v)", pending, r.Installs)
+	}
+	// the same command delivered again does not start a second round
+	if res := in.start(cmd, ri); !res.OK {
+		t.Fatalf("repeat: %+v", res)
+	}
+	close(ops.block)
+	for i := 2; i <= 8; i++ {
+		ip := "10.0.0." + string(rune('0'+i))
+		want := "installed"
+		if ip == "10.0.0.3" {
+			want = "error"
+		}
+		if st := waitStage(t, in, "b"+ip, "installed", "error"); st.Stage != want {
+			t.Fatalf("%s: %+v", ip, st)
+		}
+	}
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	if ops.peak > installMax || ops.peak < 2 {
+		t.Fatalf("at a time: %d", ops.peak)
+	}
+	smu.Lock()
+	defer smu.Unlock()
+	if setups != 1 {
+		t.Fatalf("installer taken %d times", setups)
+	}
+	if strings.Contains(logBuf.String(), secret) || strings.Contains(res.Output, secret) {
+		t.Fatal("password leaked")
+	}
+	// more than 50 computers in one command, or no login
+	big := report.InstallTask{}
+	for i := 0; i < installQueueMax+1; i++ {
+		big.Batch = append(big.Batch, report.InstallTarget{ID: fmt.Sprintf("x%d", i), Target: "10.0.1.1"})
+	}
+	arg, _ = json.Marshal(big)
+	if res := in.start(report.Command{ID: "c2", Action: "install-agent", Arg: string(arg), Cred: &report.Credential{User: "a", Password: "b"}}, ri); res.OK {
+		t.Fatal("51 computers accepted")
+	}
+	arg, _ = json.Marshal(report.InstallTask{Batch: []report.InstallTarget{{ID: "n1", Target: "10.0.1.1"}}})
+	if res := in.start(report.Command{ID: "c3", Action: "install-agent", Arg: string(arg)}, ri); res.OK {
+		t.Fatal("no login accepted")
 	}
 }
