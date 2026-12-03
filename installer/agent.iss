@@ -54,6 +54,7 @@ Name: "{commonappdata}\NetMonitorAgent"
 [Icons]
 ; The local console of the agent (internal/agent/console.go): settings, connection, the agents of the
 ; network behind a main agent. It asks for administrator rights itself.
+; The service also keeps this shortcut (and a desktop one on a main agent): self-updates do not run the installer.
 Name: "{autoprograms}\NetMonitor Agent — локальная консоль"; Filename: "{app}\NetMonitorAgent.exe"; Parameters: "console"; WorkingDir: "{app}"; Comment: "Связь с NetMonitor, настройки агента, агенты сети за главным агентом"
 
 [Run]
@@ -69,6 +70,9 @@ Filename: "{app}\NetMonitorAgent.exe"; Parameters: "uninstall"; Flags: runhidden
 [UninstallDelete]
 Type: filesandordirs; Name: "{commonappdata}\NetMonitorAgent"
 Type: files; Name: "{app}\NetMonitorAgent.exe.old"
+; ярлыки локальной консоли, созданные службой агента после самообновления (shortcuts.go)
+Type: files; Name: "{commonprograms}\NetMonitor Agent — локальная консоль.lnk"
+Type: files; Name: "{commondesktop}\NetMonitor Agent — локальная консоль.lnk"
 
 [Code]
 var
