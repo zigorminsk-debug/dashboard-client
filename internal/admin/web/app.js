@@ -189,6 +189,7 @@ function renderShell() {
   const active = (st.alerts || []).filter(a => a.active);
   const crit = active.filter(a => a.severity === 'critical' && !a.acked);
   $('#nav-alerts').textContent = active.length || '';
+  const ns = $('#nav-sec'); if (ns && typeof secAlerts === 'function') ns.textContent = secAlerts(st).length || '';
   const ag = st.agents || [];
   const ni = $('#nav-incidents'); if (ni) ni.textContent = st.incidents || '';
   const nd = $('#nav-deadlines'); if (nd) nd.textContent = st.deadlines || '';
@@ -1620,19 +1621,6 @@ const SETTINGS = [
     ['telegramChat', 'Chat ID (ваш или группы; несколько — через запятую). Команды принимаются только из этих чатов', 'text'],
     ['telegramDaily', 'Ежедневная сводка в (ЧЧ:ММ, пусто — не отправлять)', 'time'],
   ]],
-  ['Безопасность (агенты 1.0.10+)', [
-    ['secOff', 'Проверять безопасность серверов: подбор паролей, новые администраторы, признаки шифровальщика, очистка журналов', 'boolinv'],
-    ['secFailsPerHour', 'Подбор паролей: тревога при N и более неудачных входах за час с одного адреса (0 — 20)', 'number'],
-    ['secIgnoreIps', 'Не считать атакой адреса (через запятую, * в конце — начало адреса, например 192.168.5.*)', 'text'],
-    ['secCanaryOff', 'Контрольные файлы-приманки в общих папках серверов (скрытый файл «!NetMonitor-canary-ИМЯ.docx»; его изменение — первый признак шифровальщика)', 'boolinv'],
-    ['secThreatOff', 'Искать вредоносные программы по поведению (агенты 1.0.33+): майнеры, подготовка шифровальщика (удаление теневых копий и бэкапов, массовое шифрование документов), кража паролей, отключение защиты, сканирование сети, DDoS- и спам-боты', 'boolinv'],
-    ['secProcAudit', 'Включать на серверах аудит создания процессов с командной строкой (журнал Security 4688): без него короткие команды шифровальщиков — удаление теневых копий и бэкапов — могут остаться незамеченными. Журнал Security будет заполняться быстрее', 'bool'],
-    ['anomalyOff', 'Аномалии: сравнивать загрузку ЦП, трафик, соединения и изменения файлов серверов, трафик интерфейсов роутеров (SNMP), ЦП и соединения MikroTik с обычным уровнем для этого времени суток (изучение — около 3 суток)', 'boolinv'],
-    ['anomalyFactor', 'Аномалия — если показатель 15 минут подряд в N раз выше обычного (2–50; 0 — 4). Меньше — чувствительнее', 'number'],
-    ['secLanAll', 'Тревога о новом устройстве в сети у всех клиентов (кроме устройств со случайным MAC — телефоны в Wi-Fi)', 'bool'],
-    ['secBlacklistDays', 'Чёрный список для MikroTik (Отчёты): хранить атакующий адрес N дней после последней попытки (0 — 30)', 'number'],
-    ['secLogDays', 'Журнал безопасности на самих серверах (агенты 1.0.33+): хранить N дней (0 — 90). Свой срок для сервера и фильтры шума — на странице сервера → «Безопасность»', 'number'],
-  ]],
   ['SSL-сертификаты и домены', [
     ['certWarnDays', 'Предупреждать, когда до окончания осталось дней (плюс напоминание за 14)', 'number'],
     ['certCritDays', 'Сбой, когда осталось дней', 'number'],
@@ -1713,6 +1701,8 @@ views.settings = {
     $('#view').innerHTML = `<div class="toolbar"><h1>Настройки${client ? ' <span class="small muted">· сервер ' + esc(S.local.state?.serverName || S.local.server) + '</span>' : ''}</h1><span class="grow"></span>${sections.length ? '<button class="btn primary" id="ss">💾 Сохранить</button>' : ''}</div>
       <div class="card section" id="rm-card"><h2>Сервер и рабочие места</h2><div id="rm-block"></div></div>
       <div class="card section" id="fo-card"><h2>🛟 Резервный сервер</h2><div id="fo-block"></div></div>
+      <div class="card section"><div class="row"><h2 class="grow" style="margin:0">🛡 Безопасность</h2><a class="btn primary" href="#/security">Открыть «Безопасность»</a></div>
+        <p class="small muted" style="margin:6px 0 0">Настройки безопасности (аудит создания процессов, поиск вредоносных программ, приманки, аномалии, подбор паролей), журналы серверов и чёрный список для MikroTik — в отдельном пункте меню «Безопасность».</p></div>
       ${!editable && !client ? '<div class="card section muted">Настройки сервера доступны только рабочим местам с полными правами.</div>' : ''}
       ${sections.map(([title, fields]) => `<div class="card section"><h2>${title}${here(title)}</h2><div class="grid2">${fields.map(([k, label, t]) => t === 'bool' || t === 'boolinv'
         ? `<label class="chk"><input type="checkbox" data-s="${k}" ${t === 'boolinv' ? 'data-inv="1"' : ''} ${(t === 'boolinv' ? !s[k] : s[k]) ? 'checked' : ''}> ${label}</label>`
@@ -2254,12 +2244,7 @@ views.reports = {
     $('#view').innerHTML = `<div class="toolbar"><h1>Отчёты</h1></div>
       <div class="card section" id="bj-card"><div class="row"><h2 style="margin:0">Резервные копии всех клиентов</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="bj-bad" ${S.bjBad ? 'checked' : ''}> только проблемы</label></div><div id="bj" class="muted small">Загрузка…</div></div>
-      <div class="card section" id="sec-card"><div class="row"><h2 style="margin:0">Безопасность серверов</h2><span class="grow"></span>
-        <label class="chk small"><input type="checkbox" id="sec-bad" ${S.secBad !== false ? 'checked' : ''}> только замечания</label></div><div id="sec" class="muted small">Загрузка…</div></div>
-      <div class="card section" id="bl-card"><div class="row"><h2 style="margin:0">Чёрный список для MikroTik</h2><span class="grow"></span>
-        <select id="bl-client" style="width:auto"><option value="all">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${S.blClient === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-        <label class="small" title="Через сколько дней роутер сам удалит адрес (timeout). 0 — не удалять: список обновляется повторным импортом">срок на роутере, дн. <input type="number" id="bl-timeout" min="0" max="3650" value="${S.blTimeout || 0}" style="width:70px"></label></div>
-        <div id="bl" class="muted small">Загрузка…</div></div>
+      <div class="card section"><div class="row"><h2 class="grow" style="margin:0">🛡 Безопасность серверов и чёрный список для MikroTik</h2><a class="btn" href="#/security">Открыть «Безопасность»</a></div></div>
       <div class="card section" id="isp-card"><div class="row"><h2 style="margin:0">Качество интернета у клиентов</h2><span class="grow"></span>
         <div class="chips" id="isp-period">${[[1, '24 ч'], [7, 'Неделя'], [30, 'Месяц']].map(([d, t]) => `<span class="chip ${d === (S.ispDays || 7) ? 'active' : ''}" data-isp-days="${d}">${t}</span>`).join('')}</div>
         <label class="chk small"><input type="checkbox" id="isp-bad" ${S.ispBad ? 'checked' : ''}> только проблемы</label></div><div id="isp" class="muted small">Загрузка…</div></div>
@@ -2278,10 +2263,7 @@ views.reports = {
     $$('[data-isp-days]').forEach(b => b.onclick = () => { S.ispDays = +b.dataset.ispDays; $$('[data-isp-days]').forEach(x => x.classList.toggle('active', x === b)); this.isp(); });
     $('#isp-bad').onchange = e => { S.ispBad = e.target.checked; this.isp(); };
     $('#fc-all').onchange = e => { S.fcAll = e.target.checked; this.fc(); };
-    $('#sec-bad').onchange = e => { S.secBad = e.target.checked; this.sec(); };
-    $('#bl-client').onchange = e => { S.blClient = e.target.value; this.bl(); };
-    $('#bl-timeout').onchange = e => { S.blTimeout = Math.max(0, Math.min(3650, +e.target.value || 0)); this.bl(); };
-    this.jobs(); this.sec(); this.bl(); this.isp(); this.fc();
+    this.jobs(); this.isp(); this.fc();
   },
   async isp() {
     let d;
@@ -2309,69 +2291,6 @@ views.reports = {
         <td><span class="badge ${V[x.verdict]}">${esc(x.verdictText)}</span>${(x.problems || []).length ? `<div class="small muted">${esc(x.problems.join(', '))}</div>` : ''}</td>
         <td>${x.verdict !== 'none' ? `<button class="btn sm" data-isp-rep="${x.clientId}" title="Печатный отчёт для обращения к провайдеру">📄</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="muted">Проблем нет.</div>'}`;
     $$('[data-isp-rep]').forEach(b => b.onclick = () => window.open(`/api/isp/report?client=${b.dataset.ispRep}&days=${Math.max(days, 7)}`, '_blank'));
-  },
-  async sec() {
-    let d;
-    try { d = await api('GET', 'security'); } catch (e) { if ($('#sec')) $('#sec').textContent = e.message; return; }
-    const el = $('#sec'); if (!el) return;
-    if (d.off) { el.innerHTML = 'Проверки безопасности выключены в настройках («Безопасность»).'; return; }
-    const all = d.items || [], probs = all.filter(x => x.status === 'bad' || x.status === 'warn');
-    const none = all.filter(x => x.status === 'none' && !x.off).length;
-    const list = S.secBad !== false ? probs : all;
-    const lanN = (d.lan || []).reduce((t, x) => t + x.devices.length, 0);
-    if (!all.length) { el.innerHTML = 'Агентов пока нет — данные безопасности собирает агент NetMonitor 1.0.10+ на серверах Windows.'; return; }
-    el.classList.remove('muted', 'small');
-    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Серверов: ${all.length}; ${probs.length ? `<b style="color:var(--err)">с замечаниями ${probs.length}</b>` : '<b style="color:var(--ok)">признаков атак нет</b>'}${none ? ` · нет данных (агент старше 1.0.10 или выключено): ${none}` : ''}.
-        Подбор паролей — от ${d.threshold} неудачных входов за час с одного адреса; новые администраторы, шифровальщики (контрольные файлы, записки о выкупе, удаление теневых копий), очистка журналов.</div>
-      ${list.length ? `<table><tr><th>Клиент · сервер</th><th>Неудачных входов за час</th><th>Администраторы</th><th>Теневые копии</th><th>RDP</th><th>Состояние</th></tr>
-      ${list.map(x => `<tr><td>${x.clientId ? `<a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a>` : '<span class="muted">без клиента</span>'}<div class="small"><a href="#/agent/${x.agentId}">${esc(x.host)}</a></div></td>
-        <td>${x.status === 'none' ? '—' : `<b class="${(x.fails || []).some(f => f.kind === 'attack') ? 'errc' : ''}">${x.failed}</b>${(x.fails || []).filter(f => f.kind === 'attack').slice(0, 3).map(f => `<div class="small mono">${esc(f.ip || f.workstation || '?')} — ${f.count}</div>`).join('')}`}</td>
-        <td>${x.adminsOk ? (x.admins || []).length : '—'}</td>
-        <td>${x.shadows >= 0 ? `<span class="${x.shadows === 0 ? 'warnc' : ''}">${x.shadows}</span>` : '—'}</td>
-        <td class="small">${x.rdp ? (x.rdp.enabled ? `порт ${x.rdp.port}${x.rdp.nla ? '' : ' · <span class="warnc">без NLA</span>'}` : 'выключен') : '—'}</td>
-        <td>${x.off ? '<span class="badge">выключено</span>' : x.status === 'none' ? '<span class="muted small">нет данных</span>' : `<span class="badge ${{ ok: 'ok', warn: 'warn', bad: 'err' }[x.status]}">${{ ok: 'норма', warn: 'внимание', bad: 'угроза' }[x.status]}</span>${(x.problems || []).length ? `<div class="small muted">${esc(x.problems.join('; '))}</div>` : ''}`}</td></tr>`).join('')}</table>` : '<div class="muted">Замечаний нет.</div>'}
-      ${lanN ? `<h3>Новые устройства в сетях клиентов (${lanN})</h3><div class="small muted" style="margin-bottom:6px">Устройства, появившиеся после первого сканирования и ещё не отмеченные как известные. Отметить — на вкладке «Устройства» в карточке клиента.</div>
-        <table><tr><th>Клиент</th><th>Устройства</th></tr>${d.lan.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a></td><td class="small">${x.devices.slice(0, 8).map(v => `${esc(v.ip)}${v.name ? ' (' + esc(v.name) + ')' : ''}${v.vendor ? ' · ' + esc(v.vendor) : ''} <span class="muted">с ${fmtTime(v.firstSeen)}</span>`).join('<br>')}${x.devices.length > 8 ? `<br>… и ещё ${x.devices.length - 8}` : ''}</td></tr>`).join('')}</table>` : ''}`;
-  },
-  // black list of the addresses that guessed passwords (blacklist.go)
-  async bl() {
-    const cid = S.blClient || 'all', to = S.blTimeout || 0;
-    const qs = `client=${encodeURIComponent(cid)}&timeout=${to}`;
-    let d;
-    try { d = await api('GET', 'security/blacklist?' + qs); } catch (e) { if ($('#bl')) $('#bl').textContent = e.message; return; }
-    const el = $('#bl'); if (!el) return;
-    const items = d.items || [], ex = d.excluded || [];
-    const typ = t => (t || []).map(x => x === 10 ? 'RDP' : x === 3 ? 'сеть' : x === 8 ? 'открытый пароль' : 'тип ' + x).join(', ');
-    el.classList.remove('muted', 'small');
-    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Адреса из интернета, с которых агенты зафиксировали подбор паролей (порог — в настройках «Безопасность»). Адрес хранится <b>${d.days} дн.</b> после последней попытки (настройка «Чёрный список: хранить адрес»). Локальные адреса, «Не считать атакой», адреса, с которых подключаются агенты, и адреса узлов в список не попадают.</div>
-      <div class="row" style="gap:6px;flex-wrap:wrap;margin-bottom:8px">
-        <button class="btn primary" id="bl-zip" ${items.length ? '' : 'disabled'}>⬇ Скачать для MikroTik (архив с инструкцией)</button>
-        <button class="btn" id="bl-rsc" ${items.length ? '' : 'disabled'} title="Только скрипт netmonitor-blacklist.rsc">⬇ .rsc</button>
-        <button class="btn" id="bl-txt" ${items.length ? '' : 'disabled'} title="Адреса списком, по одному в строке — для других межсетевых экранов">⬇ .txt</button>
-        <button class="btn" id="bl-copy" ${items.length ? '' : 'disabled'} title="Скопировать скрипт, чтобы вставить в New Terminal роутера">📋 Скопировать скрипт</button></div>
-      <details class="small" style="margin-bottom:8px"><summary><b>Как добавить в MikroTik</b></summary><ol style="margin:6px 0 0 18px;padding:0">
-        <li>Скачайте архив и распакуйте. В нём <span class="mono">netmonitor-blacklist.rsc</span>, <span class="mono">blacklist.txt</span> и <span class="mono">ИНСТРУКЦИЯ.txt</span>.</li>
-        <li>Winbox → <b>Files</b> → перетащите <span class="mono">netmonitor-blacklist.rsc</span>.</li>
-        <li><b>New Terminal</b>: <span class="mono" data-copy="/import file-name=netmonitor-blacklist.rsc" style="cursor:pointer" title="Скопировать">/import file-name=netmonitor-blacklist.rsc</span>. В конце появится «NetMonitor: addresses in ${esc(d.list)}: N».<br>Без файла: «📋 Скопировать скрипт» и вставьте текст в New Terminal.</li>
-        <li>Скрипт заменяет записи списка <span class="mono">${esc(d.list)}</span>, которые добавил NetMonitor (ваши записи не трогает), и один раз добавляет первым правилом в <b>IP → Firewall → Raw</b> (prerouting) правило drop для этого списка. Так закрыт и роутер, и серверы за ним, в том числе RDP через dst-nat.</li>
-        <li>Обновляйте: скачайте свежий файл и импортируйте снова (например, раз в неделю). Отменить всё: <span class="mono">/ip firewall raw remove [find comment="NetMonitor: drop bruteforce"]</span> и <span class="mono">/ip firewall address-list remove [find list=${esc(d.list)}]</span>.</li></ol></details>
-      ${items.length ? `<table class="small"><tr><th>Адрес</th><th>Попыток за час (макс.)</th><th>Серверы</th><th>Учётные записи</th><th>Первая — последняя попытка</th><th></th></tr>
-        ${items.map(x => `<tr><td class="mono"><b>${esc(x.ip)}</b></td><td><b class="${x.peak >= 100 ? 'errc' : ''}">${x.peak}</b><div class="muted">${esc(typ(x.types))}</div></td>
-          <td>${x.servers.map(esc).join('<br>')}</td><td>${esc(x.users.join(', ')) || '—'}</td><td>${fmtTime(x.first)} — ${fmtTime(x.last)}</td>
-          <td><button class="btn sm" data-bl-ex="${esc(x.ip)}" title="Не блокировать и не считать атакой (адрес добавится в «Не считать атакой»)">Исключить</button></td></tr>`).join('')}</table>`
-        : '<div class="muted">Атакующих адресов из интернета пока нет.</div>'}
-      ${ex.length ? `<h3>Не попали в файл (${ex.length})</h3><table class="small">${ex.map(x => `<tr><td class="mono">${esc(x.ip)}</td><td>${x.peak} попыток/ч · ${x.servers.map(esc).join(', ')}</td><td class="muted">${esc(x.excluded)}</td></tr>`).join('')}</table>` : ''}`;
-    const dl = ext => window.open(`/api/security/blacklist.${ext}?${qs}`, '_blank');
-    if (items.length) {
-      $('#bl-zip').onclick = () => dl('zip'); $('#bl-rsc').onclick = () => dl('rsc'); $('#bl-txt').onclick = () => dl('txt');
-      $('#bl-copy').onclick = () => copy(d.script);
-    }
-    $$('[data-bl-ex]').forEach(b => b.onclick = async () => {
-      const ip = b.dataset.blEx;
-      if (!(await confirmBox(`Исключить ${ip}? Адрес добавится в «Не считать атакой» (настройки «Безопасность»): он не попадёт в чёрный список и не будет вызывать тревогу о подборе паролей. С роутера адрес уберётся при следующем импорте.`, 'Исключить'))) return;
-      await act(() => api('POST', 'security/blacklist/exclude', { ip }), 'Адрес исключён');
-      this.bl();
-    });
   },
   async fc() {
     let d;
@@ -2758,7 +2677,7 @@ function secCard(v, a) {
     ${secBehaviour(v)}
     ${cn.length ? `<h3>Контрольные файлы-приманки</h3><table class="small">${cn.map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${canTxt[c.state] || esc(c.state)}${c.info ? `<div class="muted">${esc(c.info)}</div>` : ''}</td></tr>`).join('')}</table>` : ''}
     ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${v.journal.slice(0, 15).map(n => `<tr><td style="width:96px">${fmtTime(n.time)}</td><td><span class="sev ${sevC[n.sev] || ''}">${n.sev === 'critical' ? 'КРИТ.' : n.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(n.text)}</td></tr>`).join('')}</table>` : ''}
-    <h3>Журнал на сервере и фильтры шума</h3>
+    <h3>Журнал на сервере и фильтры шума <a class="small" href="#/security" style="font-weight:normal">все серверы и настройки — «Безопасность»</a></h3>
     <div class="small">Уведомления безопасности записываются и на самом сервере: хранятся <b>${v.logDays} дн.</b> ${v.logOwn ? '(свой срок этого сервера)' : '(как в настройках)'}${v.filtered ? ` · в последнем отчёте скрыто фильтрами: <b>${v.filtered}</b>` : ''}${(v.filters || []).length ? ` · фильтров: ${v.filters.length}` : ''}</div>
     <div class="row" style="margin-top:6px"><button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
     ${(v.hints || []).length ? `<div class="small muted" style="margin-top:8px">💡 ${v.hints.map(esc).join('<br>💡 ')}</div>` : ''}
@@ -2769,7 +2688,7 @@ function secCard(v, a) {
 // with the usual level (threats.go), the busiest processes
 const THREAT_KIND = { miner: 'майнер', ransomware: 'шифровальщик', ddos: 'DDoS-бот', scan: 'сканирование / червь', spam: 'спам-бот', masquerade: 'маскировка', lolbin: 'подозрительная команда', credential: 'кража паролей', tamper: 'отключение защиты' };
 function secBehaviour(v) {
-  if (v.threatOff && v.anomalyOff) return '<h3>Поведение сервера</h3><div class="small muted">Проверки поведения и аномалий выключены в настройках.</div>';
+  if (v.threatOff && v.anomalyOff) return '<h3>Поведение сервера</h3><div class="small muted">Проверки поведения и аномалий выключены в меню «Безопасность».</div>';
   const th = v.threats || [], an = v.anomalies || [], act = v.activity;
   if (!th.length && !an.length && !act) return '<h3>Поведение сервера</h3><div class="small muted">Данные о поведении (процессы, сеть, файлы) присылает агент 1.0.33 и новее — первые данные через 5–10 минут после обновления.</div>';
   const num = x => x >= 100 || x === Math.trunc(x) ? Math.round(x) : x >= 10 ? x.toFixed(1) : x.toFixed(2);

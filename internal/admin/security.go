@@ -256,7 +256,7 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 		}
 		raise(prefix+"brute", sev, fmt.Sprintf("подбор паролей (%d попыток за час)", total),
 			"Неудачные входы за последний час: "+strings.Join(parts, "; ")+
-				". Что сделать: не публикуйте RDP в интернет (только через VPN), заблокируйте адреса на роутере (готовый файл для MikroTik — Отчёты → «Чёрный список для MikroTik»), включите политику блокировки учётных записей, проверьте сложность паролей.", false)
+				". Что сделать: не публикуйте RDP в интернет (только через VPN), заблокируйте адреса на роутере (готовый файл для MikroTik — меню «Безопасность» → «Чёрный список для MikroTik»), включите политику блокировки учётных записей, проверьте сложность паролей.", false)
 	}
 
 	// 2. a successful logon from an attacking address
@@ -625,9 +625,9 @@ func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
 		if pa := r.Activity.ProcAudit; pa != nil && !s.SecThreatOff && !r.Activity.Sysmon && (!*pa || !r.Activity.CmdLineAudit) {
 			h := "Команды шифровальщиков (vssadmin, wbadmin, bcdedit) выполняются за секунды — агент увидит их, только если включён аудит создания процессов с командной строкой (или установлен Sysmon). "
 			if s.SecProcAudit {
-				h += "Агент включает аудит сам (Настройки → Безопасность); если он снова выключен — его выключает групповая политика домена: включите «Аудит создания процессов» и «Включать командную строку в события создания процессов» в политике."
+				h += "Агент включает аудит сам (меню «Безопасность» → «Аудит создания процессов»); если он снова выключен — его выключает групповая политика домена: включите «Аудит создания процессов» и «Включать командную строку в события создания процессов» в политике."
 			} else {
-				h += "Включите галочку в Настройки → Безопасность — агенты включат его сами, либо: auditpol /set /subcategory:{0CCE922B-69AE-11D9-BED3-505054503030} /success:enable и параметр реестра HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit\\ProcessCreationIncludeCmdLine_Enabled = 1. Увеличьте и размер журнала Security (например, до 256 МБ)."
+				h += "Включите «Аудит создания процессов» в меню «Безопасность» (слева, сразу под «Тревогами») — агенты включат его сами, либо: auditpol /set /subcategory:{0CCE922B-69AE-11D9-BED3-505054503030} /success:enable и параметр реестра HKLM\\Software\\Microsoft\\Windows\\CurrentVersion\\Policies\\System\\Audit\\ProcessCreationIncludeCmdLine_Enabled = 1. Увеличьте и размер журнала Security (например, до 256 МБ)."
 			}
 			v.Hints = append(v.Hints, h)
 		}
