@@ -180,6 +180,7 @@ func Run(stop <-chan struct{}) error {
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
+	var hintAt time.Time // the last update check started by Reply.AgentLatest
 	failures := 0
 	var pending []report.CommandResult // command results not yet delivered
 	var secLogOut *report.SecLogData   // the local security log requested by NetMonitor, not yet delivered
@@ -336,6 +337,12 @@ func Run(stop <-chan struct{}) error {
 				cands.set(reply.Candidates)
 			}
 			cands.due(cfg)
+			// a newer release is out: check now instead of waiting for the
+			// 6-hour timer (the agent's own auto-update, not a remote command)
+			if cfg.AutoUpdate && !updater.IsDev() && updateHint(reply.AgentLatest, version.Version, &hintAt, time.Now()) {
+				log.Printf("NetMonitor сообщает о версии %s — проверка обновления", reply.AgentLatest)
+				nextUpdate = time.Now()
+			}
 			if reply.Interval >= 5 {
 				interval = time.Duration(reply.Interval) * time.Second
 			}
@@ -411,6 +418,24 @@ func Run(stop <-chan struct{}) error {
 		}
 		timer.Reset(wait)
 	}
+}
+
+// hintRetry: an update check started by Reply.AgentLatest is repeated at most
+// this often (the download failed, GitHub does not show the release yet…).
+const hintRetry = 30 * time.Minute
+
+// updateHint reports whether the agent should check for an update now: the
+// server knows a release newer than this agent and the last such check was
+// at least hintRetry ago.
+func updateHint(latest, current string, last *time.Time, now time.Time) bool {
+	if latest == "" || !updater.Newer(latest, current) {
+		return false
+	}
+	if !last.IsZero() && now.Sub(*last) < hintRetry {
+		return false
+	}
+	*last = now
+	return true
 }
 
 // updateNow runs the "update-agent" command.

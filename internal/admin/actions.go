@@ -449,6 +449,20 @@ func agentCanUpdateCmd(ver string) bool {
 	return ver != "" && !updater.Newer(minUpdateCmd, ver)
 }
 
+// agentLatestLocked: the newest agent version to tell the agents about
+// (Reply.AgentLatest): this NetMonitor's version or a newer published release
+// found by the update check (every 30 minutes, update.go).
+func (a *App) agentLatestLocked() string {
+	v := ""
+	if !updater.IsDev() {
+		v = version.Version
+	}
+	if l := a.update.Latest; l != "" && (v == "" || updater.Newer(l, v)) {
+		v = l
+	}
+	return v
+}
+
 // agentOutdated: the agent is older than this NetMonitor (agents and
 // NetMonitor are released together, so this is the version to update to).
 func agentOutdated(ver string) bool {

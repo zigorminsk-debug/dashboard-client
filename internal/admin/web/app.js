@@ -2379,7 +2379,7 @@ async function updateAllAgents() {
     ${r.queued.length + r.old.length + r.noCmd.length ? '' : '<p>Все агенты уже последней версии.</p>'}
     ${li('Команда поставлена в очередь', r.queued)}${r.offline.length ? `<p class="small muted">Из них сейчас не на связи: ${r.offline.length} — обновятся, когда выйдут на связь.</p>` : ''}
     ${li('Старше 1.0.12 — обновятся сами (через 2 минуты после запуска службы и каждые 6 часов) или после перезапуска службы NetMonitorAgent', r.old)}
-    ${li('Удалённые команды запрещены или нет TLS — обновите вручную: NetMonitorAgent.exe update', r.noCmd)}
+    ${li('Удалённые команды на сервере выключены (так по умолчанию при установке) или нет TLS — команду поставить нельзя, но агент обновится сам', r.noCmd)}${r.noCmd.length ? `<p class="small muted">Автообновление агента не зависит от удалённых команд. Агенты 1.0.37 и новее узнают о новой версии из ответа NetMonitor и обновляются в течение получаса после её выхода (агенты за главным агентом — тоже, файлы берутся через него). Более старые проверяют обновление раз в 6 часов и через 2 минуты после запуска службы — чтобы обновить сразу, перезапустите службу NetMonitorAgent или выполните на сервере <code>NetMonitorAgent.exe update</code>. Разрешить команды: переустановить агент с галочкой «Разрешить удалённые команды» или <code>NetMonitorAgent.exe config --commands true</code>.</p>` : ''}
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" id="au-ok">OK</button></div>`);
   $('#au-ok').onclick = closeModal;
   views.agents.refresh();
