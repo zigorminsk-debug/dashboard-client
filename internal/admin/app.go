@@ -97,6 +97,9 @@ type App struct {
 	dir  string
 	mu   sync.RWMutex
 	data *dataFile
+	// consoleSeen: IDs of the local console events already in the journal
+	// (an event is sent again when the reply to its report was lost)
+	consoleSeen map[string]time.Time
 
 	status   map[string]*HostStatus // by host ID
 	alerts   []*Alert

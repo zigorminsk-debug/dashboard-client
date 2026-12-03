@@ -241,6 +241,10 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	if len(r.CommandResults) > 0 {
 		a.storeResultsLocked(rec, r.CommandResults)
 	}
+	if len(r.ConsoleEvents) > 0 {
+		a.consoleEventsLocked(rec, r.ConsoleEvents, now)
+		r.ConsoleEvents = nil // in the journal; not kept in the stored report
+	}
 	if !r.OfflineSince.IsZero() && r.FailedSends > 0 && a.standby == nil {
 		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",
 			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, отключён VPN).",
@@ -644,5 +648,37 @@ func analyzeDataDir(r *report.Report, raise func(kind, sev, t, msg string)) {
 	}
 	if d.Err != "" {
 		raise("datadir", "warning", "не удалось защитить папку агента", d.Err+". Переустановите агента от имени администратора.")
+	}
+}
+
+// consoleEventsLocked writes the actions made in the local console of an
+// agent («NetMonitorAgent.exe console», 1.0.44) to the journal, once each.
+func (a *App) consoleEventsLocked(rec *AgentRec, evs []report.ConsoleEvent, now time.Time) {
+	if a.consoleSeen == nil {
+		a.consoleSeen = map[string]time.Time{}
+	}
+	for id, t := range a.consoleSeen {
+		if now.Sub(t) > 7*24*time.Hour {
+			delete(a.consoleSeen, id)
+		}
+	}
+	for i, e := range evs {
+		if i >= 50 {
+			break
+		}
+		key := rec.ID + "/" + trimRunes(e.ID, 40)
+		if _, ok := a.consoleSeen[key]; ok || e.Text == "" {
+			continue
+		}
+		a.consoleSeen[key] = now
+		who := ""
+		if e.User != "" {
+			who = " (" + trimRunes(e.User, 100) + ")"
+		}
+		at := ""
+		if !e.At.IsZero() {
+			at = e.At.Local().Format("02.01 15:04") + ": "
+		}
+		a.logLocked("warning", rec.ClientID, "Локальная консоль на "+a.agentTitle(rec)+who, at+trimRunes(e.Text, 500))
 	}
 }

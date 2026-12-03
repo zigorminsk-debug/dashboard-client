@@ -88,6 +88,11 @@ type relay struct {
 	nets       []report.NetProfile // network profiles of the adapters (netsEvery)
 	netsAt     time.Time
 	netsBusy   bool
+	// the local console (console_bridge.go): the last reports of the agents
+	// behind this one and the console commands that left the queue
+	details map[string]*ConsolePeer
+	local   map[string]*ConsoleCmdState
+	cmdMu   sync.Mutex // taking console-cmd-*.json files
 
 	sem chan struct{}
 	dl  chan struct{}
@@ -315,6 +320,7 @@ func (r *relay) forward(w http.ResponseWriter, req *http.Request, ip string) {
 		writeRelayJSON(w, 413, map[string]string{"error": "отчёт слишком большой"})
 		return
 	}
+	r.notePeerReport(ip, body, req.Header.Get("Content-Encoding") == "gzip")
 	targets := []string{NormalizeServer(c.Server)}
 	if strings.HasPrefix(targets[0], "https://") && c.Fingerprint != "" {
 		targets = append(targets, c.Failover...) // standby servers: only with the pinned certificate
@@ -328,6 +334,9 @@ func (r *relay) forward(w http.ResponseWriter, req *http.Request, ip string) {
 			continue
 		}
 		r.peerSeen(ip, status, reply)
+		if status == 200 {
+			reply = r.consoleCommands(ip, reply) // commands from the local console
+		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)
 		w.Write(reply)
@@ -396,6 +405,9 @@ func (r *relay) peerSeen(ip string, status int, reply []byte) {
 	defer r.mu.Unlock()
 	p := r.peer(ip)
 	p.LastSeen = time.Now().UTC()
+	if d := r.details[ip]; d != nil {
+		p.Host, p.Version = d.Host, d.Version
+	}
 	if status == 200 {
 		r.forwarded++
 		p.Reports++

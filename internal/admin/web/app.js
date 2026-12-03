@@ -1190,7 +1190,7 @@ function relayCard(a, sm, cl, key) {
     : st.listening && !st.err ? `<span class="badge ok">принимает на порту ${st.port}</span>` : `<span class="badge err">не принимает</span> <span class="small errc">${esc(st.err || '')}</span>`;
   const peers = (st?.peers || []).map(p => {
     const ag = behind.find(x => x.remoteAddr === p.ip);
-    return `<tr><td class="mono small">${esc(p.ip)}</td><td>${ag ? `<a href="#/agent/${esc(ag.id)}">${esc(ag.hostname)}</a>` : '<span class="muted">—</span>'}</td><td class="small">${fmtTime(p.lastSeen, true)}</td><td class="small ${p.lastErr ? 'errc' : 'muted'}">${p.lastErr ? esc(p.lastErr) : 'отчётов: ' + (p.reports || 0)}</td></tr>`;
+    return `<tr><td class="mono small">${esc(p.ip)}</td><td>${ag ? `<a href="#/agent/${esc(ag.id)}">${esc(ag.hostname)}</a>` : p.host ? esc(p.host) : '<span class="muted">—</span>'}${p.version ? ` <span class="small muted">${esc(p.version)}</span>` : ''}</td><td class="small">${fmtTime(p.lastSeen, true)}</td><td class="small ${p.lastErr ? 'errc' : 'muted'}">${p.lastErr ? esc(p.lastErr) : 'отчётов: ' + (p.reports || 0)}</td></tr>`;
   }).join('');
   return `<div class="card"><h2>Главный агент ${state}</h2>
     <div class="kv small">${st?.fingerprint ? `<div>Отпечаток</div><div class="mono copy" data-copy="${esc(st.fingerprint)}">${esc(st.fingerprint.slice(0, 32))}…</div>` : ''}

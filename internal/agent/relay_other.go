@@ -8,4 +8,7 @@ func openRelayFirewall(port int) string { return "" }
 
 // relayNetProfiles: Windows only (relay_windows.go); a variable for the tests.
 var relayNetProfiles = func() []report.NetProfile { return nil }
-func closeRelayFirewall()               {}
+
+func closeRelayFirewall() {}
+
+const relayRule = "NetMonitor Agent - главный агент"
