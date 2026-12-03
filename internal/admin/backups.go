@@ -137,9 +137,98 @@ func maxU64(a, b uint64) uint64 {
 }
 
 // backupIgnored: Task Scheduler detection can be switched off, and single
-// sources muted by name (comma-separated, * at the end = prefix).
+// sources muted by name (comma-separated, * at the end = prefix; for a task
+// the «Задание: » prefix may be omitted). Updaters of browsers and other
+// programs are never backups (older agents still report them, 1.0.36).
 func backupIgnored(b report.Backup, s Settings) bool {
-	return (b.Kind == "task" && s.BackupTasksOff) || matchIgnored(b.Name, s.IgnoredBackups)
+	if b.Kind == "task" {
+		if s.BackupTasksOff || notBackupTask(b.Name) || matchIgnored(strings.TrimPrefix(b.Name, taskBackupPrefix), s.IgnoredBackups) {
+			return true
+		}
+	}
+	return matchIgnored(b.Name, s.IgnoredBackups)
+}
+
+const taskBackupPrefix = "Задание: " // agent/backup.go taskBackup
+
+// notBackupTasks: Task Scheduler jobs of programs that update themselves —
+// a word such as «archive» or «dump» in their description made the agent
+// take them for backup scripts (e.g. «Firefox Background Update S-1-5-21-…»).
+var notBackupTasks = []string{"firefox background update", "firefox default browser agent", "googleupdate", "googleupdater",
+	"microsoftedgeupdate", "onedrive standalone update", "onedrive reporting", "onedrive per-machine", "adobe acrobat update",
+	"adobeaamupdater", "opera scheduled autoupdate"}
+
+func notBackupTask(name string) bool {
+	n := strings.ToLower(strings.TrimPrefix(name, taskBackupPrefix))
+	for _, p := range notBackupTasks {
+		if strings.HasPrefix(n, p) {
+			return true
+		}
+	}
+	return false
+}
+
+// ignorePattern: what «Не отслеживать» adds to IgnoredBackups for a source
+// name. The list is comma-separated: a name with a comma is cut there and
+// becomes a prefix.
+func ignorePattern(name string) string {
+	p := strings.TrimSpace(name)
+	if i := strings.IndexByte(p, ','); i >= 0 {
+		p = strings.TrimSpace(p[:i]) + "*"
+	}
+	if r := []rune(p); len(r) > 200 {
+		p = string(r[:200]) + "*"
+	}
+	if p == "*" {
+		return "" // would mute every backup
+	}
+	return p
+}
+
+// apiBackupIgnore: POST backupjobs/ignore {name} — «🔕 Не отслеживать» at an
+// alert or a backup row: the name (or a prefix with *) is added to the
+// setting «Не отслеживать резервные копии», the alerts of matching sources
+// are closed at once. Full rights only (remoteForbidden: POST).
+func (a *App) apiBackupIgnore(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		Name string `json:"name"`
+	}
+	if err := readJSON(r, &req); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	pat := ignorePattern(req.Name)
+	if strings.Trim(pat, "* ") == "" {
+		writeErr(w, 400, "пустое название")
+		return
+	}
+	a.mu.Lock()
+	s := &a.data.Settings
+	if !matchIgnored(pat, s.IgnoredBackups) {
+		if strings.TrimSpace(s.IgnoredBackups) != "" {
+			s.IgnoredBackups = strings.TrimRight(strings.TrimSpace(s.IgnoredBackups), ",") + ", "
+		}
+		s.IgnoredBackups += pat
+	}
+	closed := 0
+	for _, al := range a.alerts {
+		if !al.Active || !strings.HasPrefix(al.Key, "agent:") {
+			continue
+		}
+		i := strings.Index(al.Key, ":backup:")
+		if i < 0 {
+			continue
+		}
+		name := al.Key[i+len(":backup:"):]
+		if matchIgnored(name, s.IgnoredBackups) || matchIgnored(strings.TrimPrefix(name, taskBackupPrefix), s.IgnoredBackups) {
+			a.resolveLocked(al.Key, "Резервная копия больше не отслеживается: "+name, true)
+			closed++
+		}
+	}
+	a.logLocked("info", "", "Резервные копии: «"+pat+"» больше не отслеживается", fmt.Sprintf("Добавлено в «Не отслеживать резервные копии»; закрыто тревог: %d", closed))
+	a.mu.Unlock()
+	a.requestSave()
+	writeJSON(w, map[string]interface{}{"ok": true, "pattern": pat, "closed": closed})
 }
 
 func (a *App) analyzeBackupsLocked(rec *AgentRec, s Settings, raise func(kind, sev, t, msg string)) {

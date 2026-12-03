@@ -1140,8 +1140,40 @@ function alertHTML(a) {
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано">💬</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
     ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
+    ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
     ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}</div></div>`;
 }
+// «🔕 Не отслеживать» a backup source (alerts, the agent page, the overview of all backups):
+// the name goes to the setting «Не отслеживать резервные копии» (backupjobs/ignore).
+const canMute = () => typeof canEditServer !== 'function' || canEditServer();
+function bkAlertName(a) { const i = (a.key || '').indexOf(':backup:'); return a.key && a.key.startsWith('agent:') && i > 0 ? a.key.slice(i + 8) : ''; }
+// a task of the Task Scheduler made per user or per installation carries a SID or a hash
+// at the end («Firefox Background Update S-1-5-21-… 308046B0AF4A39CB»): suggest the
+// common beginning, so the same job is muted on every server
+function bkIgnoreSuggest(name) {
+  const m = name.match(/^(.*?)\s+(S-1-5-[\d-]+|\{?[0-9A-F]{8}-[0-9A-F-]{27,}\}?|[0-9A-F]{12,})(\s.*)?$/i);
+  return m && m[1].trim().length > 9 ? m[1].trim() + '*' : name;
+}
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('[data-bk-ignore]');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  const name = b.dataset.bkIgnore, sug = bkIgnoreSuggest(name);
+  modal(`<h2>🔕 Не отслеживать резервную копию</h2>
+    <p><b>${esc(name)}</b></p>
+    <label class="f"><span>Не отслеживать (* в конце — все копии и задания, названия которых так начинаются, на всех серверах)</span><input id="bki-v" value="${esc(sug)}"></label>
+    <p class="small muted">Тревога закроется сразу, новых не будет. Название добавится в Настройки → «Резервные копии, службы, 1С/SQL и прогнозы» → «Не отслеживать резервные копии» — чтобы вернуть, удалите его оттуда.</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="bki-ok">🔕 Не отслеживать</button></div>`);
+  $('#bki-ok').onclick = async () => {
+    const r = await act(() => api('POST', 'backupjobs/ignore', { name: $('#bki-v').value.trim() }));
+    if (!r) return;
+    closeModal();
+    toast(`«${r.pattern}» больше не отслеживается${r.closed ? '; закрыто тревог: ' + r.closed : ''}`, 'ok');
+    if (S.st?.settings) S.st.settings.ignoredBackups = [S.st.settings.ignoredBackups, r.pattern].filter(Boolean).join(', ');
+    poll();
+    if (S.view === 'reports' && views.reports.jobs) views.reports.jobs();
+  };
+}, true);
 const DIAG_ICON = { ok: '✅', fail: '❌', warn: '⚠️', info: 'ℹ️' };
 const DIAG_OPEN = {}; // expanded diagnostics survive the periodic re-render
 // diagSummary: the verdict of the automatic diagnostics with details on demand
@@ -1632,7 +1664,7 @@ const SETTINGS = [
   ['Резервные копии, службы, 1С/SQL и прогнозы (данные агентов)', [
     ['backupMaxAgeHours', 'Windows Server Backup / Veeam: копия должна быть не старше, ч', 'number'],
     ['backupTasksOff', 'Проверять задания Планировщика Windows, похожие на бэкапы (скрипты выгрузки 1С, SQL, архивации): ошибка запуска — тревога', 'boolinv'],
-    ['ignoredBackups', 'Не отслеживать резервные копии (названия через запятую, * в конце — начало названия)', 'text'],
+    ['ignoredBackups', 'Не отслеживать резервные копии (названия через запятую, * в конце — начало названия; для заданий Планировщика «Задание: » можно не писать). Быстрее — кнопка 🔕 у тревоги или у копии', 'text'],
     ['rphostWarnPct', 'Память 1С: все rphost вместе занимают больше N% ОЗУ (0 — 75%, 100 — не проверять)', 'number'],
     ['rphostProcMB', 'Память 1С: один процесс rphost больше N МБ (0 — не проверять)', 'number'],
     ['eventRulesOff', 'Важные события журнала Windows: неожиданная перезагрузка, синий экран, ошибки диска, падения служб и процессов 1С/SQL, ошибки SQL, удаление теневых копий', 'boolinv'],
@@ -2400,7 +2432,7 @@ function backupRow(b, v, s, extra) {
   return `<tr>${extra || ''}<td><b>${esc(b.name)}</b><div class="small muted">${BK_KIND[b.kind] || esc(b.kind)}${b.path ? ' · ' + esc(b.path) : ''}</div></td>
     <td>${fmtTime(last)}<div class="small muted">${age < Infinity ? dur(age * 3600) + ' назад' : ''}</div></td>
     <td>${b.newest ? `<span class="mono small">${esc(b.newest)}</span>` : ''}<div class="small muted">${bkSize(b)}</div></td>
-    <td>${bkBadge(v, b, s)}${v && v.message ? `<div class="small">${esc(v.message)}</div>` : b.message ? `<div class="small muted">${esc(b.message)}</div>` : ''}<div class="small muted">${norm}</div></td></tr>`;
+    <td>${bkBadge(v, b, s)}${canMute() ? ` <button class="btn sm" data-bk-ignore="${esc(b.name)}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}${v && v.message ? `<div class="small">${esc(v.message)}</div>` : b.message ? `<div class="small muted">${esc(b.message)}</div>` : ''}<div class="small muted">${norm}</div></td></tr>`;
 }
 const gbAuto = v => v >= 1 << 30 ? (v / (1 << 30)).toFixed(1) + ' ГБ' : v >= 1 << 20 ? (v / (1 << 20)).toFixed(1) + ' МБ' : v >= 1024 ? Math.round(v / 1024) + ' КБ' : v + ' Б';
 

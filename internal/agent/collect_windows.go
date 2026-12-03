@@ -115,6 +115,8 @@ function TF($f) {
       foreach ($ac in $t.Definition.Actions) { if ($ac.Type -eq 0) { $txt += ' ' + $ac.Path + ' ' + $ac.Arguments } }
     } catch {}
     if ($txt -notmatch '(?i)backup|бэкап|бекап|резервн|архив|archiv|dump|выгрузк|wbadmin') { continue }
+    # updaters of browsers and programs are not backups (admin/backups.go notBackupTasks)
+    if ($t.Name -match '(?i)^(Firefox Background Update|Firefox Default Browser Agent|GoogleUpdate|MicrosoftEdgeUpdate|OneDrive (Standalone Update|Reporting|Per-Machine)|Adobe Acrobat Update|AdobeAAMUpdater|Opera scheduled Autoupdate)') { continue }
     if ($txt -match '(?i)robocopy') { $robo = 1 }
     $lr = $t.LastRunTime
     if (-not $lr -or $lr.Year -lt 2001) { continue }
