@@ -19,7 +19,7 @@ const (
 	adminExeAsset   = "NetMonitor.exe"
 )
 
-// releaseCheckEvery: how often GitHub is asked for a new release (1.0.37).
+// releaseCheckEvery: how often GitHub is asked for a new release (1.0.38).
 // The agents learn the newest version from the replies to their reports
 // (Reply.AgentLatest) and update within minutes. NetMonitor itself installs
 // an update only every UpdateHours, as before.

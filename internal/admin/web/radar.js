@@ -1,7 +1,7 @@
 'use strict';
 // ---------------------------------------------------------------- radar
 // Full-screen animated radar: every main server monitoring goes through is a
-// blip (1.0.37: the agents, hosts and hardware behind it are not drawn; their
+// blip (1.0.38: the agents, hosts and hardware behind it are not drawn; their
 // problems colour the server and are listed in its tooltip). The rotating beam
 // "polls" the servers it passes (a real check is requested for every host
 // behind it), the blip flashes with the result.
@@ -24,7 +24,7 @@ const Radar = (() => {
   function colorOf(n) {
     return { up: C.up, down: C.down, dep: C.down, warn: C.warn, unk: C.warn, off: C.off }[n.state] || C.off;
   }
-  // build places the main servers (1.0.37): only the servers monitoring goes
+  // build places the main servers (1.0.38): only the servers monitoring goes
   // through are drawn — an agent that reports to NetMonitor itself (a main
   // agent with the agents of the LAN behind it, or a single agent). Everything
   // else is behind one of them: the agents reporting through a main agent,
@@ -691,7 +691,7 @@ const Radar = (() => {
     hudRev();
   }
   // tip: the server and the table of the problems of itself and of everything
-  // behind it (1.0.37)
+  // behind it (1.0.38)
   function tip(n, mx, my) {
     const t = el.querySelector('.rd-tip');
     if (!n) { t.style.display = 'none'; return; }
