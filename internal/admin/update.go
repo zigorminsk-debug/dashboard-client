@@ -19,21 +19,31 @@ const (
 	adminExeAsset   = "NetMonitor.exe"
 )
 
+// releaseCheckEvery: how often GitHub is asked for a new release (1.0.37).
+// The agents learn the newest version from the replies to their reports
+// (Reply.AgentLatest) and update within minutes. NetMonitor itself installs
+// an update only every UpdateHours, as before.
+const releaseCheckEvery = 30 * time.Minute
+
 func (a *App) updateLoop() {
 	time.Sleep(20 * time.Second)
+	nextInstall := time.Now()
 	for {
 		a.CheckUpdate()
 		a.mu.RLock()
 		u := a.update
 		s := a.data.Settings
 		a.mu.RUnlock()
-		if u.Available && s.AutoUpdate && !a.opt.Dev && !updater.IsDev() {
-			a.InstallUpdate()
+		if !time.Now().Before(nextInstall) {
+			nextInstall = time.Now().Add(time.Duration(s.UpdateHours) * time.Hour)
+			if u.Available && s.AutoUpdate && !a.opt.Dev && !updater.IsDev() {
+				a.InstallUpdate()
+			}
 		}
 		select {
 		case <-a.quit:
 			return
-		case <-time.After(time.Duration(s.UpdateHours) * time.Hour):
+		case <-time.After(releaseCheckEvery):
 		}
 	}
 }

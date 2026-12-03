@@ -259,7 +259,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	case a.agentSave <- struct{}{}:
 	default:
 	}
-	reply := report.Reply{OK: true, Interval: s.AgentInterval}
+	reply := report.Reply{OK: true, Interval: s.AgentInterval, AgentLatest: a.agentLatestLocked()}
 	if client != nil {
 		reply.Client = client.Name
 		reply.TasksSet = true

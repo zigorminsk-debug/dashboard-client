@@ -836,6 +836,12 @@ type Reply struct {
 	Security    *SecSettings `json:"security,omitempty"`
 	// SecLog: send the local security log with the next report (1.0.33).
 	SecLog *SecLogRequest `json:"secLog,omitempty"`
+	// AgentLatest: the newest released version NetMonitor knows (1.0.37).
+	// An agent with auto-update on that is older checks for the update right
+	// away instead of waiting for its 6-hour timer. It is a hint only: the
+	// agent still takes the latest release itself (GitHub or its main agent)
+	// and verifies its signature — this is not a remote command.
+	AgentLatest string `json:"agentLatest,omitempty"`
 }
 
 // Check is the outcome of a single probe (ping, tcp/3389, http).
