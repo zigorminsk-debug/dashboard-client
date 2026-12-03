@@ -21,6 +21,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/jsonlimit"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 )
 
@@ -124,7 +125,7 @@ func openBackup(b []byte, password string) (*backupPayload, error) {
 	if !bytes.HasPrefix(b, []byte(bakMagic)) || len(b) < len(bakMagic)+1 {
 		// plain JSON export (netmonitor-backup-*.json) is accepted as well
 		var d dataFile
-		if json.Unmarshal(b, &d) == nil && (len(d.Clients) > 0 || d.Settings.GUIPort != 0) {
+		if checkImportShape(b) == nil && json.Unmarshal(b, &d) == nil && (len(d.Clients) > 0 || d.Settings.GUIPort != 0) {
 			return &backupPayload{Data: &d}, nil
 		}
 		return nil, errors.New("это не резервная копия NetMonitor")
@@ -162,11 +163,27 @@ func openBackup(b []byte, password string) (*backupPayload, error) {
 	if err != nil {
 		return nil, errors.New("файл повреждён: " + err.Error())
 	}
+	if err := checkImportShape(plain); err != nil {
+		return nil, err
+	}
 	var p backupPayload
 	if err := json.Unmarshal(plain, &p); err != nil || p.Data == nil {
 		return nil, errors.New("файл повреждён")
 	}
 	return &p, nil
+}
+
+// importLimits: a copy or an export file comes from someone else's hands
+// (pentest A-25): millions of «{}» in 200 MB would take gigabytes of memory
+// while decoding. A real file of a hundred clients with incidents holds tens
+// of thousands of objects.
+var importLimits = jsonlimit.Limits{Array: 200000, Containers: 500000, Depth: 64}
+
+func checkImportShape(b []byte) error {
+	if jsonlimit.Check(b, importLimits) != nil {
+		return errors.New("файл слишком сложный для выгрузки NetMonitor (миллионы элементов или глубокая вложенность) — он повреждён или подделан")
+	}
+	return nil
 }
 
 func (a *App) backupDir() string {

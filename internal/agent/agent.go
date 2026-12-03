@@ -83,7 +83,21 @@ func (c *Config) httpClient() *http.Client {
 			},
 		},
 	}
-	return &http.Client{Transport: tr, Timeout: 60 * time.Second}
+	return &http.Client{Transport: tr, Timeout: 60 * time.Second, CheckRedirect: sameOriginRedirect}
+}
+
+// sameOriginRedirect refuses redirects to another scheme, host or port
+// (pentest A-27): Go keeps the Authorization header with the agent key on a
+// redirect to the same host name, so «https → http» would send the key in
+// clear text. NetMonitor itself never redirects agents.
+func sameOriginRedirect(req *http.Request, via []*http.Request) error {
+	if len(via) >= 5 {
+		return errors.New("слишком много перенаправлений")
+	}
+	if len(via) > 0 && (req.URL.Scheme != via[0].URL.Scheme || req.URL.Host != via[0].URL.Host) {
+		return fmt.Errorf("сервер перенаправил запрос на другой адрес (%s://%s) — отказано", req.URL.Scheme, req.URL.Host)
+	}
+	return nil
 }
 
 // CommandsAllowed reports whether remote commands may be executed: enabled

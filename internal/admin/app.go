@@ -111,7 +111,9 @@ type App struct {
 	agentSave  chan struct{}
 	lan        map[string]*LanState       // client ID -> devices found by agents
 	rejected   map[string]*rejectedReport // rejected agent reports (rejected.go)
-	routers    map[string]*RouterState    // host ID -> SSH state, config versions
+	rejLogHour time.Time                  // events about rejected reports this hour
+	rejLogN    int
+	routers    map[string]*RouterState // host ID -> SSH state, config versions
 	routerWake chan struct{}
 	quit       chan struct{}
 	quitOnce   sync.Once

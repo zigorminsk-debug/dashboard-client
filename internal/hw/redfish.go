@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/jsonlimit"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
@@ -62,6 +63,9 @@ func (r *redfish) get(ctx context.Context, path string) (rfObj, error) {
 	case resp.StatusCode >= 300:
 		return nil, fmt.Errorf("Redfish %s: HTTP %d", path, resp.StatusCode)
 	}
+	if jsonlimit.Check(data, rfLimits) != nil {
+		return nil, errors.New("ответ Redfish слишком большой или слишком сложный")
+	}
 	var o rfObj
 	if err := json.Unmarshal(data, &o); err != nil {
 		return nil, errors.New("ответ не похож на Redfish (не JSON) — это не iDRAC/iLO или неверный порт")
@@ -70,6 +74,11 @@ func (r *redfish) get(ctx context.Context, path string) (rfObj, error) {
 }
 
 var errNotFound = errors.New("не найдено")
+
+// rfLimits: a Redfish resource is decoded into maps, so millions of «{}»
+// from a hostile or broken BMC would take gigabytes (A-25). Real resources
+// hold at most a few thousand objects.
+var rfLimits = jsonlimit.Limits{Array: 50000, Containers: 200000, Depth: 64}
 
 func (o rfObj) str(path ...string) string {
 	var cur interface{} = map[string]interface{}(o)

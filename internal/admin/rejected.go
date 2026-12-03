@@ -2,6 +2,7 @@ package admin
 
 import (
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 )
@@ -28,12 +29,25 @@ func (a *App) noteRejectedLocked(ip, host, ver, reason string, now time.Time) {
 	if a.rejected == nil {
 		a.rejected = map[string]*rejectedReport{}
 	}
+	// the name and version come from the network before any key check
+	host, ver = trimRunes(strings.TrimSpace(host), 100), trimRunes(strings.TrimSpace(ver), 30)
 	k := ip + "|" + strings.ToLower(host)
 	a.pruneRejectedLocked(now, false)
 	r := a.rejected[k]
 	if r == nil {
-		if len(a.rejected) >= 200 { // a scanner on the internet: keep the map small
+		if len(a.rejected) >= maxRejected { // a scanner on the internet: keep the map small
 			a.pruneRejectedLocked(now, true)
+		}
+		// pentest A-25: random host names within an hour used to grow the
+		// map without a limit — the oldest entries give way
+		for len(a.rejected) >= maxRejected {
+			oldK, oldAt := "", now
+			for kk, rr := range a.rejected {
+				if oldK == "" || rr.At.Before(oldAt) {
+					oldK, oldAt = kk, rr.At
+				}
+			}
+			delete(a.rejected, oldK)
 		}
 		r = &rejectedReport{IP: ip}
 		a.rejected[k] = r
@@ -42,6 +56,9 @@ func (a *App) noteRejectedLocked(ip, host, ver, reason string, now time.Time) {
 	r.Count++
 	if now.Sub(r.logged) >= time.Hour {
 		r.logged = now
+		if !a.rejectLogAllowLocked(now) {
+			return
+		}
 		who := host
 		if who == "" {
 			who = "без имени"
@@ -53,6 +70,28 @@ func (a *App) noteRejectedLocked(ip, host, ver, reason string, now time.Time) {
 		a.logLocked("warning", "", "Отклонён отчёт агента "+who+" ("+ip+")",
 			"Причина: "+reason+". Агент не будет на связи, пока это не исправить: "+fix)
 	}
+}
+
+// maxRejected: entries of the rejected list; maxRejectLogs: events about
+// rejected reports per hour (pentest A-25: a flood of reports with random
+// host names wrote an event for each into the journal).
+const maxRejected, maxRejectLogs = 200, 30
+
+// rejectLogAllowLocked: may one more «Отклонён отчёт агента» event be written
+// this hour? The first refused one writes a single summary.
+func (a *App) rejectLogAllowLocked(now time.Time) bool {
+	if now.Sub(a.rejLogHour) >= time.Hour {
+		a.rejLogHour, a.rejLogN = now, 0
+	}
+	a.rejLogN++
+	if a.rejLogN <= maxRejectLogs {
+		return true
+	}
+	if a.rejLogN == maxRejectLogs+1 {
+		a.logLocked("warning", "", "Слишком много отклонённых отчётов агентов",
+			"За час отклонено больше "+strconv.Itoa(maxRejectLogs)+" разных подключений — возможно, порт агентов сканируют или перебирают ключи. Дальнейшие записи за этот час не пишутся в журнал, список — на странице «Агенты».")
+	}
+	return false
 }
 
 func (a *App) pruneRejectedLocked(now time.Time, force bool) {

@@ -1,7 +1,7 @@
 package admin
 
 import (
-	"compress/gzip"
+	"bytes"
 	"context"
 	"crypto/ecdsa"
 	"crypto/elliptic"
@@ -14,6 +14,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"encoding/pem"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
@@ -31,6 +32,7 @@ import (
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/assets"
 	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
+	"github.com/zigorminsk-debug/dashboard-client/internal/jsonlimit"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
@@ -67,7 +69,7 @@ func (a *App) startGUI() error {
 		host = "127.0.0.1:" + strings.TrimPrefix(host, "0.0.0.0:")
 	}
 	a.guiURL = "http://" + host + "/?t=" + s.GUIToken
-	srv := &http.Server{Handler: a.guiHandler(), ReadHeaderTimeout: 10 * time.Second}
+	srv := &http.Server{Handler: a.guiHandler(), ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaderBytes}
 	go func() {
 		if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 			log.Printf("gui server: %v", err)
@@ -1567,7 +1569,7 @@ func (a *App) restartAgentServer() {
 		return
 	}
 	srv := &http.Server{Addr: fmt.Sprintf(":%d", s.AgentPort), Handler: a.agentHandler(), ReadHeaderTimeout: 15 * time.Second, ReadTimeout: 60 * time.Second,
-		ErrorLog: log.New(tlsErrLog{a}, "", 0)} // TLS noise from port scanners is ignored, agents rejecting the certificate are noted
+		IdleTimeout: 2 * time.Minute, MaxHeaderBytes: maxHeaderBytes, ErrorLog: log.New(tlsErrLog{a}, "", 0)} // TLS noise from port scanners is ignored, agents rejecting the certificate are noted
 	ln, err := net.Listen("tcp", srv.Addr)
 	if err != nil {
 		log.Printf("agent server: %v", err)
@@ -1619,21 +1621,45 @@ func (a *App) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	key := strings.TrimPrefix(r.Header.Get("Authorization"), "Bearer ")
-	var body io.Reader = io.LimitReader(r.Body, 10<<20)
-	if r.Header.Get("Content-Encoding") == "gzip" {
-		gz, err := gzip.NewReader(body)
-		if err != nil {
-			writeErr(w, 400, "bad gzip")
-			return
+	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
+	if !a.agentKeyKnown(key) {
+		// the report is not decoded without a valid key (A-25): only the
+		// host name is taken for the list of rejected reports
+		var host, ver string
+		if body, done, err := agentBody(r, agentMetaMax); err == nil {
+			host, ver = peekReportMeta(body)
+			done()
 		}
-		defer gz.Close()
-		body = io.LimitReader(gz, 50<<20)
+		a.mu.Lock()
+		a.noteRejectedLocked(remote, host, ver, "неверный ключ агента", time.Now())
+		a.mu.Unlock()
+		time.Sleep(time.Second) // slow down key guessing
+		writeErr(w, 403, "неверный ключ агента")
+		return
+	}
+	body, done, err := agentBody(r, agentJSONMax+1)
+	if err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	raw, err := readLimited(body, agentJSONMax)
+	done()
+	if err == nil {
+		if jsonlimit.Check(raw, jsonlimit.Limits{Array: agentArrMax, Containers: agentElemMax, Depth: agentDepthMax}) != nil {
+			err = errors.New("слишком много элементов в отчёте")
+		}
 	}
 	var rep report.Report
-	remote, _, _ := net.SplitHostPort(r.RemoteAddr)
-	if err := json.NewDecoder(body).Decode(&rep); err != nil {
+	if err == nil {
+		err = json.Unmarshal(raw, &rep)
+	}
+	if err != nil {
+		host, ver := rep.Hostname, rep.AgentVersion
+		if host == "" && len(raw) > 0 {
+			host, ver = peekReportMeta(io.LimitReader(bytes.NewReader(raw), agentMetaMax))
+		}
 		a.mu.Lock()
-		a.noteRejectedLocked(remote, rep.Hostname, rep.AgentVersion, "отчёт не прочитан ("+trimRunes(err.Error(), 120)+")", time.Now())
+		a.noteRejectedLocked(remote, host, ver, "отчёт не прочитан ("+trimRunes(err.Error(), 120)+")", time.Now())
 		a.mu.Unlock()
 		writeErr(w, 400, "bad json: "+err.Error())
 		return

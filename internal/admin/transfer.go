@@ -210,6 +210,9 @@ func openTransfer(b []byte, password string) (*transferPayload, bool, error) {
 		}
 		b = plain
 	}
+	if err := checkImportShape(b); err != nil {
+		return nil, encrypted, err
+	}
 	var probe struct {
 		Format string          `json:"format"`
 		Data   json.RawMessage `json:"data"`
