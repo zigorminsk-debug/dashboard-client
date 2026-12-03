@@ -14,7 +14,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
 )
 
@@ -216,5 +218,54 @@ func TestLatestViaRejectsForeignLinks(t *testing.T) {
 	body = `{"tag_name":"v1.0.29","assets":[{"name":"NetMonitorAgent-1.0.29.exe","browser_download_url":"https://evil.example/a.exe"}]}`
 	if _, err := updater.LatestVia(ctx, srv.URL); err == nil {
 		t.Fatal("a foreign link was accepted")
+	}
+}
+
+func TestParseNetProfiles(t *testing.T) {
+	out := "junk\r\nNP|Ethernet0|Public|192.168.1.254/24,10.254.100.250/24\r\nNP|Radmin VPN|Private|26.81.173.109/8\r\nNP|a|b|c|DomainAuthenticated|\r\nNP|x\r\n"
+	got := parseNetProfiles(out)
+	if len(got) != 3 {
+		t.Fatalf("profiles: %+v", got)
+	}
+	if got[0].Alias != "Ethernet0" || got[0].Category != "Public" || len(got[0].Addrs) != 2 || got[0].Addrs[1] != "10.254.100.250/24" {
+		t.Fatalf("first: %+v", got[0])
+	}
+	if got[2].Alias != "a|b|c" || got[2].Category != "DomainAuthenticated" || got[2].Addrs == nil || len(got[2].Addrs) != 0 {
+		t.Fatalf("alias with a bar, no addresses: %+v", got[2])
+	}
+	if parseNetProfiles("") != nil {
+		t.Fatal("empty output")
+	}
+}
+
+func TestRelayStateNets(t *testing.T) {
+	old := relayNetProfiles
+	defer func() { relayNetProfiles = old }()
+	calls := 0
+	relayNetProfiles = func() []report.NetProfile {
+		calls++
+		return []report.NetProfile{{Alias: "Ethernet0", Category: "Public", Addrs: []string{"192.168.1.254/24"}}}
+	}
+	r := newRelay("m")
+	r.mu.Lock()
+	r.port = 8767
+	r.mu.Unlock()
+	r.state() // starts the reading in the background
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		if st := r.state(); len(st.Nets) == 1 && st.Nets[0].Category == "Public" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("network profiles not sent")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	r.state()
+	r.mu.Lock()
+	n := calls
+	r.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("read %d times within 10 minutes", n)
 	}
 }

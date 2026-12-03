@@ -85,6 +85,9 @@ type relay struct {
 	clFor      string
 	rel        *updater.Release
 	relAt      time.Time
+	nets       []report.NetProfile // network profiles of the adapters (netsEvery)
+	netsAt     time.Time
+	netsBusy   bool
 
 	sem chan struct{}
 	dl  chan struct{}
@@ -159,6 +162,47 @@ func (r *relay) apply(port int) {
 	log.Printf("Главный агент: приём отчётов агентов локальной сети на порту %d (TLS, отпечаток %s…)", port, fp[:12])
 }
 
+// netsEvery: how often the main agent reads the network profiles.
+const netsEvery = 10 * time.Minute
+
+// netProfilesPS lists the adapters with their network profile and IPv4
+// addresses (Get-NetConnectionProfile: Windows 8 / Server 2012 and newer;
+// older systems print nothing).
+const netProfilesPS = `$ErrorActionPreference='SilentlyContinue'
+if (Get-Command Get-NetConnectionProfile) {
+  foreach ($p in Get-NetConnectionProfile) {
+    $a = @(Get-NetIPAddress -InterfaceIndex $p.InterfaceIndex -AddressFamily IPv4 | ForEach-Object { $_.IPAddress + '/' + $_.PrefixLength }) -join ','
+    'NP|' + $p.InterfaceAlias + '|' + $p.NetworkCategory + '|' + $a
+  }
+}`
+
+// parseNetProfiles reads the lines «NP|alias|category|ip/prefix,…».
+func parseNetProfiles(out string) []report.NetProfile {
+	var list []report.NetProfile
+	for _, ln := range strings.Split(out, "\n") {
+		ln = strings.TrimSpace(ln)
+		if !strings.HasPrefix(ln, "NP|") {
+			continue
+		}
+		f := strings.Split(ln, "|")
+		if len(f) < 4 {
+			continue
+		}
+		n := len(f)
+		p := report.NetProfile{Alias: strings.Join(f[1:n-2], "|"), Category: strings.TrimSpace(f[n-2]), Addrs: []string{}}
+		for _, a := range strings.Split(f[n-1], ",") {
+			if ip, _, err := net.ParseCIDR(strings.TrimSpace(a)); err == nil && ip.To4() != nil {
+				p.Addrs = append(p.Addrs, strings.TrimSpace(a))
+			}
+		}
+		if len(p.Alias) > 128 || p.Category == "" || len(list) >= 32 {
+			continue
+		}
+		list = append(list, p)
+	}
+	return list
+}
+
 // state is sent with every report of the main agent.
 func (r *relay) state() *report.RelayState {
 	r.mu.Lock()
@@ -167,7 +211,18 @@ func (r *relay) state() *report.RelayState {
 		return nil
 	}
 	st := &report.RelayState{Port: r.port, Listening: r.srv != nil, Fingerprint: r.fp, Err: r.err,
-		Forwarded: r.forwarded, Rejected: r.rejected, LastReject: r.lastReject, Updates: r.updates, Peers: []report.RelayPeer{}}
+		Forwarded: r.forwarded, Rejected: r.rejected, LastReject: r.lastReject, Updates: r.updates, Peers: []report.RelayPeer{},
+		Nets: r.nets}
+	if !r.netsBusy && time.Since(r.netsAt) > netsEvery {
+		// the profiles come from PowerShell: in the background, sent with a later report
+		r.netsBusy = true
+		go func() {
+			n := relayNetProfiles()
+			r.mu.Lock()
+			r.nets, r.netsAt, r.netsBusy = n, time.Now(), false
+			r.mu.Unlock()
+		}()
+	}
 	for _, p := range r.peers {
 		if time.Since(p.LastSeen) < 7*24*time.Hour {
 			st.Peers = append(st.Peers, *p)

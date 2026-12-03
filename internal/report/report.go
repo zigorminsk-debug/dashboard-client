@@ -953,6 +953,17 @@ type RelayState struct {
 	Rejected    int64       `json:"rejected"`
 	LastReject  string      `json:"lastReject,omitempty"`
 	Updates     int64       `json:"updates,omitempty"` // update files given to the agents behind it
+	// Nets: the network adapters with their Windows network profile
+	// (Public / Private / DomainAuthenticated) — in «Public» the firewall
+	// rule of the main agent does not work (1.0.41; Windows 8 / 2012+).
+	Nets []NetProfile `json:"nets,omitempty"`
+}
+
+// NetProfile: a network adapter of a main agent and its network profile.
+type NetProfile struct {
+	Alias    string   `json:"alias"`    // "Ethernet0"
+	Category string   `json:"category"` // Public, Private, DomainAuthenticated
+	Addrs    []string `json:"addrs"`    // IPv4 with the prefix: "192.168.1.254/24"
 }
 
 // RelayPeer: a computer that sent reports through the main agent.

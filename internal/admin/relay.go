@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"net"
 	"net/http"
+	"regexp"
+	"sort"
 	"strings"
 	"time"
 
@@ -162,6 +164,123 @@ func lanAddr(ips []string) string {
 		}
 	}
 	return ""
+}
+
+// relayAddrsLocked: the private IPv4 addresses of a main agent, the address
+// of the client's LAN first (1.0.41): the subnet with the most devices found
+// by the network scan of the client and computers reporting through it; VPN
+// adapters last. Before, the first private address was taken — on a server
+// with «10.254.100.250, 192.168.1.254» the agents of 192.168.1.x got the
+// address of another network.
+func (a *App) relayAddrsLocked(r *AgentRec) []string {
+	ips := lanAddrs(r.Report.IPs)
+	if len(ips) < 2 {
+		return ips
+	}
+	var nets []report.NetProfile
+	var peers []report.RelayPeer
+	if st := r.Report.Relay; st != nil {
+		nets, peers = st.Nets, st.Peers
+	}
+	vpn := map[string]bool{}
+	for _, v := range r.Report.VPNs {
+		vpn[v.IP] = true
+	}
+	var devs []string
+	if ls := a.lan[r.ClientID]; ls != nil && r.ClientID != "" {
+		for _, d := range ls.Devices {
+			devs = append(devs, d.IP)
+		}
+	}
+	score := map[string]int{}
+	for _, ip := range ips {
+		if vpn[ip] {
+			score[ip] = -1
+			continue
+		}
+		sub := subnetOf(ip, nets)
+		for _, d := range devs {
+			if x := net.ParseIP(d); x != nil && sub.Contains(x) && d != ip {
+				score[ip]++
+			}
+		}
+		for _, p := range peers {
+			if x := net.ParseIP(p.IP); x != nil && sub.Contains(x) {
+				score[ip] += 5 // a computer already reports through this network
+			}
+		}
+	}
+	sort.SliceStable(ips, func(i, j int) bool { return score[ips[i]] > score[ips[j]] })
+	return ips
+}
+
+// subnetOf: the network of an address — the prefix the agent reported for
+// its adapter, else /24.
+func subnetOf(ip string, nets []report.NetProfile) *net.IPNet {
+	for _, n := range nets {
+		for _, c := range n.Addrs {
+			if x, sub, err := net.ParseCIDR(c); err == nil && x.String() == ip {
+				if ones, _ := sub.Mask.Size(); ones >= 8 {
+					return sub
+				}
+			}
+		}
+	}
+	_, sub, _ := net.ParseCIDR(ip + "/24")
+	if sub == nil {
+		_, sub, _ = net.ParseCIDR("0.0.0.0/32")
+	}
+	return sub
+}
+
+// relayNetHint: a network of a main agent where the computers cannot reach
+// it — the Windows network profile «Public»: the firewall rule of the agent
+// works in the «Domain» and «Private» profiles only.
+type relayNetHint struct {
+	Alias  string `json:"alias"`
+	Addr   string `json:"addr"`   // 192.168.1.254
+	Subnet string `json:"subnet"` // 192.168.1.0/24
+	Cmd    string `json:"cmd"`    // netsh: allow the port for this subnet
+	Alt    string `json:"alt,omitempty"`
+}
+
+var safeAlias = regexp.MustCompile(`^[\p{L}\p{N} ._()#-]{1,64}$`)
+
+// relayNetHints: the «Public» networks of a main agent with private
+// addresses. A network through which computers already report is skipped:
+// the port was opened there by hand (an own firewall rule).
+func relayNetHints(st *report.RelayState) []relayNetHint {
+	out := []relayNetHint{}
+	if st == nil || st.Port <= 0 {
+		return out
+	}
+	for _, n := range st.Nets {
+		if !strings.EqualFold(n.Category, "Public") {
+			continue
+		}
+		for _, c := range n.Addrs {
+			ip, sub, err := net.ParseCIDR(c)
+			if err != nil || ip.To4() == nil || !ip.IsPrivate() {
+				continue
+			}
+			used := false
+			for _, p := range st.Peers {
+				if x := net.ParseIP(p.IP); x != nil && sub.Contains(x) {
+					used = true
+				}
+			}
+			if used {
+				continue
+			}
+			h := relayNetHint{Alias: n.Alias, Addr: ip.String(), Subnet: sub.String(),
+				Cmd: fmt.Sprintf(`netsh advfirewall firewall add rule name="NetMonitor Agent - LAN %s" dir=in action=allow protocol=TCP localport=%d remoteip=%s profile=any`, sub.String(), st.Port, sub.String())}
+			if safeAlias.MatchString(n.Alias) {
+				h.Alt = fmt.Sprintf(`Set-NetConnectionProfile -InterfaceAlias "%s" -NetworkCategory Private`, n.Alias)
+			}
+			out = append(out, h)
+		}
+	}
+	return out
 }
 
 // lanAddrs: all private IPv4 addresses of a computer (a server with several

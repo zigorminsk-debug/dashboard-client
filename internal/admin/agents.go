@@ -69,6 +69,8 @@ type AgentRec struct {
 	ChecksSet bool     `json:"checksSet,omitempty"`
 	ChecksOff []string `json:"checksOff,omitempty"`
 	SvcOff    []string `json:"svcOff,omitempty"`
+	// DiskRules: own free-space thresholds of volumes by mount (diskrules.go)
+	DiskRules map[string]DiskRule `json:"diskRules,omitempty"`
 	// InitChecksAt: the installer's choice (Report.InitChecks.At) already
 	// applied — a new installation with a new choice is applied again.
 	InitChecksAt int64 `json:"initChecksAt,omitempty"`
@@ -393,13 +395,16 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 		a.raiseLocked(alertSpec{Key: k, ClientID: rec.ClientID, AgentID: rec.ID, Severity: sev, Title: title + ": " + t, Message: msg})
 	}
 	for _, d := range r.Disks {
-		switch {
-		case s.DiskCritPct > 0 && d.FreePct < s.DiskCritPct:
-			raise("disk:"+d.Mount, "critical", "критически мало места на "+d.Mount,
-				fmt.Sprintf("Свободно %s из %s (%.1f%%)", gb(d.Free), gb(d.Total), d.FreePct))
-		case s.DiskWarnPct > 0 && d.FreePct < s.DiskWarnPct:
-			raise("disk:"+d.Mount, "warning", "мало места на "+d.Mount,
-				fmt.Sprintf("Свободно %s из %s (%.1f%%)", gb(d.Free), gb(d.Total), d.FreePct))
+		rule := diskRuleOf(rec, d.Mount) // own thresholds of the volume (diskrules.go)
+		msg := fmt.Sprintf("Свободно %s из %s (%.1f%%)", gb(d.Free), gb(d.Total), d.FreePct)
+		if rule != nil {
+			msg += ". Свой порог для " + d.Mount + ": " + diskRuleText(rule)
+		}
+		switch diskLevel(d, rule, s) {
+		case "critical":
+			raise("disk:"+d.Mount, "critical", "критически мало места на "+d.Mount, msg)
+		case "warning":
+			raise("disk:"+d.Mount, "warning", "мало места на "+d.Mount, msg)
 		}
 	}
 	if n := rec.Net; n != nil && !n.Blocked && n.Min15 >= 10 {
@@ -444,7 +449,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	a.diskForecastsLocked(rec, time.Now())
 	if s.DiskForecastDays > 0 {
 		for _, f := range rec.Forecasts {
-			if f.Days >= 0 && f.Days <= float64(s.DiskForecastDays) && f.BasedDays >= 3 {
+			if f.Days >= 0 && f.Days <= float64(s.DiskForecastDays) && f.BasedDays >= 3 && !diskOff(rec, f.Mount) {
 				raise("forecast:"+f.Mount, "warning", "диск "+f.Mount+" скоро заполнится",
 					fmt.Sprintf("По текущему темпу (+%.1f ГБ/сутки) свободное место (%.1f ГБ) закончится примерно через %s", f.GrowthGB, f.FreeGB, pluralDays(int(f.Days+0.5))))
 			}

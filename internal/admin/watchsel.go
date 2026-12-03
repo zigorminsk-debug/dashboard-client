@@ -293,7 +293,7 @@ func (a *App) applyChecksLocked(rec *AgentRec, off, svcOff []string) {
 	}
 	// the alerts listing several services (e.g. «остановлены службы») are
 	// rebuilt at once instead of waiting for the next report
-	if rec.Report != nil && rec.Source == "" {
+	if rec.Report != nil && rec.Source != "zabbix" {
 		a.analyzeLocked(rec, a.data.Settings)
 	}
 }
@@ -364,10 +364,13 @@ func (a *App) apiAgentChecks(w http.ResponseWriter, r *http.Request, id string) 
 	off, svcOff := cleanChecks(req.ChecksOff), cleanNames(req.SvcOff)
 	a.mu.Lock()
 	rec := a.agents[id]
-	if rec == nil || rec.Source != "" {
+	if rec == nil || rec.Source == "zabbix" {
 		a.mu.Unlock()
 		writeErr(w, 404, "агент не найден")
 		return
+	}
+	if rec.Source != "" {
+		svcOff, req.SameClient = nil, false // a hardware record (ESXi, iDRAC / iLO): groups only
 	}
 	a.applyChecksLocked(rec, off, svcOff)
 	n := 0

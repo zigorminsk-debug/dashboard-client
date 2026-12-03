@@ -279,3 +279,71 @@ func TestRelayWithCommonKey(t *testing.T) {
 		t.Fatal("summary: relayGlobal not set")
 	}
 }
+
+// The Belgruz case: a main agent with «26.81.173.109 (Radmin), 10.254.100.250,
+// 192.168.1.254»; the client's computers are in 192.168.1.x — the commands
+// must carry 192.168.1.254, not the first private address.
+func TestRelayAddrOrder(t *testing.T) {
+	a := newTestApp(t)
+	r := &AgentRec{ID: "m1", ClientID: "c1", RelayPort: 8767, Report: &report.Report{
+		IPs:  []string{"26.81.173.109", "10.254.100.250", "192.168.1.254"},
+		VPNs: []report.VPNAddr{{Kind: "radmin", IP: "26.81.173.109"}},
+	}}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	if got := a.relayAddrsLocked(r); strings.Join(got, ",") != "10.254.100.250,192.168.1.254" {
+		t.Fatalf("no scan yet: the original order %v", got)
+	}
+	a.lan["c1"] = &LanState{Devices: []*LanDevice{{IP: "192.168.1.30"}, {IP: "192.168.1.31"}, {IP: "10.254.100.1"}}}
+	if got := a.relayAddrsLocked(r); got[0] != "192.168.1.254" {
+		t.Fatalf("the client's LAN first: %v", got)
+	}
+	// a computer reports through 10.254.100.x: that network wins
+	r.Report.Relay = &report.RelayState{Port: 8767, Peers: []report.RelayPeer{{IP: "10.254.100.7"}}}
+	if got := a.relayAddrsLocked(r); got[0] != "10.254.100.250" {
+		t.Fatalf("peers count: %v", got)
+	}
+	// the prefix of the adapter: 10.254.0.0/16 holds more devices
+	r.Report.Relay = &report.RelayState{Port: 8767, Nets: []report.NetProfile{{Alias: "Ethernet1", Category: "Private", Addrs: []string{"10.254.100.250/16"}}}}
+	a.lan["c1"].Devices = append(a.lan["c1"].Devices, &LanDevice{IP: "10.254.1.2"}, &LanDevice{IP: "10.254.2.2"})
+	if got := a.relayAddrsLocked(r); got[0] != "10.254.100.250" {
+		t.Fatalf("adapter prefix: %v", got)
+	}
+	s := a.summarizeAgent(r, a.data.Settings)
+	if s.RelayIP != "10.254.100.250" || len(s.RelayIPs) != 2 {
+		t.Fatalf("summary: %+v %v", s.RelayIP, s.RelayIPs)
+	}
+}
+
+// A network in the «Public» profile: the firewall rule of the main agent does
+// not work there — the page shows a ready command for that subnet.
+func TestRelayNetHints(t *testing.T) {
+	st := &report.RelayState{Port: 8767, Nets: []report.NetProfile{
+		{Alias: "Ethernet0", Category: "Public", Addrs: []string{"192.168.1.254/24", "10.254.100.250/24"}},
+		{Alias: "Radmin VPN", Category: "Private", Addrs: []string{"26.81.173.109/8"}},
+		{Alias: `bad" ; calc`, Category: "Public", Addrs: []string{"172.16.5.1/16"}},
+		{Alias: "Internet", Category: "Public", Addrs: []string{"93.84.1.2/30"}}, // not a LAN address
+	}}
+	h := relayNetHints(st)
+	if len(h) != 3 {
+		t.Fatalf("hints: %+v", h)
+	}
+	if h[0].Subnet != "192.168.1.0/24" || h[0].Addr != "192.168.1.254" ||
+		h[0].Cmd != `netsh advfirewall firewall add rule name="NetMonitor Agent - LAN 192.168.1.0/24" dir=in action=allow protocol=TCP localport=8767 remoteip=192.168.1.0/24 profile=any` {
+		t.Fatalf("command: %+v", h[0])
+	}
+	if !strings.Contains(h[0].Alt, `-InterfaceAlias "Ethernet0" -NetworkCategory Private`) {
+		t.Fatalf("alternative: %q", h[0].Alt)
+	}
+	if h[2].Alt != "" || strings.Contains(h[2].Cmd, "calc") {
+		t.Fatalf("unsafe alias in a command: %+v", h[2])
+	}
+	// a computer of 192.168.1.x already reports through it: the port is open
+	st.Peers = []report.RelayPeer{{IP: "192.168.1.30"}}
+	if h := relayNetHints(st); len(h) != 2 || h[0].Subnet != "10.254.100.0/24" {
+		t.Fatalf("with a peer: %+v", h)
+	}
+	if h := relayNetHints(nil); h == nil || len(h) != 0 {
+		t.Fatal("nil state")
+	}
+}

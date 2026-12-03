@@ -251,8 +251,9 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 			fc[f.Mount] = f
 		}
 		for _, d := range r.Report.Disks {
+			lvl := diskLevel(d, diskRuleOf(r, d.Mount), s) // own thresholds of the volume (diskrules.go)
 			rd := reportDisk{Agent: r.Hostname, Mount: d.Mount, FreePct: d.FreePct, FreeGB: float64(d.Free) / (1 << 30), TotalGB: float64(d.Total) / (1 << 30),
-				Warn: d.FreePct < s.DiskWarnPct, Crit: d.FreePct < s.DiskCritPct, ForecastDays: -1}
+				Warn: lvl != "", Crit: lvl == "critical", ForecastDays: -1}
 			if f, ok := fc[d.Mount]; ok {
 				rd.ForecastDays, rd.GrowthGB = f.Days, f.GrowthGB
 			}

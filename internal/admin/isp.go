@@ -947,6 +947,9 @@ type fcDisk struct {
 	GrowthGB  float64 `json:"growthGBPerDay"`
 	Days      float64 `json:"days"` // -1 = not growing
 	BasedDays float64 `json:"basedOnDays"`
+	Level     string  `json:"level,omitempty"` // free space: "warning", "critical" (own or general thresholds)
+	Off       bool    `json:"off,omitempty"`   // «не следить за местом» (diskrules.go)
+	Rule      string  `json:"rule,omitempty"`  // own thresholds, for people
 }
 
 type fcDB struct {
@@ -1010,6 +1013,8 @@ func (a *App) forecastsLocked(now time.Time) ([]fcDisk, []fcDB) {
 			if f, ok := fc[d.Mount]; ok {
 				x.GrowthGB, x.Days, x.BasedDays = f.GrowthGB, f.Days, f.BasedDays
 			}
+			rule := diskRuleOf(r, d.Mount)
+			x.Level, x.Off, x.Rule = diskLevel(d, rule, s), rule != nil && rule.Mode == "off", diskRuleText(rule)
 			disks = append(disks, x)
 		}
 		for _, db := range r.Report.Databases {
@@ -1058,13 +1063,13 @@ func (a *App) disksText() string {
 	b.WriteString("💽 <b>Диски: прогноз заполнения</b>")
 	n := 0
 	for _, d := range disks {
-		low := s.DiskWarnPct > 0 && d.FreePct < s.DiskWarnPct
+		low := d.Level != ""
 		soon := d.Days >= 0 && d.Days <= 60 && d.BasedDays >= 3
-		if !low && !soon {
+		if d.Off || (!low && !soon) {
 			continue
 		}
 		icon := "🟡"
-		if (d.Days >= 0 && d.Days <= float64(s.DiskForecastDays)) || (s.DiskCritPct > 0 && d.FreePct < s.DiskCritPct) {
+		if (d.Days >= 0 && d.Days <= float64(s.DiskForecastDays)) || d.Level == "critical" {
 			icon = "🔴"
 		}
 		fmt.Fprintf(&b, "\n%s %s / %s <b>%s</b>: свободно %.1f ГБ (%.0f%%)", icon, html.EscapeString(d.Client), html.EscapeString(d.Agent), html.EscapeString(d.Mount), d.FreeGB, d.FreePct)
