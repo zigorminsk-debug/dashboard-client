@@ -433,8 +433,8 @@ func blacklistInstruction(scope string, n, days, timeoutDays int, now time.Time)
 			"  На RouterOS 6 такие записи пропадают и после перезагрузки — импортируйте список заново.\r\n"
 	}
 	t += "\r\nОБНОВЛЕНИЕ\r\n" +
-		"Новые атакующие адреса появляются постоянно. Скачивайте свежий файл в NetMonitor (Отчёты → «Чёрный список\r\n" +
-		"для MikroTik») и импортируйте его заново, например раз в неделю — список заменится целиком.\r\n\r\n" +
+		"Новые атакующие адреса появляются постоянно. Скачивайте свежий файл в NetMonitor (меню «Безопасность» →\r\n" +
+		"«Чёрный список для MikroTik») и импортируйте его заново, например раз в неделю — список заменится целиком.\r\n\r\n" +
 		"КАК ОТМЕНИТЬ\r\n" +
 		"       /ip firewall raw remove [find comment=\"NetMonitor: drop bruteforce\"]\r\n" +
 		"       /ip firewall address-list remove [find list=netmonitor-bruteforce]\r\n" +

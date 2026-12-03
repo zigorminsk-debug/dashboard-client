@@ -495,3 +495,11 @@ tr.ag-kid td:nth-child(2) { padding-left: 26px; }
 .inst-steps span.done { color: var(--ok); }
 .inst-steps span.cur { color: var(--info); font-weight: 600; }
 .inst-steps span:not(.done):not(.cur):not(.muted) { color: var(--muted); }
+
+/* security page (security.js) */
+.sec-sw { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 10px; }
+.sec-it { display: flex; gap: 10px; align-items: flex-start; padding: 10px 12px; border: 1px solid var(--line); border-radius: 10px; background: var(--card2); cursor: pointer; }
+.sec-it input { margin-top: 3px; width: 18px; height: 18px; flex: none; accent-color: var(--ok); }
+.sec-it small { display: block; color: var(--muted, #8a99ab); margin-top: 3px; line-height: 1.35; }
+.sec-it.on { border-color: var(--ok); }
+.sec-it.off { border-color: var(--warn); }
