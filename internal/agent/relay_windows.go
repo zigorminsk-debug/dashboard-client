@@ -4,6 +4,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
 const relayRule = "NetMonitor Agent - главный агент"
@@ -19,6 +21,13 @@ func openRelayFirewall(port int) string {
 		return "правило не добавлено: " + strings.TrimSpace(out)
 	}
 	return ""
+}
+
+// relayNetProfiles: the adapters with their Windows network profile (a
+// variable for the tests).
+var relayNetProfiles = func() []report.NetProfile {
+	out, _ := runPowerShell(netProfilesPS, 30*time.Second)
+	return parseNetProfiles(string(out))
 }
 
 func closeRelayFirewall() {

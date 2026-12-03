@@ -286,6 +286,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAssignAgent(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "relay" && m == "POST":
 		a.apiAgentRelay(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "disk-rule" && m == "POST":
+		a.apiAgentDiskRule(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "checks" && m == "POST":
 		a.apiAgentChecks(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "hw-resetpin" && m == "POST":
@@ -468,6 +470,7 @@ type agentSummary struct {
 	ViaRelay  string             `json:"viaRelay,omitempty"`
 	RelayIP   string             `json:"relayIp,omitempty"` // the LAN address the agents behind it use
 	RelayIPs  []string           `json:"relayIps,omitempty"`
+	RelayNets []relayNetHint     `json:"relayNets,omitempty"` // «Public» networks: the computers cannot connect (relay.go)
 	// RelayGlobal: the main agent uses the common key — the agents behind it
 	// are installed with the common key too (1.0.30)
 	RelayGlobal bool `json:"relayGlobal,omitempty"`
@@ -601,7 +604,12 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	v.RelayPort, v.Relay = r.RelayPort, relayStateOf(r)
 	v.RelayGlobal = r.RelayPort > 0 && r.ViaGlobalKey
 	if v.Relay != nil && r.Report != nil {
-		v.RelayIP, v.RelayIPs = lanAddr(r.Report.IPs), lanAddrs(r.Report.IPs)
+		v.RelayIPs = a.relayAddrsLocked(r) // the client's LAN first
+		v.RelayIP = lanAddr(r.Report.IPs)
+		if len(v.RelayIPs) > 0 {
+			v.RelayIP = v.RelayIPs[0]
+		}
+		v.RelayNets = relayNetHints(v.Relay)
 	}
 	if r.RelayID != "" && a.agents[r.RelayID] != nil {
 		v.ViaRelay = r.RelayID

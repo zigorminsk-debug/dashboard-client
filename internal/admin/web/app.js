@@ -89,6 +89,59 @@ function bar(v, warn, crit, invert) {
   else { if (val >= crit) cls = 'err'; else if (val >= warn) cls = 'warn'; }
   return `<div class="bar ${cls}"><div style="width:${invert ? 100 - val : val}%"></div></div>`;
 }
+// own free-space thresholds of a volume (1.0.41, diskrules.go): a.diskRules[mount] =
+// {mode: 'pct' | 'gb' | 'off', warn, crit}; without a rule — the general thresholds
+function diskRule(a, mount) { return (a && a.diskRules || {})[mount] || null; }
+function diskBar(a, dk, s) {
+  const r = diskRule(a, dk.mount);
+  let w = s.diskWarnPct || 15, c = s.diskCritPct || 5;
+  if (r && r.mode === 'pct') { w = r.warn || 0; c = r.crit || 0; }
+  if (r && r.mode === 'gb') { w = dk.total ? (r.warn || 0) * 1073741824 * 100 / dk.total : 0; c = dk.total ? (r.crit || 0) * 1073741824 * 100 / dk.total : 0; }
+  if (r && r.mode === 'off') { w = 0; c = 0; }
+  return bar(100 - dk.freePct, w ? 100 - w : 101, c ? 100 - c : 101);
+}
+function diskRuleText(r) {
+  if (!r) return '';
+  const u = r.mode === 'gb' ? ' ГБ' : '%';
+  if (r.mode === 'off') return 'не следить за местом';
+  const p = [];
+  if (r.warn) p.push(`предупр. < ${r.warn}${u}`);
+  if (r.crit) p.push(`сбой < ${r.crit}${u}`);
+  return p.join(', ') || 'без тревог о месте';
+}
+// diskRuleBtn: the badge of the own thresholds and the ⚙ button (full rights only)
+function diskRuleBtn(a, dk) {
+  const r = diskRule(a, dk.mount);
+  return `${r ? ` <span class="badge ${r.mode === 'off' ? '' : 'info'}" title="Свой порог для этого диска">${esc(diskRuleText(r))}</span>` : ''}${(typeof canEditServer === 'function' && !canEditServer()) ? '' : ` <button class="btn sm ghost" data-disk-rule="${esc(dk.mount)}" title="Свой порог места для ${esc(dk.label || dk.mount)} или не следить за ним">⚙</button>`}`;
+}
+function bindDiskRules(a, done) {
+  $$('[data-disk-rule]').forEach(b => b.onclick = () => {
+    const mount = b.dataset.diskRule, dk = (a.report?.disks || []).find(x => x.mount === mount) || { mount };
+    const r = diskRule(a, mount) || { mode: '' }, s = S.st?.settings || {};
+    const fmt = v => v ? String(v) : '';
+    modal(`<h2>Место на ${esc(dk.label && dk.label !== mount ? dk.label + ' (' + mount + ')' : mount)}</h2>
+      <p class="small muted">«${esc(a.hostname)}». Сейчас свободно ${dk.total ? `${gb(dk.free)} из ${gb(dk.total)} (${dk.freePct.toFixed(1)}%)` : '—'}. Общие пороги из настроек: предупреждение — свободно меньше ${s.diskWarnPct || 15}%, сбой — меньше ${s.diskCritPct || 5}%.</p>
+      <div class="col" style="gap:6px">
+        <label class="chk"><input type="radio" name="dr-mode" value="" ${!r.mode ? 'checked' : ''}><span>Общие пороги из настроек</span></label>
+        <label class="chk"><input type="radio" name="dr-mode" value="pct" ${r.mode === 'pct' ? 'checked' : ''}><span>Свои пороги в процентах свободного места</span></label>
+        <label class="chk"><input type="radio" name="dr-mode" value="gb" ${r.mode === 'gb' ? 'checked' : ''}><span>Свои пороги в гигабайтах свободного места — удобно для больших дисков и хранилищ VMware, которые намеренно заполнены на 90% и больше</span></label>
+        <label class="chk"><input type="radio" name="dr-mode" value="off" ${r.mode === 'off' ? 'checked' : ''}><span>Не следить за местом на этом диске (без тревог о месте и прогноза заполнения; снимки VMware, RAID и другие диски остаются под контролем)</span></label>
+      </div>
+      <div class="grid2" id="dr-nums" style="margin-top:10px"><label class="f"><span>Предупреждение: свободно меньше, <b class="dr-u">%</b></span><input id="dr-warn" type="number" min="0" step="any" value="${fmt(r.mode === 'pct' || r.mode === 'gb' ? r.warn : '')}"></label>
+        <label class="f"><span>Сбой: свободно меньше, <b class="dr-u">%</b></span><input id="dr-crit" type="number" min="0" step="any" value="${fmt(r.mode === 'pct' || r.mode === 'gb' ? r.crit : '')}"></label></div>
+      <div class="small muted">Пустое поле или 0 — этого уровня тревоги нет.</div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="dr-ok">Сохранить</button></div>`);
+    const sync = () => { const m = ($('input[name="dr-mode"]:checked') || {}).value || ''; $('#dr-nums').style.display = m === 'pct' || m === 'gb' ? '' : 'none'; $$('.dr-u').forEach(u => u.textContent = m === 'gb' ? 'ГБ' : '%'); };
+    $$('input[name="dr-mode"]').forEach(x => x.onchange = sync); sync();
+    $('#dr-ok').onclick = async () => {
+      const mode = ($('input[name="dr-mode"]:checked') || {}).value || '';
+      const body = { mount, mode, warn: +$('#dr-warn').value || 0, crit: +$('#dr-crit').value || 0 };
+      if ((mode === 'pct' || mode === 'gb') && !body.warn && !body.crit) { toast('Укажите хотя бы один порог или выберите «Не следить»', 'err'); return; }
+      try { await act(() => api('POST', `agents/${a.id}/disk-rule`, body), 'Сохранено'); } catch (e) { return; }
+      closeModal(); done();
+    };
+  });
+}
 function spark(hist, w = 120, h = 22) {
   hist = (hist || []).slice(-40);
   if (!hist.length) return `<svg class="spark" width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none"></svg>`;
@@ -890,7 +943,7 @@ async function hostAgentDetails(h, id) {
   const box = $('#hi-ag-more');
   if (!box || $('#hi-agent')?.dataset.agent !== id) return; // the window was closed or changed
   const r = d.agent?.report || {}, s = S.st?.settings || {}, v = d.security;
-  const disks = (r.disks || []).map(dk => `<tr><td><b>${esc(dk.mount)}</b> <span class="muted">${esc(dk.label || '')}</span></td><td style="width:45%">${bar(100 - dk.freePct, 100 - (s.diskWarnPct || 15), 100 - (s.diskCritPct || 5))}</td><td class="nowrap">${gb(dk.free)} из ${gb(dk.total)}</td></tr>`).join('');
+  const disks = (r.disks || []).map(dk => `<tr><td><b>${esc(dk.mount)}</b> <span class="muted">${esc(dk.label || '')}</span></td><td style="width:45%">${diskBar(d.agent, dk, s)}</td><td class="nowrap">${gb(dk.free)} из ${gb(dk.total)}</td></tr>`).join('');
   const SEC = { ok: ['ok', 'норма'], warn: ['warn', 'внимание'], bad: ['err', 'угроза'] };
   const sec = !v || v.off || v.status === 'none' || !SEC[v.status] ? '' :
     `<div class="small" style="margin-top:6px"><b>Безопасность:</b> <span class="badge ${SEC[v.status][0]}">${SEC[v.status][1]}</span>${v.failed ? ` · неудачных входов за час: <b>${+v.failed}</b>` : ''}
@@ -1014,9 +1067,17 @@ const lanIP = ips => (ips || []).find(ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|
 const relayPS = (srv, key, fp) => agentPS({ relay: true, srv, key, fp });
 function relayCmds(a, key, ipSel) {
   const st = a.relay || a.report?.relay || {};
-  const ips = (a.relayIps && a.relayIps.length ? a.relayIps : (a.report?.ips || []).filter(x => lanIP([x]) === x && /^(10\.|192\.168\.|172\.)/.test(x)));
+  // the summary (S.st.agents) carries the addresses ordered by the client's LAN (relay.go) and the
+  // networks in the «Public» profile; the agent page passes the agent record itself
+  const sv = (S.st?.agents || []).find(x => x.id === a.id) || a;
+  const ips = (sv.relayIps && sv.relayIps.length ? sv.relayIps : (a.report?.ips || []).filter(x => lanIP([x]) === x && /^(10\.|192\.168\.|172\.)/.test(x)));
   const saved = localStorage.getItem('nm.relayAddr.' + a.id);
-  const ip = ipSel || (saved && ips.includes(saved) ? saved : '') || a.relayIp || lanIP(a.report?.ips);
+  const ip = ipSel || (saved && ips.includes(saved) ? saved : '') || sv.relayIp || lanIP(a.report?.ips);
+  const pub = (sv.relayNets || []).map(n => `<div class="alert warning"><div>⚠</div><div><div class="t">Сеть «${esc(n.alias)}» (${esc(n.addr)}) в профиле «Общедоступная» (Public)</div>
+    <div class="small">Компьютеры сети ${esc(n.subnet)} не подключатся к главному агенту: его правило брандмауэра работает только в профилях «Домен» и «Частная». Выполните на этом сервере в PowerShell от имени администратора — правило откроет порт только для этой подсети:</div>
+    <div class="code" style="margin-top:6px">${esc(n.cmd)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(n.cmd)}">Копировать</button>
+    ${n.alt ? `<div class="small muted" style="margin-top:6px">Или сделайте сеть частной: <span class="mono">${esc(n.alt)}</span> — тогда начнут действовать все правила профиля «Частная» (например, общий доступ к файлам, если он разрешён).</div>` : ''}
+    <div class="small muted" style="margin-top:4px">Предупреждение исчезнет само, когда через эту сеть придёт первый отчёт (агент проверяет профили раз в 10 минут, Windows 8 / Server 2012 и новее).</div></div></div>`).join('');
   if (!st.fingerprint) return '<div class="small muted">Команда установки появится, когда главный агент пришлёт отчёт с открытым портом (обычно через минуту).</div>';
   if (!ip) return '<div class="small errc">У главного агента не найден адрес локальной сети (192.168.x.x, 10.x.x.x, 172.16–31.x.x) — агентам других компьютеров не к чему подключиться.</div>';
   const srv = `https://${ip}:${st.port}`;
@@ -1024,7 +1085,7 @@ function relayCmds(a, key, ipSel) {
   const args = `/VERYSILENT /SERVER=${srv} /KEY=${key} /FP=${st.fingerprint}`;
   const cli = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
   const sel = ips.length > 1 ? `<div class="row small" style="margin-bottom:6px"><span>Адрес главного агента в сети клиента:</span><select class="relay-addr" data-agent="${esc(a.id)}" data-key="${esc(key)}">${ips.map(x => `<option ${x === ip ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
-  return `<div class="relay-cmds">${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него.</p>
+  return `<div class="relay-cmds">${pub}${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него.</p>
     <div class="code">${esc(relayPS(srv, key, st.fingerprint))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayPS(srv, key, st.fingerprint))}">Копировать</button>
     <p class="small muted" style="margin-top:8px">Или запустите скачанный установщик с параметрами:</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
@@ -1572,6 +1633,7 @@ views.agent = {
       $('main').scrollTop = sc;
       bindAlerts('#view');
       if ($('#ag-watch')) $('#ag-watch').onclick = () => watchModal(a, d, () => this.refresh());
+      bindDiskRules(a, () => this.refresh());
       if ($('#hw-resetpin')) $('#hw-resetpin').onclick = async () => { if (await confirmBox('Забыть сертификат устройства? При следующем опросе будет запомнен тот, что предъявит устройство. Делайте это, только если сертификат обновляли или устройство меняли.')) act(() => api('POST', 'agents/' + a.id + '/hw-resetpin'), 'Сертификат сброшен').then(() => this.refresh()); };
       return;
     }
@@ -1612,7 +1674,7 @@ views.agent = {
         </div>
         <div>
           <div class="card"><h2>Логические диски</h2><table><tr><th>Диск</th><th>Метка</th><th>ФС</th><th style="width:40%">Заполнение</th><th>Свободно</th></tr>
-            ${(r.disks || []).map(dk => `<tr><td><b>${esc(dk.mount)}</b></td><td>${esc(dk.label)}</td><td>${esc(dk.fs)}</td><td>${bar(100 - dk.freePct, 100 - (s.diskWarnPct || 15), 100 - (s.diskCritPct || 5))}</td><td>${gb(dk.free)} из ${gb(dk.total)} <b>(${dk.freePct.toFixed(1)}%)</b>${ex.fc[dk.mount] && ex.fc[dk.mount].days >= 0 ? `<div class="small ${ex.fc[dk.mount].days < (s.diskForecastDays || 14) ? 'errc' : 'muted'}">заполнится через ≈ ${ex.fc[dk.mount].days < 1 ? 'сутки' : Math.round(ex.fc[dk.mount].days) + ' дн.'} (+${ex.fc[dk.mount].growthGBPerDay.toFixed(2)} ГБ/сут)</div>` : ''}</td></tr>`).join('')}</table></div>
+            ${(r.disks || []).map(dk => `<tr><td><b>${esc(dk.mount)}</b>${a.source === 'zabbix' ? '' : diskRuleBtn(a, dk)}</td><td>${esc(dk.label)}</td><td>${esc(dk.fs)}</td><td>${diskBar(a, dk, s)}</td><td>${gb(dk.free)} из ${gb(dk.total)} <b>(${dk.freePct.toFixed(1)}%)</b>${ex.fc[dk.mount] && ex.fc[dk.mount].days >= 0 ? `<div class="small ${ex.fc[dk.mount].days < (s.diskForecastDays || 14) ? 'errc' : 'muted'}">заполнится через ≈ ${ex.fc[dk.mount].days < 1 ? 'сутки' : Math.round(ex.fc[dk.mount].days) + ' дн.'} (+${ex.fc[dk.mount].growthGBPerDay.toFixed(2)} ГБ/сут)</div>` : ''}</td></tr>`).join('')}</table></div>
           ${ex.html}
           <div class="card"><h2>Физические диски и S.M.A.R.T.</h2><table><tr><th>Диск</th><th>Тип</th><th>Размер</th><th>Состояние</th><th>Темп.</th><th>Износ</th><th>Ошибки чт./зап.</th><th>Часы</th></tr>
             ${(r.physDisks || []).map(p => { const bad = p.predictFailure || (p.health && !/^(healthy|ok)$/i.test(p.health)); return `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.serial || '')}</div></td><td>${esc([p.media, p.bus].filter(Boolean).join(' / '))}</td><td>${p.size ? gb(p.size) : '—'}</td>
@@ -1631,6 +1693,7 @@ views.agent = {
     const wm = () => watchModal(a, d, () => this.refresh());
     if ($('#ag-watch')) $('#ag-watch').onclick = wm;
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
+    bindDiskRules(a, () => this.refresh());
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; this.refresh(); });
     bindRelay(a, () => this.refresh());
     bindSecLog(a, d.security, () => this.refresh());
@@ -2159,7 +2222,7 @@ function hwAgentPage(d, cl, sm) {
         <div class="card"><h2>Логические диски (массивы)</h2>${vols.length ? `<table><tr><th>Массив</th><th>Уровень</th><th>Размер</th><th>Состояние</th></tr>${vols.map(v => `<tr><td><b>${esc(v.name)}</b></td><td>${esc(v.raid || '—')}</td><td>${size(v.size)}</td><td>${hwB(v.status, v.state && v.state !== 'Enabled' ? v.state : '')}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         <div class="card"><h2>Физические диски</h2>${disks.length ? `<table><tr><th>Диск</th><th>Тип</th><th>Размер</th><th>Состояние</th><th>Темп.</th><th>Ресурс</th></tr>${disks.map(k => `<tr><td><b>${esc(k.name)}</b><div class="small muted">${esc([k.model, k.serial].filter(Boolean).join(' · '))}</div></td><td>${esc(k.media || '—')}</td><td>${size(k.size)}</td><td>${hwB(k.status, k.state && k.state !== 'Enabled' ? k.state : '')}${k.predicted ? ' <span class="badge warn" title="Диск сам предсказывает отказ">прогноз отказа</span>' : ''}</td><td>${k.tempC ? k.tempC + ' °C' : '—'}</td><td class="${k.lifeLeft >= 0 && k.lifeLeft <= 10 ? 'warnc' : ''}">${k.lifeLeft >= 0 ? k.lifeLeft + '%' : '—'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         ${(r.disks || []).length ? `<div class="card"><h2>Хранилища VMware</h2><table><tr><th>Хранилище</th><th>Тип</th><th style="width:40%">Заполнение</th><th>Свободно</th></tr>
-          ${r.disks.map(dk => `<tr><td><b>${esc(dk.label || dk.mount)}</b></td><td>${esc(dk.fs || '')}</td><td>${bar(100 - dk.freePct, 100 - (s.diskWarnPct || 15), 100 - (s.diskCritPct || 5))}</td><td>${gb(dk.free)} из ${gb(dk.total)} <b>(${dk.freePct.toFixed(1)}%)</b>${fc[dk.mount] && fc[dk.mount].days >= 0 ? `<div class="small ${fc[dk.mount].days < (s.diskForecastDays || 14) ? 'errc' : 'muted'}">заполнится через ≈ ${fc[dk.mount].days < 1 ? 'сутки' : Math.round(fc[dk.mount].days) + ' дн.'}</div>` : ''}</td></tr>`).join('')}</table>
+          ${r.disks.map(dk => `<tr><td><b>${esc(dk.label || dk.mount)}</b>${diskRuleBtn(a, dk)}</td><td>${esc(dk.fs || '')}</td><td>${diskBar(a, dk, s)}</td><td>${gb(dk.free)} из ${gb(dk.total)} <b>(${dk.freePct.toFixed(1)}%)</b>${fc[dk.mount] && fc[dk.mount].days >= 0 ? `<div class="small ${fc[dk.mount].days < (s.diskForecastDays || 14) ? 'errc' : 'muted'}">заполнится через ≈ ${fc[dk.mount].days < 1 ? 'сутки' : Math.round(fc[dk.mount].days) + ' дн.'}</div>` : ''}</td></tr>`).join('')}</table>
           ${(x.datastores || []).filter(z => !z.ok).map(z => `<div class="small errc">Хранилище «${esc(z.name)}» недоступно</div>`).join('')}</div>` : ''}
       </div>
     </div>`;
@@ -2392,7 +2455,7 @@ views.reports = {
     const el = $('#fc'); if (!el) return;
     const s = S.st?.settings || {}, warn = d.warnDays || 14;
     const soon = d.disks.filter(x => x.days >= 0 && x.basedOnDays >= 3 && x.days <= 90);
-    const low = x => x.freePct < (s.diskWarnPct || 15);
+    const low = x => !!x.level; // own thresholds of the volume or the general ones (diskrules.go)
     const list = S.fcAll ? d.disks : d.disks.filter(x => (x.days >= 0 && x.basedOnDays >= 3 && x.days <= 90) || low(x));
     const dbs = d.databases.filter(x => x.basedOnDays >= 3 && x.growth30MB > 0).slice(0, 15);
     if (!d.disks.length) { el.innerHTML = 'Данных о дисках пока нет — они приходят от агентов NetMonitor и Zabbix.'; return; }
@@ -2401,8 +2464,8 @@ views.reports = {
     el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Дисков: ${d.disks.length}; заполнятся в ближайшие 90 дней: ${soon.length ? `<b style="color:var(--warn)">${soon.length}</b>` : '<b style="color:var(--ok)">ни один</b>'}. Прогноз — по росту занятого места за последние 3 недели (нужно не меньше 3 дней данных); предупреждение — раньше чем через ${warn} дн.</div>
       ${list.length ? `<table><tr><th>Клиент · сервер</th><th>Диск</th><th>Свободно</th><th>Рост в сутки</th><th>Заполнится через</th></tr>
       ${list.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a><div class="small"><a href="#/agent/${x.agentId}">${esc(x.agent)}</a>${x.online ? '' : ' <span class="badge warn">не на связи</span>'}</div></td>
-        <td><b>${esc(x.mount)}</b>${x.label ? `<div class="small muted">${esc(x.label)}</div>` : ''}</td>
-        <td><span class="${x.freePct < (s.diskCritPct || 5) ? 'errc' : low(x) ? 'warnc' : ''}">${x.freeGB.toFixed(1)} ГБ (${x.freePct.toFixed(0)}%)</span><div class="small muted">из ${x.totalGB.toFixed(0)} ГБ</div></td>
+        <td><b>${esc(x.mount)}</b>${x.label ? `<div class="small muted">${esc(x.label)}</div>` : ''}${x.rule ? `<div class="small muted">свой порог: ${esc(x.rule)}</div>` : ''}</td>
+        <td><span class="${x.level === 'critical' ? 'errc' : low(x) ? 'warnc' : ''}">${x.freeGB.toFixed(1)} ГБ (${x.freePct.toFixed(0)}%)</span><div class="small muted">из ${x.totalGB.toFixed(0)} ГБ</div></td>
         <td>${x.growthGBPerDay > 0 ? '+' + x.growthGBPerDay.toFixed(2) + ' ГБ' : '—'}</td><td>${daysTxt(x)}</td></tr>`).join('')}</table>` : '<div class="muted">Ни один диск не заполнится в ближайшие 90 дней и места везде достаточно.</div>'}
       ${dbs.length ? `<h3>Базы данных: рост за 30 дней (прогноз)</h3><table><tr><th>Клиент · сервер</th><th>База</th><th>Размер</th><th>Рост в сутки</th><th>За 30 дней</th></tr>
         ${dbs.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a><div class="small"><a href="#/agent/${x.agentId}">${esc(x.agent)}</a></div></td><td>${esc(x.name)}</td>
