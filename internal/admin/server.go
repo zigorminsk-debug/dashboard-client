@@ -88,6 +88,8 @@ func (a *App) guiHandler() http.Handler {
 	})
 	mux.Handle("/", files)
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
+		securityHeaders(w, "'self'")
 		if !a.opt.Dev {
 			// DNS-rebinding protection
 			h := r.Host
@@ -119,8 +121,6 @@ func (a *App) guiHandler() http.Handler {
 		r.Header.Del("X-NM-Role")
 		r.Header.Del("X-NM-User")
 		w.Header().Set("Cache-Control", "no-store")
-		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
-		securityHeaders(w)
 		if a.rc != nil && r.URL.Path == "/api/action" && r.Method == "POST" {
 			a.apiActionWorkstation(w, r) // RDP / Winbox start on this computer
 			return
@@ -134,11 +134,23 @@ func (a *App) guiHandler() http.Handler {
 }
 
 // securityHeaders (security audit A-03): no MIME sniffing, no Referer with
-// the panel's addresses to the sites opened from it.
-func securityHeaders(w http.ResponseWriter) {
+// the panel's addresses to the sites opened from it, and a
+// Content-Security-Policy: scripts only from the program's own files (no
+// inline scripts and handlers, no eval), data only from the program itself,
+// no plugins, forms only to itself. If a name from a client's device ever
+// slipped through the escaping into the page, the browser would not run it.
+// Inline styles stay allowed (style="…" in the templates: they cannot run
+// code). frameAncestors: who may show the page in a frame.
+func securityHeaders(w http.ResponseWriter, frameAncestors string) {
 	h := w.Header()
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Referrer-Policy", "no-referrer")
+	h.Set("Content-Security-Policy", contentSecurityPolicy(frameAncestors))
+}
+
+func contentSecurityPolicy(frameAncestors string) string {
+	return "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; " +
+		"connect-src 'self'; font-src 'self'; object-src 'none'; base-uri 'none'; form-action 'self'; frame-ancestors " + frameAncestors
 }
 
 func writeJSON(w http.ResponseWriter, v interface{}) {

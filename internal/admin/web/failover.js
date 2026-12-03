@@ -18,10 +18,10 @@ function foBanner() {
     if (sb.returning) {
       html = `<div class="banner fo ok-b"><span>✔ Основной сервер восстановлен — ${sb.returnTo ? 'данные передаются резервному серверу «' + esc(sb.returnTo) + '»' : 'агенты возвращаются, данные передаются, резерв скоро выключится'}</span><span class="grow"></span></div>`;
     } else {
-      html = `<div class="banner fo"><span>🛟 ${mine ? '<b>Этот компьютер работает как резервный сервер</b>' : 'Работает <b>резервный сервер «' + esc(sb.name) + '»</b> (' + esc(sb.host) + ')'}: основной не отвечает с ${esc(foT(sb.mainDown))}. Настройки и клиенты — только для чтения.</span><span class="grow"></span><a class="btn sm" href="#/settings" onclick="setTimeout(()=>$('#fo-card')?.scrollIntoView({behavior:'smooth'}),300)">Подробнее</a></div>`;
+      html = `<div class="banner fo"><span>🛟 ${mine ? '<b>Этот компьютер работает как резервный сервер</b>' : 'Работает <b>резервный сервер «' + esc(sb.name) + '»</b> (' + esc(sb.host) + ')'}: основной не отвечает с ${esc(foT(sb.mainDown))}. Настройки и клиенты — только для чтения.</span><span class="grow"></span><a class="btn sm" href="#/settings" data-ui="focard">Подробнее</a></div>`;
     }
   } else if (isClientMode() && F.state && !F.active) {
-    html = `<div class="banner fo warn-b"><span>🛟 ${esc(F.state)}</span><span class="grow"></span><a class="btn sm" href="#/settings" onclick="setTimeout(()=>$('#fo-card')?.scrollIntoView({behavior:'smooth'}),300)">Подробнее</a></div>`;
+    html = `<div class="banner fo warn-b"><span>🛟 ${esc(F.state)}</span><span class="grow"></span><a class="btn sm" href="#/settings" data-ui="focard">Подробнее</a></div>`;
   }
   if (b.innerHTML !== html) b.innerHTML = html;
 }
