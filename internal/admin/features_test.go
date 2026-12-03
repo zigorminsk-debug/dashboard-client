@@ -318,7 +318,7 @@ func TestBackupSealOpen(t *testing.T) {
 		t.Fatal("backup content mismatch")
 	}
 	a.data.Clients = nil
-	a.restorePayload(p)
+	a.restorePayload(p, false)
 	if len(a.data.Clients) != 1 || a.data.Clients[0].Name != "Клиент" {
 		t.Fatal("restore failed")
 	}

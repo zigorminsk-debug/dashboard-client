@@ -262,6 +262,7 @@ func TestRemoteViewRoleSecurityWrites(t *testing.T) {
 	for _, c := range []struct{ p, m string }{
 		{"agents/x/seclog", "POST"}, {"agents/x/seclog-days", "POST"}, {"security/filters", "POST"}, {"security/filters/f1", "DELETE"},
 		{"security/blacklist/exclude", "POST"}, {"settings", "POST"},
+		{"lan/c1/install", "POST"}, {"transfer/import", "POST"}, {"backups/restore", "POST"},
 	} {
 		if remoteForbidden(c.p, c.m, "view") == "" {
 			t.Errorf("view: %s %s allowed", c.m, c.p)

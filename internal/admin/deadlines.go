@@ -14,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 )
 
 // Deadline is a date entered by the administrator.
@@ -508,8 +509,22 @@ func (a *App) apiDeadlinesICS(w http.ResponseWriter, r *http.Request) {
 	w.Write([]byte(b.String()))
 }
 
+// icsEsc escapes a TEXT value (RFC 5545 3.3.11). Titles may come from
+// outside (names in certificates of the checked sites): a bare CR or another
+// control character would start a new property in some calendars, so line
+// breaks become \n and other control characters are dropped (A-24).
 func icsEsc(s string) string {
-	return strings.NewReplacer(`\`, `\\`, ";", `\;`, ",", `\,`, "\r\n", `\n`, "\n", `\n`).Replace(s)
+	s = strings.NewReplacer("\r\n", "\n", "\r", "\n").Replace(s)
+	s = strings.Map(func(r rune) rune {
+		if r == '\n' || r == '\t' {
+			return r
+		}
+		if r < 0x20 || r == 0x7f || r == utf8.RuneError {
+			return -1
+		}
+		return r
+	}, s)
+	return strings.NewReplacer(`\`, `\\`, ";", `\;`, ",", `\,`, "\n", `\n`).Replace(s)
 }
 
 // icsFold splits lines longer than 75 bytes (RFC 5545) without cutting a
