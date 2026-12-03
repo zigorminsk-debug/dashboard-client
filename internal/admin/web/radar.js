@@ -1,8 +1,10 @@
 'use strict';
 // ---------------------------------------------------------------- radar
-// Full-screen animated radar: every host of every client is a blip, the
-// rotating beam "polls" the nodes it passes (a real check is requested for
-// each host), the blip flashes with the result.
+// Full-screen animated radar: every main server monitoring goes through is a
+// blip (1.0.37: the agents, hosts and hardware behind it are not drawn; their
+// problems colour the server and are listed in its tooltip). The rotating beam
+// "polls" the servers it passes (a real check is requested for every host
+// behind it), the blip flashes with the result.
 const Radar = (() => {
   const C = { face: '#0a224a', face2: '#061633', rim: '#142a5c', acc: '#2ee8a5', up: '#2ee8a5', down: '#ff4d5e', warn: '#ffc94d', off: '#6f7f9f', chk: '#e8fff6' };
   const TAU = Math.PI * 2;
@@ -18,117 +20,133 @@ const Radar = (() => {
   let hover = null, sprites = {}, audio = null, queue = [], sending = false, lastDown = 0;
   let nets = [], hlNet = null; // networks: a router and the devices behind it, each with its own colour
 
-  // address shown next to the name: the IP (or host name) the node is checked by
-  function addrOf(h) {
-    let a = h.conn === 'vpn' ? h.vpnIp : h.address || h.vpnIp || '';
-    a = String(a || '');
-    return a.length > 30 ? a.slice(0, 29) + '…' : a;
-  }
-
   // ---- data ------------------------------------------------------------
-  function nodeState(h) {
-    const s = h.status || {};
-    if (!h.enabled || s.state === 'disabled') return 'off';
-    if (s.state === 'paused') return 'off';
-    if (s.state === 'down') return s.dependent ? 'dep' : 'down';
-    if (s.state === 'up') return (s.snmp && s.snmp.ifs || []).some(i => i.watched && !i.up) ? 'warn' : 'up';
-    return 'unk';
-  }
   function colorOf(n) {
     return { up: C.up, down: C.down, dep: C.down, warn: C.warn, unk: C.warn, off: C.off }[n.state] || C.off;
   }
-  // build places every node; positions stay stable between refreshes as long
-  // as the set of nodes does not change
+  // build places the main servers (1.0.37): only the servers monitoring goes
+  // through are drawn — an agent that reports to NetMonitor itself (a main
+  // agent with the agents of the LAN behind it, or a single agent). Everything
+  // else is behind one of them: the agents reporting through a main agent,
+  // hardware and Zabbix records it polls, the hosts of the client. The colour of
+  // a server is the worst problem of itself and of everything behind it; the
+  // tooltip lists the problems. A client without agents is one node of its own
+  // (its hosts are checked by NetMonitor directly). Positions stay stable
+  // between refreshes as long as the set of servers does not change.
   function build(state) {
     st = state;
     const old = byId;
     const clients = [...(state.clients || [])].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
-    const agentsBy = {};
-    (state.agents || []).forEach(a => (agentsBy[a.clientId || ''] = agentsBy[a.clientId || ''] || []).push(a));
-    // an agent installed on a monitored server is drawn as that server's node
-    // (hostId comes from the server: same address, VPN address or name)
-    const groups = clients.map(c => {
-      const hosts = c.hosts || [], hid = new Set(hosts.map(h => h.id)), on = {};
-      const agents = (agentsBy[c.id] || []).filter(ag => { if (ag.hostId && hid.has(ag.hostId) && !on[ag.hostId]) { on[ag.hostId] = ag; return false; } return true; });
-      return { id: c.id, name: c.name, paused: c.paused, hosts, agents, on };
-    });
-    if (agentsBy[''] && agentsBy[''].length) groups.push({ id: '', name: 'Без клиента', hosts: [], agents: agentsBy[''], on: {} });
-    const list = groups.filter(g => g.hosts.length + g.agents.length);
-    const total = list.reduce((s, g) => s + Math.max(1, g.hosts.length + g.agents.length), 0) || 1;
+    const agents = state.agents || [], agById = {};
+    agents.forEach(a => agById[a.id] = a);
+    const isMain = a => !a.source && !(a.viaRelay && agById[a.viaRelay]);
+    const mainsBy = {};
+    agents.filter(isMain).forEach(a => (mainsBy[a.clientId || ''] = mainsBy[a.clientId || ''] || []).push(a));
+    // the primary server of a client: its main agent (relay), else online, else by name
+    Object.values(mainsBy).forEach(l => l.sort((x, y) => (y.relayPort > 0) - (x.relayPort > 0) || y.online - x.online || x.hostname.localeCompare(y.hostname, 'ru')));
+    const groups = clients.map(c => ({ id: c.id, name: c.name, paused: c.paused, c, mains: mainsBy[c.id] || [] }));
+    if ((mainsBy[''] || []).length) groups.push({ id: '', name: 'Без клиента', paused: false, c: null, mains: mainsBy[''] });
+    const list = groups.filter(g => g.mains.length || (g.c && (g.c.hosts || []).length));
+    // node of every thing: main agent id -> node, client -> its primary node
+    const items = [];
+    for (const g of list) {
+      const its = g.mains.length ? g.mains.map(m => ({ type: 'srv', id: 'agent:' + m.id, ag: m, g }))
+        : [{ type: 'client', id: 'client:' + g.id, ag: null, g }];
+      its.forEach(it => { it.behind = { agents: [], hosts: [] }; it.probs = []; });
+      g.items = its;
+      items.push(...its);
+    }
+    const nodeOfAgent = {}, nodeOfHost = {}, primary = {};
+    for (const g of list) {
+      primary[g.id] = g.items[0];
+      g.items.forEach(it => { if (it.ag) nodeOfAgent[it.ag.id] = it; });
+    }
+    // agents behind: through a main agent, or polled by one (Parent), else the client's primary
+    for (const a of agents) {
+      if (nodeOfAgent[a.id] && nodeOfAgent[a.id].ag === a) continue;
+      // the main agent at the top of the relay chain
+      const top = x => { for (let k = 0; x && k < 6; k++) { const m = nodeOfAgent[x.id]; if (m && m.ag === x) return m; x = agById[x.viaRelay]; } return null; };
+      let it = (a.viaRelay && top(agById[a.viaRelay])) || null;
+      if (!it && a.parent) it = top(agById[a.parent]);
+      if (!it) it = primary[a.clientId || ''] || null;
+      if (!it) continue;
+      nodeOfAgent[a.id] = it;
+      it.behind.agents.push(a);
+    }
+    for (const g of list) {
+      for (const h of (g.c && g.c.hosts) || []) {
+        const ag = agents.find(a => a.hostId === h.id);
+        const it = (ag && nodeOfAgent[ag.id]) || primary[g.id];
+        nodeOfHost[h.id] = it; it.behind.hosts.push(h);
+      }
+    }
+    // problems: the active alerts, a host that is down before its alert is raised,
+    // an agent behind that is silent
+    const SEV = { critical: 2, warning: 1 };
+    const seen = new Set();
+    for (const al of (state.alerts || [])) {
+      if (!al.active) continue;
+      const it = (al.agentId && nodeOfAgent[al.agentId]) || (al.hostId && nodeOfHost[al.hostId]) || (al.clientId && primary[al.clientId]) || null;
+      if (!it) continue;
+      const ag = al.agentId && agById[al.agentId];
+      let h = null;
+      if (!ag && al.hostId && it.g.c) h = (it.g.c.hosts || []).find(x => x.id === al.hostId) || null;
+      const where = ag ? ag.hostname : h ? h.name : '';
+      // the title starts with «Клиент / сервер: » or «Клиент: » — both are shown apart
+      let text = al.title || '';
+      for (const pre of [it.g.name + ' / ' + where + ': ', it.g.name + ': ', where + ': ']) if (pre.length > 2 && text.startsWith(pre)) { text = text.slice(pre.length); break; }
+      if (where && text.startsWith(where + ' ')) text = text.slice(where.length + 1); // «Клиент: узел не отвечает»
+      it.probs.push({ sev: SEV[al.severity] || 1, where, self: !!(ag && it.ag && ag.id === it.ag.id), text, msg: al.message || '', since: al.since, acked: al.acked });
+      if (al.hostId) seen.add('h:' + al.hostId);
+      if (al.agentId) seen.add('a:' + al.agentId);
+    }
+    for (const it of items) {
+      for (const h of it.behind.hosts) {
+        const s = h.status || {};
+        if (h.enabled !== false && s.state === 'down' && !seen.has('h:' + h.id))
+          it.probs.push({ sev: s.dependent ? 1 : 2, where: h.name, text: s.dependent ? 'недоступен (за упавшим «' + s.dependent + '»)' : 'недоступен', msg: s.lastError || '', since: s.since });
+      }
+      for (const a of [it.ag].concat(it.behind.agents)) {
+        if (a && !a.online && !a.source && !seen.has('a:' + a.id))
+          it.probs.push({ sev: a === it.ag ? 2 : 1, where: a.hostname, self: a === it.ag, text: 'агент не на связи', msg: '', since: a.lastSeen });
+      }
+      it.probs.sort((x, y) => y.sev - x.sev || (x.self ? -1 : 0) - (y.self ? -1 : 0) || new Date(y.since || 0) - new Date(x.since || 0));
+    }
+    const total = list.reduce((s, g) => s + g.items.length, 0) || 1;
     const gap = list.length > 1 ? Math.min(0.06, 0.5 / list.length) : 0;
     let a = 0;
-    const netOf = netColorMap(state);
-    const netBy = {};
     nodes = []; sectors = []; byId = {}; nets = [];
     for (const g of list) {
-      const n = g.hosts.length + g.agents.length;
-      const w = TAU * Math.max(1, n) / total;
+      const n = g.items.length, w = TAU * n / total;
       const start = a + gap / 2, width = w - gap;
-      // order hosts as a tree (children next to their parent), depth -> ring
-      const ids = new Set(g.hosts.map(h => h.id));
-      const kids = {};
-      g.hosts.forEach(h => { const p = h.parentId && ids.has(h.parentId) && h.parentId !== h.id ? h.parentId : ''; (kids[p] = kids[p] || []).push(h); });
-      const order = [], seen = new Set();
-      const walk = (p, d) => (kids[p] || []).sort((x, y) => (y.kind === 'router') - (x.kind === 'router') || (x.name || '').localeCompare(y.name || '', 'ru')).forEach(h => {
-        if (seen.has(h.id)) return; seen.add(h.id); order.push([h, d]); walk(h.id, d + 1);
-      });
-      walk('', 0);
-      g.hosts.forEach(h => { if (!seen.has(h.id)) order.push([h, 1]); });
-      const items = order.map(([h, d]) => ({ type: 'host', id: h.id, h, depth: d }))
-        .concat(g.agents.map(ag => ({ type: 'agent', id: 'agent:' + ag.id, ag, depth: 3 })));
-      // tree layout: leaves take evenly spaced slots, a parent sits at the
-      // middle of its children (a fan from the router to its devices)
-      const hasKids = it => it.type === 'host' && (kids[it.h.id] || []).some(k => seen.has(k.id));
-      const leaves = items.filter(it => !hasKids(it));
-      const angOf = {};
-      leaves.forEach((it, i) => angOf[it.id] = start + (i + 0.5) / leaves.length * width);
-      const place = id => {
-        if (angOf[id] !== undefined) return angOf[id];
-        const ch = (kids[id] || []).filter(k => seen.has(k.id)).map(k => place(k.id));
-        return (angOf[id] = ch.length ? ch.reduce((x, y) => x + y, 0) / ch.length : start + width / 2);
-      };
-      items.forEach((it, i) => {
-        const ang = place(it.id);
-        let r;
-        if (it.type === 'agent') r = 0.88;
-        else if (it.depth === 0) r = it.h.kind === 'router' || kids[it.h.id] ? 0.34 : 0.6;
-        else r = [0.34, 0.6, 0.8, 0.88][Math.min(it.depth, 3)];
-        if (leaves.length > 6 && !hasKids(it)) r += (leaves.indexOf(it) % 2 ? 0.035 : -0.035);
+      g.items.forEach((it, i) => {
+        const ang = start + (i + 0.5) / n * width;
+        const r = n === 1 ? 0.6 : 0.5 + (i % 3) * 0.17; // several servers of a client: three rings
         const prev = old[it.id] || {};
-        const net = netOf[it.id] || null;
-        const nd = Object.assign(prev, it, { ang, r, client: g.name, clientId: g.id, net, isRoot: !!(net && it.type === 'host' && net.root === it.h.id) });
-        if (net) {
-          const t = netBy[net.root] || (netBy[net.root] = { id: net.root, color: net.color, name: net.name, client: g.name, a1: ang, a2: ang, r1: r, r2: r, n: 0, pad: width / Math.max(1, leaves.length) * 0.45 });
-          t.a1 = Math.min(t.a1, ang); t.a2 = Math.max(t.a2, ang); t.r1 = Math.min(t.r1, r); t.r2 = Math.max(t.r2, r); t.n++;
-        }
-        if (it.type === 'host') {
-          nd.state = g.paused ? 'off' : nodeState(it.h);
-          nd.ag = g.on[it.h.id] || null;
-          if (nd.ag && nd.state === 'up' && (!nd.ag.online || nd.ag.problems)) nd.state = 'warn';
-          nd.name = it.h.name || (KINDS[it.h.kind] || KINDS.other)[1];
-          nd.icon = kindIcon(it.h.kind);
-          nd.addr = addrOf(it.h);
-          const lc = it.h.status && it.h.status.lastCheck;
-          if (prev.lastCheck && lc && lc !== prev.lastCheck) { nd.resultAt = performance.now(); nd.pending = false; }
-          nd.lastCheck = lc;
-          nd.checking = !!(it.h.status && it.h.status.checking);
-          nd.parentId = it.h.parentId || '';
-        } else {
-          nd.state = !it.ag.online ? 'down' : it.ag.problems ? 'warn' : 'up';
-          nd.name = it.ag.hostname;
-          nd.icon = '⛁';
-          nd.addr = it.ag.remoteAddr || '';
-        }
+        const nd = Object.assign(prev, { type: it.type, id: it.id, ag: it.ag, ang, r, client: g.name, clientId: g.id, net: null, isRoot: it.ag ? it.ag.relayPort > 0 : false,
+          behind: it.behind, probs: it.probs, parentId: '' });
+        const worst = it.probs.reduce((m, p) => Math.max(m, p.sev), 0);
+        nd.state = g.paused ? 'off' : worst === 2 ? 'down' : worst === 1 ? 'warn' : 'up';
+        nd.name = it.ag ? it.ag.hostname : g.name;
+        nd.icon = it.ag ? '⛁' : '🏢';
+        nd.addr = it.probs.length ? `${it.probs.length} ${plural(it.probs.length, 'проблема', 'проблемы', 'проблем')}` : '';
+        // the beam polls the hosts behind the server; the result flash when a check ends
+        nd.hostIds = it.behind.hosts.filter(h => h.enabled !== false).map(h => h.id);
+        const lc = it.behind.hosts.reduce((m, h) => { const t = (h.status || {}).lastCheck || ''; return t > m ? t : m; }, '');
+        if (prev.lastCheck && lc && lc !== prev.lastCheck && prev.pending) { nd.resultAt = performance.now(); nd.pending = false; }
+        nd.lastCheck = lc;
+        nd.checking = it.behind.hosts.some(h => h.status && h.status.checking);
         nodes.push(nd); byId[it.id] = nd;
       });
-      const bad = items.some(it => byId[it.id].state === 'down');
-      sectors.push({ start: a, end: a + w, mid: start + width / 2, name: g.name, id: g.id, bad, paused: g.paused });
+      sectors.push({ start: a, end: a + w, mid: start + width / 2, name: g.name, id: g.id, bad: g.items.some(it => byId[it.id].state === 'down'), paused: g.paused });
       a += w;
     }
-    nets = Object.values(netBy);
-    nets.forEach(t => { t.root = byId[t.id]; t.down = !!(t.root && t.root.state === 'down'); });
-    if (hlNet && !netBy[hlNet]) hlNet = null;
+    hlNet = null;
     hud();
+  }
+  function plural(n, one, few, many) {
+    const m10 = n % 10, m100 = n % 100;
+    return m10 === 1 && m100 !== 11 ? one : m10 >= 2 && m10 <= 4 && (m100 < 12 || m100 > 14) ? few : many;
   }
 
   // ---- HUD panels: labels must not run under them ------------------------
@@ -375,9 +393,9 @@ const Radar = (() => {
       const s = sp.s * (down ? 1.25 : 1) * (dot / 6);
       ctx.drawImage(sp.c, x - s, y - s, s * 2, s * 2);
       ctx.globalAlpha = ga;
-      ctx.beginPath(); ctx.arc(x, y, dot * (n.type === 'agent' ? 0.7 : n.isRoot ? 1.3 : 1), 0, TAU);
+      ctx.beginPath(); ctx.arc(x, y, dot * (n.isRoot ? 1.3 : 1), 0, TAU);
       ctx.fillStyle = col; ctx.globalAlpha = Math.max(0.55, glow) * ga; ctx.fill(); ctx.globalAlpha = ga;
-      if (n.type === 'agent' || n.ag) { ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(x - dot * 1.25, y - dot * 1.25, dot * 2.5, dot * 2.5); }
+      if (n.ag) { ctx.strokeStyle = col; ctx.lineWidth = 1.2; ctx.strokeRect(x - dot * 1.25, y - dot * 1.25, dot * 2.5, dot * 2.5); }
       // polling in progress
       if (n.pending && now - n.sentAt > 12000) n.pending = false;
       if (n.checking || n.pending) {
@@ -391,8 +409,7 @@ const Radar = (() => {
         const k = 0.35 + 0.6 * glow;
         const nameCol = down ? '#ffb3ba' : n.state === 'off' ? hexA('#c9d4ea', 0.5) : nc ? hexA(nc, Math.max(0.75, k)) : hexA('#d8fff1', k);
         const parts = [[n.name, nameCol, n.isRoot ? '600 ' : '']];
-        if (n.addr) parts.push(['  ' + n.addr, down ? 'rgba(255,179,186,.8)' : hexA('#c9d4ea', n.state === 'off' ? 0.45 : Math.max(0.6, k)), '']);
-        if (n.type === 'host' && n.state === 'up' && n.h.status && n.h.status.latencyMs) parts.push(['  ' + (n.h.status.latencyMs < 1 ? '<1' : Math.round(n.h.status.latencyMs)) + ' мс', hexA('#d8fff1', 0.45 + 0.4 * glow), '']);
+        if (n.addr) parts.push(['  ' + n.addr, down ? 'rgba(255,179,186,.8)' : n.state === 'warn' ? hexA(C.warn, Math.max(0.7, k)) : hexA('#c9d4ea', n.state === 'off' ? 0.45 : Math.max(0.6, k)), '']);
         pend.push({ n, parts, x, y, right, below, alpha: ctx.globalAlpha, prio: n === hover ? 4 : down ? 3 : n.isRoot ? 2 : 1 });
       }
       ctx.restore();
@@ -470,12 +487,12 @@ const Radar = (() => {
       if (!crossed(n.ang)) continue;
       n.hitAt = now;
       if (sound) Sonar.echo(n, now);
-      if (!poll || n.type !== 'host' || n.state === 'off') continue;
+      if (!poll || !(n.hostIds || []).length || n.state === 'off') continue;
       const gap = Math.max(4000, SPEEDS[speed] * 800);
       if (n.sentAt && now - n.sentAt < gap) continue;
       if (n.checking) continue;
       n.sentAt = now; n.pending = true; polledRev++;
-      queue.push(n.id);
+      queue.push(...n.hostIds);
     }
     if (queue.length && !sending) flush();
   }
@@ -574,7 +591,7 @@ const Radar = (() => {
         tone(740, 700, t, 0.18, g * 0.8, 'sine');
         tone(740, 700, t + 0.16, 0.22, g * 0.7, 'sine');
       } else {
-        tone(n.type === 'agent' || n.ag ? 1320 : 1560, 1500, t, 0.22, g * 0.7, 'sine');
+        tone(n.ag ? 1320 : 1560, 1500, t, 0.22, g * 0.7, 'sine');
       }
     }
     function setVol(v) { if (master) master.gain.setTargetAtTime(v * GAIN_MAX, ac.currentTime, 0.05); }
@@ -625,7 +642,7 @@ const Radar = (() => {
     }
     if (!nodes.length && m === 0) {
       ctx.fillStyle = hexA('#d8fff1', 0.7); ctx.textAlign = 'center'; ctx.font = '15px Segoe UI, system-ui, sans-serif';
-      ctx.fillText('Узлов пока нет — добавьте клиентов и их оборудование', cx, cy + R * 0.5);
+      ctx.fillText('Серверов пока нет — добавьте клиентов, их узлы и агентов', cx, cy + R * 0.5);
     }
   }
   async function refresh() {
@@ -635,27 +652,25 @@ const Radar = (() => {
   // ---- HUD ---------------------------------------------------------------
   function hud() {
     if (!el) return;
-    const hosts = nodes.filter(n => n.type === 'host'), ags = nodes.filter(n => n.type === 'agent' || n.ag);
-    const cnt = s => hosts.filter(n => n.state === s).length;
+    const cnt = k => nodes.filter(n => n.state === k).length;
     const down = nodes.filter(n => n.state === 'down');
+    const nAg = nodes.reduce((m, n) => m + (n.ag ? 1 : 0) + n.behind.agents.filter(a => !a.source).length, 0);
+    const onAg = nodes.reduce((m, n) => m + (n.ag && n.ag.online ? 1 : 0) + n.behind.agents.filter(a => !a.source && a.online).length, 0);
+    const nHosts = nodes.reduce((m, n) => m + n.behind.hosts.length, 0);
     el.querySelector('.rd-stats').innerHTML = `
-      <div><b>${hosts.length}</b><span>узлов</span></div>
-      <div class="ok"><b>${cnt('up')}</b><span>в сети</span></div>
-      <div class="${down.length ? 'bad' : ''}"><b>${down.length}</b><span>недоступно</span></div>
-      <div><b>${cnt('dep')}</b><span>за упавшим роутером</span></div>
-      <div><b>${cnt('off')}</b><span>обслуживание / откл.</span></div>
-      ${ags.length ? `<div><b>${ags.filter(n => (n.ag || {}).online).length}/${ags.length}</b><span>агентов на связи</span></div>` : ''}`;
+      <div><b>${nodes.length}</b><span>серверов</span></div>
+      <div class="ok"><b>${cnt('up')}</b><span>без проблем</span></div>
+      <div class="${down.length ? 'bad' : ''}"><b>${down.length}</b><span>авария</span></div>
+      <div class="${cnt('warn') ? 'warn' : ''}"><b>${cnt('warn')}</b><span>предупреждения</span></div>
+      <div><b>${cnt('off')}</b><span>обслуживание</span></div>
+      ${nAg ? `<div><b>${onAg}/${nAg}</b><span>агентов на связи</span></div>` : ''}
+      ${nHosts ? `<div><b>${nHosts}</b><span>узлов за ними</span></div>` : ''}`;
+    const ago = t => t && !String(t).startsWith('0001') ? dur(Math.max(0, (Date.now() - new Date(t)) / 1000)) : '';
     el.querySelector('.rd-down').innerHTML = down.length
-      ? `<h4>Недоступны</h4>${down.slice(0, 14).map(n => `<a data-node="${esc(n.id)}"><i></i>${esc(n.client)} · ${esc(n.name)}${n.h && n.h.status && n.h.status.since ? `<span>${dur((Date.now() - new Date(n.h.status.since)) / 1000)}</span>` : ''}</a>`).join('')}${down.length > 14 ? `<div class="more">и ещё ${down.length - 14}</div>` : ''}`
-      : `<h4 class="okh">Все узлы на связи</h4>`;
+      ? `<h4>Авария</h4>${down.slice(0, 14).map(n => { const p = n.probs[0] || {}; return `<a data-node="${esc(n.id)}" title="${esc((p.where ? p.where + ': ' : '') + (p.text || ''))}"><i></i>${esc(n.client)} · ${esc(n.name)}${ago(p.since) ? `<span>${ago(p.since)}</span>` : ''}</a>`; }).join('')}${down.length > 14 ? `<div class="more">и ещё ${down.length - 14}</div>` : ''}`
+      : `<h4 class="okh">Аварий нет</h4>`;
     el.querySelectorAll('.rd-down [data-node]').forEach(a => a.onclick = () => go(byId[a.dataset.node]));
-    const box = el.querySelector('.rd-nets');
-    box.innerHTML = nets.length ? `<h4>Сети</h4>${nets.map(t => `<a data-net="${esc(t.id)}" class="${t.down ? 'bad' : ''}" title="${esc(t.client)} · ${esc(t.name)}${t.root && t.root.addr ? ' · ' + esc(t.root.addr) : ''} — устройств за ним: ${t.n - 1}"><i style="background:${t.color};box-shadow:0 0 8px ${t.color}"></i><b>${esc(t.name)}</b>${t.root && t.root.addr ? `<em>${esc(t.root.addr)}</em>` : ''}<span>${esc(t.client)}</span></a>`).join('')}` : '';
-    box.querySelectorAll('[data-net]').forEach(a => {
-      a.onmouseenter = () => { hlNet = a.dataset.net; };
-      a.onmouseleave = () => { hlNet = null; };
-      a.onclick = () => { const t = nets.find(x => x.id === a.dataset.net); if (t && t.root) go(t.root); };
-    });
+    el.querySelector('.rd-nets').innerHTML = '';
   }
   function hudRev() {
     if (!el) return;
@@ -675,33 +690,45 @@ const Radar = (() => {
     el.querySelector('[data-t=sea]').classList.toggle('on', sea);
     hudRev();
   }
+  // tip: the server and the table of the problems of itself and of everything
+  // behind it (1.0.37)
   function tip(n, mx, my) {
     const t = el.querySelector('.rd-tip');
     if (!n) { t.style.display = 'none'; return; }
-    let body;
-    if (n.type === 'host') {
-      const s = n.h.status || {};
-      const stt = n.state === 'dep' ? 'недоступен (за упавшим «' + s.dependent + '»)' : (STATE[s.state] || s.state || '');
-      body = `<b>${n.icon} ${esc(n.name)}</b><div class="c">${esc(n.client)}</div>
-        <div>${esc(stt)}${s.state === 'up' && s.latencyMs ? ' · ' + (s.latencyMs < 1 ? '<1' : s.latencyMs.toFixed(0)) + ' мс' : ''}</div>
-        ${n.h.address || n.h.vpnIp ? `<div class="m">${esc(n.h.conn === 'vpn' ? vpnHostLabel(n.h) + ' ' + n.h.vpnIp : n.h.address)}${s.via === 'vpn' && n.h.conn !== 'vpn' ? ' · через ' + esc(s.viaLabel || 'VPN') : ''}</div>` : ''}
-        ${s.lastCheck && !s.lastCheck.startsWith('0001') ? `<div class="m">проверен ${fmtTime(s.lastCheck)}</div>` : ''}
-        ${s.lastError && s.state === 'down' ? `<div class="e">${esc(s.lastError.slice(0, 140))}</div>` : ''}
-        ${n.ag ? `<div>⛁ агент ${esc(n.ag.hostname)}: ${n.ag.online ? 'на связи' : '<span style="color:' + C.down + '">нет связи с ' + fmtTime(n.ag.lastSeen) + '</span>'}</div><div class="m">ЦП ${Math.round(n.ag.cpu || 0)}% · ОЗУ ${Math.round(n.ag.mem || 0)}%${n.ag.problems ? ' · проблем: ' + n.ag.problems : ''}</div>` : ''}
-        <div class="m">щелчок — открыть карточку${n.ag ? ', Shift+щелчок — страница агента' : ''}</div>`;
+    const ago = v => v && !String(v).startsWith('0001') ? dur(Math.max(0, (Date.now() - new Date(v)) / 1000)) : '';
+    const b = n.behind, ags = b.agents.filter(a => !a.source).length, hw = b.agents.length - ags;
+    const parts = [];
+    if (ags) parts.push(`агентов: ${ags}`);
+    if (hw) parts.push(`оборудование / Zabbix: ${hw}`);
+    if (b.hosts.length) parts.push(`узлов: ${b.hosts.length}`);
+    let head;
+    if (n.ag) {
+      head = `<b>⛁ ${esc(n.name)}</b><div class="c">${esc(n.client)} · ${n.ag.relayPort > 0 ? 'главный агент' : 'сервер с агентом'}</div>
+        <div class="m">${n.ag.online ? 'на связи' : '<span style="color:' + C.down + '">нет связи с ' + fmtTime(n.ag.lastSeen) + '</span>'} · ЦП ${Math.round(n.ag.cpu || 0)}% · ОЗУ ${Math.round(n.ag.mem || 0)}%</div>`;
     } else {
-      body = `<b>⛁ ${esc(n.name)}</b><div class="c">${esc(n.client)} · агент</div><div>${n.ag.online ? 'на связи' : 'нет связи с ' + fmtTime(n.ag.lastSeen)}</div>
-        <div class="m">ЦП ${Math.round(n.ag.cpu || 0)}% · ОЗУ ${Math.round(n.ag.mem || 0)}%${n.ag.problems ? ' · проблем: ' + n.ag.problems : ''}</div>`;
+      head = `<b>🏢 ${esc(n.name)}</b><div class="c">клиент без агента — узлы проверяет NetMonitor</div>`;
     }
-    t.innerHTML = body; t.style.display = 'block';
+    if (parts.length) head += `<div class="m">за ним: ${parts.join(' · ')}</div>`;
+    let body;
+    if (n.state === 'off') body = '<div class="m">клиент на обслуживании — оповещения выключены</div>';
+    if (!n.probs.length) body = (body || '') + `<div class="ok">✓ Проблем нет</div>`;
+    else {
+      const max = 12, sev = p => `<i class="sv${p.sev}"></i>`;
+      body = (body || '') + `<table class="rd-pt"><tr><th></th><th>Где</th><th>Проблема</th><th>Сколько</th></tr>${n.probs.slice(0, max).map(p =>
+        `<tr class="s${p.sev}"><td>${sev(p)}</td><td>${p.self ? 'этот сервер' : esc(p.where || '—')}</td><td>${esc(p.text.slice(0, 110))}${p.msg ? `<div class="m">${esc(p.msg.split('\n')[0].slice(0, 110))}</div>` : ''}${p.acked ? ' <span class="m">✓ подтв.</span>' : ''}</td><td>${ago(p.since)}</td></tr>`).join('')}</table>
+        ${n.probs.length > max ? `<div class="m">и ещё ${n.probs.length - max}</div>` : ''}`;
+    }
+    t.innerHTML = head + body + `<div class="m">щелчок — ${n.ag ? 'страница сервера' : 'карточка клиента'}</div>`;
+    t.classList.add('wide');
+    t.style.display = 'block';
     const w = t.offsetWidth, h = t.offsetHeight;
-    t.style.left = Math.min(W - w - 10, mx + 16) + 'px';
-    t.style.top = Math.min(H - h - 10, my + 14) + 'px';
+    t.style.left = Math.max(10, Math.min(W - w - 10, mx + 16)) + 'px';
+    t.style.top = Math.max(10, Math.min(H - h - 10, my + 14)) + 'px';
   }
   function tipText(html, mx, my) {
     const t = el.querySelector('.rd-tip');
     if (!html) { t.style.display = 'none'; return; }
-    t.innerHTML = html; t.style.display = 'block';
+    t.innerHTML = html; t.classList.remove('wide'); t.style.display = 'block';
     t.style.left = Math.min(W - t.offsetWidth - 10, mx + 16) + 'px';
     t.style.top = Math.min(H - t.offsetHeight - 10, my + 14) + 'px';
   }
@@ -713,9 +740,8 @@ const Radar = (() => {
   function go(n, shift) {
     if (!n) return;
     close();
-    if (n.type === 'agent' || (n.ag && shift)) { location.hash = '#/agent/' + n.ag.id; return; }
-    location.hash = '#/client/' + n.clientId;
-    setTimeout(() => { const h = n.h; if (h && typeof hostInfo === 'function') hostInfo(h); }, 700);
+    if (n.ag && !shift) { location.hash = '#/agent/' + n.ag.id; return; }
+    location.hash = '#/client/' + n.clientId; // Shift+click: the client card
   }
 
   // ---- open / close --------------------------------------------------------
@@ -726,11 +752,11 @@ const Radar = (() => {
       <div class="rd-hud tl"><div class="rd-title"><img src="/favicon.png" alt="">РАДАР <span>NetMonitor</span></div><div class="rd-clock"></div><div class="rd-rev"></div><div class="rd-nets"></div></div>
       <div class="rd-hud tr">
         <div class="rd-row"><button data-speed="slow">Медленно</button><button data-speed="normal">Обычно</button><button data-speed="fast">Быстро</button></div>
-        <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку каждого узла, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound">🔈 Сонар</button><button data-t="sea" title="Подводный мир вокруг экрана сонара: коралловый риф, водолазы, затонувший пароход — щёлкните по нему, чтобы исследовать (клавиша W)">🐟 Подводный мир</button></div>
+        <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку узлов за каждым сервером, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound">🔈 Сонар</button><button data-t="sea" title="Подводный мир вокруг экрана сонара: коралловый риф, водолазы, затонувший пароход — щёлкните по нему, чтобы исследовать (клавиша W)">🐟 Подводный мир</button></div>
         <div class="rd-row rd-vol"><label title="Громкость сонара">🔉 <input type="range" min="5" max="100" step="5"></label><button data-t="sndtest" title="Прослушать: пинг, эхо от узла в сети и от недоступного">▶ Проба</button></div>
         <div class="rd-row"><button data-t="full" title="Во весь экран (F)">⛶</button><button data-t="close" class="x" title="Закрыть (Esc)">✕ Закрыть</button></div>
       </div>
-      <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>в сети</span><span><i style="background:${C.down}"></i>недоступен</span><span><i style="background:${C.warn}"></i>проверка / предупр.</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>агент / сервер с агентом</span><span><i class="ring"></i>цвет кольца — сеть (роутер и всё за ним)</span></div></div>
+      <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>проблем нет</span><span><i style="background:${C.warn}"></i>предупреждение</span><span><i style="background:${C.down}"></i>авария / нет связи</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>сервер с агентом (крупнее — главный)</span><span>наведите на точку — список проблем</span></div></div>
       <div class="rd-hud br rd-down"></div>
       <div class="rd-tip"></div>`;
     document.body.appendChild(el);
