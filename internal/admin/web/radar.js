@@ -83,6 +83,9 @@ const Radar = (() => {
     // problems: the active alerts, a host that is down before its alert is raised,
     // an agent behind that is silent
     const SEV = { critical: 2, warning: 1 };
+    // the colour of a point: an acknowledged critical alert counts as a warning
+    // (yellow, not a blinking red) — the problem stays in the list with «✓ подтв.»
+    const rank = p => p.acked && p.sev === 2 ? 1 : p.sev;
     const seen = new Set();
     for (const al of (state.alerts || [])) {
       if (!al.active) continue;
@@ -110,7 +113,8 @@ const Radar = (() => {
         if (a && !a.online && !a.source && !seen.has('a:' + a.id))
           it.probs.push({ sev: a === it.ag ? 2 : 1, where: a.hostname, self: a === it.ag, text: 'агент не на связи', msg: '', since: a.lastSeen });
       }
-      it.probs.sort((x, y) => y.sev - x.sev || (x.self ? -1 : 0) - (y.self ? -1 : 0) || new Date(y.since || 0) - new Date(x.since || 0));
+      // an acknowledged accident is ranked as a warning: someone is already on it
+      it.probs.sort((x, y) => rank(y) - rank(x) || (x.self ? -1 : 0) - (y.self ? -1 : 0) || new Date(y.since || 0) - new Date(x.since || 0));
     }
     const total = list.reduce((s, g) => s + g.items.length, 0) || 1;
     const gap = list.length > 1 ? Math.min(0.06, 0.5 / list.length) : 0;
@@ -125,7 +129,7 @@ const Radar = (() => {
         const prev = old[it.id] || {};
         const nd = Object.assign(prev, { type: it.type, id: it.id, ag: it.ag, ang, r, client: g.name, clientId: g.id, net: null, isRoot: it.ag ? it.ag.relayPort > 0 : false,
           behind: it.behind, probs: it.probs, parentId: '' });
-        const worst = it.probs.reduce((m, p) => Math.max(m, p.sev), 0);
+        const worst = it.probs.reduce((m, p) => Math.max(m, rank(p)), 0);
         nd.state = g.paused ? 'off' : worst === 2 ? 'down' : worst === 1 ? 'warn' : 'up';
         nd.name = it.ag ? it.ag.hostname : g.name;
         nd.icon = it.ag ? '⛁' : '🏢';
