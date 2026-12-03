@@ -77,10 +77,12 @@ func TestBlacklistMikrotik(t *testing.T) {
 	// the script
 	scr := mikrotikScript(in, "Альфа", 30, time.Now())
 	for _, want := range []string{
+		`/ip firewall address-list remove [find list=BL comment~"^NetMonitor"]`,
 		`/ip firewall address-list remove [find list=netmonitor-bruteforce comment~"^NetMonitor"]`,
-		`:do { /ip firewall address-list add list=netmonitor-bruteforce address=185.10.10.10 timeout=30d comment="NetMonitor `,
-		`/ipv6 firewall address-list add list=netmonitor-bruteforce address=2001:db8:1::5 `,
-		`chain=prerouting src-address-list=netmonitor-bruteforce action=drop comment="NetMonitor: drop bruteforce" place-before=[:pick [/ip firewall raw find] 0]`,
+		`/ip firewall raw set [find comment="NetMonitor: drop bruteforce"] src-address-list=BL`,
+		`:do { /ip firewall address-list add list=BL address=185.10.10.10 timeout=30d comment="NetMonitor `,
+		`/ipv6 firewall address-list add list=BL address=2001:db8:1::5 `,
+		`chain=prerouting src-address-list=BL action=drop comment="NetMonitor: drop bruteforce" place-before=[:pick [/ip firewall raw find] 0]`,
 		"SERVER-1", "scope: Alfa", `:do { /ipv6 firewall address-list remove`,
 	} {
 		if !strings.Contains(scr, want) {

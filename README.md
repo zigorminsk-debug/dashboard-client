@@ -694,12 +694,15 @@ NetMonitor запоминает адреса из интернета, с кот�
 - **Как применить:** Winbox → Files → перетащите `netmonitor-blacklist.rsc` → New Terminal:
   `/import file-name=netmonitor-blacklist.rsc`.
 - **Что делает скрипт:**
-  - заменяет записи списка `netmonitor-bruteforce`, которые NetMonitor добавил раньше (записи, добавленные
-    вручную, остаются);
+  - заменяет записи адресного списка **`BL`**, которые NetMonitor добавил раньше (комментарий начинается с
+    «NetMonitor»). Записи, добавленные в `BL` вручную, остаются (1.0.36; до этого список назывался
+    `netmonitor-bruteforce`: его записи NetMonitor скрипт удаляет, а правило Raw переключает на `BL`);
   - один раз добавляет первым правилом в IP → Firewall → **Raw** (prerouting) `action=drop` для этого списка.
     Закрыт и сам роутер, и серверы за ним, включая RDP через dst-nat;
   - IPv6-адреса добавляет так же, в IPv6 → Firewall.
   Повторный импорт обновляет список целиком.
+- **Отменить:** `/ip firewall raw remove [find comment="NetMonitor: drop bruteforce"]` и
+  `/ip firewall address-list remove [find list=BL comment~"^NetMonitor"]` (ручные записи `BL` останутся).
 - **Сроки.** Адрес хранится в NetMonitor N дней после последней попытки (меню «Безопасность», по
   умолчанию 30). Можно задать срок и на роутере (`timeout`), тогда роутер удалит адрес сам.
 - **В список не попадают:**
