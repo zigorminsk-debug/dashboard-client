@@ -863,6 +863,35 @@ const PS_HINT = '<p class="small muted">Команды — для PowerShell о�
 // the setup as downloaded by the browser: PowerShell does not run programs
 // from the current folder (C:\Windows\system32 in an admin console) by name
 function setupCmd(setup, args) { return `& "$env:USERPROFILE\\Downloads\\${setup}" ${args}`; }
+// agentPS: one PowerShell line (admin) that brings the agent of any computer to
+// the given parameters: an installed agent gets them with «config» (the service
+// restarts); otherwise the setup is downloaded — from the main agent (o.relay:
+// its certificate is pinned by the fingerprint, no internet needed) or from
+// GitHub (o.url) —, checked against SHA256SUMS.txt of the release, run silently
+// with /SERVER /KEY /FP and deleted. Both end with «check», which reports the
+// connection. One line on purpose: a multi-line paste into an old console
+// without PSReadLine would run line by line.
+const AGENT_EXE = 'C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe';
+const psq = v => "'" + String(v == null ? '' : v).replace(/'/g, "''") + "'";
+function agentPS(o) {
+  const hex = x => `(-join([Security.Cryptography.SHA256]::Create().ComputeHash(${x})|%{$_.ToString('x2')}))`;
+  const L = [`& {$ErrorActionPreference='Stop'`, `$u=${psq(o.srv)}`, `$k=${psq(o.key)}`, `$fp=${psq(o.fp || '')}`, `$exe=${psq(AGENT_EXE)}`,
+    `$cfg=@('--server',$u,'--key',$k); if($fp){$cfg+=@('--fp',$fp)}`,
+    `$set=@('/VERYSILENT',"/SERVER=$u","/KEY=$k"); if($fp){$set+="/FP=$fp"}`,
+    `if(Test-Path $exe){'Агент уже установлен: записываю новые параметры'; & $exe config @cfg} else {[Net.ServicePointManager]::SecurityProtocol=3072`];
+  if (o.relay) {
+    L.push(`$b="$u/api/v1/release"`,
+      `[Net.ServicePointManager]::ServerCertificateValidationCallback={param($s,$c) ${hex('$c.GetRawCertData()')} -eq $fp}.GetNewClosure()`,
+      `try{$w=New-Object Net.WebClient; $n=[regex]::Match($w.DownloadString("$b/latest"),'NetMonitorAgent-Setup[^"/]*\\.exe').Value; if(!$n){throw 'главный агент не отдал установщик агента (нет связи с GitHub у главного агента?)'}; $f=Join-Path $env:TEMP $n; "Скачиваю $n с главного агента"; $w.DownloadFile("$b/asset/$n",$f); $sums=$w.DownloadString("$b/asset/SHA256SUMS.txt")} finally {[Net.ServicePointManager]::ServerCertificateValidationCallback=$null}`);
+  } else {
+    L.push(`$w=New-Object Net.WebClient; $n=${psq(o.name)}; $f=Join-Path $env:TEMP $n; "Скачиваю $n с GitHub"; $w.DownloadFile(${psq(o.url)},$f); $sums=$w.DownloadString(${psq(o.sums)})`);
+  }
+  L.push(`$h=[regex]::Match($sums,'(?im)^([0-9a-f]{64})\\s+\\*?'+[regex]::Escape($n)+'\\s*$').Groups[1].Value`,
+    `if(!$h -or ${hex('[IO.File]::ReadAllBytes($f)')} -ne $h){Remove-Item $f; throw "контрольная сумма $n не совпала с SHA256SUMS.txt релиза"}`,
+    `'Устанавливаю агента'; $p=Start-Process $f -ArgumentList $set -Wait -PassThru; Remove-Item $f -ErrorAction SilentlyContinue; if($p.ExitCode){throw "установщик завершился с кодом $($p.ExitCode)"}}`,
+    `& $exe check}`);
+  return L.join('; ');
+}
 const SETUP_HINT = '<p class="small muted">Команда запускает установщик из папки «Загрузки». Если файл сохранён в другое место, замените путь в кавычках.</p>';
 function installCmds(key, srv) {
   const ai = S.st?.agentInfo || {};
@@ -870,15 +899,16 @@ function installCmds(key, srv) {
   const args = `/SERVER=${srv} /KEY=${key}${fp ? ' /FP=' + fp : ''}`;
   const psArgs = `'/VERYSILENT','/SERVER=${srv}','/KEY=${key}'${fp ? `,'/FP=${fp}'` : ''}`;
   const setup = ai.setupName || 'NetMonitorAgent-Setup.exe';
-  const ps = `[Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; $f="$env:TEMP\\${setup}"; (New-Object Net.WebClient).DownloadFile('${ai.downloadUrl}',$f); Start-Process $f -ArgumentList ${psArgs} -Wait; & "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
+  const ps = /\.exe$/i.test(ai.downloadUrl || '') ? agentPS({ srv, key, fp, name: setup, url: ai.downloadUrl, sums: ai.downloadUrl.replace(/[^/]+$/, 'SHA256SUMS.txt') }) : '';
   const cli = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
   const chk = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
   return `<h3>Вариант 1 — установщик (проще всего)</h3>
     <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a> и запустите на сервере клиента — адрес и ключ можно вставить в окне установки или запустить с параметрами (окно откроется уже заполненным):</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
     <p class="small muted">В конце установщик сам проверяет связь с NetMonitor и говорит, что не так (нет ответа, неверный ключ, другой сертификат). Для тихой установки добавьте <span class="mono">/VERYSILENT</span>; чтобы разрешить удалённые команды (перезапуск службы, очистка временных файлов, перезагрузка — с подтверждением) — <span class="mono">/COMMANDS=1</span>.</p>
-    <h3>Вариант 2 — PowerShell (от администратора) на сервере клиента</h3>
-    <div class="code">${esc(ps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(ps)}">Копировать</button>
+    ${ps ? `<h3>Вариант 2 — одна команда PowerShell (от администратора) на сервере клиента</h3>
+    <p class="small">Команда сама скачает установщик агента с GitHub, сверит его контрольную сумму с SHA256SUMS.txt релиза, установит агента с этими параметрами и проверит связь. Если агент уже установлен — запишет ему эти параметры (служба перезапустится) и проверит связь.</p>
+    <div class="code">${esc(ps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(ps)}">Копировать</button>` : ''}
     <h3>Изменить настройки уже установленного агента</h3>
     <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>${PS_HINT}
     <h3>Агент не появляется в списке?</h3>
@@ -916,14 +946,9 @@ function installGuide(key, clientName, clientId) {
 // connection to this computer. The agents behind it pin its own certificate (/FP).
 const RELAY_PORT = 8767;
 const lanIP = ips => (ips || []).find(ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) || (ips || [])[0] || '';
-// one PowerShell line for a computer of the client network: it takes the
-// agent setup from the main agent itself (no internet, nothing to download by
-// hand; the certificate of the main agent is checked by its fingerprint) and
-// installs it with the address of the main agent
-function relayPS(srv, key, fp) {
-  const args = `'/VERYSILENT','/SERVER=${srv}','/KEY=${key}','/FP=${fp}'`;
-  return `$ErrorActionPreference='Stop'; $fp='${fp}'; $u='${srv}'; [Net.ServicePointManager]::SecurityProtocol=[Net.SecurityProtocolType]::Tls12; [Net.ServicePointManager]::ServerCertificateValidationCallback={param($s,$c) (-join([Security.Cryptography.SHA256]::Create().ComputeHash($c.GetRawCertData())|%{$_.ToString('x2')})) -eq $fp}; $w=New-Object Net.WebClient; $p=[regex]::Match($w.DownloadString("$u/api/v1/release/latest"),'/api/v1/release/asset/NetMonitorAgent-Setup[^"]*').Value; if(!$p){throw 'главный агент не отдал установщик агента (нет связи с GitHub у главного агента?)'}; $f="$env:TEMP\\"+$p.Split('/')[-1]; $w.DownloadFile($u+$p,$f); [Net.ServicePointManager]::ServerCertificateValidationCallback=$null; Start-Process $f -ArgumentList ${args} -Wait; & "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
-}
+// the PowerShell line for a computer of the client network takes the setup from the main
+// agent itself (agentPS with relay: no internet, certificate pinned by the fingerprint)
+const relayPS = (srv, key, fp) => agentPS({ relay: true, srv, key, fp });
 function relayCmds(a, key, ipSel) {
   const st = a.relay || a.report?.relay || {};
   const ips = (a.relayIps && a.relayIps.length ? a.relayIps : (a.report?.ips || []).filter(x => lanIP([x]) === x && /^(10\.|192\.168\.|172\.)/.test(x)));
@@ -936,7 +961,7 @@ function relayCmds(a, key, ipSel) {
   const args = `/VERYSILENT /SERVER=${srv} /KEY=${key} /FP=${st.fingerprint}`;
   const cli = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
   const sel = ips.length > 1 ? `<div class="row small" style="margin-bottom:6px"><span>Адрес главного агента в сети клиента:</span><select class="relay-addr" data-agent="${esc(a.id)}" data-key="${esc(key)}">${ips.map(x => `<option ${x === ip ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
-  return `<div class="relay-cmds">${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама возьмёт установщик агента у «${esc(a.hostname)}» (скачивать ничего не нужно, интернет не нужен; сертификат главного агента проверяется по отпечатку), установит агента и проверит связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него.</p>
+  return `<div class="relay-cmds">${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него.</p>
     <div class="code">${esc(relayPS(srv, key, st.fingerprint))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayPS(srv, key, st.fingerprint))}">Копировать</button>
     <p class="small muted" style="margin-top:8px">Или запустите скачанный установщик с параметрами:</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
