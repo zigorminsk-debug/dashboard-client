@@ -195,7 +195,7 @@ type Report struct {
 	// Installs: remote installations of the agent run by this main agent.
 	Installs []InstallState `json:"installs,omitempty"`
 	// ConsoleEvents: actions made in the local console of this agent
-	// (1.0.44, internal/agent/console.go), sent until delivered.
+	// (1.0.43, internal/agent/console.go), sent until delivered.
 	ConsoleEvents []ConsoleEvent `json:"consoleEvents,omitempty"`
 	// InstallBatch: this agent accepts a list of computers in one
 	// «install-agent» command and queues them (1.0.40).
@@ -976,13 +976,13 @@ type RelayPeer struct {
 	Reports  int64     `json:"reports"`
 	LastErr  string    `json:"lastErr,omitempty"`
 	// Host and Version: the computer name and agent version from its last
-	// report (1.0.44) — the local console of the main agent shows them.
+	// report (1.0.43) — the local console of the main agent shows them.
 	Host    string `json:"host,omitempty"`
 	Version string `json:"version,omitempty"`
 }
 
 // ConsoleEvent: an action made in the local console of a main agent
-// («NetMonitorAgent.exe console», 1.0.44) — sent with its reports and written
+// («NetMonitorAgent.exe console», 1.0.43) — sent with its reports and written
 // to the NetMonitor journal, so that changes made on site are visible.
 type ConsoleEvent struct {
 	ID   string    `json:"id"`

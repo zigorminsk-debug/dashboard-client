@@ -30,7 +30,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
-// The local console of the agent (1.0.44): «NetMonitorAgent.exe console»
+// The local console of the agent (1.0.43): «NetMonitorAgent.exe console»
 // (Start menu → «NetMonitor Agent — локальная консоль»). The administrator
 // runs it on a main agent at the client to see and fix on site what NetMonitor
 // shows from afar: the connection of this agent, its settings and service,
@@ -421,7 +421,7 @@ func consoleProblems(cfg *Config, cfgErr error, svc string, link *LinkState, bs 
 		add(consoleProblem{Sev: "warn", Title: "Агент ещё не доставил ни одного отчёта", Text: "Нажмите «Проверить связь» — консоль объяснит, что мешает.", Fix: "check", Label: "Проверить связь"})
 	}
 	if svc == "running" && !alive && waited {
-		add(consoleProblem{Sev: "warn", Title: "Служба не передаёт консоли своё состояние", Text: "Служба старой версии (до 1.0.44) или не отвечает. Перезапустите службу; если не помогло — обновите агента.", Fix: "svc-restart", Label: "Перезапустить службу"})
+		add(consoleProblem{Sev: "warn", Title: "Служба не передаёт консоли своё состояние", Text: "Служба старой версии (до 1.0.43) или не отвечает. Перезапустите службу; если не помогло — обновите агента.", Fix: "svc-restart", Label: "Перезапустить службу"})
 	}
 	if cfg != nil && cfg.RelayPort == 0 {
 		add(consoleProblem{Sev: "info", Title: "Этот агент не главный", Text: "Агенты других компьютеров сети передают данные через главного агента. Сделать этот агент главным — в NetMonitor: страница агента → «Сделать главным агентом»."})

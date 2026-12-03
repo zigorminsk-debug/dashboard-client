@@ -652,7 +652,7 @@ func analyzeDataDir(r *report.Report, raise func(kind, sev, t, msg string)) {
 }
 
 // consoleEventsLocked writes the actions made in the local console of an
-// agent («NetMonitorAgent.exe console», 1.0.44) to the journal, once each.
+// agent («NetMonitorAgent.exe console», 1.0.43) to the journal, once each.
 func (a *App) consoleEventsLocked(rec *AgentRec, evs []report.ConsoleEvent, now time.Time) {
 	if a.consoleSeen == nil {
 		a.consoleSeen = map[string]time.Time{}
