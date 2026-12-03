@@ -11,10 +11,11 @@
 <div id="app">
   <aside class="sidebar">
     <div class="brand"><img src="/favicon.png" alt=""><div><b>NetMonitor</b><small id="ver"></small></div></div>
+    <button class="side-search" id="side-search" title="Поиск по всему (Ctrl+K или /)">🔍 Поиск… <kbd>Ctrl+K</kbd></button>
     <nav id="nav">
-      <a href="#/" data-r="dash"><i>▦</i>Обзор</a>
+      <a href="#/" data-r="dash" title="Обзор (клавиша O)"><i>▦</i>Обзор</a>
       <a href="#" id="radar-nav" class="radar-nav" data-ui="radar" title="Радар на весь экран (клавиша R)"><i>◎</i>Радар</a>
-      <a href="#/alerts" data-r="alerts"><i>⚠</i>Тревоги <span class="count" id="nav-alerts"></span></a>
+      <a href="#/alerts" data-r="alerts" title="Тревоги (клавиша A)"><i>⚠</i>Тревоги <span class="count" id="nav-alerts"></span></a>
       <a href="#/security" data-r="security"><i>🛡</i>Безопасность <span class="count" id="nav-sec"></span></a>
       <a href="#/agents" data-r="agents"><i>⛁</i>Агенты <span class="count muted" id="nav-agents"></span></a>
       <a href="#/incidents" data-r="incidents"><i>✎</i>Инциденты <span class="count warn" id="nav-incidents"></span></a>
@@ -24,6 +25,7 @@
       <a href="#/events" data-r="events"><i>☰</i>Журнал</a>
       <a href="#/oncall" data-r="oncall"><i>⛨</i>Дежурства</a>
       <a href="#/settings" data-r="settings"><i>⚙</i>Настройки</a>
+      <a href="#/exceptions" data-r="exceptions" title="Всё, что отключено или настроено не по общим правилам"><i>🔕</i>Исключения</a>
       <a href="#/guide" data-r="guide"><i>?</i>Руководство</a>
       <a href="#/about" data-r="about"><i>ⓘ</i>О программе <span class="count info" id="nav-update"></span></a>
     </nav>
@@ -53,6 +55,7 @@
 <script src="/deadlines.js"></script>
 <script src="/devices.js"></script>
 <script src="/security.js"></script>
+<script src="/ux.js"></script>
 <script src="/guide.js"></script>
 </body>
 </html>

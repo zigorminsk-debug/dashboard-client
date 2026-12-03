@@ -35,6 +35,9 @@ type Alert struct {
 	TakenBy    string     `json:"takenBy,omitempty"`
 	resumed    bool       // continued by the standby server (incidents.go)
 	TakenAt    *time.Time `json:"takenAt,omitempty"`
+	// SnoozeUntil: «Отложить» (1.0.43) — the alert is acknowledged until this
+	// time, then it becomes new again (siren, escalation).
+	SnoozeUntil *time.Time `json:"snoozeUntil,omitempty"`
 	// Escalation (oncall.go): the level reached and the personal chats that
 	// got messages (they also get «взял в работу» and the recovery).
 	Esc      int      `json:"esc,omitempty"`
@@ -171,6 +174,9 @@ func (a *App) Ack(id string) {
 				a.escNotifyLocked(al, "✅ Подтверждено: "+html.EscapeString(trimRunes(al.Title, 150))+" — эскалация остановлена")
 			}
 			al.Acked = true
+			if id != "" {
+				al.SnoozeUntil = nil // an explicit acknowledgement is for good
+			}
 			if in := a.findIncident(al.IncidentID); in != nil && in.AckedAt == nil {
 				now := time.Now()
 				in.AckedAt = &now
@@ -304,6 +310,7 @@ func (a *App) alertLoop() {
 		a.mu.Lock()
 		s := a.data.Settings
 		a.checkAgentsOfflineLocked()
+		a.snoozeTickLocked(time.Now())
 		a.escalationTickLocked(time.Now())
 		// automatically end expired maintenance windows
 		now := time.Now()
@@ -539,4 +546,115 @@ func (a *App) TakeAlert(id, who, source string) bool {
 		go a.sendTelegramThread(incID, "🛠 <b>"+html.EscapeString(who)+"</b> взял в работу: "+html.EscapeString(title), true)
 	}
 	return true
+}
+
+// UntakeAlert: «Снять с себя» (1.0.43) — the administrator no longer works on
+// the alert; it becomes new again, so somebody else picks it up (the siren
+// and the escalation start over).
+func (a *App) UntakeAlert(id, who string) bool {
+	who = strings.TrimSpace(who)
+	if who == "" {
+		who = "администратор"
+	}
+	a.mu.Lock()
+	var al *Alert
+	for _, x := range a.alerts {
+		if x.Active && x.ID == id && x.TakenBy != "" {
+			al = x
+		}
+	}
+	if al == nil {
+		a.mu.Unlock()
+		return false
+	}
+	now := time.Now()
+	al.TakenBy, al.TakenAt, al.Acked, al.SnoozeUntil = "", nil, false, nil
+	title, incID := al.Title, al.IncidentID
+	if in := a.findIncident(al.IncidentID); in != nil {
+		in.TakenBy = ""
+		in.Comments = append(in.Comments, Comment{Time: now, Text: "Снял с себя: " + who, Source: "ui"})
+		al.Comments = in.Comments
+		a.requestIncSave()
+	}
+	a.logLocked("warning", al.ClientID, "Снова не в работе: "+trimRunes(title, 120), who+" снял с себя")
+	a.updateTrayLocked()
+	tg := a.data.Settings.TelegramEnabled
+	a.mu.Unlock()
+	if tg {
+		go a.sendTelegramThread(incID, "↩ <b>"+html.EscapeString(who)+"</b> снял с себя: "+html.EscapeString(title)+" — нужен другой администратор", false)
+	}
+	return true
+}
+
+// SnoozeAlert: «Отложить» (1.0.43) — the alert is acknowledged for the given
+// minutes (5 min … 7 days): no siren, no escalation, the radar and the
+// overview show it as «в работе». When the time is up it is new again.
+// A negative number of minutes cancels the snooze: the alert is new at once.
+func (a *App) SnoozeAlert(id string, minutes int, who string) (time.Time, bool) {
+	if minutes < 0 {
+		a.mu.Lock()
+		defer a.mu.Unlock()
+		for _, al := range a.alerts {
+			if al.Active && al.ID == id && al.SnoozeUntil != nil {
+				al.SnoozeUntil, al.Acked = nil, false
+				a.logLocked("info", al.ClientID, "Отложенная тревога возвращена: "+trimRunes(al.Title, 120), who)
+				a.updateTrayLocked()
+				return time.Now(), true
+			}
+		}
+		return time.Time{}, false
+	}
+	if minutes < 5 {
+		minutes = 5
+	}
+	if minutes > 7*24*60 {
+		minutes = 7 * 24 * 60
+	}
+	who = strings.TrimSpace(who)
+	if who == "" {
+		who = "администратор"
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, al := range a.alerts {
+		if !al.Active || al.ID != id {
+			continue
+		}
+		now := time.Now()
+		until := now.Add(time.Duration(minutes) * time.Minute)
+		if !al.Acked && al.TakenBy == "" {
+			a.escNotifyLocked(al, "⏰ Отложено до "+until.Format("02.01 15:04")+": "+html.EscapeString(trimRunes(al.Title, 150)))
+		}
+		al.Acked, al.SnoozeUntil = true, &until
+		if in := a.findIncident(al.IncidentID); in != nil {
+			if in.AckedAt == nil {
+				in.AckedAt = &now
+			}
+			in.Comments = append(in.Comments, Comment{Time: now, Text: "Отложено до " + until.Format("02.01 15:04") + ": " + who, Source: "ui"})
+			al.Comments = in.Comments
+			a.requestIncSave()
+		}
+		a.logLocked("info", al.ClientID, "Отложено до "+until.Format("02.01 15:04")+": "+trimRunes(al.Title, 120), who)
+		a.updateTrayLocked()
+		return until, true
+	}
+	return time.Time{}, false
+}
+
+// snoozeTickLocked returns the alerts whose «Отложить» time is up.
+func (a *App) snoozeTickLocked(now time.Time) {
+	for _, al := range a.alerts {
+		if al.SnoozeUntil == nil || now.Before(*al.SnoozeUntil) {
+			continue
+		}
+		al.SnoozeUntil = nil
+		if !al.Active {
+			continue
+		}
+		al.Acked = false
+		a.logLocked(al.Severity, al.ClientID, "Снова активна (была отложена): "+trimRunes(al.Title, 120), al.Message)
+		if a.data.Settings.TelegramEnabled {
+			go a.sendTelegramThread(al.IncidentID, "⏰ Снова активна (была отложена): "+html.EscapeString(al.Title), false)
+		}
+	}
 }

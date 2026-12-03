@@ -224,6 +224,32 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, map[string]bool{"ok": true})
+	case (p == "untake" || p == "snooze") && m == "POST":
+		var req struct {
+			ID      string `json:"id"`
+			Minutes int    `json:"minutes"`
+		}
+		readJSON(r, &req)
+		who, _ := url.QueryUnescape(r.Header.Get("X-NM-User"))
+		if who == "" {
+			who = localAdminName()
+		}
+		if p == "untake" {
+			if !a.UntakeAlert(req.ID, who) {
+				writeErr(w, 400, "тревога не найдена, закрыта или не в работе")
+				return
+			}
+			writeJSON(w, map[string]bool{"ok": true})
+			return
+		}
+		until, ok := a.SnoozeAlert(req.ID, req.Minutes, who)
+		if !ok {
+			writeErr(w, 400, "тревога не найдена или уже закрыта")
+			return
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "until": until})
+	case p == "exceptions" && m == "GET":
+		writeJSON(w, a.exceptionsJSON())
 	case p == "diag" && m == "POST":
 		var req struct {
 			ID string `json:"id"`
@@ -567,6 +593,8 @@ type clientView struct {
 	Hosts     []hostView `json:"hosts"`
 	State     string     `json:"state"`
 	Maint     string     `json:"maint,omitempty"` // active maintenance window
+	// Instructions: «Что делать при сбое» of the client, shown in alerts (1.0.43)
+	Instructions string `json:"instructions,omitempty"`
 }
 
 func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
@@ -708,7 +736,7 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 	var clients []clientView
 	for _, c := range a.sortedClients() {
 		cv := clientView{ID: c.ID, Name: c.Name, Address: c.Address, Priority: c.Priority, Tags: c.Tags,
-			Paused: c.IsPaused(now), PausedTil: c.PausedUntil, State: "ok",
+			Paused: c.IsPaused(now), PausedTil: c.PausedUntil, State: "ok", Instructions: trimRunes(c.Instructions, 1000),
 			Hosts: []hostView{}} // [] not null for a client without hosts (agents only): the UI reads hosts.length
 		if ok, desc := inWindows(c.Maintenance, now); ok {
 			cv.Maint = desc

@@ -84,6 +84,7 @@ views.security = {
       ${ro ? '' : '<div class="row" style="margin-top:10px"><button class="btn primary" data-sec-save>💾 Сохранить</button></div>'}`;
     $$('[data-sec]').forEach(el => { if (el.type === 'checkbox') el.onchange = () => { const it = el.closest('.sec-it'); it.classList.toggle('on', el.checked); it.classList.toggle('off', !el.checked); }; });
     $$('[data-sec-save]').forEach(b => b.onclick = () => this.save());
+    if (!ro && typeof watchDirty === 'function') watchDirty(() => this.save(), '[data-sec]'); // 1.0.43: «Есть несохранённые изменения»
   },
   async save() {
     // the current settings of the server: only the fields of this page change
@@ -91,7 +92,9 @@ views.security = {
     if (!s) return;
     $$('[data-sec]').forEach(el => { const k = el.dataset.sec; if (!SEC_KEYS.includes(k)) return; s[k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.type === 'number' ? parseFloat(el.value) || 0 : el.value.trim(); });
     const r = await act(() => api('POST', 'settings', s), 'Настройки безопасности сохранены');
-    if (r && r.message) toast(r.message);
+    if (!r) return;
+    if (typeof setDirty === 'function') setDirty(false);
+    if (r.message) toast(r.message);
     if (S.st) S.st.settings = s;
     this.sec(); this.bl();
   },

@@ -6,7 +6,7 @@
 // "polls" the servers it passes (a real check is requested for every host
 // behind it), the blip flashes with the result.
 const Radar = (() => {
-  const C = { face: '#0a224a', face2: '#061633', rim: '#142a5c', acc: '#2ee8a5', up: '#2ee8a5', down: '#ff4d5e', warn: '#ffc94d', off: '#6f7f9f', chk: '#e8fff6' };
+  const C = { face: '#0a224a', face2: '#061633', rim: '#142a5c', acc: '#2ee8a5', up: '#2ee8a5', down: '#ff4d5e', work: '#ff8c3a', warn: '#ffc94d', off: '#6f7f9f', chk: '#e8fff6' };
   const TAU = Math.PI * 2;
   const SPEEDS = { slow: 20, normal: 10, fast: 5 };
   const pref = (k, d) => { try { const v = localStorage.getItem('radar.' + k); return v === null ? d : JSON.parse(v); } catch (e) { return d; } };
@@ -22,7 +22,7 @@ const Radar = (() => {
 
   // ---- data ------------------------------------------------------------
   function colorOf(n) {
-    return { up: C.up, down: C.down, dep: C.down, warn: C.warn, unk: C.warn, off: C.off }[n.state] || C.off;
+    return { up: C.up, down: C.down, dep: C.down, work: C.work, warn: C.warn, unk: C.warn, off: C.off }[n.state] || C.off;
   }
   // build places the main servers (1.0.38): only the servers monitoring goes
   // through are drawn — an agent that reports to NetMonitor itself (a main
@@ -83,9 +83,10 @@ const Radar = (() => {
     // problems: the active alerts, a host that is down before its alert is raised,
     // an agent behind that is silent
     const SEV = { critical: 2, warning: 1 };
-    // the colour of a point: an acknowledged critical alert counts as a warning
-    // (yellow, not a blinking red) — the problem stays in the list with «✓ подтв.»
-    const rank = p => p.acked && p.sev === 2 ? 1 : p.sev;
+    // the colour of a point (1.0.43, one scheme in all views): a new accident
+    // is red, an acknowledged / taken / snoozed one is orange («в работе»,
+    // no blinking), a warning is yellow; the list keeps «✓ подтв.»
+    const rank = p => p.sev === 2 ? (p.acked ? 2 : 3) : p.sev;
     const seen = new Set();
     for (const al of (state.alerts || [])) {
       if (!al.active) continue;
@@ -130,7 +131,7 @@ const Radar = (() => {
         const nd = Object.assign(prev, { type: it.type, id: it.id, ag: it.ag, ang, r, client: g.name, clientId: g.id, net: null, isRoot: it.ag ? it.ag.relayPort > 0 : false,
           behind: it.behind, probs: it.probs, parentId: '' });
         const worst = it.probs.reduce((m, p) => Math.max(m, rank(p)), 0);
-        nd.state = g.paused ? 'off' : worst === 2 ? 'down' : worst === 1 ? 'warn' : 'up';
+        nd.state = g.paused ? 'off' : worst === 3 ? 'down' : worst === 2 ? 'work' : worst === 1 ? 'warn' : 'up';
         nd.name = it.ag ? it.ag.hostname : g.name;
         nd.icon = it.ag ? '⛁' : '🏢';
         nd.addr = it.probs.length ? `${it.probs.length} ${plural(it.probs.length, 'проблема', 'проблемы', 'проблем')}` : '';
@@ -413,7 +414,7 @@ const Radar = (() => {
         const k = 0.35 + 0.6 * glow;
         const nameCol = down ? '#ffb3ba' : n.state === 'off' ? hexA('#c9d4ea', 0.5) : nc ? hexA(nc, Math.max(0.75, k)) : hexA('#d8fff1', k);
         const parts = [[n.name, nameCol, n.isRoot ? '600 ' : '']];
-        if (n.addr) parts.push(['  ' + n.addr, down ? 'rgba(255,179,186,.8)' : n.state === 'warn' ? hexA(C.warn, Math.max(0.7, k)) : hexA('#c9d4ea', n.state === 'off' ? 0.45 : Math.max(0.6, k)), '']);
+        if (n.addr) parts.push(['  ' + n.addr, down ? 'rgba(255,179,186,.8)' : n.state === 'work' ? hexA(C.work, Math.max(0.75, k)) : n.state === 'warn' ? hexA(C.warn, Math.max(0.7, k)) : hexA('#c9d4ea', n.state === 'off' ? 0.45 : Math.max(0.6, k)), '']);
         pend.push({ n, parts, x, y, right, below, alpha: ctx.globalAlpha, prio: n === hover ? 4 : down ? 3 : n.isRoot ? 2 : 1 });
       }
       ctx.restore();
@@ -580,7 +581,7 @@ const Radar = (() => {
       if (!sound || muted() || n.state === 'off' || !ctxOk()) return;
       // many nodes in one sector: at most ~12 echoes a second, problems first
       if (now - echoWin > 1000) { echoWin = now; echoes = 0; }
-      const bad = n.state === 'down' || n.state === 'dep' || n.state === 'warn' || n.state === 'unk';
+      const bad = n.state === 'down' || n.state === 'dep' || n.state === 'work' || n.state === 'warn' || n.state === 'unk';
       if (!bad && (echoes >= 12 || now - lastEcho < 45)) return;
       echoes++; lastEcho = now;
       const t = ac.currentTime + 0.05 + n.r * 0.35; // distant nodes answer later
@@ -665,6 +666,7 @@ const Radar = (() => {
       <div><b>${nodes.length}</b><span>серверов</span></div>
       <div class="ok"><b>${cnt('up')}</b><span>без проблем</span></div>
       <div class="${down.length ? 'bad' : ''}"><b>${down.length}</b><span>авария</span></div>
+      <div class="${cnt('work') ? 'work' : ''}"><b>${cnt('work')}</b><span>в работе</span></div>
       <div class="${cnt('warn') ? 'warn' : ''}"><b>${cnt('warn')}</b><span>предупреждения</span></div>
       <div><b>${cnt('off')}</b><span>обслуживание</span></div>
       ${nAg ? `<div><b>${onAg}/${nAg}</b><span>агентов на связи</span></div>` : ''}
@@ -760,7 +762,7 @@ const Radar = (() => {
         <div class="rd-row rd-vol"><label title="Громкость сонара">🔉 <input type="range" min="5" max="100" step="5"></label><button data-t="sndtest" title="Прослушать: пинг, эхо от узла в сети и от недоступного">▶ Проба</button></div>
         <div class="rd-row"><button data-t="full" title="Во весь экран (F)">⛶</button><button data-t="close" class="x" title="Закрыть (Esc)">✕ Закрыть</button></div>
       </div>
-      <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>проблем нет</span><span><i style="background:${C.warn}"></i>предупреждение</span><span><i style="background:${C.down}"></i>авария / нет связи</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>сервер с агентом (крупнее — главный)</span><span>наведите на точку — список проблем</span></div></div>
+      <div class="rd-hud bl"><div class="rd-stats"></div><div class="rd-legend"><span><i style="background:${C.up}"></i>проблем нет</span><span><i style="background:${C.warn}"></i>предупреждение</span><span><i style="background:${C.down}"></i>авария / нет связи</span><span><i style="background:${C.work}"></i>авария в работе (подтверждена)</span><span><i style="background:${C.off}"></i>обслуживание</span><span><i class="sq"></i>сервер с агентом (крупнее — главный)</span><span>наведите на точку — список проблем</span></div></div>
       <div class="rd-hud br rd-down"></div>
       <div class="rd-tip"></div>`;
     document.body.appendChild(el);
