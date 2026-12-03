@@ -191,7 +191,8 @@ func runPowerShell(script string, timeout time.Duration) ([]byte, error) {
 	var out bytes.Buffer
 	cmd.Stdout = &out
 	err := cmd.Run()
-	return out.Bytes(), err
+	// where the switch to UTF-8 did not take effect the text is in CP866 (textenc.go)
+	return fixEncoding(out.Bytes()), err
 }
 
 func mapEnum(v string, m map[string]string) string {

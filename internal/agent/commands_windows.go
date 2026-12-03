@@ -10,7 +10,6 @@ import (
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf8"
 )
 
 func serviceAction(action, name string) (string, error) {
@@ -46,37 +45,9 @@ func runHidden(timeout time.Duration, exe string, args ...string) (string, error
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	out, err := cmd.CombinedOutput()
-	return decodeOEM(out), err
+	return string(fixEncoding(out)), err // console tools print in the OEM code page
 }
 
-// decodeOEM converts console output (OEM code page 866 on Russian Windows)
-// to UTF-8 when it is not valid UTF-8 already.
-func decodeOEM(b []byte) string {
-	s := string(b)
-	if isUTF8(b) {
-		return s
-	}
-	var sb strings.Builder
-	for _, c := range b {
-		switch {
-		case c < 0x80:
-			sb.WriteByte(c)
-		case c >= 0x80 && c <= 0xAF:
-			sb.WriteRune(rune(0x410 + int(c) - 0x80))
-		case c >= 0xE0 && c <= 0xEF:
-			sb.WriteRune(rune(0x440 + int(c) - 0xE0))
-		case c == 0xF0:
-			sb.WriteRune('Ё')
-		case c == 0xF1:
-			sb.WriteRune('ё')
-		default:
-			sb.WriteRune(' ')
-		}
-	}
-	return sb.String()
-}
-
-func isUTF8(b []byte) bool { return utf8.Valid(b) }
 
 func reboot(cancel bool) (string, error) {
 	if cancel {
