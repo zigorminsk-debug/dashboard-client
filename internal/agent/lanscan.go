@@ -162,6 +162,7 @@ func ScanLAN(ctx context.Context, nets []*net.IPNet) []report.LanDevice {
 			defer func() { <-sem; wg.Done() }()
 			d.Name = lookupName(ctx, d.IP)
 			d.Zabbix = zabbixOpen(d.IP)
+			d.SMB = smbOpen(d.IP)
 			if f := discoverHW(ctx, d.IP); f != nil {
 				d.HW, d.HWProduct = f.Kind, f.Product
 			} else if k, prod := identifySNMP(ctx, d.IP); k != "" {
@@ -204,6 +205,18 @@ var identifySNMP = func(ctx context.Context, ip string) (string, string) {
 // zabbixOpen reports whether a Zabbix agent may listen on the address.
 func zabbixOpen(ip string) bool {
 	c, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, "10050"), 700*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// smbOpen reports whether Windows file sharing (TCP 445) answers: a Windows
+// computer or a NAS — remote installation of the agent needs it. A variable
+// for the tests.
+var smbOpen = func(ip string) bool {
+	c, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, "445"), 700*time.Millisecond)
 	if err != nil {
 		return false
 	}

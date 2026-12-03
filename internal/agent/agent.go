@@ -252,6 +252,7 @@ func Run(stop <-chan struct{}) error {
 		rep.SecLog = secLogOut
 		rep.Relay = rl.state()
 		inst.attach(rep)
+		rep.InstallBatch = true // accepts a list of computers in one command (install.go)
 		if failures > 0 {
 			rep.OfflineSince, rep.FailedSends, rep.LastSendErr = firstFail, failures, lastErr
 		}

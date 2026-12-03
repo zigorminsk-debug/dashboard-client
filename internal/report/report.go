@@ -194,6 +194,9 @@ type Report struct {
 	Relay *RelayState `json:"relay,omitempty"`
 	// Installs: remote installations of the agent run by this main agent.
 	Installs []InstallState `json:"installs,omitempty"`
+	// InstallBatch: this agent accepts a list of computers in one
+	// «install-agent» command and queues them (1.0.40).
+	InstallBatch bool `json:"installBatch,omitempty"`
 	// SecLog: the local security log requested by NetMonitor (1.0.33).
 	SecLog *SecLogData `json:"secLog,omitempty"`
 }
@@ -768,6 +771,16 @@ type Credential struct {
 type InstallTask struct {
 	ID     string `json:"id"`
 	Target string `json:"target"`
+	// Batch (1.0.40): several computers with the same login in one command
+	// (ID and Target are empty then). Agents that do not set
+	// Report.InstallBatch do not understand it.
+	Batch []InstallTarget `json:"batch,omitempty"`
+}
+
+// InstallTarget: one computer of InstallTask.Batch.
+type InstallTarget struct {
+	ID     string `json:"id"`
+	Target string `json:"target"`
 }
 
 // InstallState: progress of a remote installation, sent with the reports of
@@ -915,6 +928,9 @@ type LanDevice struct {
 	// community «public» (agents 1.0.20+, devmon.Identify)
 	SNMP        string `json:"snmp,omitempty"`
 	SNMPProduct string `json:"snmpProduct,omitempty"`
+	// SMB: TCP 445 is open — Windows file sharing (a Windows computer or a
+	// NAS); remote installation of the agent needs it (agents 1.0.40+)
+	SMB bool `json:"smb,omitempty"`
 }
 
 // VPNAddr is a VPN adapter of the agent's server.
