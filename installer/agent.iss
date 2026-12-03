@@ -51,11 +51,10 @@ Source: "..\dist\NetMonitorAgent-legacy.exe"; DestDir: "{app}"; DestName: "NetMo
 [Dirs]
 Name: "{commonappdata}\NetMonitorAgent"
 
-[Icons]
-; The local console of the agent (internal/agent/console.go): settings, connection, the agents of the
-; network behind a main agent. It asks for administrator rights itself.
-; The service also keeps this shortcut (and a desktop one on a main agent): self-updates do not run the installer.
-Name: "{autoprograms}\NetMonitor Agent — локальная консоль"; Filename: "{app}\NetMonitorAgent.exe"; Parameters: "console"; WorkingDir: "{app}"; Comment: "Связь с NetMonitor, настройки агента, агенты сети за главным агентом"
+; [Icons]: no shortcuts from the installer. The shortcut of the local console (NetMonitorAgent.exe console) is
+; for administrators only and is kept by the service of the agent itself (internal/agent/shortcuts.go): in the
+; personal Start menu of every logged-on member of the local Administrators group, on a main agent also on their
+; desktop. The installer does not run on self-updates, and common folders would show it to every user.
 
 [Run]
 ; Папка данных агента (ключ клиента, задания): только SYSTEM и администраторы, без наследования прав
@@ -70,7 +69,7 @@ Filename: "{app}\NetMonitorAgent.exe"; Parameters: "uninstall"; Flags: runhidden
 [UninstallDelete]
 Type: filesandordirs; Name: "{commonappdata}\NetMonitorAgent"
 Type: files; Name: "{app}\NetMonitorAgent.exe.old"
-; ярлыки локальной консоли, созданные службой агента после самообновления (shortcuts.go)
+; общий ярлык локальной консоли от установщика 1.0.43 (личные ярлыки администраторов убирает «NetMonitorAgent.exe uninstall»)
 Type: files; Name: "{commonprograms}\NetMonitor Agent — локальная консоль.lnk"
 Type: files; Name: "{commondesktop}\NetMonitor Agent — локальная консоль.lnk"
 

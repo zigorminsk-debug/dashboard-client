@@ -32,6 +32,7 @@ const (
 
 	HKEY_CURRENT_USER  = uintptr(0x80000001)
 	HKEY_LOCAL_MACHINE = uintptr(0x80000002)
+	HKEY_USERS         = uintptr(0x80000003)
 
 	NotifyInfo    = 1
 	NotifyWarning = 2
@@ -65,7 +66,8 @@ func RegDeleteValue(root uintptr, path, name string) error      { return nil }
 func RegGetString(root uintptr, path, name string) (string, error) {
 	return "", errUnsupported
 }
-func RegKeyExists(root uintptr, path string) bool { return false }
+func RegKeyExists(root uintptr, path string) bool   { return false }
+func RegSubKeys(root uintptr, path string) []string { return nil }
 
 func Protect(plain []byte) ([]byte, error) { return append([]byte(nil), plain...), nil }
 func Unprotect(enc []byte) ([]byte, error) { return append([]byte(nil), enc...), nil }
