@@ -286,9 +286,9 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	case p == "settings" && m == "GET":
 		s := a.settingsJSON()
 		if role := r.Header.Get("X-NM-Role"); role != "" { // another administrator's workstation
-			s.GUIToken = ""
+			s.GUIToken, s.MailPass = "", ""
 			if role == "view" {
-				s.TelegramToken, s.AgentKey, s.DataBackupPassword, s.HeartbeatURL = "", "", "", ""
+				s.TelegramToken, s.AgentKey, s.DataBackupPassword, s.HeartbeatURL, s.MailPass = "", "", "", "", ""
 			}
 		}
 		writeJSON(w, s)
@@ -356,6 +356,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "test/mail" && m == "POST":
+		a.apiMailTest(w, r)
 	case p == "incidents" && m == "GET":
 		a.apiIncidents(w, r)
 	case len(seg) == 3 && seg[0] == "incidents" && seg[2] == "comment" && m == "POST":
@@ -418,6 +420,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiInventory(w, r)
 	case p == "inventory.csv" && m == "GET":
 		a.apiInventoryCSV(w, r)
+	case p == "inventory/report" && m == "GET":
+		a.apiInventoryReport(w, r)
+	case p == "inventory/email" && m == "POST":
+		a.apiInventoryEmail(w, r)
 	case p == "deadlines.ics" && m == "GET":
 		a.apiDeadlinesICS(w, r)
 	case p == "expiry/check" && m == "POST":
@@ -1436,6 +1442,9 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.AgentKey == "" {
 		s.AgentKey = old.AgentKey
+	}
+	if s.MailPass == "" { // a workstation never sees the mail password (X-NM-Role) — keep the stored one
+		s.MailPass = old.MailPass
 	}
 	if s.GUIPort < 1 || s.GUIPort > 65535 {
 		s.GUIPort = old.GUIPort

@@ -125,6 +125,18 @@ type Settings struct {
 	// /api/security/filters only, the settings page keeps the stored value.
 	SecLogDays int                `json:"secLogDays"`
 	SecFilters []report.SecFilter `json:"secFilters"`
+	// Mail: outgoing mail over SMTP (mail.go, 1.0.48) — the inventory report
+	// button «Отправить по почте» and the settings check. MailPass is kept in
+	// the same file as TelegramToken (the data folder of this Windows
+	// account) and is never sent to a viewer workstation.
+	MailEnabled bool   `json:"mailEnabled,omitempty"`
+	MailHost    string `json:"mailHost,omitempty"`
+	MailPort    int    `json:"mailPort,omitempty"` // 0 = 587; 465 = TLS, 25 = plain
+	MailUser    string `json:"mailUser,omitempty"`
+	MailPass    string `json:"mailPass,omitempty"`
+	MailFrom    string `json:"mailFrom,omitempty"`
+	MailTo      string `json:"mailTo,omitempty"` // recipients by default
+
 	// ConsoleUsers: logins of the local console of the main agents (1.0.45,
 	// consoleusers.go) — changed on /api/console-users only, never from the
 	// settings page or a file; the hashes never go to the interface.
@@ -380,6 +392,13 @@ const dataVersion = 2
 // fixSettings clamps settings to sane values.
 func fixSettings(s *Settings) {
 	fixOnCall(&s.OnCall)
+	s.MailHost = strings.TrimSpace(s.MailHost)
+	s.MailUser = strings.TrimSpace(s.MailUser)
+	s.MailFrom = strings.TrimSpace(s.MailFrom)
+	s.MailTo = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s.MailTo, "\n", ", "), "\r", ""))
+	if s.MailPort != 0 && s.MailPort != 465 && s.MailPort != 587 && (s.MailPort < 1 || s.MailPort > 65535) {
+		s.MailPort = 0 // 0 = 587 (STARTTLS)
+	}
 	s.SWBanned = strings.ReplaceAll(cleanSWList(s.SWBanned), "\n", ", ")
 	def := defaultSettings()
 	if s.AnomalyFactor < 0 || s.AnomalyFactor > 50 {

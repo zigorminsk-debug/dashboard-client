@@ -143,9 +143,11 @@ views.inventory = {
       <select id="inv-type" style="width:170px"><option value="">Всё оборудование</option>${Object.entries({ server: 'Серверы', pc: 'Компьютеры', esxi: 'ESXi', bmc: 'iDRAC / iLO', ups: 'ИБП', printer: 'Принтеры', lan: 'Прочие устройства' }).map(([k, t]) => `<option value="${k}" ${k === this.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <select id="inv-cl" style="width:200px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${esc(c.id)}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <label class="chk" title="Добавить устройства, найденные сканированием сети агентами (без мониторинга)"><input type="checkbox" id="inv-lan" ${this.lan ? 'checked' : ''}> + найденные в сети</label>
-      <a class="btn" id="inv-csv" title="Таблица для Excel (CSV, разделитель «;»)">⤓ Excel (CSV)</a></div><div id="live"></div>`;
+      <a class="btn" id="inv-csv" title="Таблица для Excel (CSV, разделитель «;»)">⤓ Excel (CSV)</a>
+      <a class="btn" id="inv-rep" title="Печатный отчёт по выбранному клиенту: оборудование, программы и активация, обновления Windows, сроки, активные проблемы. С печатью и отправкой по почте">📄 Отчёт</a></div><div id="live"></div>`;
     const csv = () => { $('#inv-csv').href = `/api/inventory.csv?client=${encodeURIComponent(this.client)}${this.lan ? '&lan=1' : ''}`; };
     csv();
+    $('#inv-rep').onclick = () => window.open(`/api/inventory/report?client=${encodeURIComponent(this.client)}`, '_blank');
     $('#inv-cl').onchange = e => { this.client = e.target.value; csv(); this.refresh(); };
     $('#inv-lan').onchange = e => { this.lan = e.target.checked; csv(); this.refresh(); };
     $('#inv-type').onchange = e => { this.type = e.target.value; this.draw(); };

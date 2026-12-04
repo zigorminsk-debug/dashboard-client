@@ -18,7 +18,7 @@ func TestContentSecurityPolicy(t *testing.T) {
 	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", Hosts: []*Host{{ID: "h1", Name: "srv"}}}}
 	h := a.guiHandler()
 	month := time.Now().Format("2006-01")
-	for _, p := range []string{"/", "/app.js", "/print.js", "/api/state", "/api/report?client=c1&month=" + month, "/api/isp/report?client=c1&days=30", "/api/modernize/report?client=c1"} {
+	for _, p := range []string{"/", "/app.js", "/print.js", "/api/state", "/api/report?client=c1&month=" + month, "/api/isp/report?client=c1&days=30", "/api/modernize/report?client=c1", "/api/inventory/report?client=c1"} {
 		w := httptest.NewRecorder()
 		h.ServeHTTP(w, httptest.NewRequest("GET", p, nil))
 		csp := w.Header().Get("Content-Security-Policy")

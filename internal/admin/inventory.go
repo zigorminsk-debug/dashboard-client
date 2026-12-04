@@ -381,30 +381,7 @@ func (a *App) apiInventoryCSV(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	items := a.inventoryLocked(q.Get("client"), q.Get("lan") == "1", time.Now())
 	a.mu.RUnlock()
-	var b strings.Builder
-	b.WriteString("\ufeff")
-	row := func(v ...string) {
-		for i, s := range v {
-			if i > 0 {
-				b.WriteByte(';')
-			}
-			b.WriteString(csvCell(s))
-		}
-		b.WriteString("\r\n")
-	}
-	row("Клиент", "Тип", "Имя", "Адрес", "Производитель", "Модель", "Серийный номер", "ПО / прошивка", "Характеристики", "Последние данные", "Не на связи, дней")
-	for _, it := range items {
-		seen := ""
-		if it.Seen != nil {
-			seen = it.Seen.Local().Format("02.01.2006 15:04")
-		}
-		off := ""
-		if it.Off {
-			off = strconv.Itoa(it.OffDays)
-		}
-		row(it.Client, it.TypeName, it.Name, it.Address, it.Vendor, it.Model, it.Serial, it.Software, it.Details, seen, off)
-	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="netmonitor-inventory-`+time.Now().Format("2006-01-02")+`.csv"`)
-	w.Write([]byte(b.String()))
+	w.Write([]byte(inventoryCSV(items)))
+	// the CSV itself is built by inventoryCSV (inventory_report.go) — the same
+	// table goes to the e-mail attachment
 }

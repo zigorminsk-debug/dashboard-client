@@ -2000,6 +2000,15 @@ const SETTINGS = [
     ['telegramChat', 'Chat ID (ваш или группы; несколько — через запятую). Команды принимаются только из этих чатов', 'text'],
     ['telegramDaily', 'Ежедневная сводка в (ЧЧ:ММ, пусто — не отправлять)', 'time'],
   ]],
+  ['Почта (SMTP)', [
+    ['mailEnabled', 'Отправка отчётов по почте (кнопка «Отправить по почте» на печатном отчёте «Инвентаризации»)', 'bool'],
+    ['mailHost', 'Сервер исходящей почты (SMTP): smtp.yandex.by, smtp.office365.com, smtp.gmail.com…', 'text'],
+    ['mailPort', 'Порт: 587 — STARTTLS, 465 — TLS, 25 — без шифрования (0 — 587)', 'number'],
+    ['mailUser', 'Имя пользователя (обычно весь адрес)', 'text'],
+    ['mailPass', 'Пароль (или «пароль приложения», если включена двухфакторная защита)', 'password'],
+    ['mailFrom', 'Адрес отправителя «От» (пусто — имя пользователя)', 'text'],
+    ['mailTo', 'Получатели по умолчанию (через запятую). Пусто — адреса из контактов клиента', 'text'],
+  ], 'Кнопка «Отправить по почте» — на печатном отчёте «Инвентаризации» (кнопка «📄 Отчёт»). Сохраните настройки перед проверкой.'],
   ['SSL-сертификаты и домены', [
     ['certWarnDays', 'Предупреждать, когда до окончания осталось дней (плюс напоминание за 14)', 'number'],
     ['certCritDays', 'Сбой, когда осталось дней', 'number'],
@@ -2093,6 +2102,7 @@ views.settings = {
         : `<label class="f"><span>${label}</span><input data-s="${k}" type="${t === 'number' ? 'number' : t === 'password' ? 'password' : t === 'time' ? 'time' : 'text'}" value="${esc(s[k] ?? '')}" ${t === 'password' ? 'autocomplete="new-password"' : ''}></label>`).join('')}</div>
         ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" id="t-notify">Проверить уведомление</button></div>` : ''}
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
+        ${title === 'Почта (SMTP)' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-mail">Отправить тестовое письмо</button><span class="small muted">Сохраните настройки перед проверкой. Письмо придёт на адрес из «Получателей по умолчанию».</span></div>` : ''}
         ${title === 'Резервная копия базы NetMonitor' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Контроль работы NetMonitor' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Подключение агентов' && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button>${s.agentKey ? `<span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span>` : ''}</div>` : ''}
@@ -2112,6 +2122,7 @@ views.settings = {
     $$('[data-snd]').forEach(b => b.onclick = () => api('POST', 'test/sound', { kind: b.dataset.snd }));
     on('#t-notify', () => act(() => api('POST', 'test/notify'), 'Уведомление отправлено'));
     on('#t-tg', () => act(() => api('POST', 'test/telegram'), 'Сообщение отправлено в Telegram'));
+    on('#t-mail', () => act(() => api('POST', 'test/mail'), 'Письмо отправлено'));
     on('#fw', () => act(() => api('POST', 'firewall'), 'Подтвердите запрос прав администратора'));
     on('#od', () => api('POST', 'opendata'));
     on('#quit', async () => { if (await confirmBox(client ? 'Завершить NetMonitor на этом компьютере? Уведомления сюда приходить не будут, мониторинг на сервере продолжится.' : 'Завершить NetMonitor? Мониторинг будет остановлен до следующего запуска.', 'Завершить')) api('POST', 'quit'); });
