@@ -47,7 +47,9 @@ import (
 //     (DNS rebinding) and every change needs the X-NetMonitor-Console header
 //     (another site in the browser cannot send it without CORS);
 //   - every change is written to agent.log and sent to the NetMonitor journal
-//     (report.ConsoleEvent): what was done on site stays visible.
+//     (report.ConsoleEvent): what was done on site stays visible;
+//   - 1.0.45: a login and password of an account created in NetMonitor, when
+//     NetMonitor has sent accounts to this agent (consoleauth.go).
 
 //go:embed console.html
 var consoleHTML []byte
@@ -92,6 +94,7 @@ type console struct {
 
 	mu       sync.Mutex
 	lastUse  time.Time
+	auth     consoleAuthState // the login (consoleauth.go)
 	scanning bool
 	scan     []report.LanDevice
 	scanAt   time.Time
@@ -226,6 +229,32 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		consoleJSON(w, 405, map[string]string{"error": "method not allowed"})
 		return
 	}
+	// the login (1.0.45): the accounts come from NetMonitor only
+	now := time.Now()
+	switch r.Method + " " + r.URL.Path {
+	case "GET /api/auth":
+		login, req := c.session(now, false)
+		consoleJSON(w, 200, map[string]interface{}{"required": req, "login": login, "user": c.user})
+		return
+	case "POST /api/login":
+		c.apiLogin(w, r, now)
+		return
+	case "POST /api/logout":
+		if l := c.logout(); l != "" {
+			c.event("выход из консоли")
+			log.Printf("Локальная консоль: выход %s", l)
+		}
+		consoleJSON(w, 200, map[string]bool{"ok": true})
+		return
+	case "POST /api/quit":
+		// closing needs no login: it changes nothing
+	default:
+		// the background refresh of the page does not keep an idle login alive
+		if l, req := c.session(now, r.Header.Get("X-NetMonitor-Poll") != "1"); req && l == "" {
+			consoleJSON(w, 401, map[string]interface{}{"error": "Войдите: логин и пароль выдаются в NetMonitor", "login": true})
+			return
+		}
+	}
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/state":
 		consoleJSON(w, 200, c.state())
@@ -260,6 +289,32 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
+// apiLogin: POST /api/login {login, password}.
+func (c *console) apiLogin(w http.ResponseWriter, r *http.Request, now time.Time) {
+	var req struct {
+		Login    string `json:"login"`
+		Password string `json:"password"`
+	}
+	if err := readConsoleJSON(r, &req); err != nil || len(req.Password) > 256 || len(req.Login) > 64 {
+		consoleJSON(w, 400, map[string]string{"error": "неверный запрос"})
+		return
+	}
+	login, err := c.login(req.Login, req.Password, now)
+	if err != nil {
+		name := strings.ToLower(strings.TrimSpace(req.Login))
+		if !consoleLoginRe.MatchString(name) {
+			name = "(недопустимый логин)"
+		}
+		if !strings.HasPrefix(err.Error(), "слишком много") && !strings.HasPrefix(err.Error(), "вход не требуется") {
+			c.eventAs(c.user, "неудачный вход в консоль: "+name)
+		}
+		consoleJSON(w, 403, map[string]string{"error": err.Error()})
+		return
+	}
+	c.event("вход в консоль")
+	consoleJSON(w, 200, map[string]interface{}{"ok": true, "login": login})
+}
+
 func consoleJSON(w http.ResponseWriter, code int, v interface{}) {
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(code)
@@ -273,8 +328,16 @@ func readConsoleJSON(r *http.Request, v interface{}) error {
 // event writes an action of the console to agent.log and queues it for the
 // NetMonitor journal.
 func (c *console) event(text string) {
-	log.Printf("Локальная консоль (%s): %s", orDashA(c.user), text)
-	e := report.ConsoleEvent{ID: newConsoleID(), At: time.Now().UTC(), User: c.user, Text: text}
+	who := c.user
+	if l, _ := c.session(time.Now(), false); l != "" {
+		who = l + " (" + orDashA(c.user) + ")" // the NetMonitor login and the Windows account
+	}
+	c.eventAs(who, text)
+}
+
+func (c *console) eventAs(who, text string) {
+	log.Printf("Локальная консоль (%s): %s", orDashA(who), text)
+	e := report.ConsoleEvent{ID: newConsoleID(), At: time.Now().UTC(), User: who, Text: text}
 	b, _ := json.Marshal(e)
 	name := consoleEvPrefix + e.At.Format("20060102T150405.000000000") + "-" + e.ID + ".json"
 	writeFileAtomic(filepath.Join(Dir(), name), b, 0o600)
@@ -314,6 +377,9 @@ func (c *console) state() map[string]interface{} {
 	out := map[string]interface{}{
 		"version": version.Version, "host": host, "user": c.user, "dir": Dir(),
 		"service": svc, "admin": winapi.IsAdmin() || !winapi.Supported, "nets": []string{},
+	}
+	if l, req := c.session(now, false); req {
+		out["login"] = l
 	}
 	for _, n := range LocalNets() {
 		out["nets"] = append(out["nets"].([]string), n.String())

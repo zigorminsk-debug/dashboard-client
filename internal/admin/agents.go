@@ -281,6 +281,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	reply.SecuritySet, reply.Security = true, a.secSettingsFor(client, s, rec)
 	reply.SecLog = a.secLogReplyLocked(rec, now)
 	reply.RelaySet, reply.RelayPort = true, rec.RelayPort
+	reply.ConsoleAuth = a.consoleAuthReplyLocked(rec, r, relayRec != nil && relayRec != rec)
 	reply.Commands = a.takeCommandsLocked(rec)
 	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
 	a.failoverForAgentLocked(rec, &reply)
