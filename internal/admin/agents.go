@@ -62,6 +62,10 @@ type AgentRec struct {
 	// record, remembered on the first poll for HWPinKey (hardware.go).
 	HWPin    string `json:"hwPin,omitempty"`
 	HWPinKey string `json:"hwPinKey,omitempty"`
+	// Logons: the logon history of this computer (1.0.48, report.LogonEvent)
+	// — merged by key, the newest 2000 entries of the last 90 days stay;
+	// «История входов» on the agent page and the Ctrl+K search.
+	Logons []report.LogonEvent `json:"logons,omitempty"`
 	// Sec is the security state: the last data, baselines, journal (security.go).
 	Sec *SecState `json:"sec,omitempty"`
 	// VMExpect: Hyper-V virtual machines that must be running (seen running;
@@ -252,6 +256,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 		a.consoleEventsLocked(rec, r.ConsoleEvents, now)
 		r.ConsoleEvents = nil // in the journal; not kept in the stored report
 	}
+	a.mergeLogonsLocked(rec, r, now)
 	if !r.OfflineSince.IsZero() && r.FailedSends > 0 && a.standby == nil {
 		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",
 			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, отключён VPN).",

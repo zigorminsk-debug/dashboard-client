@@ -498,6 +498,9 @@ type agentSummary struct {
 	// Namesake: the address of another computer with the same name attached
 	// to the same client — usually a server of another client attached here
 	Namesake string `json:"namesake,omitempty"`
+	// LogonUsers: the distinct users of the last two weeks from the logon
+	// history (1.0.48) — the Ctrl+K search finds the computer by them too.
+	LogonUsers []string `json:"logonUsers,omitempty"`
 	// HWState: the worst RAID status of a hardware record; RunsOn: the
 	// server a VM with this agent runs on (hardware.go)
 	HWState string  `json:"hwState,omitempty"`
@@ -666,6 +669,9 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		v.HWState, v.HWText = hwWorst(r.Report.Hardware), hwStateText(r.Report.Hardware)
 	}
 	v.RunsOn = a.vmHostLocked(r)
+	if r.Source == "" {
+		v.LogonUsers = logonUsers(r.Logons, time.Now())
+	}
 	v.RelayPort, v.Relay = r.RelayPort, relayStateOf(r)
 	v.RelayGlobal = r.RelayPort > 0 && r.ViaGlobalKey
 	v.ConsoleSync, v.ConsoleLogins = a.consoleSyncLocked(r)
@@ -1516,7 +1522,11 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 			alerts = append(alerts, al)
 		}
 	}
-	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
+	rec := *r // a shallow copy: the history is capped for the page (the full one is in the database)
+	if len(rec.Logons) > 500 {
+		rec.Logons = append([]report.LogonEvent{}, rec.Logons[len(rec.Logons)-500:]...)
+	}
+	writeJSON(w, map[string]interface{}{"agent": &rec, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
 		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r),
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
 		"security": a.secViewLocked(r, a.data.Settings, time.Now()),

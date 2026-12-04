@@ -198,3 +198,65 @@ func TestInventoryCSVSingleSource(t *testing.T) {
 		t.Errorf("csv content: %s", w.Body.String())
 	}
 }
+
+func TestLogonsMergeServer(t *testing.T) {
+	now := time.Now()
+	mk := func(minAgo int, user string) report.LogonEvent {
+		tm := now.Add(-time.Duration(minAgo) * time.Minute)
+		return report.LogonEvent{Key: tm.UTC().Format(time.RFC3339) + "|" + user + "|rdp|1.2.3.4", T: tm.UTC(), User: user, Kind: "rdp", IP: "1.2.3.4"}
+	}
+	dst := []report.LogonEvent{mk(30, "ALFA\\buh")}
+	// a repeated delivery after a lost reply does not create a duplicate
+	got := mergeLogons(dst, []report.LogonEvent{mk(30, "ALFA\\buh"), mk(10, "ALFA\\adm")}, logonsMax, logonsKeep, now)
+	if len(got) != 2 || got[0].User != "ALFA\\buh" || got[1].User != "ALFA\\adm" {
+		t.Errorf("merge: %+v", got)
+	}
+	// the users of the last two weeks for Ctrl+K: newest first, no duplicates
+	users := logonUsers(got, now)
+	if len(users) != 2 || users[0] != "ALFA\\adm" || users[1] != "ALFA\\buh" {
+		t.Errorf("logonUsers: %v", users)
+	}
+	if u := logonUsers([]report.LogonEvent{mk(30*24*60, "old")}, now); len(u) != 0 {
+		t.Errorf("two weeks: %v", u)
+	}
+}
+
+func TestLogonsReportAndSearch(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа"}}
+	mk := func(minAgo int, user string) report.LogonEvent {
+		tm := now.Add(-time.Duration(minAgo) * time.Minute)
+		return report.LogonEvent{Key: tm.UTC().Format(time.RFC3339) + "|" + user + "|rdp|192.168.1.55", T: tm.UTC(), User: user, Kind: "rdp", IP: "192.168.1.55"}
+	}
+	a.agents = map[string]*AgentRec{
+		"a1": {ID: "a1", Hostname: "SRV", ClientID: "c1", LastSeen: now, Logons: []report.LogonEvent{mk(30, "ALFA\\buh"), mk(600, "ALFA\\adm")},
+			Report: &report.Report{Hostname: "SRV", OS: "Microsoft Windows Server 2022 Standard"}},
+	}
+	// the report brings the same events again — no duplicates in the record
+	a.mu.Lock()
+	r := &report.Report{Hostname: "SRV", Logons: []report.LogonEvent{mk(30, "ALFA\\buh")}}
+	rec := a.agents["a1"]
+	a.mergeLogonsLocked(rec, r, now)
+	n := len(rec.Logons)
+	a.mu.Unlock()
+	if n != 2 {
+		t.Errorf("after the report: %d logons", n)
+	}
+	// the report's own copy is cleared: the history is kept once
+	if len(r.Logons) != 0 {
+		t.Error("r.Logons is not cleared")
+	}
+	// the summary carries the users for Ctrl+K: the newest first (buh — 30 min
+	// ago, adm — 10 hours ago)
+	sm := a.summarizeAgent(rec, a.data.Settings)
+	if len(sm.LogonUsers) != 2 || sm.LogonUsers[0] != "ALFA\\buh" || sm.LogonUsers[1] != "ALFA\\adm" {
+		t.Errorf("summary: %v", sm.LogonUsers)
+	}
+	// the agent page has the history
+	w := httptest.NewRecorder()
+	a.apiGetAgent(w, "a1")
+	if !strings.Contains(w.Body.String(), `"logons"`) || !strings.Contains(w.Body.String(), "ALFA\\\\buh") {
+		t.Errorf("apiGetAgent lacks the history")
+	}
+}

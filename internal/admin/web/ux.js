@@ -119,7 +119,8 @@ function searchIndex() {
   });
   (st.agents || []).forEach(a => {
     const cn = ((st.clients || []).find(c => c.id === a.clientId) || {}).name;
-    out.push({ ic: a.source === 'hardware' ? '🧱' : '⛁', t: a.hostname, sub: [a.source === 'hardware' ? 'оборудование' : a.source === 'zabbix' ? 'Zabbix' : 'сервер с агентом', cn, a.remoteAddr, (a.relayIPs || []).join(' '), (a.users || []).length ? '👤 ' + a.users.join(', ') : ''].filter(Boolean).join(' · '), href: '#/agent/' + a.id });
+    out.push({ ic: a.source === 'hardware' ? '🧱' : '⛁', t: a.hostname, sub: [a.source === 'hardware' ? 'оборудование' : a.source === 'zabbix' ? 'Zabbix' : 'сервер с агентом', cn, a.remoteAddr, (a.relayIPs || []).join(' '), (a.users || []).length ? '👤 ' + a.users.join(', ') : '',
+      (a.logonUsers || []).length ? '👥 входил: ' + a.logonUsers.join(', ') : ''].filter(Boolean).join(' · '), href: '#/agent/' + a.id });
   });
   (st.alerts || []).filter(a => a.active).forEach(a => { const tg = alertTarget(a); out.push({ ic: alIcon(a), t: a.title, sub: 'тревога · ' + (a.message || ''), href: tg ? tg.href : '#/alerts' }); });
   SETTINGS.forEach(([title, fields]) => fields.forEach(([k, label]) => out.push({ ic: '⚙', t: label, sub: 'настройка · ' + title, href: '#/settings', key: k })));

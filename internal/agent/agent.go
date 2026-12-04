@@ -179,6 +179,9 @@ func Run(stop <-chan struct{}) error {
 	sw := newSWMonitor(Dir()) // installed programs and activation (software.go)
 	swMon = sw
 	go sw.Loop(stop)
+	lg := newLogonMonitor(Dir()) // the logon history: console and RDP (logons.go)
+	lg.collect = collectLogonsOS
+	go lg.Loop(stop)
 	rl := newRelay(id.MachineID) // the main agent of the network (relay.go)
 	rl.setConfig(cfg)
 	rl.apply(cfg.RelayPort)
@@ -265,6 +268,7 @@ func Run(stop <-chan struct{}) error {
 		sec.attach(rep)
 		wu.attach(rep)
 		sw.attach(rep)
+		lg.attach(rep)
 		rep.SecLog = secLogOut
 		rep.Relay = rl.state()
 		inst.attach(rep)
@@ -313,6 +317,7 @@ func Run(stop <-chan struct{}) error {
 			if rep.SecLog != nil && secLogOut == rep.SecLog {
 				secLogOut = nil
 			}
+			lg.sent() // the logon history is in NetMonitor
 			if fresh {
 				fresh = false
 				log.Printf("Сервер NetMonitor принял первый отчёт (клиент: %s). Сбор полных данных…", orNone(reply.Client))

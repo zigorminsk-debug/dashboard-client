@@ -215,6 +215,10 @@ type Report struct {
 	// remote desktops (1.0.47, WTSEnumerateSessions); nil — not reported by
 	// this agent, [] — nobody is logged on.
 	Sessions []UserSession `json:"sessions,omitempty"`
+	// Logons: the logon history of this computer (1.0.48, logons.go) —
+	// console (type 2) and RDP (type 10) events of the Security log, found
+	// since the last read and not yet accepted by NetMonitor.
+	Logons []LogonEvent `json:"logons,omitempty"`
 	// SessionsOK: this agent reports Sessions (an empty list means nobody).
 	SessionsOK bool `json:"sessionsOk,omitempty"`
 	// WinUpdate: Windows Update — missing updates, the last installation and
@@ -1144,6 +1148,18 @@ type RelayPeer struct {
 	// report (1.0.43) — the local console of the main agent shows them.
 	Host    string `json:"host,omitempty"`
 	Version string `json:"version,omitempty"`
+}
+
+// LogonEvent: one user logon into Windows — console or RDP («История
+// входов», 1.0.48). Key is the identity for the dedup on both sides
+// (time|user|kind|ip); a repeated delivery after a lost reply does not
+// create a duplicate.
+type LogonEvent struct {
+	Key  string    `json:"key"`
+	T    time.Time `json:"t"` // UTC
+	User string    `json:"user"`
+	Kind string    `json:"kind"` // console, rdp
+	IP   string    `json:"ip,omitempty"`
 }
 
 // ConsoleEvent: an action made in the local console of a main agent

@@ -1277,6 +1277,22 @@ function sessCard(r, a, sm) {
       <td><span class="badge ${x.state === 'active' ? 'ok' : x.state === 'disconnected' ? 'warn' : ''}">${esc(SESS_ST[x.state] || x.state)}</span></td><td class="small">${fmtTime(x.logonTime)}<div class="muted">${ago(x.logonTime)}</div></td><td class="small">${idle(x.idleSec)}</td></tr>`).join('')}</table>`;
   return `<div class="card"><h2>👤 Кто сейчас вошёл в систему</h2>${body}${sm && !sm.online ? '<div class="small muted" style="margin-top:6px">Агент не на связи: данные последнего отчёта.</div>' : ''}</div>`;
 }
+// logonsCard: the logon history (1.0.48, «История входов») — who, when,
+// console or RDP; search over the list. The data is the Security log 4624
+// collected by the agent every 15 minutes (console and RDP logons only).
+function logonsCard(r, sm) {
+  if (sm && sm.source) return '';
+  const all = r.logons || [];
+  if (!all.length) return '';
+  const q = (logonsCard.q || '').trim().toLowerCase();
+  const rows = all.slice().reverse();
+  const kind = x => x.kind === 'rdp' ? `<span class="badge info" title="Вход по удалённому рабочему столу${x.ip ? ' с ' + esc(x.ip) : ''}">RDP${x.ip ? ' · ' + esc(x.ip) : ''}</span>` : '<span class="badge ok" title="Вход за компьютером (локальная консоль)">консоль</span>';
+  const hit = x => !q || [x.user, x.kind, x.ip].join(' ').toLowerCase().includes(q);
+  const n = rows.filter(hit).length;
+  const body = `<div class="row" style="margin-bottom:8px"><input class="search" id="lg-q" placeholder="Поиск: пользователь, RDP, адрес…" value="${esc(logonsCard.q || '')}" style="width:240px"><span class="small muted" id="lg-n">${n ? n + ' из ' + all.length : 'ничего не найдено'}</span></div>
+    <table><tr><th>Вход</th><th>Пользователь</th><th>Как</th></tr><tbody id="lg-tbody">${rows.slice(0, 300).map(x => `<tr${hit(x) ? '' : ' style="display:none"'} data-hay="${esc([x.user, x.kind, x.ip].join(' ').toLowerCase())}"><td class="small" data-sort="${-new Date(x.t)}">${fmtTime(x.t)}<div class="muted">${ago(x.t)}</div></td><td><b>${esc(x.user)}</b></td><td>${kind(x)}</td></tr>`).join('')}</tbody></table>${rows.length > 300 ? '<div class="small muted">Показаны последние 300 входов (из ' + rows.length + ').</div>' : ''}`;
+  return `<div class="card"><h2>👥 История входов</h2>${body}<div class="small muted" style="margin-top:6px">Журнал Security Windows: вход за компьютером (консоль) и по RDP. Поиск — по последним 500 входам, которые хранит NetMonitor (90 дней). Рабочие компьютеры в выходные обычно выключены — пропусков в истории это не создаёт: агент передаёт пропущенное при выходе на связь.</div></div>`;
+}
 function agentTable(agents, withClient) {
   const ids = new Set(agents.map(a => a.id)), kids = {};
   agents.forEach(a => { if (a.parent && a.parent !== a.id && ids.has(a.parent)) (kids[a.parent] = kids[a.parent] || []).push(a); });
@@ -1758,7 +1774,7 @@ views.edit = {
 
 // ---------------------------------------------------------------- agent detail
 views.agent = {
-  async mount(id) { this.id = id; $('#view').innerHTML = '<div class="muted">Загрузка…</div>'; await this.refresh(); },
+  async mount(id) { this.id = id; logonsCard.q = ''; $('#view').innerHTML = '<div class="muted">Загрузка…</div>'; await this.refresh(); },
   async refresh() {
     let d;
     const g = S.gen;
@@ -1803,6 +1819,7 @@ views.agent = {
       <div class="detail" style="margin-top:14px">
         <div>
           ${sessCard(r, a, sm)}
+          ${logonsCard(r, sm)}
           <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
@@ -1839,6 +1856,13 @@ views.agent = {
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
     bindDiskRules(a, () => this.refresh());
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; this.refresh(); });
+    if ($('#lg-q')) $('#lg-q').oninput = e => { // the search filters the rows in place: no re-render, focus is kept
+      const q = e.target.value.trim().toLowerCase();
+      let n = 0;
+      $$('#lg-tbody tr').forEach(tr => { const show = !q || (tr.dataset.hay || '').includes(q); tr.style.display = show ? '' : 'none'; if (show) n++; });
+      $('#lg-n').textContent = `${n} из ${(r.logons || []).length}`;
+      logonsCard.q = e.target.value;
+    };
     bindRelay(a, () => this.refresh());
     bindSecLog(a, d.security, () => this.refresh());
     $('#ag-del').onclick = async () => { if (await confirmBox('Удалить агента из списка?')) { await act(() => api('DELETE', 'agents/' + a.id), 'Удалено'); location.hash = '#/agents'; } };
