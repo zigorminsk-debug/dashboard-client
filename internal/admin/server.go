@@ -388,6 +388,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiBlacklistExclude(w, r)
 	case p == "forecasts" && m == "GET":
 		a.apiForecasts(w)
+	case p == "modernize" && m == "GET":
+		a.apiModernize(w, r)
+	case p == "modernize/report" && m == "GET":
+		a.apiModernizeReport(w, r)
 	case p == "report" && m == "GET":
 		a.apiMonthlyReport(w, r)
 	case len(seg) == 2 && seg[0] == "actiontarget" && m == "GET":
@@ -1482,6 +1486,7 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r),
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
 		"security":  a.secViewLocked(r, a.data.Settings, time.Now()),
+		"osLife":    agentOSLife(r, time.Now()),
 		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings)})
 }
 

@@ -1788,7 +1788,7 @@ views.agent = {
       <div class="detail" style="margin-top:14px">
         <div>
           ${sessCard(r, a, sm)}
-          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
+          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
@@ -2663,6 +2663,8 @@ views.reports = {
         <label class="chk small"><input type="checkbox" id="isp-bad" ${S.ispBad ? 'checked' : ''}> только проблемы</label></div><div id="isp" class="muted small">Загрузка…</div></div>
       <div class="card section" id="fc-card"><div class="row"><h2 style="margin:0">Прогноз заполнения дисков и рост баз</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="fc-all" ${S.fcAll ? 'checked' : ''}> все диски</label></div><div id="fc" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="mod-card"><div class="row"><h2 style="margin:0">🧭 Устаревшие ОС и план модернизации</h2><span class="grow"></span>
+        <label class="chk small"><input type="checkbox" id="mod-bad" ${S.modAll ? '' : 'checked'}> только требующие внимания</label></div><div id="mod" class="muted small">Загрузка…</div></div>
       <div class="card section"><h2>Ежемесячный отчёт для клиента</h2>
         <p class="small muted">Доступность каждого узла (%), простои, журнал инцидентов с комментариями, диски и прогноз заполнения, резервные копии и базы данных. Отчёт открывается в отдельном окне — его можно распечатать или сохранить в PDF и отправить клиенту.</p>
         <div class="grid3" style="max-width:820px"><label class="f"><span>Клиент</span><select id="r-client"><option value="all">Все клиенты (сводный)</option>${cl.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
@@ -2676,7 +2678,8 @@ views.reports = {
     $$('[data-isp-days]').forEach(b => b.onclick = () => { S.ispDays = +b.dataset.ispDays; $$('[data-isp-days]').forEach(x => x.classList.toggle('active', x === b)); this.isp(); });
     $('#isp-bad').onchange = e => { S.ispBad = e.target.checked; this.isp(); };
     $('#fc-all').onchange = e => { S.fcAll = e.target.checked; this.fc(); };
-    this.jobs(); this.isp(); this.fc();
+    $('#mod-bad').onchange = e => { S.modAll = !e.target.checked; this.mod(); };
+    this.jobs(); this.isp(); this.fc(); this.mod();
   },
   async isp() {
     let d;
@@ -2727,6 +2730,33 @@ views.reports = {
         ${dbs.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a><div class="small"><a href="#/agent/${x.agentId}">${esc(x.agent)}</a></div></td><td>${esc(x.name)}</td>
           <td>${gbAuto(x.sizeMB * 1048576)}</td><td>+${gbAuto(x.growthMBPerDay * 1048576)}</td><td><b class="${x.growth30MB > 10240 ? 'warnc' : ''}">+${gbAuto(x.growth30MB * 1048576)}</b></td></tr>`).join('')}</table>` : ''}`;
   },
+  async mod() {
+    let d;
+    try { d = await api('GET', 'modernize'); } catch (e) { if ($('#mod')) $('#mod').textContent = e.message; return; }
+    const el = $('#mod'); if (!el) return;
+    const cl = d.items || [];
+    const hosts = cl.flatMap(c => c.hosts.map(h => Object.assign({ clientId: c.clientId, client: c.client }, h)));
+    if (!hosts.length) { el.innerHTML = 'Данных пока нет — план строится по отчётам агентов NetMonitor (версия Windows, диски, память).'; return; }
+    const sum = k => cl.reduce((n, c) => n + c[k], 0);
+    const LV = { crit: ['err', 'срочно'], warn: ['warn', 'в течение года'], info: ['info', 'рекомендация'], ok: ['ok', 'в порядке'] };
+    const RANK = { ok: 0, info: 1, warn: 2, crit: 3 };
+    const list = S.modAll ? hosts : hosts.filter(h => h.level === 'crit' || h.level === 'warn');
+    const osTd = o => `<td data-sort="${o.end || '9999'}">${o.end ? `<span class="${o.state === 'expired' ? 'errc' : o.state === 'soon' ? 'warnc' : ''}">${new Date(o.end + 'T00:00').toLocaleDateString('ru-RU')}</span><div class="small muted">${o.state === 'expired' ? 'поддержка закончилась' : o.state === 'soon' ? 'осталось ' + o.daysLeft + ' дн.' : 'поддерживается'}</div>` : `<span class="muted">${o.state === 'ok' ? 'поддерживается' : 'неизвестно'}</span>`}</td>`;
+    el.classList.remove('muted', 'small');
+    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Компьютеров: ${hosts.length}; Windows без поддержки Microsoft: ${sum('osExpired') ? `<b style="color:var(--err)">${sum('osExpired')}</b>` : '<b style="color:var(--ok)">нет</b>'}; поддержка заканчивается в течение года: <b>${sum('osSoon')}</b>.
+        Срок поддержки — по версии и редакции Windows (данные Microsoft); диски — по S.M.A.R.T. (износ SSD, наработка HDD), память и место — по отчётам агентов. «📄 План» — печатный документ для клиента.</div>
+      <table><tr><th>Клиент</th><th>Компьютеров</th><th>Срочно</th><th>В течение года</th><th>Рекомендации</th><th>Windows без поддержки</th><th></th></tr>
+      ${cl.filter(c => c.computers).map(c => `<tr><td><a href="#/client/${c.clientId}"><b>${esc(c.client)}</b></a></td><td>${c.computers}</td>
+        <td>${c.crit ? `<b class="errc">${c.crit}</b>` : '—'}</td><td>${c.warn ? `<b class="warnc">${c.warn}</b>` : '—'}</td><td>${c.info || '—'}</td>
+        <td>${c.osExpired ? `<b class="errc">${c.osExpired}</b>` : '<span class="okc">нет</span>'}${c.osSoon ? `<div class="small muted">ещё ${c.osSoon} в течение года</div>` : ''}</td>
+        <td><button class="btn sm" data-mod-rep="${c.clientId}" title="Печатный план модернизации для клиента">📄 План</button></td></tr>`).join('')}</table>
+      ${list.length ? `<h3>Компьютеры${S.modAll ? '' : ', требующие внимания'}</h3><table><tr><th>Клиент · компьютер</th><th>Операционная система</th><th>Поддержка до</th><th>ОЗУ</th><th>Что не так → что сделать</th><th>Срочность</th></tr>
+      ${list.map(h => `<tr><td><a href="#/client/${h.clientId}"><b>${esc(h.client)}</b></a><div class="small"><a href="#/agent/${h.agentId}">${esc(h.name)}</a>${h.type === 'server' ? ' · сервер' : ''}${h.virtual ? ' · ВМ' : ''}${h.online ? '' : ' <span class="badge warn">не на связи</span>'}</div></td>
+        <td>${esc(h.os.product || '—')}</td>${osTd(h.os)}<td data-sort="${h.ramGB}">${h.ramGB ? h.ramGB + ' ГБ' : '—'}</td>
+        <td class="small">${h.findings.map(f => `<div><span class="badge ${LV[f.level][0]}">${esc(LV[f.level][1])}</span> ${esc(f.problem)}<div class="muted">→ ${esc(f.action)}</div></div>`).join('') || '<span class="muted">—</span>'}</td>
+        <td data-sort="${RANK[h.level]}"><span class="badge ${LV[h.level][0]}">${esc(LV[h.level][1])}</span></td></tr>`).join('')}</table>` : '<div class="muted">Компьютеров, требующих внимания, нет.</div>'}`;
+    $$('[data-mod-rep]').forEach(b => b.onclick = () => window.open(`/api/modernize/report?client=${encodeURIComponent(b.dataset.modRep)}`, '_blank'));
+  },
   async jobs() {
     let d;
     try { d = await api('GET', 'backupjobs'); } catch (e) { if ($('#bj')) $('#bj').textContent = e.message; return; }
@@ -2742,6 +2772,13 @@ views.reports = {
   }
 };
 
+// support of the agent's Windows (modernize.go) — a row of «Система»
+function osLifeKv(o) {
+  if (!o) return '';
+  const d = o.end ? new Date(o.end + 'T00:00').toLocaleDateString('ru-RU') : '';
+  const t = o.state === 'expired' ? `<b class="errc">закончилась${d ? ' ' + d : ''}</b>` : o.state === 'soon' ? `<b class="warnc">до ${d} (осталось ${o.daysLeft} дн.)</b>` : d ? `до ${d}` : 'поддерживается';
+  return `<div>Поддержка ОС</div><div>${t}${o.action ? `<div class="small muted">${esc(o.action)}</div>` : ''}</div>`;
+}
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента' };
 // agents run "update-agent" since 1.0.12; verLess is defined above

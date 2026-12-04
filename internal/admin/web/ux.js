@@ -109,6 +109,7 @@ function searchIndex() {
   const st = S.st || {}, out = [];
   $$('#nav a').forEach(a => { const t = a.textContent.replace(/\d+(\s*\/\s*\d+)?|new/g, '').trim(); if (t) out.push({ ic: (a.querySelector('i') || {}).textContent || '•', t, sub: 'раздел', href: a.getAttribute('href'), ui: a.dataset.ui }); });
   out.push({ ic: '🔕', t: 'Исключения и отключения', sub: 'раздел', href: '#/exceptions' });
+  out.push({ ic: '🧭', t: 'Устаревшие ОС и план модернизации', sub: 'Отчёты · Windows без поддержки, износ дисков, память', href: '#/reports' });
   out.push({ ic: '🔑', t: 'Вход в консоль главных агентов', sub: 'Безопасность · логины и пароли локальной консоли', href: '#/security/console' });
   (st.clients || []).forEach(c => {
     out.push({ ic: '🏢', t: c.name, sub: ['клиент', c.phone, c.address, c.tags].filter(Boolean).join(' · '), href: '#/client/' + c.id });

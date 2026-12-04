@@ -56,6 +56,7 @@ func TestViewerSeesNoSecrets(t *testing.T) {
 		"history?key=host:" + hid + ":up", "isp", "security", "forecasts", "report?client=" + cid + "&month=" + month,
 		"report?client=all&month=" + month, "oncall", "lan/" + cid, "router/" + hid, "deadlines", "deadlines.ics",
 		"inventory", "inventory.csv", "remote", "failover/plan", "console-users",
+		"modernize", "modernize/report?client=" + cid,
 	}
 	rc := newRemoteConn(ci)
 	for _, p := range paths {
