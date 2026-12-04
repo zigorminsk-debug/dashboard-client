@@ -506,6 +506,9 @@ type agentSummary struct {
 	// agent (consoleusers.go): ok, wait, old, notls; how many accounts it must keep
 	ConsoleSync   string `json:"consoleSync,omitempty"`
 	ConsoleLogins int    `json:"consoleLogins,omitempty"`
+	// Users: who is logged on to the computer now (agents 1.0.47+): the
+	// active sessions first, a disconnected one marked « (отключён)»
+	Users []string `json:"users,omitempty"`
 }
 
 // groupAgentsLocked sets Parent of the records that are not NetMonitor Agents
@@ -617,6 +620,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 			}
 		}
 		v.ChecksTodo = !r.ChecksSet && r.Source == "" && time.Since(r.FirstSeen) < 72*time.Hour
+		v.Users = sessionUsers(rep.Sessions, v.Online)
 		for _, d := range rep.Disks {
 			if d.FreePct < v.DiskMinPct {
 				v.DiskMinPct, v.DiskMin = d.FreePct, d.Mount
@@ -1758,4 +1762,30 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	}
 	sum := sha256.Sum256(der)
 	return cert, hex.EncodeToString(sum[:]), nil
+}
+
+// sessionUsers: the users logged on to an agent's computer for the lists
+// (nothing when the agent is offline: the list would be stale).
+func sessionUsers(ss []report.UserSession, online bool) []string {
+	if !online {
+		return nil
+	}
+	var out []string
+	for _, x := range ss {
+		if len(out) >= 5 {
+			break
+		}
+		if x.State == "active" {
+			out = append(out, x.User)
+		}
+	}
+	for _, x := range ss {
+		if len(out) >= 5 {
+			break
+		}
+		if x.State != "active" {
+			out = append(out, x.User+" (отключён)")
+		}
+	}
+	return out
 }

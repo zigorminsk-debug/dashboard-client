@@ -49,6 +49,9 @@ type remoteOps interface {
 	connect(target string, cred report.Credential) error
 	copyFile(local, target string) error
 	run(ctx context.Context, target string, cred report.Credential, cmdline string, started func()) error
+	// runSvc: the same through a temporary service of the remote service
+	// manager — when WMI (RPC, dynamic ports) is closed but SMB works (1.0.47)
+	runSvc(ctx context.Context, target string, cred report.Credential, cmdline string, started func()) error
 	remove(target string)
 	disconnect(target string)
 }
@@ -56,6 +59,7 @@ type remoteOps interface {
 const (
 	remoteSetupName = `NetMonitorAgent-Setup.exe`
 	remoteSetupPath = `C:\Windows\Temp\` + remoteSetupName // ADMIN$\Temp
+	remoteSvcName   = `NetMonitorAgentRemoteSetup`         // the temporary service of runSvc
 	installKeep     = 2 * time.Hour
 	installMax      = 3  // installed at a time; the rest wait in the queue
 	installQueueMax = 50 // computers queued or being installed
@@ -271,6 +275,12 @@ func (in *installer) runOne(t report.InstallTarget, local string, cred report.Cr
 	cmdline := fmt.Sprintf(`"%s" /VERYSILENT /SUPPRESSMSGBOXES /NORESTART /SERVER=https://%s:%d /KEY=%s /FP=%s`,
 		remoteSetupPath, srvIP, ri.port, ri.key, ri.fp)
 	err := in.ops.run(ctx, t.Target, cred, cmdline, func() { stage("wait") })
+	if err != nil && wmiBlocked(err) && ctx.Err() == nil {
+		// the file sharing works (the copy is there), WMI is closed: the service manager over SMB
+		log.Printf("Удалённая установка на %s: WMI недоступен (%v), запуск через диспетчер служб", t.Target, err)
+		stage("start-svc")
+		err = in.ops.runSvc(ctx, t.Target, cred, cmdline, func() { stage("wait") })
+	}
 	in.ops.remove(t.Target)
 	if err != nil {
 		failed(err)
@@ -343,6 +353,26 @@ type installErr struct {
 
 func (e *installErr) Error() string { return e.msg }
 
+// wmiBlocked: WMI cannot be reached (RPC: the firewall closes port 135 or the
+// dynamic ports) — not a problem of the login.
+func wmiBlocked(err error) bool {
+	var ie *installErr
+	if errors.As(err, &ie) {
+		return false
+	}
+	l := strings.ToLower(err.Error())
+	return strings.Contains(l, "0x800706ba") || strings.Contains(l, "rpc server is unavailable") || strings.Contains(l, "сервер rpc недоступен")
+}
+
+// wmiFirewallHint: how to open WMI on target. The internal names of the
+// rules are the same in every language of Windows (the group name is not).
+func wmiFirewallHint(target string) string {
+	return "Брандмауэр Windows на " + target + " блокирует WMI и удалённое управление службами. На том компьютере от имени администратора выполните в PowerShell: " +
+		"Enable-NetFirewallRule -Name WMI-WINMGMT-In-TCP,WMI-RPCSS-In-TCP,WMI-ASYNC-In-TCP " +
+		"(или включите в «Брандмауэр Защитника Windows → Дополнительные параметры → Правила для входящих подключений» группу «Инструментарий управления Windows (WMI)»; в домене — групповой политикой). " +
+		"Должен быть открыт и «Общий доступ к файлам и принтерам (SMB-входящий трафик)». После установки правила WMI можно снова выключить."
+}
+
 // explainInstall: the message and the advice for the administrator.
 func explainInstall(err error, target string) (string, string) {
 	var ie *installErr
@@ -353,8 +383,7 @@ func explainInstall(err error, target string) (string, string) {
 	l := strings.ToLower(s)
 	switch {
 	case strings.Contains(l, "0x800706ba") || strings.Contains(l, "rpc server is unavailable") || strings.Contains(l, "сервер rpc недоступен"):
-		return "компьютер " + target + " не отвечает по WMI (RPC)",
-			"Брандмауэр Windows на " + target + " блокирует WMI. Включите правило «Инструментарий управления Windows (WMI-входящий трафик)» или выполните на нём: netsh advfirewall firewall set rule group=\"Windows Management Instrumentation (WMI)\" new enable=yes"
+		return "компьютер " + target + " не отвечает по WMI (RPC)", wmiFirewallHint(target)
 	case strings.Contains(l, "0x80070005") || strings.Contains(l, "access is denied") || strings.Contains(l, "отказано в доступе"):
 		return "нет прав администратора на " + target,
 			"Нужна учётная запись администратора этого компьютера (например, администратор домена). Для локальной учётной записи, кроме встроенной «Администратор», Windows по сети отбирает права (UAC): используйте доменную учётную запись или встроенного администратора."

@@ -210,6 +210,22 @@ type Report struct {
 	// none: the console opens with the administrator rights of Windows only).
 	ConsoleAuthOK  bool   `json:"consoleAuthOk,omitempty"`
 	ConsoleAuthRev string `json:"consoleAuthRev,omitempty"`
+	// Sessions: the users logged on to the computer now — the console and
+	// remote desktops (1.0.47, WTSEnumerateSessions); nil — not reported by
+	// this agent, [] — nobody is logged on.
+	Sessions []UserSession `json:"sessions,omitempty"`
+	// SessionsOK: this agent reports Sessions (an empty list means nobody).
+	SessionsOK bool `json:"sessionsOk,omitempty"`
+}
+
+// UserSession: a logon session of a user.
+type UserSession struct {
+	User      string    `json:"user"`              // DOMAIN\user
+	Station   string    `json:"station,omitempty"` // Console, RDP-Tcp#3
+	State     string    `json:"state"`             // active, disconnected, …
+	Client    string    `json:"client,omitempty"`  // the computer of an RDP session
+	LogonTime time.Time `json:"logonTime,omitempty"`
+	IdleSec   int64     `json:"idleSec,omitempty"`
 }
 
 // DataDirState is reported for 7 days after a finding.

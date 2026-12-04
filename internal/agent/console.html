@@ -81,6 +81,16 @@ pre.log .e { color: var(--err); } pre.log .w { color: var(--warn); }
 .dot.ok { background: var(--ok); } .dot.err { background: var(--err); } .dot.warn { background: var(--warn); } .dot.idle { background: var(--idle); }
 .empty { color: var(--muted); padding: 16px 0; text-align: center; }
 #menu-btn { display: none; }
+#peer { position: fixed; inset: 0; background: rgba(0,0,0,.45); display: none; justify-content: flex-end; z-index: 7; }
+#peer.on { display: flex; }
+#peer .pane { background: var(--bg); width: 760px; max-width: 100%; height: 100%; overflow: auto; padding: 16px 20px; border-left: 1px solid var(--line); box-shadow: -6px 0 24px rgba(0,0,0,.35); }
+#peer .head { display: flex; gap: 10px; align-items: flex-start; position: sticky; top: -16px; background: var(--bg); padding: 6px 0 10px; z-index: 1; }
+#peer .head h1 { margin: 0; flex: 1; }
+#peer .grid { grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); }
+.who { font-size: 12px; margin-top: 2px; }
+.who b { font-weight: 600; }
+tr.click td.host { cursor: pointer; }
+tr.click td.host b { text-decoration: underline dotted; text-underline-offset: 3px; }
 #login { position: fixed; inset: 0; background: var(--bg); display: none; align-items: center; justify-content: center; z-index: 8; padding: 16px; }
 #login.on { display: flex; }
 #login form { width: 360px; max-width: 100%; margin: 0; }
@@ -127,6 +137,7 @@ pre.log .e { color: var(--err); } pre.log .w { color: var(--warn); }
   <div class="row" style="margin-top:8px"><button class="btn primary" type="submit" id="lg-go">Войти</button><button class="btn danger" type="button" id="lg-quit">Закрыть консоль</button></div>
   <div class="hint">Учётные записи консоли создаёт, удаляет и меняет им пароли администратор в NetMonitor: меню «🛡 Безопасность» → кнопка «🔑 Вход в консоль агентов». На самом агенте их изменить нельзя. Вход работает и без связи с NetMonitor.</div>
 </form></div>
+<div id="peer"><div class="pane" id="peer-pane"></div></div>
 <div id="toast"></div>
 <script>
 'use strict';
@@ -155,6 +166,7 @@ async function api(method, path, body, poll) {
 // ---- the login: accounts are managed in NetMonitor only ----
 function showLogin(msg) {
   const was = $('#login').classList.contains('on');
+  if (S.peerIP) closePeer();
   $('#login').classList.add('on');
   $('#lg-host').textContent = S.st ? S.st.host + (S.st.user ? ' · Windows: ' + S.st.user : '') : '';
   if (!was) {
@@ -220,7 +232,7 @@ const SVC = { running: 'работает', stopped: 'остановлена', pe
 const CMDS = { refresh: 'Обновить данные', 'update-agent': 'Обновить агента', 'flush-dns': 'Сбросить кэш DNS', 'clean-temp': 'Очистить временные файлы',
   reboot: 'Перезагрузить (через 2 мин)', 'reboot-cancel': 'Отменить перезагрузку', 'service-restart': 'Перезапустить службу…', 'service-start': 'Запустить службу…', 'service-stop': 'Остановить службу…' };
 const STAGE = { queued: ['warn', 'ждёт отчёта агента'], sent: ['info', 'передана, ждём результат'], done: ['ok', 'выполнена'], expired: ['err', 'не доставлена'] };
-const ISTAGE = { pending: 'в очереди', download: 'скачивание установщика', copy: 'копирование', start: 'запуск', wait: 'установка', installed: 'установлен, ждём первый отчёт', error: 'ошибка' };
+const ISTAGE = { pending: 'в очереди', download: 'скачивание установщика', copy: 'копирование', start: 'запуск', 'start-svc': 'WMI закрыт — запуск через диспетчер служб', wait: 'установка', installed: 'установлен, ждём первый отчёт', error: 'ошибка' };
 
 // ---- sortable tables: click a header — ascending, descending, off ----
 function sortTable(id, cols, rows, rowHTML, empty) {
@@ -262,6 +274,9 @@ async function refresh(poll) {
     return;
   }
   render();
+  if (S.peerIP) {
+    if (Date.now() - (S.peerAt || 0) > 15000) { S.peerAt = Date.now(); openPeer(S.peerIP, true); } else drawPeer();
+  }
 }
 function peers() { return (S.st && S.st.bridge && S.st.bridge.peers) || []; }
 function relay() { return S.st && S.st.bridge && S.st.bridge.relay; }
@@ -315,12 +330,124 @@ views.overview = () => {
     <div id="check-out"></div>`;
 };
 
+// ---- logged-on users (agents 1.0.47+) ----
+const SESS = { active: 'активен', disconnected: 'отключён', idle: 'простаивает', connected: 'подключён', listen: 'ожидает', reset: 'сброшен', down: 'ошибка', init: 'инициализация', shadow: 'теневой', connectquery: 'подключается' };
+function sessUser(ss) { const a = (ss || [])[0]; return a ? a.user : ''; }
+function shortUser(u) { const i = (u || '').lastIndexOf('\\'); return i >= 0 ? u.slice(i + 1) : u; }
+function idleText(sec) { return !sec ? '' : sec < 60 ? 'без действий < 1 мин' : 'без действий ' + (sec < 3600 ? Math.round(sec / 60) + ' мин' : uptime(sec)); }
+function stationText(x) { const st = x.station || ''; return /^console$/i.test(st) ? 'за компьютером' : /^rdp/i.test(st) ? 'удалённый рабочий стол' + (x.client ? ' с ' + x.client : '') : st; }
+function userCell(p) {
+  if (!p.version) return '—';
+  if (!p.sessionsOk) return '<span class="muted" title="Агент этого компьютера старше 1.0.47 — обновите его (команда «Обновить агента»)">нет данных</span>';
+  const ss = p.sessions || [];
+  if (!ss.length) return '<span class="muted">никто не вошёл</span>';
+  return ss.slice(0, 3).map(x => `<div title="${esc(x.user + ' · ' + stationText(x) + ' · ' + (SESS[x.state] || x.state))}"><b class="${x.state === 'active' ? '' : 'muted'}">${esc(shortUser(x.user))}</b>${x.state !== 'active' ? ' <span class="muted">(' + esc(SESS[x.state] || x.state) + ')</span>' : ''}</div>`).join('') + (ss.length > 3 ? `<div class="muted">ещё ${ss.length - 3}</div>` : '');
+}
+function whoLine(p) {
+  const a = (p.sessions || []).find(x => x.state === 'active');
+  return a ? `<div class="who">👤 <b>${esc(a.user)}</b></div>` : '';
+}
+function bytes(n) {
+  if (!n) return '—';
+  const u = ['Б', 'КБ', 'МБ', 'ГБ', 'ТБ']; let i = 0;
+  while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+  return (n >= 100 || i === 0 ? Math.round(n) : n.toFixed(1)) + ' ' + u[i];
+}
+// ---- the full picture of an agent of the network ----
+async function openPeer(ip, quiet) {
+  S.peerIP = ip;
+  if (!quiet) S.peerAt = Date.now();
+  $('#peer').classList.add('on');
+  if (!quiet) { S.peerD = null; S.peerErr = ''; drawPeer(); }
+  try { S.peerD = await api('GET', 'peer?ip=' + encodeURIComponent(ip), null, quiet); S.peerErr = ''; }
+  catch (e) { if (e.login) return closePeer(); S.peerErr = e.message; }
+  if (S.peerIP === ip) drawPeer();
+}
+function peerCmd(ip, a) {
+  if (!a) return;
+  let arg = '';
+  if (a.startsWith('service-')) {
+    arg = prompt('Имя службы Windows (как в services.msc → «Имя службы»), например Spooler:', '');
+    if (!arg) return;
+  }
+  if (a === 'reboot') {
+    const p = peers().find(x => x.ip === ip) || {};
+    const who = (p.sessions || []).filter(x => x.state === 'active').map(x => x.user);
+    if (!confirm('Перезагрузить компьютер ' + (p.host ? p.host + ' (' + ip + ')' : ip) + ' через 2 минуты?' + (who.length ? '\nСейчас в системе работает: ' + who.join(', ') + '.' : '') + ' Пользователи увидят предупреждение.')) return;
+  }
+  act(() => api('POST', 'peer', { ip, action: a, arg }));
+}
+function closePeer() { S.peerIP = ''; $('#peer').classList.remove('on'); $('#peer-pane').innerHTML = ''; }
+function drawPeer() {
+  const pane = $('#peer-pane');
+  if (pane.contains(document.activeElement) && document.activeElement.tagName === 'SELECT') return;
+  const top = pane.scrollTop;
+  pane.innerHTML = peerHTML();
+  pane.scrollTop = top;
+  $('#peer-x').onclick = closePeer;
+  $$('#peer-pane [data-peer-cmd]').forEach(b => b.onchange = () => { const ip = S.peerIP; peerCmd(ip, b.value); b.value = ''; });
+  $$('#peer-pane [data-reinstall]').forEach(b => b.onclick = () => { closePeer(); fix('network', b.dataset.reinstall); });
+}
+function peerHTML() {
+  const ip = S.peerIP;
+  const p = peers().find(x => x.ip === ip) || { ip };
+  const d = S.peerD, r = d && d.report;
+  const s = peerState(p);
+  const kv = (k, v) => v == null || v === '' ? '' : `<div>${esc(k)}</div><div>${v}</div>`;
+  const card = (t, body, cls) => body ? `<div class="card ${cls || ''}"><h2>${t}</h2>${body}</div>` : '';
+  const tbl = (head, rows) => rows.length ? `<div class="tw"><table><thead><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr></thead><tbody>${rows.join('')}</tbody></table></div>` : '';
+  let body = '';
+  const ss = (r && r.sessions) || p.sessions || [];
+  const sessOK = (r && r.sessionsOk) || p.sessionsOk;
+  const users = !sessOK ? '<div class="small muted">Агент этого компьютера не передаёт пользователей: он старше 1.0.47. Обновите его (команда «Обновить агента» ниже) — пользователи появятся со следующим отчётом.</div>'
+    : !ss.length ? '<div class="small muted">Сейчас никто не вошёл в систему.</div>'
+    : tbl(['Пользователь', 'Где', 'Состояние', 'Вход', 'Без действий'], ss.map(x => `<tr><td><b>${esc(x.user)}</b></td><td class="small">${esc(stationText(x))}<div class="mono muted">${esc(x.station || '')}</div></td>
+      <td><span class="badge ${x.state === 'active' ? 'ok' : x.state === 'disconnected' ? 'warn' : ''}">${esc(SESS[x.state] || x.state)}</span></td><td class="small">${fmtTime(x.logonTime)}<div class="muted">${ago(x.logonTime)}</div></td><td class="small">${esc(idleText(x.idleSec).replace('без действий ', '')) || '—'}</td></tr>`));
+  body += card('👤 Кто сейчас вошёл', users);
+  if (!r) {
+    body += `<div class="card idle"><div class="small muted">${esc(S.peerErr || 'Загрузка…')}</div></div>`;
+  } else {
+    const av = r.antivirus;
+    body += `<div class="grid">` + card('Система', `<div class="kv small">${kv('Компьютер', '<b>' + esc(r.hostname) + '</b>' + (r.domain ? ' · ' + esc(r.domain) : ''))}${kv('ОС', esc(r.os) + (r.osVersion ? ' <span class="muted">' + esc(r.osVersion) + '</span>' : ''))}
+      ${kv('Модель', esc([r.manufacturer, r.model].filter(Boolean).join(' ')))}${kv('Серийный номер', r.serial ? '<span class="mono">' + esc(r.serial) + '</span>' : '')}${kv('Процессор', esc(r.cpuName || '') + (r.cores ? ' · ' + r.cores + ' лог. ядер' : ''))}
+      ${kv('Агент', esc(r.agentVersion) + (r.commandsEnabled ? '' : ' <span class="warnc">· команды запрещены</span>'))}${kv('Обновления Windows', r.lastUpdate ? esc(r.lastUpdate) : '')}${r.pendingReboot ? kv('Перезагрузка', '<span class="warnc">ждёт перезагрузки</span>') : ''}
+      ${av ? kv('Антивирус', esc(av.name) + (av.enabled ? '' : ' <span class="errc">выключен</span>') + (av.enabled && !av.realTime ? ' <span class="warnc">без защиты в реальном времени</span>' : '') + (av.sigAgeDays > 3 ? ` <span class="warnc">базы ${av.sigAgeDays} дн</span>` : '')) : ''}</div>`)
+      + card('Ресурсы', `<div class="kv small">${kv('ЦП', Math.round(r.cpu || 0) + '%' + (r.cpuMax ? ' <span class="muted">макс. ' + Math.round(r.cpuMax) + '%</span>' : ''))}${kv('Память', Math.round(r.memPct || 0) + '% · свободно ' + bytes(r.memFree) + ' из ' + bytes(r.memTotal))}
+      ${kv('Загружен', fmtTime(r.bootTime) + ' · работает ' + uptime(r.uptimeSec))}${r.temps && r.temps.length ? kv('Температура', r.temps.map(t => Math.round(t) + '°').join(' ')) : ''}${kv('Отчёт', fmtTime(d.reportAt) + ' <span class="muted">' + ago(d.reportAt) + '</span>')}
+      ${d.fullAt && d.fullAt !== d.reportAt ? kv('Полный отчёт', fmtTime(d.fullAt) + ' <span class="muted">' + ago(d.fullAt) + '</span>') : ''}</div>`)
+      + card('Сеть', `<div class="kv small">${kv('Адреса', '<span class="mono">' + esc((r.ips || []).join(', ') || '—') + '</span>')}${(r.vpns || []).length ? kv('VPN', r.vpns.map(v => esc(v.title || v.kind) + ' <span class="mono">' + esc(v.ip) + '</span>').join('<br>')) : ''}${r.radminIp ? kv('Radmin VPN', '<span class="mono">' + esc(r.radminIp) + '</span>') : ''}
+      ${r.security && r.security.rdp ? kv('Удалённый рабочий стол', r.security.rdp.enabled ? 'включён · порт ' + r.security.rdp.port + (r.security.rdp.nla ? ' · NLA' : ' <span class="warnc">без NLA</span>') : 'выключен') : ''}</div>`) + `</div>`;
+    body += card('Диски', tbl(['Диск', 'ФС', 'Всего', 'Свободно', ''], (r.disks || []).map(x => `<tr><td><b>${esc(x.mount)}</b> <span class="muted">${esc(x.label || '')}</span></td><td class="small">${esc(x.fs || '')}</td><td class="small">${bytes(x.total)}</td><td class="small">${bytes(x.free)}</td>
+      <td class="small ${x.freePct < 10 ? 'errc' : x.freePct < 20 ? 'warnc' : ''}">${Math.round(x.freePct)}% свободно</td></tr>`))
+      + tbl(['Физический диск', 'Тип', 'Размер', 'Состояние', 'Темп.', 'Износ'], (r.physDisks || []).map(x => `<tr><td class="small">${esc(x.name)}</td><td class="small">${esc([x.media, x.bus].filter(Boolean).join(' '))}</td><td class="small">${bytes(x.size)}</td>
+      <td class="small ${x.predictFailure || (x.health && x.health !== 'Healthy') ? 'errc' : ''}">${esc(x.predictFailure ? 'предсказан отказ' : x.health || '—')}</td><td class="small">${x.temperature ? x.temperature + '°' : '—'}</td><td class="small">${x.wear ? x.wear + '%' : '—'}</td></tr>`)));
+    body += card('Процессы (больше всего памяти)', tbl(['Процесс', 'Память', 'ЦП'], (r.topProcs || []).map(x => `<tr><td class="small">${esc(x.name)}</td><td class="small">${Math.round(x.memMB)} МБ</td><td class="small">${x.cpu ? Math.round(x.cpu) + '%' : '—'}</td></tr>`)));
+    body += card(`Остановленные службы с автозапуском (${(r.stoppedServices || []).length})`, tbl(['Служба', 'Имя'], (r.stoppedServices || []).map(x => `<tr><td class="small">${esc(x.display || x.name)}</td><td class="small mono muted">${esc(x.name)}</td></tr>`)), (r.stoppedServices || []).length ? 'warn' : '');
+    body += card('Резервные копии', tbl(['Задание', 'Последняя', 'Результат'], (r.backups || []).map(x => `<tr><td class="small">${esc(x.name)}</td><td class="small">${fmtTime(x.last || x.newest)}</td><td class="small ${x.error ? 'errc' : ''}">${esc(x.error || x.result || x.message || '')}</td></tr>`)));
+    body += card('Базы данных', tbl(['База', 'Состояние', 'Данные', 'Полная копия'], (r.databases || []).map(x => `<tr><td class="small">${esc(x.instance ? x.instance + ' / ' : '')}<b>${esc(x.name)}</b></td><td class="small">${esc(x.state || '')}</td><td class="small">${Math.round(x.dataMB || 0)} МБ</td><td class="small">${fmtTime(x.lastFull)}</td></tr>`)));
+    if (r.hyperv && (r.hyperv.vms || []).length) body += card('Виртуальные машины Hyper-V', tbl(['ВМ', 'Состояние', 'ЦП', 'Память'], r.hyperv.vms.map(x => `<tr><td class="small"><b>${esc(x.name)}</b></td><td class="small">${esc(x.state || '')}</td><td class="small">${x.cpu != null ? x.cpu + '%' : '—'}</td><td class="small">${bytes(x.mem)}</td></tr>`)));
+    const sec = r.security;
+    if (sec) {
+      body += card('Безопасность', `<div class="kv small">${kv('Неудачных входов', sec.failedTotal ? '<span class="warnc">' + sec.failedTotal + '</span>' : '0')}${sec.logonAudit === false ? kv('Аудит входа', '<span class="warnc">выключен</span>') : ''}${(sec.admins || []).length ? kv('Администраторы', esc(sec.admins.map(a => a.name).join(', '))) : ''}${(sec.ransom || []).length ? kv('Шифровальщик', '<span class="errc">подозрение: ' + sec.ransom.length + '</span>') : ''}</div>`
+        + tbl(['Последние входы', 'Откуда', 'Тип', 'Когда'], (sec.logons || []).map(x => `<tr><td class="small">${esc(x.user)}</td><td class="small mono">${esc(x.ip || '')}</td><td class="small">${esc(x.type || '')}</td><td class="small">${fmtTime(x.time)}</td></tr>`))
+        + tbl(['Подбор пароля с', 'Попыток', 'Учётные записи', 'Последняя'], (sec.attacks || []).map(x => `<tr><td class="small mono">${esc(x.ip || x.workstation || '')}</td><td class="small errc">${x.count}</td><td class="small">${esc((x.users || []).join(', '))}</td><td class="small">${fmtTime(x.last)}</td></tr>`)));
+    }
+    body += card('События журналов Windows (ошибки и предупреждения)', tbl(['Время', 'Источник', 'Код', 'Сообщение'], (r.events || []).map(x => `<tr><td class="small">${fmtTime(x.time)}</td><td class="small ${x.level === 1 ? 'errc' : 'warnc'}">${esc(x.source)}<div class="muted">${esc(x.log)}</div></td><td class="small">${x.id}</td><td class="small">${esc(x.message)}</td></tr>`)));
+    if ((r.errors || []).length) body += card('Ошибки сбора данных', `<div class="small errc">${r.errors.map(esc).join('<br>')}</div>`, 'err');
+  }
+  const cmds = `<select data-peer-cmd="1" ${p.version && !p.commandsEnabled ? 'disabled title="На этом компьютере запрещены удалённые команды"' : ''}><option value="">Команда…</option>${Object.keys(CMDS).map(k => `<option value="${k}">${esc(CMDS[k])}</option>`).join('')}</select>`;
+  return `<div class="head"><div style="flex:1"><h1>${esc(p.host || (r && r.hostname) || ip)}</h1><div class="small muted"><span class="dot ${s[0]}"></span>${s[1]} · <span class="mono">${esc(ip)}</span>${p.version ? ' · агент ' + esc(p.version) : ''}</div></div>
+    ${cmds}<button class="btn sm" data-reinstall="${esc(ip)}" title="Переустановить агента через сеть">⬇ Переустановить</button><button class="btn sm" id="peer-x" title="Закрыть (Esc)">✕</button></div>${body}`;
+}
+document.addEventListener('keydown', e => { if (e.key === 'Escape' && S.peerIP) closePeer(); });
+$('#peer').addEventListener('click', e => { if (e.target.id === 'peer') closePeer(); });
+
 views.peers = () => {
   const c = S.st.config || {};
   if (!c.relayPort) return `<h1>Агенты сети</h1><div class="card idle"><h2>Этот агент не главный</h2><div class="small muted">Агенты других компьютеров передают данные через главного агента. Сделайте этот агент главным в NetMonitor (страница агента → «Сделать главным агентом»), и здесь появятся агенты сети, команды им и их ошибки. Установить агентов можно на вкладке «Сеть и установка» после этого.</div></div>`;
   const cols = [
     { k: 'st', t: 'Состояние', v: p => peerState(p)[0] === 'ok' ? 2 : peerState(p)[0] === 'idle' ? 1 : 0 },
-    { k: 'host', t: 'Компьютер', v: p => p.host || '' }, { k: 'ip', t: 'Адрес', v: p => p.ip.split('.').map(x => x.padStart(3, '0')).join('.') },
+    { k: 'host', t: 'Компьютер', v: p => p.host || '' }, { k: 'user', t: 'Пользователь', v: p => sessUser(p.sessions) }, { k: 'ip', t: 'Адрес', v: p => p.ip.split('.').map(x => x.padStart(3, '0')).join('.') },
     { k: 'version', t: 'Версия' }, { k: 'lastSeen', t: 'Последний отчёт' }, { k: 'reports', t: 'Отчётов', v: p => p.reports || 0 },
     { k: 'cpu', t: 'ЦП', v: p => p.cpu || 0 }, { k: 'memPct', t: 'Память', v: p => p.memPct || 0 },
     { k: 'minFreePct', t: 'Мин. свободно', v: p => p.minFreeDisk ? p.minFreePct : 999 }, { k: 'stopped', t: 'Остановл. служб', v: p => p.stopped || 0 },
@@ -328,13 +455,13 @@ views.peers = () => {
   const row = p => {
     const s = peerState(p);
     const err = p.lastErr || (p.errors || []).join('; ');
-    return `<tr><td><span class="dot ${s[0]}"></span>${s[1]}</td><td><b>${esc(p.host || '—')}</b>${p.os ? `<div class="small muted">${esc(p.os)}</div>` : ''}${err ? `<div class="small errc">${esc(err)}</div>` : ''}${p.pendingReboot ? '<div class="small warnc">ждёт перезагрузки</div>' : ''}</td>
-      <td class="mono small">${esc(p.ip)}</td><td class="small">${esc(p.version || '—')}</td><td class="small">${fmtTime(p.lastSeen)}<div class="muted">${ago(p.lastSeen)}</div></td><td class="small">${p.reports || 0}</td>
+    return `<tr class="click"><td><span class="dot ${s[0]}"></span>${s[1]}</td><td class="host" data-peer="${esc(p.ip)}" title="Подробно: всё об этом компьютере"><b>${esc(p.host || '—')}</b>${whoLine(p)}${p.os ? `<div class="small muted">${esc(p.os)}</div>` : ''}${err ? `<div class="small errc">${esc(err)}</div>` : ''}${p.pendingReboot ? '<div class="small warnc">ждёт перезагрузки</div>' : ''}</td>
+      <td class="small">${userCell(p)}</td><td class="mono small">${esc(p.ip)}</td><td class="small">${esc(p.version || '—')}</td><td class="small">${fmtTime(p.lastSeen)}<div class="muted">${ago(p.lastSeen)}</div></td><td class="small">${p.reports || 0}</td>
       <td class="small">${p.version ? Math.round(p.cpu || 0) + '%' : '—'}</td><td class="small">${p.version ? Math.round(p.memPct || 0) + '%' : '—'}</td>
       <td class="small ${p.minFreeDisk && p.minFreePct < 10 ? 'errc' : ''}">${p.minFreeDisk ? esc(p.minFreeDisk) + ' ' + Math.round(p.minFreePct) + '%' : '—'}</td>
       <td class="small ${p.stopped ? 'warnc' : ''}">${p.version ? p.stopped || 0 : '—'}</td><td class="small">${uptime(p.uptimeSec)}</td>
       <td><div class="row"><select data-cmd-ip="${esc(p.ip)}" ${p.version && !p.commandsEnabled ? 'disabled title="На этом компьютере запрещены удалённые команды"' : ''}><option value="">Команда…</option>${Object.keys(CMDS).map(k => `<option value="${k}">${esc(CMDS[k])}</option>`).join('')}</select>
-        <button class="btn sm" data-reinstall="${esc(p.ip)}" title="Переустановить агента на этом компьютере через сеть (ADMIN$ и WMI): он снова будет передавать отчёты через этот главный агент">⬇ Переустановить</button></div></td></tr>`;
+        <button class="btn sm" data-reinstall="${esc(p.ip)}" title="Переустановить агента на этом компьютере через сеть (ADMIN$, затем WMI или диспетчер служб): он снова будет передавать отчёты через этот главный агент">⬇ Переустановить</button></div></td></tr>`;
   };
   const cc = commands();
   const ccols = [{ k: 'at', t: 'Время' }, { k: 'host', t: 'Агент', v: x => (x.host || '') + x.ip }, { k: 'action', t: 'Команда', v: x => CMDS[x.action] || x.action },
@@ -349,7 +476,7 @@ views.peers = () => {
   return `<h1>Агенты сети</h1>
     <div class="card"><h2>Компьютеры, которые передают отчёты через этот главный агент</h2>
       ${sortTable('t-peers', cols, peers(), row, S.st.bridgeAlive || S.st.bridge ? 'Пока ни один агент сети не передавал отчёты через этот главный агент. Установите агентов: вкладка «Сеть и установка».' : 'Служба агента не передаёт данные консоли — запустите или перезапустите её на вкладке «Обзор».')}
-      <div class="hint">Команда передаётся агенту с его следующим отчётом (обычно в течение минуты) и выполняется, только если на том компьютере разрешены удалённые команды. Не доставленная за 30 минут команда отменяется. Агент, который молчит или передаёт отчёты не сюда, можно переустановить через сеть — кнопка «⬇ Переустановить» (нужна учётная запись администратора того компьютера).</div></div>
+      <div class="hint">Нажмите на имя компьютера — откроется полная картина по агенту: кто сейчас вошёл в систему, оборудование, диски, сеть, службы, события, безопасность. Команда передаётся агенту с его следующим отчётом (обычно в течение минуты) и выполняется, только если на том компьютере разрешены удалённые команды. Не доставленная за 30 минут команда отменяется. Агент, который молчит или передаёт отчёты не сюда, можно переустановить через сеть — кнопка «⬇ Переустановить» (нужна учётная запись администратора того компьютера).</div></div>
     <div class="card"><h2>Команды из консоли</h2>${sortTable('t-cmds', ccols, cc, crow, 'Команд ещё не было')}</div>`;
 };
 
@@ -378,9 +505,9 @@ views.network = () => {
       <div class="row" style="margin-top:6px"><div style="flex:1;min-width:200px"><label class="f">Учётная запись администратора тех компьютеров</label><input id="i-user" placeholder="DOMAIN\\admin или .\\Администратор" value="${esc(f.user || '')}" autocomplete="off"></div>
         <div style="flex:1;min-width:200px"><label class="f">Пароль (не сохраняется, только на время установки)</label><input id="i-pass" type="password" autocomplete="new-password"></div></div>
       <div class="row" style="margin-top:10px"><button class="btn primary" id="i-go">⬇ Установить / переустановить</button>
-        <span class="small muted">Установщик скачивается с GitHub (подпись проверяется), копируется в ADMIN$ и запускается через WMI. Уже установленный агент обновляется и переключается на этот главный агент. Одновременно — 3 компьютера.</span></div>
+        <span class="small muted">Установщик скачивается с GitHub (подпись проверяется), копируется в ADMIN$ и запускается через WMI, а если WMI закрыт брандмауэром — автоматически через диспетчер служб (как PsExec). Уже установленный агент обновляется и переключается на этот главный агент. Одновременно — 3 компьютера.</span></div>
       ${ins.length ? `<h3>Ход установки</h3>${sortTable('t-inst', icol, ins, irow)}` : ''}
-      <div class="hint">Нужно: на компьютере открыт общий доступ к файлам (порт 445, ADMIN$) и WMI; учётная запись — администратор этого компьютера (локальной учётной записи мешает UAC — используйте доменную или встроенного «Администратора»).</div></div>
+      <div class="hint">Нужно: на компьютере открыт общий доступ к файлам (порт 445, ADMIN$); WMI желателен, но не обязателен; учётная запись — администратор этого компьютера (локальной учётной записи мешает UAC — используйте доменную или встроенного «Администратора»).</div></div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Устройства локальной сети</h2>
       <div class="row">${sc.at ? `<span class="small muted">сканирование ${fmtTime(sc.at)}${sc.nets && sc.nets.length ? ' · ' + esc(sc.nets.join(', ')) : ''}</span>` : ''}<button class="btn sm" id="pick-smb" title="Отметить компьютеры с общим доступом к файлам (порт 445), которые не передают отчёты через этот главный агент">Отметить Windows без агента</button><button class="btn sm primary" id="scan" ${sc.running ? 'disabled' : ''}>${sc.running ? 'Сканирование…' : '⌕ Сканировать сеть'}</button></div></div>
       ${sc.devices.length || sc.running || sc.at ? sortTable('t-scan', cols, sc.devices, row, sc.running ? 'Идёт сканирование (до минуты)…' : 'Устройств не найдено') : '<div class="empty">Нажмите «Сканировать сеть»: консоль найдёт компьютеры и устройства в сетях этого компьютера и покажет, на каких уже есть агент.</div>'}</div>`;
@@ -508,18 +635,8 @@ function bind() {
     if (b.dataset.svc === 'stop' && !confirm('Остановить службу агента? Этот компьютер и агенты сети за ним пропадут из NetMonitor, пока служба не запущена.')) return;
     act(() => api('POST', 'service', { action: b.dataset.svc }));
   });
-  $$('[data-cmd-ip]').forEach(s => s.onchange = async () => {
-    const a = s.value, ip = s.dataset.cmdIp;
-    s.value = '';
-    if (!a) return;
-    let arg = '';
-    if (a.startsWith('service-')) {
-      arg = prompt('Имя службы Windows (как в services.msc → «Имя службы»), например Spooler:', '');
-      if (!arg) return;
-    }
-    if (a === 'reboot' && !confirm('Перезагрузить компьютер ' + ip + ' через 2 минуты? Пользователи увидят предупреждение.')) return;
-    act(() => api('POST', 'peer', { ip, action: a, arg }));
-  });
+  $$('[data-cmd-ip]').forEach(s => s.onchange = () => { const a = s.value; s.value = ''; peerCmd(s.dataset.cmdIp, a); });
+  $$('[data-peer]').forEach(td => td.onclick = () => openPeer(td.dataset.peer));
   $$('[data-cancel]').forEach(b => b.onclick = () => act(() => api('POST', 'peer-cancel', { id: b.dataset.cancel }), 'Команда отменена'));
   $$('[data-reinstall]').forEach(b => b.onclick = () => fix('network', b.dataset.reinstall));
   if ($('#s-check')) $('#s-check').onclick = async () => {

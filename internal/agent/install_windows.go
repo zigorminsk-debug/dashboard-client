@@ -15,6 +15,7 @@ import (
 	"unsafe"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
 var (
@@ -200,4 +201,60 @@ func utf16Encode(s string) string {
 		b[i*2], b[i*2+1] = byte(v), byte(v>>8)
 	}
 	return base64Std(b)
+}
+
+// runSvc starts the installer through the service control manager of target
+// (a temporary service over the SMB session, like PsExec) when WMI is closed
+// by the firewall, and waits for it to end: the copied installer cannot be
+// deleted while it runs (Inno Setup keeps its stub running until the end).
+func (winOps) runSvc(ctx context.Context, target string, cred report.Credential, cmdline string, started func()) error {
+	ipc, _ := syscall.UTF16PtrFromString(`\\` + target + `\IPC$`)
+	user, _ := syscall.UTF16PtrFromString(cred.User)
+	pass, _ := syscall.UTF16PtrFromString(cred.Password)
+	nr := netResource{Type: 0 /* RESOURCETYPE_ANY */, RemoteName: ipc}
+	if rc, _, _ := procWNetAddConnection2W.Call(uintptr(unsafe.Pointer(&nr)), uintptr(unsafe.Pointer(pass)), uintptr(unsafe.Pointer(user)), 0); rc == 0 {
+		defer procWNetCancelConnection.Call(uintptr(unsafe.Pointer(ipc)), 0, 1)
+	}
+	// «start» detaches the installer: the service process (cmd) is stopped by
+	// the service manager in 30 s, the installer keeps running
+	bin := `%SystemRoot%\System32\cmd.exe /c start "" /b ` + cmdline
+	if err := winapi.RemoteRunOnce(target, remoteSvcName, "NetMonitor Agent remote setup", bin); err != nil {
+		return scmInstallErr(err, target)
+	}
+	started()
+	copyPath := filepath.Join(adminShare(target), "Temp", remoteSetupName)
+	for waited := 0; ; waited += 5 {
+		select {
+		case <-ctx.Done():
+			return &installErr{"установка на " + target + " прервана по времени", ""}
+		case <-time.After(5 * time.Second):
+		}
+		if err := os.Remove(copyPath); err == nil || os.IsNotExist(err) {
+			break
+		}
+		if waited >= 900 {
+			return &installErr{"установщик на " + target + " работает дольше 15 минут", "Проверьте компьютер: возможно, установка ждёт перезагрузки или зависла."}
+		}
+	}
+	st, err := winapi.RemoteServiceState(target, ServiceName)
+	if err == nil && st == "not installed" {
+		return &installErr{"установщик на " + target + " завершился, но служба агента не появилась",
+			"Возможно, установщик не запустился или его удалил антивирус. Посмотрите на том компьютере журнал «Система» (служба " + remoteSvcName + ") и установите агента вручную."}
+	}
+	return nil
+}
+
+// scmInstallErr: the failure of the remote service manager in plain words.
+func scmInstallErr(err error, target string) error {
+	se, ok := err.(*winapi.SCMError)
+	if !ok {
+		return &installErr{"установщик не запущен на " + target + ": " + err.Error(), ""}
+	}
+	switch se.Code {
+	case 5:
+		return &installErr{"нет прав администратора на " + target + " (диспетчер служб отказал)", "Нужна учётная запись администратора этого компьютера. Локальные учётные записи, кроме встроенной «Администратор», по сети работают без прав администратора (UAC): используйте доменную учётную запись."}
+	case 1722, 1726, 1753:
+		return &installErr{"компьютер " + target + " не отвечает ни по WMI, ни диспетчеру служб", wmiFirewallHint(target)}
+	}
+	return &installErr{fmt.Sprintf("диспетчер служб %s не запустил установщик (%s)", target, se.Error()), wmiFirewallHint(target)}
 }
