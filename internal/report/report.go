@@ -219,6 +219,11 @@ type Report struct {
 	// console (type 2) and RDP (type 10) events of the Security log, found
 	// since the last read and not yet accepted by NetMonitor.
 	Logons []LogonEvent `json:"logons,omitempty"`
+	// Calls: заявки «позвать администратора» (1.0.49, internal/agent/
+	// assist.go) — the user pressed the common shortcut, typed a text
+	// (optionally with a screenshot from the launcher), not yet accepted
+	// by NetMonitor.
+	Calls []AssistCall `json:"calls,omitempty"`
 	// SessionsOK: this agent reports Sessions (an empty list means nobody).
 	SessionsOK bool `json:"sessionsOk,omitempty"`
 	// WinUpdate: Windows Update — missing updates, the last installation and
@@ -1170,4 +1175,20 @@ type ConsoleEvent struct {
 	At   time.Time `json:"at"`
 	User string    `json:"user,omitempty"` // Windows account that ran the console
 	Text string    `json:"text"`
+}
+
+// AssistCall: one заявка «позвать администратора» (1.0.49, internal/agent/
+// assist.go). The user opens the local page of the agent service through the
+// common shortcut, types a text and sends it; the launcher that opened the
+// page may add a screenshot (JPEG, base64, capped by the agent). Nonce is
+// the dedup key: the report can be delivered again after a lost reply, the
+// server shows the заявка once.
+type AssistCall struct {
+	Time  time.Time `json:"time"`
+	User  string    `json:"user,omitempty"` // Windows account of the session
+	Text  string    `json:"text,omitempty"`
+	Shot  string    `json:"shot,omitempty"` // base64 JPEG
+	ShotW int       `json:"shotW,omitempty"`
+	ShotH int       `json:"shotH,omitempty"`
+	Nonce string    `json:"nonce"`
 }

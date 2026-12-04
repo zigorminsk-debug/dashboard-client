@@ -787,6 +787,23 @@ README, `docs/SECURITY-FINDINGS.md`):
       `POST /api/test/mail`. CSV отчёта и «⤓ Excel (CSV)» собираются одной функцией `inventoryCSV`.
       Тесты `TestSplitMailTo`, `TestMailMessage`, `TestInventoryReport`, `TestInventoryEmail`,
       `TestInventoryCSVSingleSource`.
+- [x] Позвать администратора (пункт 6 плана; `agent/assist*.go`, `agent/assist.html`, `winapi/shot_windows.go`,
+      `admin/calls.go`): общий ярлык «Позвать администратора» на общем рабочем столе и в общем меню «Пуск»
+      (создаёт служба агента, раз — `syncShortcuts`, ключи «common|assist-*» в shortcuts.json, удалённый не
+      восстанавливается, снимается «uninstall»); ярлык запускает `NetMonitorAgent.exe assist` (без прав
+      администратора): снимок экрана через GDI (все мониторы, уменьшение до 1600 px, JPEG до 440 КБ), передача
+      службе под nonce, страница заявки в браузере. Служба слушает 127.0.0.1:12787–12796 (первый свободный):
+      `GET /ping` (запускач ищет), `GET /` (страница, CSP), `GET /info?n=`, `POST /stage` (снимок ≤600 КБ base64,
+      ≤8 в памяти, 15 мин), `POST /call` (текст ≤500 знаков, антиспам 3 мин, очередь `assist.json` ≤10 заявок /
+      1,5 МБ снимков) → `Report.Calls` + будка `as.Wake` (отчёт сразу). Сервер (`assistCallsLocked`): тревога
+      warning «Позвать администратора: …» + инцидент + журнал, дедуп по «агент/nonce» (`callSeen`), снимок в
+      памяти `callShots` (7 дней, не в резервной копии), `IgnorePause` — заявка видна при обслуживании клиента;
+      напоминание в Telegram через 15 мин без реакции (`callRemindLocked` в alertLoop, поле `RemindAt`); кнопки
+      карточки тревоги: «💬 Ответить на экране» (msgModalClient) и «✅ Выполнено» (`POST /api/calls/close`),
+      снимок — `GET /api/agents/<id>/calls/<nonce>/shot`. Запись A-38 в SECURITY-FINDINGS. Тесты
+      `TestAssistStageAndCall`, `TestAssistTextAndCooldown`, `TestAssistStageLimits`, `TestAssistQueueTrim`,
+      `TestAssistServeHTTP`, `TestAssistLoopBind`, `TestAssistRunAssistNoService`, `TestAssistSanitize`,
+      `TestAssistShotOK`, `TestAssistCalls`, `TestAssistCallsPauseAndShot`, `TestAssistCallReminder`.
 
 План владельца «Делай всё по порядку» (12 пунктов, 2026-12-04), выполняется в этой ветке по порядку:
 - [x] 1. **Устаревшие ОС и план модернизации** (`modernize.go`): срок поддержки Windows по сборке и редакции
@@ -822,7 +839,7 @@ README, `docs/SECURITY-FINDINGS.md`):
     «…»» в Ctrl+K;
   - тесты `TestParseSWScan`, `TestSWMonitorAttachAck`, `TestSoftwareBannedAndActivation`, `TestSoftwareAPI`,
     `TestSWLists`; jsdom: карточка, страница и поиск, экранирование.
-- [ ] 4. История входов. - [ ] 5. Сообщение пользователям. - [ ] 6. Кнопка «Позвать администратора».
+- [x] 4. История входов. - [x] 5. Сообщение пользователям. - [x] 6. Кнопка «Позвать администратора» (см. ниже).
 - [ ] 7. Учёт времени и акт. - [ ] 8. Внешнее сканирование портов. - [ ] 9. Проверки домена.
 - [ ] 10. Сертификаты в хранилищах Windows → «Сроки». - [ ] 11. Автодействия по правилам. - [ ] 12. Лицензия ESXi → «Сроки».
 

@@ -1,0 +1,130 @@
+<!doctype html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Позвать администратора</title>
+<style>
+:root {
+  --bg: #0d141d; --bg2: #121b26; --card: #16212e; --card2: #1b2837; --line: #253446;
+  --text: #e3ebf3; --muted: #8a9bb0; --accent: #2ee8a5; --on-accent: #062a1d;
+}
+body.light {
+  --bg: #eef2f6; --bg2: #e4eaf1; --card: #ffffff; --card2: #f5f8fb; --line: #d8e0e9;
+  --text: #17212c; --muted: #637387; --accent: #19c98c; --on-accent: #04261a;
+}
+* { box-sizing: border-box; }
+html, body { margin: 0; min-height: 100%; }
+body { background: var(--bg); color: var(--text); font: 15px/1.5 "Segoe UI", system-ui, -apple-system, Roboto, Arial, sans-serif;
+  display: flex; align-items: flex-start; justify-content: center; padding: 6vh 16px 40px; }
+.wrap { width: 100%; max-width: 560px; }
+h1 { font-size: 22px; margin: 0 0 6px; font-weight: 600; }
+.sub { color: var(--muted); margin: 0 0 18px; }
+.card { background: var(--card); border: 1px solid var(--line); border-radius: 10px; padding: 18px 20px; }
+label.f { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 13px; }
+textarea { width: 100%; background: var(--bg2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 12px; font: inherit; resize: vertical; }
+textarea:focus { outline: none; border-color: var(--accent); }
+.check { display: flex; gap: 8px; align-items: center; margin: 12px 0 2px; }
+.check input { width: 17px; height: 17px; accent-color: var(--accent); }
+.row { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 14px; }
+.btn { background: var(--card2); color: var(--text); border: 1px solid var(--line); border-radius: 8px;
+  padding: 8px 16px; cursor: pointer; font: inherit; }
+.btn:hover { border-color: var(--accent); }
+.btn.primary { background: var(--accent); color: var(--on-accent); border-color: var(--accent); font-weight: 600; }
+.btn:disabled { opacity: .5; cursor: default; }
+.small { font-size: 12.5px; color: var(--muted); }
+.ok-box, .err-box { border-radius: 8px; padding: 12px 14px; margin-top: 14px; font-size: 14px; }
+.ok-box { background: rgba(46,232,165,.08); border: 1px solid var(--accent); }
+.err-box { background: rgba(229,72,77,.08); border: 1px solid #e5484d; }
+.hidden { display: none; }
+.foot { margin-top: 14px; }
+</style>
+</head>
+<body>
+<div class="wrap">
+  <h1>🔔 Позвать администратора</h1>
+  <p class="sub">Сообщение и снимок экрана уйдут в NetMonitor — администратор получит уведомление.</p>
+  <div class="card">
+    <div id="form">
+      <label class="f" for="text">Что случилось?</label>
+      <textarea id="text" rows="5" maxlength="500" placeholder="Например: не печатает принтер, не открывается 1С, пропал интернет…"></textarea>
+      <div class="check" id="shot-row">
+        <input type="checkbox" id="shot" checked>
+        <span>Приложить снимок экрана<span id="shot-state"></span></span>
+      </div>
+      <div class="row">
+        <span class="small" id="left"></span>
+        <button class="btn primary" id="send">Позвать</button>
+      </div>
+      <div class="err-box hidden" id="err"></div>
+    </div>
+    <div id="done" class="hidden">
+      <div class="ok-box">Заявка отправлена <b id="at"></b>. Администратор получил уведомление — при необходимости вам покажут сообщение прямо на экране.</div>
+      <p class="small">Если ответа долго нет, позвоните администратору. Повторно позвать можно через несколько минут.</p>
+      <div class="row foot"><button class="btn" id="again">Позвать ещё раз</button></div>
+    </div>
+  </div>
+</div>
+<script>
+(function () {
+  var nonce = (new URLSearchParams(location.search).get('n') || '').replace(/[^0-9a-f]/g, '');
+  if (document.cookie.indexOf('nm_light=1') >= 0) document.body.classList.add('light');
+  var ta = document.getElementById('text'), left = document.getElementById('left');
+  if (!/^[0-9a-f]{8,64}$/.test(nonce)) {
+    ta.disabled = true;
+    document.getElementById('send').disabled = true;
+    var e = document.getElementById('err');
+    e.textContent = 'Эта страница открывается ярлыком «Позвать администратора». Найдите его на рабочем столе или в меню «Пуск».';
+    e.classList.remove('hidden');
+    return;
+  }
+  var upd = function () { left.textContent = ta.value.length + ' / 500'; };
+  ta.addEventListener('input', upd); upd();
+  ta.focus();
+  fetch('/info?n=' + encodeURIComponent(nonce), { headers: { 'X-NetMonitor-Assist': '1' } })
+    .then(function (r) { return r.json(); })
+    .then(function (d) {
+      if (!d.shot) {
+        document.getElementById('shot').checked = false;
+        document.getElementById('shot-row').style.display = 'none';
+        var s = document.getElementById('shot-state');
+        s.textContent = ' (снимок не готов — заявка уйдёт без него)';
+      } else {
+        document.getElementById('shot-state').textContent = ' (готов, ' + d.at + ')';
+      }
+    })
+    .catch(function () {
+      document.getElementById('shot').checked = false;
+      document.getElementById('shot-row').style.display = 'none';
+    });
+  var err = function (m) {
+    var e = document.getElementById('err');
+    e.textContent = m;
+    e.classList.remove('hidden');
+  };
+  document.getElementById('send').onclick = function () {
+    var b = this, text = ta.value.trim();
+    document.getElementById('err').classList.add('hidden');
+    if (!text) { ta.focus(); err('Опишите, что случилось — без текста заявку не отправить.'); return; }
+    b.disabled = true;
+    fetch('/call', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-NetMonitor-Assist': '1' },
+      body: JSON.stringify({ nonce: nonce, text: text, attach: document.getElementById('shot').checked })
+    }).then(function (r) {
+      return r.json().then(function (d) { return { code: r.status, d: d }; });
+    }).then(function (res) {
+      if (res.code !== 200) { err(res.d && res.d.error || ('Код ' + res.code)); b.disabled = false; return; }
+      document.getElementById('at').textContent = res.d.at || '';
+      document.getElementById('form').classList.add('hidden');
+      document.getElementById('done').classList.remove('hidden');
+    }).catch(function (e) { err('Служба агента не отвечает: ' + e); b.disabled = false; });
+  };
+  document.getElementById('again').onclick = function () {
+    location.href = '/';
+  };
+})();
+</script>
+</body>
+</html>

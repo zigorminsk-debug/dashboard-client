@@ -1370,19 +1370,24 @@ function alertHTML(a, opt) {
       ${cv.phone ? `<span>📞 <a href="tel:${esc(cv.phone.replace(/[^+\d]/g, ''))}">${esc(cv.phone)}</a> <span class="copy" data-copy="${esc(cv.phone)}">копировать</span></span>` : ''}</div>` : '';
   const qa = opt.full && a.active && host ? quickActions(host) : '';
   const rb = a.active && typeof runbookHTML === 'function' ? runbookHTML(a) : '';
-  return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
+  const shotURL = a.callShot && a.agentId && a.callNonce ? '/api/agents/' + encodeURIComponent(a.agentId) + '/calls/' + encodeURIComponent(a.callNonce) + '/shot' : '';
+  const isCall = (a.key || '').startsWith('call:');
+  return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}${isCall ? ' call' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
     <div>${alIcon(a)}</div>
     <div class="grow"><div class="t">${esc(a.title)}</div><div class="small">${esc(a.message)}</div>
       <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${sn ? ' · <span class="badge work">⏰ отложено до ' + fmtTime(a.snoozeUntil) + '</span>' : a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
       ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
       ${help}
+      ${shotURL ? `<a class="call-shot" href="${esc(shotURL)}" target="_blank" rel="noopener" title="Открыть снимок экрана целиком"><img src="${esc(shotURL)}" loading="lazy" alt="Снимок экрана пользователя"></a>` : ''}
       ${a.diag ? diagSummary(a.diag, a.hostId) : ''}
       ${rb}
       ${qa ? `<div class="row al-qa">${qa}</div>` : ''}
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано">💬</button>` : ''}
+    ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
+    ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
     ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
     ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
@@ -1479,6 +1484,8 @@ function bindAlerts(root) {
   $$(root + ' [data-untake]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'untake', { id: b.dataset.untake }), 'Тревога снова новая — её увидят другие администраторы').then(poll); });
   $$(root + ' [data-snooze]').forEach(b => b.onclick = e => { e.stopPropagation(); snoozeMenu([b.dataset.snooze]); });
   $$(root + ' [data-pause1h]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', `clients/${b.dataset.pause1h}/pause`, { paused: true, minutes: 60 }), `«${b.dataset.cname}»: обслуживание на 1 час`).then(poll); });
+  $$(root + ' [data-call-msg]').forEach(b => b.onclick = e => { e.stopPropagation(); msgModalClient({ id: b.dataset.callMsg, name: b.dataset.cname || 'клиент' }); });
+  $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {

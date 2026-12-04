@@ -21,13 +21,15 @@ func TestSyncShortcuts(t *testing.T) {
 	known := map[string]bool{admin: true, user: true} // the domain controller is unreachable
 	common := filepath.Join(dir, "all", ConsoleShortcutName)
 	files[common] = "1.0.43 installer"
+	pub := filepath.Join(dir, "public") // общий рабочий стол и меню «Пуск»
 	shortcuts = shortcutOps{
-		supported: true,
-		users:     func() []string { return logged },
-		folder:    func(sid, kind string) string { return filepath.Join(dir, sid, kind) },
-		isAdmin:   func(sid string) (bool, bool) { return admins[sid], known[sid] },
-		common:    func() []string { return []string{common} },
-		exe:       func() (string, error) { return `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe`, nil },
+		supported:    true,
+		users:        func() []string { return logged },
+		folder:       func(sid, kind string) string { return filepath.Join(dir, sid, kind) },
+		isAdmin:      func(sid string) (bool, bool) { return admins[sid], known[sid] },
+		common:       func() []string { return []string{common} },
+		commonFolder: func(kind string) string { return filepath.Join(pub, kind) },
+		exe:          func() (string, error) { return `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe`, nil },
 		create: func(lnk, target, args, desc string) error {
 			files[lnk] = target + " " + args
 			return nil
@@ -39,14 +41,27 @@ func TestSyncShortcuts(t *testing.T) {
 	lnk := func(sid, kind string) string { return filepath.Join(dir, sid, kind, ConsoleShortcutName) }
 	has := func(sid, kind string) bool { _, ok := files[lnk(sid, kind)]; return ok }
 
-	// an ordinary agent: the Start menu of the administrator only, the common shortcut is gone
+	assistDesk := filepath.Join(pub, scAssistDesk, AssistShortcutName)
+	assistMenu := filepath.Join(pub, scAssistMenu, AssistShortcutName)
+	// an ordinary agent: the Start menu of the administrator only, the common
+	// installer shortcut is gone, the assist shortcut appears for everyone
 	syncShortcuts(false)
-	if len(files) != 1 || files[lnk(admin, scMenu)] != `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe console` {
+	if len(files) != 3 || files[lnk(admin, scMenu)] != `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe console` {
 		t.Fatalf("plain agent: %v", files)
 	}
+	if files[assistDesk] != `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe assist` || files[assistMenu] != files[assistDesk] {
+		t.Fatalf("assist shortcuts: %v", files)
+	}
+	// the assist shortcut is created once: a deleted one is not put back
+	delete(files, assistMenu)
+	syncShortcuts(false)
+	if _, ok := files[assistMenu]; ok {
+		t.Fatal("a deleted assist shortcut was recreated")
+	}
+	files[assistMenu] = `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe assist`
 	// the main agent: also the desktop of the administrator
 	syncShortcuts(true)
-	if len(files) != 2 || !has(admin, scDesk) || has(user, scDesk) || has(user, scMenu) {
+	if len(files) != 4 || !has(admin, scDesk) || has(user, scDesk) || has(user, scMenu) {
 		t.Fatalf("main agent: %v", files)
 	}
 	// a shortcut the administrator deleted is not put back

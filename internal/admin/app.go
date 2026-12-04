@@ -100,6 +100,11 @@ type App struct {
 	// consoleSeen: IDs of the local console events already in the journal
 	// (an event is sent again when the reply to its report was lost)
 	consoleSeen map[string]time.Time
+	// callSeen: nonce of the «позвать администратора» заявки already in the
+	// journal (the report can be delivered again), callShots: their
+	// screenshots (calls.go, kept until закрытия заявки or 7 days).
+	callSeen  map[string]time.Time
+	callShots map[string][]byte
 
 	status   map[string]*HostStatus // by host ID
 	alerts   []*Alert

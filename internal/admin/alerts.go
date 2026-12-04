@@ -38,6 +38,14 @@ type Alert struct {
 	// SnoozeUntil: «Отложить» (1.0.43) — the alert is acknowledged until this
 	// time, then it becomes new again (siren, escalation).
 	SnoozeUntil *time.Time `json:"snoozeUntil,omitempty"`
+	// RemindAt: a «позвать администратора» (1.0.49) — the time of the one
+	// Telegram reminder sent after 15 minutes without a reaction.
+	RemindAt *time.Time `json:"remindAt,omitempty"`
+	// CallUser, CallNonce, CallShot: the user, the dedup key and whether a
+	// screenshot is kept for this заявка (calls.go, GET …/calls/<nonce>/shot).
+	CallUser  string `json:"callUser,omitempty"`
+	CallNonce string `json:"callNonce,omitempty"`
+	CallShot  bool   `json:"callShot,omitempty"`
 	// Escalation (oncall.go): the level reached and the personal chats that
 	// got messages (they also get «взял в работу» and the recovery).
 	Esc      int      `json:"esc,omitempty"`
@@ -48,6 +56,9 @@ type alertSpec struct {
 	Key, ClientID, HostID, AgentID string
 	Severity, Title, Message       string
 	OneShot                        bool
+	// IgnorePause: показать тревогу даже в окне обслуживания клиента
+	// (заявка «позвать администратора» — человек нажал кнопку сам).
+	IgnorePause bool
 }
 
 var (
@@ -78,7 +89,7 @@ func (a *App) raiseLocked(sp alertSpec) {
 	if sp.AgentID != "" && a.alertOffLocked(sp.AgentID, sp.Key) {
 		return // the group is switched off in «Что мониторить» (watchsel.go)
 	}
-	if sp.ClientID != "" {
+	if sp.ClientID != "" && !sp.IgnorePause {
 		if c := a.findClient(sp.ClientID); c != nil && c.IsPaused(time.Now()) {
 			return
 		}
@@ -312,6 +323,7 @@ func (a *App) alertLoop() {
 		a.checkAgentsOfflineLocked()
 		a.snoozeTickLocked(time.Now())
 		a.escalationTickLocked(time.Now())
+		a.callRemindLocked(time.Now()) // напоминание по заявке «позвать администратора»
 		// automatically end expired maintenance windows
 		now := time.Now()
 		for _, c := range a.data.Clients {

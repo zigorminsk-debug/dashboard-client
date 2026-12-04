@@ -256,6 +256,10 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 		a.consoleEventsLocked(rec, r.ConsoleEvents, now)
 		r.ConsoleEvents = nil // in the journal; not kept in the stored report
 	}
+	if len(r.Calls) > 0 {
+		a.assistCallsLocked(rec, r.Calls, now)
+		r.Calls = nil // в журнале и тревоге; в сохранённом отчёте не хранится
+	}
 	a.mergeLogonsLocked(rec, r, now)
 	if !r.OfflineSince.IsZero() && r.FailedSends > 0 && a.standby == nil {
 		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",

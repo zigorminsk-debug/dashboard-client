@@ -277,6 +277,21 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		readJSON(r, &req)
 		a.Ack(req.ID)
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "calls/close" && m == "POST":
+		// «✅ Выполнено» в заявке «позвать администратора» (calls.go)
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		if req.ID == "" {
+			writeErr(w, 400, "не указана заявка")
+			return
+		}
+		if !a.CloseCall(req.ID) {
+			writeErr(w, 404, "активная заявка не найдена")
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
 	case p == "backupjobs" && m == "GET":
 		a.apiBackupJobs(w, r)
 	case p == "backupjobs/ignore" && m == "POST":
@@ -308,6 +323,9 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiGetAgent(w, seg[1])
 	case len(seg) == 2 && seg[0] == "agents" && m == "DELETE":
 		a.apiDeleteAgent(w, seg[1])
+	case len(seg) == 5 && seg[0] == "agents" && seg[2] == "calls" && seg[4] == "shot" && m == "GET":
+		// снимок экрана из заявки «позвать администратора» (calls.go)
+		a.apiCallShot(w, seg[1], seg[3])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "vm-off" && m == "POST":
 		a.apiVMOff(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "assign" && m == "POST":

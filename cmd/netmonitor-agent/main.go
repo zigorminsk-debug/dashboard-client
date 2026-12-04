@@ -47,6 +47,9 @@ const usage = `NetMonitor Agent %s
   NetMonitorAgent.exe seclog    [--days 7] [--all] [--min warning] [--csv ФАЙЛ]
                                 журнал уведомлений безопасности этого сервера
                                 (--all — вместе со скрытыми фильтрами; нужны права администратора)
+  NetMonitorAgent.exe assist    «Позвать администратора»: ярлык пользователя —
+                                открывает страницу заявки (текст + снимок экрана уходят
+                                в NetMonitor); запускается ярлыком, права администратора не нужны
 
 АДРЕС — адрес компьютера администратора, например https://26.10.20.30:8766
 (можно указать IP этого компьютера в VPN: Radmin VPN, WireGuard, OpenVPN,
@@ -210,6 +213,13 @@ func main() {
 		check(agent.RunConsole(agent.ConsoleOptions{Listen: fmt.Sprintf("127.0.0.1:%d", *port), OpenBrowser: !*noBrowser, Out: os.Stdout}, stop))
 	case "seclog", "journal":
 		printSecLog(args)
+	case "assist":
+		// «Позвать администратора» (assist.go): ярлык пользователя —
+		// снимок экрана и страница заявки; никаких прав администратора
+		agent.SetupLog(false)
+		check(agent.RunAssist(os.Stdout, func(title, text string) {
+			winapi.MessageBox(title, text, winapi.MbIconWarning|winapi.MbSetForeground|winapi.MbTopMost)
+		}))
 	case "version", "--version", "-v":
 		fmt.Println("NetMonitor Agent", version.Version, version.Variant)
 	default:
