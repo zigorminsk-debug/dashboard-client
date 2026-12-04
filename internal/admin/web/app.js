@@ -24,7 +24,7 @@ function vpnUp(h) {
   if (h.vpnAdapter) return ads.some(a => a.name.toLowerCase() === h.vpnAdapter.toLowerCase());
   return ads.some(a => a.kind === h.vpn);
 }
-const STATE = { up: 'Доступен', down: 'Недоступен', unknown: 'Проверка…', paused: 'Обслуживание', disabled: 'Отключён' };
+const STATE = { up: 'Доступен', down: 'Недоступен', unknown: 'Проверка…', paused: 'Обслуживание', disabled: 'Отключён', off: 'Выключен (рабочий компьютер — это нормально)' };
 const SEV = { critical: 'СБОЙ', warning: 'ПРЕДУПР.', info: 'ИНФО', ok: 'ОК' };
 // One scheme in all views (1.0.43): 🔴 a new accident (nobody acknowledged it),
 // 🟠 an accident in work (acknowledged, taken or snoozed), 🟡 a warning.
@@ -446,7 +446,13 @@ function hostProblem(h, alertHosts) {
   if (['paused', 'disabled'].includes(st.state)) return false;
   return st.state === 'down' || st.fails > 0 || !!st.lastError || alertHosts.has(h.id);
 }
-const agentProblem = a => !a.online || (a.diskMinPct != null && a.diskMinPct < 20) || a.cpu > 90 || a.mem > 92;
+// A workstation (a.pc, pcrole.go, 1.0.48) may be switched off: grey, not an
+// accident; silent longer than «pcStaleDays» — «давно не на связи».
+const agDot = a => stateDot(a.online ? 'up' : a.pc ? 'off' : 'down');
+const agOffBadge = a => a.online || !a.pc ? '' : a.stale
+  ? ` <span class="badge warn" title="Рабочий компьютер не выходил на связь ${esc(String(a.offDays))} дн. — дольше порога в Настройках («Рабочий компьютер давно не на связи, дней»). Проверьте, не сломан ли он, не заменён ли и не переустановлена ли Windows без агента. Список — «Инвентаризация» → «Давно не на связи».">давно не на связи: ${esc(String(a.offDays))} дн.</span>`
+  : ' <span class="badge" title="Рабочий компьютер выключен или не на связи — это нормально, тревоги нет. Если компьютер — сервер, укажите это: страница агента → «⚙ Что мониторить» → «Тип компьютера».">выключен</span>';
+const agentProblem = a => (!a.online && !a.pc) || (a.diskMinPct != null && a.diskMinPct < 20) || a.cpu > 90 || a.mem > 92;
 
 // Dashboard card: the router (main node) first and only the hosts with problems;
 // everything that works is folded into one line of dots. Click opens the client.
@@ -476,7 +482,7 @@ function clientCard(c, s) {
   const folded = new Set([...behindDown, ...Object.values(noVpn).flat()].map(h => h.id));
   const rest = ordered.filter(h => !shown.has(h.id) && !folded.has(h.id));
   const agents = clientAgents(c.id);
-  const agentRow = a => `<div class="hrow go" data-go="#/agent/${esc(a.id)}" title="Открыть сервер">${stateDot(a.online ? 'up' : 'down')}<span class="ic">⛁</span><span class="nm">${esc(a.hostname)}${a.online ? '' : ' <span class="small" style="color:var(--err)">агент не на связи</span>'}</span>
+  const agentRow = a => `<div class="hrow go" data-go="#/agent/${esc(a.id)}" title="Открыть сервер">${agDot(a)}<span class="ic">⛁</span><span class="nm">${esc(a.hostname)}${a.online ? '' : a.pc ? agOffBadge(a) : ' <span class="small" style="color:var(--err)">агент не на связи</span>'}</span>
       <span class="metric">ЦП<b>${pct(a.cpu)}</b></span><span class="metric">ОЗУ<b>${pct(a.mem)}</b></span><span class="metric">${esc(a.diskMin || 'диск')}<b style="color:${a.diskMinPct < 10 ? 'var(--err)' : a.diskMinPct < 20 ? 'var(--warn)' : 'inherit'}">${pct(a.diskMinPct)}</b></span></div>`;
   const badAgents = agents.filter(agentProblem), okAgents = agents.length - badAgents.length;
   // summary of what is fine
@@ -991,7 +997,7 @@ function hostAgentHTML(h) {
   return `<div class="hi-agent" id="hi-agent" data-agent="${esc(a.id)}">
     <div class="row"><h3 class="grow" style="margin:0">⛁ Сервер с агентом: ${esc(a.hostname)}</h3>
       <a class="btn sm primary" href="#/agent/${esc(a.id)}">Открыть сервер →</a></div>
-    <div class="small ${a.online ? 'muted' : 'errc'}">${a.online ? 'на связи' : 'агент не на связи с ' + fmtTime(a.lastSeen)}${a.os ? ' · ' + esc(a.os) : ''}${a.version ? ' · агент ' + esc(a.version) : ''}${a.uptime ? ' · работает ' + dur(a.uptime) : ''}${a.pendingReboot ? ' · <span class="warnc">требуется перезагрузка</span>' : ''}</div>
+    <div class="small ${a.online || a.pc ? 'muted' : 'errc'}">${a.online ? 'на связи' : (a.pc ? 'выключен, не на связи с ' : 'агент не на связи с ') + fmtTime(a.lastSeen)}${a.os ? ' · ' + esc(a.os) : ''}${a.version ? ' · агент ' + esc(a.version) : ''}${a.uptime ? ' · работает ' + dur(a.uptime) : ''}${a.pendingReboot ? ' · <span class="warnc">требуется перезагрузка</span>' : ''}</div>
     <div class="hi-ag-tiles"><div><b>${pct(a.cpu)}</b><span>ЦП</span></div><div><b>${pct(a.mem)}</b><span>ОЗУ</span></div>
       <div><b class="${diskC}">${a.diskMinPct != null ? pct(a.diskMinPct) : '—'}</b><span>свободно ${esc(a.diskMin || 'на диске')}</span></div>
       <div><b class="${a.problems ? 'errc' : ''}">${a.problems || 0}</b><span>проблем</span></div></div>
@@ -1274,7 +1280,7 @@ function sessCard(r, a, sm) {
 function agentTable(agents, withClient) {
   const ids = new Set(agents.map(a => a.id)), kids = {};
   agents.forEach(a => { if (a.parent && a.parent !== a.id && ids.has(a.parent)) (kids[a.parent] = kids[a.parent] || []).push(a); });
-  const bad = a => !a.online || a.problems > 0 || (a.hwState && HWB[a.hwState] && HWB[a.hwState] !== 'ok');
+  const bad = a => (!a.online && !a.pc) || a.problems > 0 || (a.hwState && HWB[a.hwState] && HWB[a.hwState] !== 'ok');
   const row = (a, kind) => {
     const ks = kids[a.id] || [], open = AG_OPEN.has(a.id), nBad = ks.filter(bad).length;
     const tog = kind === 'main' ? `<span class="ag-tog${open ? ' open' : ''}">▸</span>` : '';
@@ -1282,8 +1288,8 @@ function agentTable(agents, withClient) {
       : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.viaRelay ? ' <span class="small muted">через главного агента</span>' : a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
     const sum = kind === 'main' ? ` <span class="badge ${nBad ? 'err' : 'muted'} ag-cnt" title="Оборудование и Zabbix-узлы этого клиента, которые показываются под этим агентом. Щёлкните строку, чтобы ${open ? 'свернуть' : 'развернуть'}">${open ? '▾' : '▸'} за ним: ${ks.length}${nBad ? ` · с проблемами: ${nBad}` : ''}</span>` : '';
     const cls = kind === 'main' ? 'clickable ag-main' : kind === 'kid' ? `clickable ag-kid${AG_OPEN.has(a.parent) ? '' : ' ag-hid'}` : 'clickable';
-    return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td data-sort="${a.online ? (bad(a) ? 1 : 2) : 0}">${tog}${stateDot(a.online ? 'up' : 'down')}</td>
-      <td>${name}${sum}<div class="small muted">${esc(a.remoteAddr)}</div>${(a.users || []).length ? `<div class="small" title="Сейчас в системе (вход за компьютером или по удалённому рабочему столу)">👤 ${esc(a.users.join(', '))}</div>` : ''}${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.namesake ? ` <span class="badge warn" title="У этого клиента есть ещё один компьютер с таким же именем (адрес ${esc(a.namesake)}). Обычно один из них — одноимённый сервер другого клиента: назначьте ему правильного клиента в колонке «Клиент». Устройства, которые он нашёл, уйдут из списка «Устройства» этого клиента.">⚠ одноимённый</span>` : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
+    return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td data-sort="${a.online ? (bad(a) ? 1 : 2) : a.pc ? (a.stale ? 1 : 3) : 0}">${tog}${agDot(a)}</td>
+      <td>${name}${agOffBadge(a)}${sum}<div class="small muted">${esc(a.remoteAddr)}</div>${(a.users || []).length ? `<div class="small" title="Сейчас в системе (вход за компьютером или по удалённому рабочему столу)">👤 ${esc(a.users.join(', '))}</div>` : ''}${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.namesake ? ` <span class="badge warn" title="У этого клиента есть ещё один компьютер с таким же именем (адрес ${esc(a.namesake)}). Обычно один из них — одноимённый сервер другого клиента: назначьте ему правильного клиента в колонке «Клиент». Устройства, которые он нашёл, уйдут из списка «Устройства» этого клиента.">⚠ одноимённый</span>` : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
       ${withClient ? `<td>${a.source ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
       ${a.source === 'hardware' ? '<td class="muted">—</td><td class="muted">—</td>' : `<td data-sort="${a.cpu ?? ''}"><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
@@ -1776,7 +1782,7 @@ views.agent = {
     const ck = !a.source && cl ? await clientKey(cl.id) : '';
     if (g !== S.gen) return;
     $('#view').innerHTML = `
-      <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
+      <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${agDot(sm)} ${esc(a.hostname)}</h1>${agOffBadge(sm)}
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
         ${a.source === 'zabbix' ? `<span class="badge info" title="Данные получены от Zabbix-агента сервера${a.via ? ' (опрашивает агент ' + esc(a.via) + ')' : ''}">Zabbix</span>` : ''}
         <span class="grow"></span><span class="muted small">Отчёт: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
@@ -2022,7 +2028,8 @@ const SETTINGS = [
     ['agentTls', 'Шифрование TLS (рекомендуется)', 'bool'],
     ['publicAddress', 'Адрес этого ПК для агентов (белый IP, DNS или IP этого ПК в VPN). Пусто — определить автоматически', 'text'],
     ['agentInterval', 'Интервал отчётов агентов, с', 'number'],
-    ['agentOfflineMin', 'Тревога, если агент молчит дольше, мин', 'number'],
+    ['agentOfflineMin', 'Тревога, если агент сервера молчит дольше, мин', 'number'],
+    ['pcStaleDays', 'Рабочий компьютер давно не на связи, дней (отметка в «Инвентаризации», без тревоги)', 'number'],
   ], 'Установка агента — страница «Агенты» или карточка клиента → «Агент мониторинга» (там же массовая установка по сети). Логины и пароли локальной консоли главных агентов — меню «🛡 Безопасность» → «🔑 Вход в консоль агентов».'],
   ['Пороги серверов: диски, ЦП, память, службы', [
     ['diskWarnPct', 'Предупреждение: свободно на диске меньше, %', 'number'],
@@ -2962,6 +2969,12 @@ function watchModal(a, d, done) {
   };
   modal(`<h2>Что мониторить на «${esc(a.hostname)}»</h2>
     <p class="small muted">Снимите галочки с того, о чём не нужно сообщать. Данные по-прежнему собираются и видны на странице сервера — отключаются только тревоги и уведомления.${a.checksSet ? '' : cl && (cl.checksOff || []).length ? ' Сейчас отмечено по умолчанию из карточки клиента.' : ''}</p>
+    ${a.source ? '' : `<h3>Тип компьютера</h3>
+    <select id="wm-kind" style="max-width:100%">
+      <option value="" ${a.kind ? '' : 'selected'}>Определить автоматически (сейчас — ${d.autoPc ? 'рабочий компьютер' : 'сервер'})</option>
+      <option value="server" ${a.kind === 'server' ? 'selected' : ''}>Сервер — тревога, если агент не на связи</option>
+      <option value="pc" ${a.kind === 'pc' ? 'selected' : ''}>Рабочий компьютер — может быть выключен, тревоги нет</option></select>
+    <p class="small muted" style="margin-top:4px">Рабочий компьютер выключают на ночь и в выходные, поэтому «агент не выходит на связь» для него не тревога: в списках он серый, «выключен». Если он молчит дольше ${esc(String(d.pcStaleDays || 30))} дн. (Настройки → «Подключение агентов»), в «Инвентаризации» появится отметка «давно не на связи». Автоматически сервером считаются Windows Server и главный агент, через которого работают другие.</p>`}
     <h3>Проверки</h3>
     <div class="wm-cats">${cats.map(c => `<label class="chk"><input type="checkbox" data-cat="${c.id}" ${off.has(c.id) ? '' : 'checked'}><span><b>${esc(c.title)}</b><div class="small muted">${esc(c.hint)}</div></span></label>`).join('')}</div>
     <h3 style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">Службы <span class="muted small">(${svcs.length})</span><span class="grow"></span>
@@ -2985,6 +2998,10 @@ function watchModal(a, d, done) {
       sameClient: !!$('#wm-same')?.checked,
     };
     let r;
+    const kind = $('#wm-kind') ? $('#wm-kind').value : null;
+    if (kind !== null && kind !== (a.kind || '')) {
+      try { await api('POST', 'agents/' + a.id + '/kind', { kind }); } catch (e) { toast(e.message, 'err'); return; }
+    }
     try { r = await act(() => api('POST', 'agents/' + a.id + '/checks', body), 'Сохранено'); } catch (e) { return; }
     if (r) { closeModal(); if (r.others) toast('Применено ещё к серверам клиента: ' + r.others); done && done(); }
   };

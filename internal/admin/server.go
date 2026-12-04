@@ -316,6 +316,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAgentRelay(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "disk-rule" && m == "POST":
 		a.apiAgentDiskRule(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "kind" && m == "POST":
+		a.apiAgentKind(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "checks" && m == "POST":
 		a.apiAgentChecks(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "hw-resetpin" && m == "POST":
@@ -518,6 +520,13 @@ type agentSummary struct {
 	// agent (consoleusers.go): ok, wait, old, notls; how many accounts it must keep
 	ConsoleSync   string `json:"consoleSync,omitempty"`
 	ConsoleLogins int    `json:"consoleLogins,omitempty"`
+	// PC: a workstation (pcrole.go) — offline is normal, shown grey; Kind:
+	// chosen by hand ("" auto); OffDays / Stale: silent for days, longer
+	// than Settings.PCStaleDays
+	PC      bool   `json:"pc,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	OffDays int    `json:"offDays,omitempty"`
+	Stale   bool   `json:"stale,omitempty"`
 	// Users: who is logged on to the computer now (agents 1.0.47+): the
 	// active sessions first, a disconnected one marked « (отключён)»
 	Users []string `json:"users,omitempty"`
@@ -654,6 +663,8 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	v.RelayPort, v.Relay = r.RelayPort, relayStateOf(r)
 	v.RelayGlobal = r.RelayPort > 0 && r.ViaGlobalKey
 	v.ConsoleSync, v.ConsoleLogins = a.consoleSyncLocked(r)
+	v.PC, v.Kind = agentIsPC(r), r.Kind
+	v.OffDays, v.Stale = pcStale(r, s, time.Now())
 	if v.Relay != nil && r.Report != nil {
 		v.RelayIPs = a.relayAddrsLocked(r) // the client's LAN first
 		v.RelayIP = lanAddr(r.Report.IPs)
@@ -1447,6 +1458,11 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if s.AgentOfflineMin < 2 {
 		s.AgentOfflineMin = 2
 	}
+	if s.PCStaleDays < 1 {
+		s.PCStaleDays = pcStaleDefault
+	} else if s.PCStaleDays > 365 {
+		s.PCStaleDays = 365
+	}
 	if s.UpdateHours < 1 {
 		s.UpdateHours = 1
 	}
@@ -1497,7 +1513,8 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 		"security": a.secViewLocked(r, a.data.Settings, time.Now()),
 		"osLife":   agentOSLife(r, time.Now()),
 		"swBanned": a.swBannedLocked(r), "activation": activationState(softwareOf(r)),
-		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings)})
+		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings),
+		"autoPc": autoIsPC(r), "pcStaleDays": a.data.Settings.PCStaleDays})
 }
 
 func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {

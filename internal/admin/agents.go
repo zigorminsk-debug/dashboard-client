@@ -44,7 +44,10 @@ type AgentRec struct {
 	MachineID string `json:"machineId,omitempty"`
 	// WUJobSeen: the job of Windows Update (ID:state) already written to the
 	// journal (winupdate.go)
-	WUJobSeen string    `json:"wuJobSeen,omitempty"`
+	WUJobSeen string `json:"wuJobSeen,omitempty"`
+	// Kind: "" — detected automatically, "server" / "pc" — chosen by hand
+	// (pcrole.go): a workstation raises no «не выходит на связь» alert.
+	Kind      string    `json:"kind,omitempty"`
 	DupAt     time.Time `json:"dupAt,omitempty"`
 	DupInfo   string    `json:"dupInfo,omitempty"`
 	peers     []*agentPeer
@@ -601,6 +604,12 @@ func (a *App) checkAgentsOfflineLocked() {
 		}
 		if rec.isHW() {
 			a.checkHWOfflineLocked(rec, limit)
+			continue
+		}
+		if agentIsPC(rec) {
+			// a workstation may be switched off: the inventory shows
+			// «давно не на связи» instead (pcrole.go)
+			a.resolveLocked("agent:"+rec.ID+":offline", "", true)
 			continue
 		}
 		if time.Since(rec.LastSeen) > limit && !wuRebooting(rec, time.Now()) {

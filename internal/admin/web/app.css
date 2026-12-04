@@ -526,7 +526,8 @@ tr.ag-kid td:nth-child(2) { padding-left: 26px; }
 .alert.critical.acked { border-left-color: var(--work); opacity: .85; }
 .rd-stats .work b { color: #ff8c3a; }
 a.tile { color: inherit; text-decoration: none; display: block; }
-a.tile.go:hover { border-color: var(--accent); }
+a.tile.go:hover, div.tile.go:hover { border-color: var(--accent); }
+div.tile.go { cursor: pointer; }
 .flash { animation: hostFlash 2.6s ease-out; }
 /* alerts page */
 .al-sel { display: flex; align-items: flex-start; padding-top: 2px; cursor: pointer; }

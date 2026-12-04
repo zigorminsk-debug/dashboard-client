@@ -167,6 +167,7 @@ func TestRelayAlerts(t *testing.T) {
 	a.mu.Lock()
 	old := time.Now().Add(-time.Hour)
 	buh.LastSeen, dc.LastSeen = old, old
+	buh.Kind = "server" // a workstation raises no offline alert (pcrole.go)
 	a.checkAgentsOfflineLocked()
 	var sev, msg string
 	for _, al := range a.alerts {

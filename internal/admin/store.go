@@ -50,9 +50,12 @@ type Settings struct {
 	CPUWarnPct      float64 `json:"cpuWarnPct"`
 	MemWarnPct      float64 `json:"memWarnPct"`
 	AgentOfflineMin int     `json:"agentOfflineMin"`
-	AlertStoppedSvc bool    `json:"alertStoppedSvc"`
-	AlertCritEvents bool    `json:"alertCritEvents"`
-	IgnoredServices string  `json:"ignoredServices"`
+	// PCStaleDays: a workstation silent this long is «давно не на связи» in
+	// the inventory (pcrole.go)
+	PCStaleDays     int    `json:"pcStaleDays"`
+	AlertStoppedSvc bool   `json:"alertStoppedSvc"`
+	AlertCritEvents bool   `json:"alertCritEvents"`
+	IgnoredServices string `json:"ignoredServices"`
 
 	// Quiet hours: no alarm sound at night (except VIP clients if enabled),
 	// Telegram messages are delivered silently.
@@ -186,7 +189,7 @@ func defaultSettings() Settings {
 		DefaultInterval: 60, DefaultTimeout: 2000, FailThreshold: 3,
 		SoundEnabled: true, SoundOnWarning: false, SoundOnRecovery: true, SoundRepeatMin: 5,
 		NotifyRecovery: true, NotifyWarnings: true,
-		DiskWarnPct: 15, DiskCritPct: 5, CPUWarnPct: 90, MemWarnPct: 92, AgentOfflineMin: 10,
+		DiskWarnPct: 15, DiskCritPct: 5, CPUWarnPct: 90, MemWarnPct: 92, AgentOfflineMin: 10, PCStaleDays: pcStaleDefault,
 		AlertStoppedSvc: true, AlertCritEvents: true,
 		QuietFrom: "23:00", QuietTo: "08:00", QuietVIPSound: true,
 		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12, PrinterLowPct: 10,
@@ -514,6 +517,9 @@ func loadData(dir string) (*dataFile, error) {
 	}
 	if s.AgentOfflineMin < 2 {
 		s.AgentOfflineMin = def.AgentOfflineMin
+	}
+	if s.PCStaleDays < 1 {
+		s.PCStaleDays = def.PCStaleDays
 	}
 	if d.Version < 2 {
 		// settings introduced in data version 2

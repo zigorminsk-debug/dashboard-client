@@ -491,10 +491,15 @@ func (a *App) statusText(daily bool) string {
 			up++
 		}
 	}
-	online := 0
+	online, pcOff, stale := 0, 0, 0
 	for _, r := range a.agents {
 		if now.Sub(r.LastSeen) < time.Duration(a.data.Settings.AgentOfflineMin)*time.Minute {
 			online++
+		} else if agentIsPC(r) {
+			pcOff++ // a switched-off workstation is normal (pcrole.go)
+			if _, st := pcStale(r, a.data.Settings, now); st {
+				stale++
+			}
 		}
 	}
 	al := a.activeAlertsSorted()
@@ -518,6 +523,13 @@ func (a *App) statusText(daily bool) string {
 		fmt.Fprintf(&b, " · на обслуживании: %d", paused)
 	}
 	fmt.Fprintf(&b, "\nАгентов на связи: %d из %d", online, len(a.agents))
+	if pcOff > 0 {
+		fmt.Fprintf(&b, " (рабочих компьютеров выключено: %d", pcOff)
+		if stale > 0 {
+			fmt.Fprintf(&b, ", давно не на связи: %d", stale)
+		}
+		b.WriteString(")")
+	}
 	if sh, ok := a.data.Settings.OnCall.shiftAt(now); ok {
 		fmt.Fprintf(&b, "\n🛡 Дежурит: %s (до %s)", html.EscapeString(sh.Name), ruWeekdays(sh.To.Local().Format("Mon 15:04")))
 	}
