@@ -204,7 +204,7 @@ const UI_ACTIONS = {
   radar: () => { if (typeof Radar !== 'undefined') Radar.show(); }, // radar.js: const Radar
   oncall: () => { location.hash = '#/oncall'; },
   focard: () => setTimeout(() => { const c = $('#fo-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 300),
-  cucard: () => { location.hash = '#/security'; setTimeout(() => { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 400); },
+  cucard: () => { if (location.hash === '#/security/console') { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); } else location.hash = '#/security/console'; },
   open: el => { const u = el.dataset.url || ''; if (u.startsWith('/')) window.open(u, '_blank'); },
 };
 document.addEventListener('click', e => {
@@ -1996,7 +1996,7 @@ const SETTINGS = [
     ['publicAddress', 'Адрес этого ПК для агентов (белый IP, DNS или IP этого ПК в VPN). Пусто — определить автоматически', 'text'],
     ['agentInterval', 'Интервал отчётов агентов, с', 'number'],
     ['agentOfflineMin', 'Тревога, если агент молчит дольше, мин', 'number'],
-  ], 'Установка агента — страница «Агенты» или карточка клиента → «Агент мониторинга» (там же массовая установка по сети).'],
+  ], 'Установка агента — страница «Агенты» или карточка клиента → «Агент мониторинга» (там же массовая установка по сети). Логины и пароли локальной консоли главных агентов — меню «🛡 Безопасность» → «🔑 Вход в консоль агентов».'],
   ['Пороги серверов: диски, ЦП, память, службы', [
     ['diskWarnPct', 'Предупреждение: свободно на диске меньше, %', 'number'],
     ['diskCritPct', 'Сбой: свободно на диске меньше, %', 'number'],
