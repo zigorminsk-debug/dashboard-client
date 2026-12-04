@@ -39,23 +39,25 @@ function secProcState(x) {
   return act.sysmon || (act.procAudit && act.cmdLineAudit) ? 'ok' : 'off';
 }
 views.security = {
-  mount() {
+  mount(arg) {
     const cl = S.st?.clients || [];
-    $('#view').innerHTML = `<div class="toolbar"><h1>🛡 Безопасность</h1><span class="grow"></span><a class="btn" href="#/guide/security">? Как это работает</a></div>
+    $('#view').innerHTML = `<div class="toolbar"><h1>🛡 Безопасность</h1><span class="grow"></span><button class="btn" data-ui="cucard" title="Логины и пароли локальной консоли главных агентов">🔑 Вход в консоль агентов</button><a class="btn" href="#/guide/security">? Как это работает</a></div>
       <div id="sec-alerts"></div>
       <div class="card section sec-main" id="secm-card"><h2>Главные настройки</h2><div id="secm" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">🔑 Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>
       <div class="card section" id="sec-card"><div class="row"><h2 style="margin:0">Серверы</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="sec-bad" ${S.secBad === true ? 'checked' : ''}> только замечания</label></div><div id="sec" class="muted small">Загрузка…</div></div>
       <div class="card section" id="bl-card"><div class="row"><h2 style="margin:0">Чёрный список для MikroTik</h2><span class="grow"></span>
         <select id="bl-client" style="width:auto"><option value="all">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${S.blClient === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         <label class="small" title="Через сколько дней роутер сам удалит адрес (timeout). 0 — не удалять: список обновляется повторным импортом">срок на роутере, дн. <input type="number" id="bl-timeout" min="0" max="3650" value="${S.blTimeout || 0}" style="width:70px"></label></div>
         <div id="bl" class="muted small">Загрузка…</div></div>
-      <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>
       <div class="card section" id="secs-card"><h2>Настройки безопасности</h2><div id="secs" class="muted small">Загрузка…</div></div>`;
     $('#sec-bad').onchange = e => { S.secBad = e.target.checked; this.sec(); };
     $('#bl-client').onchange = e => { S.blClient = e.target.value; this.bl(); };
     $('#bl-timeout').onchange = e => { S.blTimeout = Math.max(0, Math.min(3650, +e.target.value || 0)); this.bl(); };
     this.alerts(); this.form(); this.sec(); this.bl(); this.cu();
+    // #/security/console — straight to the logins of the console (menu button, search, agent page)
+    if (arg === 'console') setTimeout(() => { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
   },
   refresh() { // the settings form is not redrawn while being edited
     this.alerts(); this.sec();
