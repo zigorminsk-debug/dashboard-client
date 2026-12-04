@@ -91,6 +91,8 @@ type relay struct {
 	// the local console (console_bridge.go): the last reports of the agents
 	// behind this one and the console commands that left the queue
 	details map[string]*ConsolePeer
+	full    map[string]*PeerDetail // the full picture (console-peers.json)
+	fullRev int64
 	local   map[string]*ConsoleCmdState
 	cmdMu   sync.Mutex // taking console-cmd-*.json files
 

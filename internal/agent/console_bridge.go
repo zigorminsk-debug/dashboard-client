@@ -36,10 +36,14 @@ import (
 //	                        commands are allowed there)
 //	console-ev-<id>.json    an action made in the console (console → service),
 //	                        sent to the NetMonitor journal with the next report
+//	console-peers.json      the full picture of every agent of the network (its
+//	                        last report, trimmed) — written by the service while
+//	                        a console runs, when something changed (1.0.47)
 
 const (
 	consoleActiveFile = "console-active"
 	consoleStateFile  = "console-state.json"
+	consolePeersFile  = "console-peers.json"
 	consoleCmdPrefix  = "console-cmd-"
 	consoleEvPrefix   = "console-ev-"
 	// consoleCmdTTL: a command not taken by its agent within this time is
@@ -105,6 +109,18 @@ type ConsolePeer struct {
 	CommandsEnabled bool     `json:"commandsEnabled"`
 	Errors          []string `json:"errors"`
 	ReportAt        string   `json:"reportAt,omitempty"`
+	// Sessions: who is logged on there now (agents 1.0.47+, SessionsOK).
+	Sessions   []report.UserSession `json:"sessions"`
+	SessionsOK bool                 `json:"sessionsOk,omitempty"`
+}
+
+// PeerDetail: the full picture of an agent of the network — its last report
+// (a partial report updates the live values of the last full one).
+type PeerDetail struct {
+	IP       string         `json:"ip"`
+	ReportAt time.Time      `json:"reportAt"`
+	FullAt   time.Time      `json:"fullAt,omitempty"`
+	Report   *report.Report `json:"report"`
 }
 
 // ConsoleState: console-state.json.
@@ -135,34 +151,61 @@ type peerReport struct {
 	Partial         bool                   `json:"partial"`
 }
 
+// peerBody: the JSON of a report as the main agent received it (gzip or plain).
+func peerBody(body []byte, gz bool) []byte {
+	if !gz {
+		return body
+	}
+	zr, err := gzip.NewReader(bytes.NewReader(body))
+	if err != nil {
+		return nil
+	}
+	defer zr.Close()
+	b, err := io.ReadAll(io.LimitReader(zr, 64<<20))
+	if err != nil {
+		return nil
+	}
+	return b
+}
+
 // parsePeerReport decodes a report as the main agent received it (gzip or
 // plain JSON); nil when it cannot be read.
 func parsePeerReport(body []byte, gz bool) *peerReport {
-	var rd io.Reader = bytes.NewReader(body)
-	if gz {
-		zr, err := gzip.NewReader(rd)
-		if err != nil {
-			return nil
-		}
-		defer zr.Close()
-		rd = zr
+	b := peerBody(body, gz)
+	if b == nil {
+		return nil
 	}
 	var p peerReport
-	if err := json.NewDecoder(io.LimitReader(rd, 64<<20)).Decode(&p); err != nil {
+	if err := json.Unmarshal(b, &p); err != nil {
 		return nil
 	}
 	return &p
 }
 
-// notePeerReport keeps the summary of the report of ip and takes the results
-// of the console commands from it.
+// notePeerReport keeps the summary and the full picture of the report of ip
+// and takes the results of the console commands from it.
 func (r *relay) notePeerReport(ip string, body []byte, gz bool) {
-	p := parsePeerReport(body, gz)
-	if p == nil {
+	b := peerBody(body, gz)
+	if b == nil {
 		return
 	}
+	var p *peerReport
+	if err := json.Unmarshal(b, &p); err != nil || p == nil {
+		return
+	}
+	// the full report: best effort (a field of another type must not cost the summary)
+	var full *report.Report
+	if json.Unmarshal(b, &full) != nil {
+		full = nil
+	}
+	var sess struct {
+		Sessions   []report.UserSession `json:"sessions"`
+		SessionsOK bool                 `json:"sessionsOk"`
+	}
+	json.Unmarshal(b, &sess)
 	r.mu.Lock()
 	defer r.mu.Unlock()
+	r.noteDetail(ip, full)
 	if r.details == nil {
 		r.details = map[string]*ConsolePeer{}
 	}
@@ -177,6 +220,7 @@ func (r *relay) notePeerReport(ip string, body []byte, gz bool) {
 	d.Host, d.Version, d.MachineID = trimStr(p.Hostname, 100), trimStr(p.AgentVersion, 30), trimStr(p.MachineID, 80)
 	d.CommandsEnabled = p.CommandsEnabled
 	d.ReportAt = time.Now().UTC().Format(time.RFC3339)
+	d.Sessions, d.SessionsOK = trimSessions(sess.Sessions), sess.SessionsOK
 	if !p.Partial {
 		// a partial report has no OS, services or disks: keep the last full one
 		d.OS, d.UptimeSec, d.CPU, d.MemPct, d.PendingReboot = trimStr(p.OS, 120), p.UptimeSec, p.CPU, p.MemPct, p.PendingReboot
@@ -206,6 +250,154 @@ func (r *relay) notePeerReport(ip string, body []byte, gz bool) {
 			log.Printf("Локальная консоль: команда %s на %s (%s): ok=%v %s", c.Action, ip, d.Host, res.OK, trimStr(res.Output, 200))
 		}
 	}
+}
+
+func trimSessions(in []report.UserSession) []report.UserSession {
+	out := []report.UserSession{}
+	for _, x := range in {
+		if len(out) >= 20 {
+			break
+		}
+		x.User, x.Station, x.State, x.Client = trimStr(x.User, 120), trimStr(x.Station, 40), trimStr(x.State, 20), trimStr(x.Client, 80)
+		out = append(out, x)
+	}
+	return out
+}
+
+// noteDetail keeps the full picture of an agent of the network (r.mu held).
+func (r *relay) noteDetail(ip string, rep *report.Report) {
+	if rep == nil {
+		return
+	}
+	if r.full == nil {
+		r.full = map[string]*PeerDetail{}
+	}
+	now := time.Now().UTC()
+	old := r.full[ip]
+	if old == nil && len(r.full) >= relayMaxPeers {
+		r.full = map[string]*PeerDetail{}
+	}
+	d := &PeerDetail{IP: ip, ReportAt: now}
+	var prev *report.Report
+	if old != nil {
+		prev, d.FullAt = old.Report, old.FullAt
+	}
+	d.Report = mergePeerReport(prev, trimPeerReport(rep))
+	if !rep.Partial {
+		d.FullAt = now
+	}
+	r.full[ip] = d
+	r.fullRev++
+}
+
+// mergePeerReport: a partial report (a new agent's first one) brings only the
+// live values — the rest stays from the last full report; parts that come
+// now and then (security, internet, Hyper-V) stay until the next ones.
+func mergePeerReport(prev, rep *report.Report) *report.Report {
+	if prev == nil {
+		return rep
+	}
+	if rep.Partial {
+		m := *prev
+		m.AgentVersion, m.Hostname, m.CollectedAt = rep.AgentVersion, rep.Hostname, rep.CollectedAt
+		m.CPU, m.CPUMax, m.MemTotal, m.MemFree, m.MemPct = rep.CPU, rep.CPUMax, rep.MemTotal, rep.MemFree, rep.MemPct
+		m.UptimeSec, m.BootTime, m.Disks, m.IPs, m.VPNs, m.RadminIP = rep.UptimeSec, rep.BootTime, rep.Disks, rep.IPs, rep.VPNs, rep.RadminIP
+		m.Sessions, m.SessionsOK, m.CommandsEnabled, m.Errors = rep.Sessions, rep.SessionsOK, rep.CommandsEnabled, rep.Errors
+		return &m
+	}
+	if rep.Security == nil {
+		rep.Security = prev.Security
+	}
+	if rep.Net == nil {
+		rep.Net = prev.Net
+	}
+	if rep.HyperV == nil {
+		rep.HyperV = prev.HyperV
+	}
+	return rep
+}
+
+// trimPeerReport: what the console shows, with limits (the main agent keeps
+// up to relayMaxPeers of them in memory).
+func trimPeerReport(in *report.Report) *report.Report {
+	r := *in
+	r.AutoSvcs, r.LanDevices, r.Probes, r.LanNets, r.CandResults, r.ConsoleEvents = nil, nil, nil, nil, nil, nil
+	r.Installs, r.SecLog, r.Hardware, r.CommandResults, r.InitChecks, r.Relay, r.DataDir = nil, nil, nil, nil, nil, nil, nil
+	r.ConsoleAuthRev = ""
+	if len(r.Events) > 30 {
+		r.Events = r.Events[:30]
+	}
+	ev := make([]report.Event, len(r.Events))
+	for i, e := range r.Events {
+		e.Message = trimStr(e.Message, 400)
+		ev[i] = e
+	}
+	r.Events = ev
+	capN := func(n, max int) int {
+		if n > max {
+			return max
+		}
+		return n
+	}
+	r.TopProcs = r.TopProcs[:capN(len(r.TopProcs), 15)]
+	r.Disks = r.Disks[:capN(len(r.Disks), 40)]
+	r.PhysDisks = r.PhysDisks[:capN(len(r.PhysDisks), 30)]
+	r.StoppedSvcs = r.StoppedSvcs[:capN(len(r.StoppedSvcs), 60)]
+	r.Backups = r.Backups[:capN(len(r.Backups), 40)]
+	r.Apps = r.Apps[:capN(len(r.Apps), 40)]
+	r.Databases = r.Databases[:capN(len(r.Databases), 60)]
+	r.Errors = r.Errors[:capN(len(r.Errors), 10)]
+	r.Sessions = trimSessions(r.Sessions)
+	if r.HyperV != nil {
+		h := *r.HyperV
+		h.VMs = h.VMs[:capN(len(h.VMs), 60)]
+		r.HyperV = &h
+	}
+	if r.Security != nil {
+		s := *r.Security
+		s.Activity = nil
+		s.Logons = s.Logons[:capN(len(s.Logons), 15)]
+		s.Events = s.Events[:capN(len(s.Events), 15)]
+		s.Attacks = s.Attacks[:capN(len(s.Attacks), 15)]
+		s.Threats = s.Threats[:capN(len(s.Threats), 15)]
+		s.Ransom = s.Ransom[:capN(len(s.Ransom), 10)]
+		s.Canaries = s.Canaries[:capN(len(s.Canaries), 20)]
+		s.Admins = s.Admins[:capN(len(s.Admins), 40)]
+		s.Errors = s.Errors[:capN(len(s.Errors), 10)]
+		r.Security = &s
+	}
+	return &r
+}
+
+// consolePeers: console-peers.json — the full picture of the agents that
+// still report through this main agent; ok=false when nothing changed since
+// the revision written last.
+func (r *relay) consolePeers(written int64) (map[string]*PeerDetail, int64, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.fullRev == written {
+		return nil, written, false
+	}
+	out := map[string]*PeerDetail{}
+	for ip, d := range r.full {
+		if _, ok := r.peers[ip]; ok {
+			out[ip] = d
+		}
+	}
+	return out, r.fullRev, true
+}
+
+// loadPeerDetail: the full picture of one agent for the console.
+func loadPeerDetail(ip string) *PeerDetail {
+	b, err := os.ReadFile(filepath.Join(Dir(), consolePeersFile))
+	if err != nil {
+		return nil
+	}
+	var m map[string]*PeerDetail
+	if json.Unmarshal(b, &m) != nil {
+		return nil
+	}
+	return m[ip]
 }
 
 // consoleCmdFiles lists the queued console commands (the expired ones are
@@ -336,13 +528,14 @@ func (r *relay) consoleState(inst *installer) *ConsoleState {
 	r.mu.Lock()
 	if st.Relay != nil {
 		for _, p := range st.Relay.Peers {
-			cp := ConsolePeer{RelayPeer: p, Errors: []string{}}
+			cp := ConsolePeer{RelayPeer: p, Errors: []string{}, Sessions: []report.UserSession{}}
 			if d := r.details[p.IP]; d != nil {
 				rp := cp.RelayPeer
 				cp = *d
 				cp.RelayPeer = rp
 				cp.Host, cp.Version = d.Host, d.Version
 				cp.Errors = append([]string{}, d.Errors...)
+				cp.Sessions = append([]report.UserSession{}, d.Sessions...)
 			}
 			st.Peers = append(st.Peers, cp)
 		}
@@ -377,6 +570,7 @@ func consoleBridge(stop <-chan struct{}, rl *relay, inst *installer) {
 	t := time.NewTicker(3 * time.Second)
 	defer t.Stop()
 	var swept time.Time
+	written, peersAt := int64(-1), time.Time{}
 	for {
 		select {
 		case <-stop:
@@ -387,6 +581,13 @@ func consoleBridge(stop <-chan struct{}, rl *relay, inst *installer) {
 		if consoleActive(now) {
 			if b, err := json.Marshal(rl.consoleState(inst)); err == nil {
 				writeFileAtomic(filepath.Join(Dir(), consoleStateFile), b, 0o600)
+			}
+			if m, rev, ok := rl.consolePeers(written); ok && now.Sub(peersAt) >= 10*time.Second {
+				peersAt = now
+				if b, err := json.Marshal(m); err == nil {
+					writeFileAtomic(filepath.Join(Dir(), consolePeersFile), b, 0o600)
+					written = rev
+				}
 			}
 			swept = now
 		} else if now.Sub(swept) > time.Minute {

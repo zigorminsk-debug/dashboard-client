@@ -263,6 +263,18 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		consoleJSON(w, 200, map[string]interface{}{"lines": tailLog(n, r.URL.Query().Get("q")), "path": filepath.Join(Dir(), "agent.log")})
 	case "GET /api/scan":
 		consoleJSON(w, 200, c.scanView())
+	case "GET /api/peer":
+		// the full picture of an agent of the network (console-peers.json)
+		ip := r.URL.Query().Get("ip")
+		if net.ParseIP(ip) == nil {
+			consoleJSON(w, 400, map[string]string{"error": "неверный адрес"})
+			return
+		}
+		if d := loadPeerDetail(ip); d != nil {
+			consoleJSON(w, 200, d)
+			return
+		}
+		consoleJSON(w, 404, map[string]string{"error": "подробностей пока нет: они появятся со следующим отчётом агента (обычно в течение минуты)"})
 	case "POST /api/config":
 		c.apiConfig(w, r)
 	case "POST /api/check":

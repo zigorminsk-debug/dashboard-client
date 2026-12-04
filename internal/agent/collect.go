@@ -187,6 +187,7 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 		}
 	}
 
+	r.Sessions, r.SessionsOK = userSessions()
 	c.mu.Lock()
 	if c.heavy != nil {
 		r.UPS = usbUPSState(c.heavy.USBUPS)
@@ -307,3 +308,17 @@ func ptime(s string) time.Time {
 }
 
 // appKind classifies a business-critical service by its name.
+
+// userSessions: who is logged on now (console and remote desktops).
+func userSessions() ([]report.UserSession, bool) {
+	list, ok := winapi.Sessions()
+	if !ok {
+		return nil, false
+	}
+	out := []report.UserSession{}
+	for _, s := range list {
+		out = append(out, report.UserSession{User: trimStr(s.User, 120), Station: trimStr(s.Station, 40), State: s.State,
+			Client: trimStr(s.Client, 80), LogonTime: s.LogonTime, IdleSec: s.IdleSec})
+	}
+	return out, true
+}

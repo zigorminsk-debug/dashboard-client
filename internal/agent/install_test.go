@@ -22,6 +22,8 @@ type fakeOps struct {
 	cmdline string
 	cred    report.Credential
 	failRun error
+	failSvc error // runSvc (the service manager fallback)
+	svcCmd  string
 	failFor map[string]error // per computer
 	block   chan struct{}
 	cur     int
@@ -57,6 +59,15 @@ func (f *fakeOps) run(ctx context.Context, t string, c report.Credential, cmd st
 	f.cur--
 	f.mu.Unlock()
 	f.note("run " + t)
+	return fail
+}
+func (f *fakeOps) runSvc(ctx context.Context, t string, c report.Credential, cmd string, started func()) error {
+	f.mu.Lock()
+	f.svcCmd = cmd
+	fail := f.failSvc
+	f.mu.Unlock()
+	started()
+	f.note("svc " + t)
 	return fail
 }
 func (f *fakeOps) remove(t string)     { f.note("remove " + t) }
@@ -149,7 +160,8 @@ func TestInstallerValidation(t *testing.T) {
 }
 
 func TestInstallerErrorsAndLimit(t *testing.T) {
-	ops := &fakeOps{failRun: errors.New("Сервер RPC недоступен. (Исключение из HRESULT: 0x800706BA)"), block: make(chan struct{})}
+	ops := &fakeOps{failRun: errors.New("Сервер RPC недоступен. (Исключение из HRESULT: 0x800706BA)"), block: make(chan struct{}),
+		failSvc: &installErr{"компьютер 127.0.0.1 не отвечает ни по WMI, ни диспетчеру служб", wmiFirewallHint("127.0.0.1")}}
 	in := &installer{jobs: map[string]*report.InstallState{}, ops: ops,
 		setup: func(context.Context) (string, error) { return "x", nil }, localIP: func(string) string { return "192.168.0.9" }}
 	ri := relayInfo{port: 8767, fp: "ab", key: "k1"}
@@ -171,8 +183,11 @@ func TestInstallerErrorsAndLimit(t *testing.T) {
 	close(ops.block)
 	waitStage(t, in, "e4", "error")
 	st := waitStage(t, in, "e1", "error")
-	if !strings.Contains(st.Error, "WMI") || !strings.Contains(st.Hint, "netsh advfirewall") {
+	if !strings.Contains(st.Error, "WMI") || !strings.Contains(st.Hint, "Enable-NetFirewallRule -Name WMI-WINMGMT-In-TCP,WMI-RPCSS-In-TCP,WMI-ASYNC-In-TCP") {
 		t.Fatalf("explanation: %+v", st)
+	}
+	if msg, hint := explainInstall(errors.New("The RPC server is unavailable. (Exception from HRESULT: 0x800706BA)"), "pc"); !strings.Contains(msg, "WMI") || !strings.Contains(hint, "WMI-RPCSS-In-TCP") {
+		t.Fatalf("rpc: %q %q", msg, hint)
 	}
 	if msg, hint := explainInstall(errors.New("Access is denied. (0x80070005)"), "pc"); !strings.Contains(msg, "прав") || hint == "" {
 		t.Fatalf("access denied: %q %q", msg, hint)
@@ -272,5 +287,40 @@ func TestInstallerBatch(t *testing.T) {
 	arg, _ = json.Marshal(report.InstallTask{Batch: []report.InstallTarget{{ID: "n1", Target: "10.0.1.1"}}})
 	if res := in.start(report.Command{ID: "c3", Action: "install-agent", Arg: string(arg)}, ri); res.OK {
 		t.Fatal("no login accepted")
+	}
+}
+
+// WMI closed by the firewall, SMB open: the installer starts through the
+// service manager (1.0.47); a login problem does not go there.
+func TestInstallerSCMFallback(t *testing.T) {
+	ops := &fakeOps{failRun: errors.New("Сервер RPC недоступен. (Исключение из HRESULT: 0x800706BA)")}
+	in := &installer{jobs: map[string]*report.InstallState{}, ops: ops,
+		setup: func(context.Context) (string, error) { return "x", nil }, localIP: func(string) string { return "192.168.0.9" }}
+	ri := relayInfo{port: 8767, fp: "ab", key: "k1"}
+	cred := &report.Credential{User: "a", Password: "b"}
+	in.start(installCmd("f1", "192.168.0.23", cred), ri)
+	if st := waitStage(t, in, "f1", "installed", "error"); st.Stage != "installed" {
+		t.Fatalf("fallback: %+v", st)
+	}
+	ops.mu.Lock()
+	want := "connect 192.168.0.23,copy 192.168.0.23,run 192.168.0.23,svc 192.168.0.23,remove 192.168.0.23,disconnect 192.168.0.23"
+	if strings.Join(ops.calls, ",") != want || ops.svcCmd != ops.cmdline || !strings.Contains(ops.svcCmd, "/KEY=k1") {
+		t.Fatalf("calls: %v %q", ops.calls, ops.svcCmd)
+	}
+	ops.calls, ops.failRun = nil, errors.New("Access is denied. (0x80070005)")
+	ops.mu.Unlock()
+	in.start(installCmd("f2", "192.168.0.24", cred), ri)
+	if st := waitStage(t, in, "f2", "installed", "error"); st.Stage != "error" {
+		t.Fatalf("access denied: %+v", st)
+	}
+	ops.mu.Lock()
+	defer ops.mu.Unlock()
+	for _, c := range ops.calls {
+		if strings.HasPrefix(c, "svc") {
+			t.Fatal("access denied must not try the service manager")
+		}
+	}
+	if wmiBlocked(&installErr{"0x800706ba", ""}) {
+		t.Fatal("an explained error is final")
 	}
 }
