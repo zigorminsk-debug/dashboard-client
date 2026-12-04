@@ -388,6 +388,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiBlacklistExclude(w, r)
 	case p == "forecasts" && m == "GET":
 		a.apiForecasts(w)
+	case p == "winupdates" && m == "GET":
+		a.apiWinUpdates(w, r)
+	case p == "winupdates/install" && m == "POST":
+		a.apiWinUpdatesInstall(w, r)
 	case p == "modernize" && m == "GET":
 		a.apiModernize(w, r)
 	case p == "modernize/report" && m == "GET":

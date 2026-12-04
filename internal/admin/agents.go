@@ -41,7 +41,10 @@ type AgentRec struct {
 	NoAutoAssign bool `json:"noAutoAssign,omitempty"`
 	// MachineID: the identity sent by agents 1.0.18+ (agentid.go). DupAt:
 	// the last time two different computers reported under this record.
-	MachineID string    `json:"machineId,omitempty"`
+	MachineID string `json:"machineId,omitempty"`
+	// WUJobSeen: the job of Windows Update (ID:state) already written to the
+	// journal (winupdate.go)
+	WUJobSeen string    `json:"wuJobSeen,omitempty"`
 	DupAt     time.Time `json:"dupAt,omitempty"`
 	DupInfo   string    `json:"dupInfo,omitempty"`
 	peers     []*agentPeer
@@ -489,6 +492,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 		return time.Now()
 	})
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
+	a.analyzeWULocked(rec, s, raise, time.Now())
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.analyzeAnomaliesLocked(rec, s, prefix, title, keep, time.Now())
 	analyzeDataDir(r, raise)
@@ -596,7 +600,7 @@ func (a *App) checkAgentsOfflineLocked() {
 			a.checkHWOfflineLocked(rec, limit)
 			continue
 		}
-		if time.Since(rec.LastSeen) > limit {
+		if time.Since(rec.LastSeen) > limit && !wuRebooting(rec, time.Now()) {
 			why := "Сервер выключен, завис или пропала связь."
 			if rec.Report != nil && rec.Report.Partial {
 				// only the quick report of `check` / the installer arrived:

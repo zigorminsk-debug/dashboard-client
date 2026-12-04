@@ -750,8 +750,17 @@ README, `docs/SECURITY-FINDINGS.md`):
       `GET /api/modernize`, печатный план `GET /api/modernize/report?client=` (через `/print.js`), карточка в
       «Отчётах», строка «Поддержка ОС» на странице агента (`osLife` в `apiGetAgent`), поиск Ctrl+K.
       Тесты `TestOSLifecycle`, `TestWin11CPU`, `TestCPUShortDiskSize`, `TestModernizePlan`.
-- [ ] 2. Центр обновления Windows: число неустановленных обновлений, дней с последней установки, тревога, команда
-      «установить ночью».
+- [x] 2. **Обновления Windows**: агент (`winupdate.go`, `winupdate_windows.go`) раз в 6 ч — COM
+      `Microsoft.Update.Session` (не установлено, безопасности, последняя установка по истории, WSUS, ошибка с
+      расшифровкой кода); задание `wu-install` (`at=<unix>;reboot=0|1;warn=N`) хранится в `winupdate.json`,
+      установка без драйверов и без запросов к пользователю, перезагрузка `shutdown /r /t` с предупреждением;
+      после перезапуска агента «running» → ошибка, «rebooting» → выполнено; пропуск дольше 6 ч → «missed».
+      Сервер (`admin/winupdate.go`): тревоги `wu` (WUDays, 0 — 45, 1000 — выкл.), `wuerr`, `wujob:<id>`, журнал по
+      состояниям задания (`WUJobSeen`), группа «updates» в «Что мониторить» (и в `agent.iss`), удержание тревоги
+      «не на связи» до часа после перезагрузки (`wuRebooting`), `GET /api/winupdates`, `POST /api/winupdates/install`
+      (несколько агентов, `scan`, `cancel`), ближайшее окно обслуживания (`nextWindowStart`). Интерфейс — `web/updates.js`
+      (карточка агента, окно установки, карточка «Отчётов»). Тесты `TestParseWUScan`, `TestParseWUArg`,
+      `TestWUJob*`, `TestWUScanKeepsListOnError`, `TestWURunningInterrupted`, `TestWinUpdate*`, `TestNextWindowStart`.
 - [ ] 3. Инвентаризация программ, запрещённые программы, активация Windows и Office.
 - [ ] 4. История входов. - [ ] 5. Сообщение пользователям. - [ ] 6. Кнопка «Позвать администратора».
 - [ ] 7. Учёт времени и акт. - [ ] 8. Внешнее сканирование портов. - [ ] 9. Проверки домена.

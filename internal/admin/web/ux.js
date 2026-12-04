@@ -109,6 +109,7 @@ function searchIndex() {
   const st = S.st || {}, out = [];
   $$('#nav a').forEach(a => { const t = a.textContent.replace(/\d+(\s*\/\s*\d+)?|new/g, '').trim(); if (t) out.push({ ic: (a.querySelector('i') || {}).textContent || '•', t, sub: 'раздел', href: a.getAttribute('href'), ui: a.dataset.ui }); });
   out.push({ ic: '🔕', t: 'Исключения и отключения', sub: 'раздел', href: '#/exceptions' });
+  out.push({ ic: '🔄', t: 'Обновления Windows', sub: 'Отчёты · неустановленные обновления, установка ночью', href: '#/reports' });
   out.push({ ic: '🧭', t: 'Устаревшие ОС и план модернизации', sub: 'Отчёты · Windows без поддержки, износ дисков, память', href: '#/reports' });
   out.push({ ic: '🔑', t: 'Вход в консоль главных агентов', sub: 'Безопасность · логины и пароли локальной консоли', href: '#/security/console' });
   (st.clients || []).forEach(c => {
@@ -321,6 +322,7 @@ views.exceptions = {
       [!s.diskForecastDays, 'diskForecastDays', 'Прогноз заполнения дисков выключен'],
       [s.ispLossPct >= 100, 'ispLossPct', 'Качество интернета у клиентов не проверяется'],
       [s.hvSnapDays >= 1000, 'hvSnapDays', 'Старые контрольные точки Hyper-V не проверяются'],
+      [s.wuDays >= 1000, 'wuDays', 'Давность установки обновлений Windows не проверяется'],
       [s.diagOff, 'diagOff', 'Автодиагностика при сбое выключена'],
       [!s.soundEnabled, 'soundEnabled', 'Звуковой сигнал при сбое выключен'],
       [s.quietEnabled, 'quietEnabled', `Тихие часы ${s.quietFrom || ''}–${s.quietTo || ''}: ночью без звука`],

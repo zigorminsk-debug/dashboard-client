@@ -173,6 +173,9 @@ func Run(stop <-chan struct{}) error {
 	go meter.Loop(stop)
 	sec := newSecMonitor()
 	go sec.Loop(stop)
+	wu := newWUMonitor(Dir()) // Windows Update (winupdate.go)
+	wuMon = wu
+	go wu.Loop(stop)
 	rl := newRelay(id.MachineID) // the main agent of the network (relay.go)
 	rl.setConfig(cfg)
 	rl.apply(cfg.RelayPort)
@@ -220,6 +223,7 @@ func Run(stop <-chan struct{}) error {
 		case <-prober.Wake:
 		case <-scanner.Wake:
 		case <-sec.Wake:
+		case <-wu.Wake:
 		}
 		if !timer.Stop() {
 			select {
@@ -255,6 +259,7 @@ func Run(stop <-chan struct{}) error {
 		cands.attach(rep)
 		meter.attach(rep, time.Now())
 		sec.attach(rep)
+		wu.attach(rep)
 		rep.SecLog = secLogOut
 		rep.Relay = rl.state()
 		inst.attach(rep)

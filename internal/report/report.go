@@ -216,6 +216,52 @@ type Report struct {
 	Sessions []UserSession `json:"sessions,omitempty"`
 	// SessionsOK: this agent reports Sessions (an empty list means nobody).
 	SessionsOK bool `json:"sessionsOk,omitempty"`
+	// WinUpdate: Windows Update — missing updates, the last installation and
+	// the night installation ordered from NetMonitor (1.0.48; nil — not
+	// checked yet or an older agent).
+	WinUpdate *WinUpdate `json:"winUpdate,omitempty"`
+}
+
+// WinUpdate is the state of Windows Update found by the agent (every 6 hours
+// and on request; Microsoft.Update.Session).
+type WinUpdate struct {
+	CheckedAt   time.Time `json:"checkedAt,omitempty"`
+	Pending     int       `json:"pending"`         // not installed (drivers and Defender definitions not counted)
+	Security    int       `json:"security"`        // of them security updates
+	Items       []WUItem  `json:"items,omitempty"` // up to 40
+	LastInstall time.Time `json:"lastInstall,omitempty"`
+	LastTitle   string    `json:"lastTitle,omitempty"`
+	WSUS        string    `json:"wsus,omitempty"`  // updates come from this WSUS server
+	Error       string    `json:"error,omitempty"` // the last check failed
+	Scanning    bool      `json:"scanning,omitempty"`
+	Job         *WUJob    `json:"job,omitempty"`
+}
+
+// WUItem is a missing update.
+type WUItem struct {
+	Title      string  `json:"title"`
+	KB         string  `json:"kb,omitempty"`
+	Severity   string  `json:"severity,omitempty"` // MsrcSeverity: Critical, Important …
+	Security   bool    `json:"security,omitempty"`
+	SizeMB     float64 `json:"sizeMB,omitempty"`
+	Downloaded bool    `json:"downloaded,omitempty"`
+	Reboot     bool    `json:"reboot,omitempty"`
+}
+
+// WUJob is the installation of updates ordered from NetMonitor.
+type WUJob struct {
+	ID         string    `json:"id"`
+	At         time.Time `json:"at"`                // when to start
+	Reboot     bool      `json:"reboot"`            // restart if the updates need it
+	WarnMin    int       `json:"warnMin,omitempty"` // users are warned N minutes before the restart
+	State      string    `json:"state"`             // scheduled, running, rebooting, done, failed, missed, cancelled
+	Started    time.Time `json:"started,omitempty"`
+	Finished   time.Time `json:"finished,omitempty"`
+	Installed  int       `json:"installed,omitempty"`
+	Failed     int       `json:"failed,omitempty"`
+	NeedReboot bool      `json:"needReboot,omitempty"`
+	RebootAt   time.Time `json:"rebootAt,omitempty"`
+	Message    string    `json:"message,omitempty"`
 }
 
 // UserSession: a logon session of a user.

@@ -1794,6 +1794,7 @@ views.agent = {
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
           ${netCard(a)}
           ${secCard(d.security, a)}
+          ${typeof wuCard === 'function' ? wuCard(a, r) : ''}
           ${relayCard(a, sm, cl, ck)}
           <div class="card"><h2>Процессы (память)</h2><table>${(r.topProcs || []).map(p => `<tr><td>${esc(p.name)}</td><td style="text-align:right">${p.memMB.toFixed(0)} МБ</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
           ${(r.errors || []).length ? `<div class="card"><h2>Ошибки сбора</h2><div class="small pre">${esc(r.errors.join('\n'))}</div></div>` : ''}
@@ -2002,6 +2003,7 @@ const SETTINGS = [
     ['diskForecastDays', 'Предупреждать, если по прогнозу диск заполнится раньше чем через N дней (0 — выкл.)', 'number'],
     ['ispLossPct', 'Интернет у клиента: предупреждать, если за 15 минут не прошло больше N% соединений (агенты 1.0.9+; 0 — 10%, 100 — не проверять)', 'number'],
     ['hvSnapDays', 'Hyper-V: предупреждать о контрольной точке ВМ старше N дней (агенты 1.0.13+; 0 — 7 дней, 1000 — не проверять)', 'number'],
+    ['wuDays', 'Обновления Windows: предупреждать, если обновления ждут установки, а последняя установка была больше N дней назад (агенты 1.0.48+; 0 — 45 дней, 1000 — не проверять)', 'number'],
   ], 'Правила копий для отдельного клиента (папки, срок) — в редактировании клиента → «Резервные копии»; кнопка 🔕 у тревоги добавляет копию в список «Не отслеживать». Всё отключённое — на странице «Исключения».'],
   ['Подключение агентов', [
     ['agentListen', 'Принимать отчёты агентов', 'bool'],
@@ -2663,6 +2665,8 @@ views.reports = {
         <label class="chk small"><input type="checkbox" id="isp-bad" ${S.ispBad ? 'checked' : ''}> только проблемы</label></div><div id="isp" class="muted small">Загрузка…</div></div>
       <div class="card section" id="fc-card"><div class="row"><h2 style="margin:0">Прогноз заполнения дисков и рост баз</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="fc-all" ${S.fcAll ? 'checked' : ''}> все диски</label></div><div id="fc" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="wu-card"><div class="row"><h2 style="margin:0">🔄 Обновления Windows</h2><span class="grow"></span>
+        <label class="chk small"><input type="checkbox" id="wu-bad" ${S.wuAll ? '' : 'checked'}> только требующие внимания</label></div><div id="wu" class="muted small">Загрузка…</div></div>
       <div class="card section" id="mod-card"><div class="row"><h2 style="margin:0">🧭 Устаревшие ОС и план модернизации</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="mod-bad" ${S.modAll ? '' : 'checked'}> только требующие внимания</label></div><div id="mod" class="muted small">Загрузка…</div></div>
       <div class="card section"><h2>Ежемесячный отчёт для клиента</h2>
@@ -2679,7 +2683,8 @@ views.reports = {
     $('#isp-bad').onchange = e => { S.ispBad = e.target.checked; this.isp(); };
     $('#fc-all').onchange = e => { S.fcAll = e.target.checked; this.fc(); };
     $('#mod-bad').onchange = e => { S.modAll = !e.target.checked; this.mod(); };
-    this.jobs(); this.isp(); this.fc(); this.mod();
+    $('#wu-bad').onchange = e => { S.wuAll = !e.target.checked; if (this.wu) this.wu(); };
+    this.jobs(); this.isp(); this.fc(); this.mod(); if (this.wu) this.wu();
   },
   async isp() {
     let d;
@@ -2780,7 +2785,8 @@ function osLifeKv(o) {
   return `<div>Поддержка ОС</div><div>${t}${o.action ? `<div class="small muted">${esc(o.action)}</div>` : ''}</div>`;
 }
 // ---------------------------------------------------------------- agent extras
-const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента' };
+const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows' };
 // agents run "update-agent" since 1.0.12; verLess is defined above
 const devBuild = () => String(S.st?.version || '').startsWith('0.0.0');
 const agentOld = v => !!v && !devBuild() && verLess(String(v), String(S.st?.version || ''));

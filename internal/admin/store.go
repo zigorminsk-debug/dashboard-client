@@ -84,6 +84,9 @@ type Settings struct {
 	// HVSnapDays: warning about a Hyper-V checkpoint older than N days
 	// (0 = 7 days, 1000+ = off); hyperv.go
 	HVSnapDays int `json:"hvSnapDays"`
+	// WUDays: warning when Windows Update has missing updates and nothing
+	// was installed for N days (0 = 45 days, 1000+ = off); winupdate.go
+	WUDays int `json:"wuDays"`
 	// OnCall: staff, on-call schedule and escalation (oncall.go); changed by
 	// /api/oncall only, the settings page keeps the stored value.
 	OnCall OnCallCfg `json:"onCall"`

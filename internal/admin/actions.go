@@ -332,6 +332,9 @@ var allowedCommands = map[string]string{
 	"refresh":         "Обновление данных",
 	"update-agent":    "Обновление агента",
 	"install-agent":   "Установка агента на компьютер сети",
+	"wu-scan":         "Проверка обновлений Windows",
+	"wu-install":      "Установка обновлений Windows",
+	"wu-cancel":       "Отмена установки обновлений Windows",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
@@ -362,6 +365,11 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 	}
 	if strings.HasPrefix(action, "service-") && !cmdServiceRe.MatchString(arg) {
 		return nil, nil, fmt.Errorf("неверное имя службы")
+	}
+	if strings.HasPrefix(action, "wu-") {
+		if err := wuCheckArg(rec, action, arg); err != nil {
+			return nil, nil, err
+		}
 	}
 	if rec.Report != nil && !rec.Report.CommandsEnabled {
 		return nil, nil, fmt.Errorf("удалённые команды не поддерживаются или запрещены на этом сервере (нужен агент 1.0.3+ и TLS)")
