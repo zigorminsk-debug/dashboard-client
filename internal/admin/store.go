@@ -87,6 +87,9 @@ type Settings struct {
 	// WUDays: warning when Windows Update has missing updates and nothing
 	// was installed for N days (0 = 45 days, 1000+ = off); winupdate.go
 	WUDays int `json:"wuDays"`
+	// SWBanned: programs forbidden on the computers of every client (parts
+	// of the names, one per line or comma-separated); software.go
+	SWBanned string `json:"swBanned"`
 	// OnCall: staff, on-call schedule and escalation (oncall.go); changed by
 	// /api/oncall only, the settings page keeps the stored value.
 	OnCall OnCallCfg `json:"onCall"`
@@ -338,6 +341,10 @@ type Client struct {
 	// any server of the client (comma or new line separated).
 	ChecksOff      []string `json:"checksOff,omitempty"`
 	IgnoreServices string   `json:"ignoreServices,omitempty"`
+	// SWBanned: programs forbidden on this client's computers in addition to
+	// Settings.SWBanned; SWAllowed: exceptions from both lists (software.go).
+	SWBanned  string `json:"swBanned,omitempty"`
+	SWAllowed string `json:"swAllowed,omitempty"`
 	// Deadlines: licences, contracts, warranties… with reminders (deadlines.go)
 	Deadlines []Deadline `json:"deadlines,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
@@ -370,6 +377,7 @@ const dataVersion = 2
 // fixSettings clamps settings to sane values.
 func fixSettings(s *Settings) {
 	fixOnCall(&s.OnCall)
+	s.SWBanned = strings.ReplaceAll(cleanSWList(s.SWBanned), "\n", ", ")
 	def := defaultSettings()
 	if s.AnomalyFactor < 0 || s.AnomalyFactor > 50 {
 		s.AnomalyFactor = 0

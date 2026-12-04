@@ -224,6 +224,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	if r.Partial && rec.Report != nil {
 		keepHeavy(r, rec.Report)
 	}
+	keepSoftware(r, rec.Report)
 	rec.Report = r
 	a.takeSecLogLocked(rec, r, now)
 	if ic := r.InitChecks; ic != nil {
@@ -287,6 +288,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	reply.ConsoleAuth = a.consoleAuthReplyLocked(rec, r, relayRec != nil && relayRec != rec)
 	reply.Commands = a.takeCommandsLocked(rec)
 	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
+	reply.SoftwareSum = softwareSum(r)
 	a.failoverForAgentLocked(rec, &reply)
 	if a.standby != nil && a.standby.Returning {
 		reply.GoPrimary = true
@@ -493,6 +495,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	})
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeWULocked(rec, s, raise, time.Now())
+	a.analyzeSoftwareLocked(rec, raise)
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.analyzeAnomaliesLocked(rec, s, prefix, title, keep, time.Now())
 	analyzeDataDir(r, raise)

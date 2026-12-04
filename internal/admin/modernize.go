@@ -598,7 +598,7 @@ func (a *App) modernizeLocked(clientID string, now time.Time) []ModClient {
 		order = append(order, mc)
 	}
 	for _, rec := range a.agents {
-		if rec.Report == nil || rec.isHW() || now.Sub(rec.LastSeen) > 30*24*time.Hour {
+		if rec.Report == nil || rec.isHW() || rec.isZabbix() || now.Sub(rec.LastSeen) > 30*24*time.Hour {
 			continue
 		}
 		mc := byClient[rec.ClientID]

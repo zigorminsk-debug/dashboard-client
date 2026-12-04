@@ -73,6 +73,11 @@ func execute(c report.Command, col *Collector) (string, error) {
 			return m.schedule(c.ID, c.Arg)
 		}
 		return m.cancel()
+	case "sw-scan":
+		if swMon == nil {
+			return "", fmt.Errorf("опись программ недоступна")
+		}
+		return swMon.requestScan(), nil
 	case "refresh":
 		resetScanCache()
 		if col != nil {

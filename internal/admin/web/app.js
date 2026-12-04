@@ -1526,6 +1526,10 @@ views.edit = {
       <div class="card section"><h2>🔒 SSL-сертификаты и домены</h2>
         <p class="small muted">Предупреждение за ${S.st?.settings?.certWarnDays || 30} и 14 дней, сбой — за ${S.st?.settings?.certCritDays || 7} дн. (меняется в настройках). Домены проверяются через RDAP/WHOIS раз в сутки (.by, .ru, .com и др.).</p>
         <div class="grid2">${ta('certHosts', 'Сайты/сервисы с HTTPS (адрес[:порт], через запятую или с новой строки)', 'mail.example.by\nvpn.example.by:4443\n93.84.1.2:8443')}${ta('domains', 'Домены (срок регистрации)', 'example.by\nexample.com')}</div></div>
+      <div class="card section"><h2>📦 Программы</h2>
+        <p class="small muted">Агенты (1.0.48+) раз в 6 часов составляют опись установленных программ и сообщают о запрещённых — установленных или запущенных без установки (переносные версии). Пишите часть названия, по одной в строке. Общий список для всех клиентов — Настройки → «Запрещённые программы»${S.st?.settings?.swBanned ? ': <b>' + esc(S.st.settings.swBanned) + '</b>' : ' (сейчас пуст)'}.</p>
+        <div class="grid2">${ta('swBanned', 'Запрещены у этого клиента (дополнительно к общему списку)', 'AnyDesk\nTeamViewer\nRustDesk')}${ta('swAllowed', 'Разрешены у этого клиента (исключения из общего списка)', 'TeamViewer')}</div>
+        <button class="btn sm" id="sw-preset" type="button" title="Добавить программы удалённого доступа, которыми часто пользуются злоумышленники и «помощники»">＋ AnyDesk, TeamViewer, RustDesk, Ammyy, Aeroadmin, LiteManager</button></div>
       <div class="card section"><h2>⚙ Службы на серверах (проверяет агент)</h2>
         <p class="small muted">Автоматически контролируются: сервер 1С, RAS, хранилище конфигураций, сервер лицензий 1С, HASP, MS SQL, PostgreSQL, Kerio, IIS/Apache (веб-публикация 1С), лицензирование RDS, шлюз RD, AD, DNS, DHCP — если служба с автозапуском остановлена, будет сбой. Здесь можно добавить свои службы: по ним тревога будет, даже если у службы ручной запуск.</p>
         <div class="grid2">${ta('watchServices', 'Дополнительные службы (имя или отображаемое имя, через запятую или с новой строки)', 'Kerio Operator\nVeeamBackupSvc\nMyAppService')}${ta('ignoreServices', 'Не следить за службами на всех серверах клиента (через запятую или с новой строки, можно маску «имя*»)', 'rt_client')}</div>
@@ -1539,6 +1543,11 @@ views.edit = {
     this.renderContacts(); this.renderHosts(); this.renderExtra();
     $('#add-mw').onclick = () => { this.collect(); this.c.maintenance.push({ days: [], from: '02:00', to: '04:00' }); this.renderExtra(); };
     $('#add-br').onclick = () => { this.collect(); this.c.backups.push({ maxAgeHours: 26 }); this.renderExtra(); };
+    $('#sw-preset').onclick = () => {
+      const t = $('[data-k="swBanned"]'), have = t.value.toLowerCase();
+      const add = ['AnyDesk', 'TeamViewer', 'RustDesk', 'Ammyy', 'Aeroadmin', 'LiteManager'].filter(x => !have.includes(x.toLowerCase()));
+      if (add.length) { t.value = (t.value.trim() ? t.value.trim() + '\n' : '') + add.join('\n'); t.dispatchEvent(new Event('input', { bubbles: true })); }
+    };
     $('#add-contact').onclick = () => { this.collect(); this.c.contacts.push({}); this.renderContacts(); };
     $('#add-host').onclick = () => {
       this.collect();
@@ -1795,6 +1804,7 @@ views.agent = {
           ${netCard(a)}
           ${secCard(d.security, a)}
           ${typeof wuCard === 'function' ? wuCard(a, r) : ''}
+          ${typeof swCard === 'function' ? swCard(a, r, d) : ''}
           ${relayCard(a, sm, cl, ck)}
           <div class="card"><h2>Процессы (память)</h2><table>${(r.topProcs || []).map(p => `<tr><td>${esc(p.name)}</td><td style="text-align:right">${p.memMB.toFixed(0)} МБ</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
           ${(r.errors || []).length ? `<div class="card"><h2>Ошибки сбора</h2><div class="small pre">${esc(r.errors.join('\n'))}</div></div>` : ''}
@@ -2003,6 +2013,7 @@ const SETTINGS = [
     ['diskForecastDays', 'Предупреждать, если по прогнозу диск заполнится раньше чем через N дней (0 — выкл.)', 'number'],
     ['ispLossPct', 'Интернет у клиента: предупреждать, если за 15 минут не прошло больше N% соединений (агенты 1.0.9+; 0 — 10%, 100 — не проверять)', 'number'],
     ['hvSnapDays', 'Hyper-V: предупреждать о контрольной точке ВМ старше N дней (агенты 1.0.13+; 0 — 7 дней, 1000 — не проверять)', 'number'],
+    ['swBanned', 'Запрещённые программы на компьютерах всех клиентов (части названий через запятую, например: AnyDesk, TeamViewer, RustDesk; агенты 1.0.48+). Исключения и свои запреты — в редактировании клиента → «📦 Программы»', 'text'],
     ['wuDays', 'Обновления Windows: предупреждать, если обновления ждут установки, а последняя установка была больше N дней назад (агенты 1.0.48+; 0 — 45 дней, 1000 — не проверять)', 'number'],
   ], 'Правила копий для отдельного клиента (папки, срок) — в редактировании клиента → «Резервные копии»; кнопка 🔕 у тревоги добавляет копию в список «Не отслеживать». Всё отключённое — на странице «Исключения».'],
   ['Подключение агентов', [
@@ -2786,7 +2797,7 @@ function osLifeKv(o) {
 }
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows' };
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ' };
 // agents run "update-agent" since 1.0.12; verLess is defined above
 const devBuild = () => String(S.st?.version || '').startsWith('0.0.0');
 const agentOld = v => !!v && !devBuild() && verLess(String(v), String(S.st?.version || ''));
@@ -3439,7 +3450,7 @@ function route() {
   S.view = v;
   S.gen++;
   $('#view').classList.toggle('wide', v === 'dash' || v === 'agents');
-  const navKey = { client: 'dash', edit: 'dash', agent: 'agents' }[v] || v;
+  const navKey = { client: 'dash', edit: 'dash', agent: 'agents', software: 'inventory' }[v] || v;
   closeModal();
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === navKey));
   $('main').scrollTop = 0;

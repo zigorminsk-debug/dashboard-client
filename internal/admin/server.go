@@ -392,6 +392,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiWinUpdates(w, r)
 	case p == "winupdates/install" && m == "POST":
 		a.apiWinUpdatesInstall(w, r)
+	case p == "software" && m == "GET":
+		a.apiSoftware(w, r)
+	case p == "software.csv" && m == "GET":
+		a.apiSoftwareCSV(w, r)
 	case p == "modernize" && m == "GET":
 		a.apiModernize(w, r)
 	case p == "modernize/report" && m == "GET":
@@ -1195,6 +1199,7 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 	c.CertHosts = strings.Join(splitList(c.CertHosts), ", ")
 	c.Domains = strings.Join(splitList(c.Domains), ", ")
 	c.ChecksOff = cleanChecks(c.ChecksOff)
+	c.SWBanned, c.SWAllowed = cleanSWList(c.SWBanned), cleanSWList(c.SWAllowed)
 	for _, h := range c.Hosts {
 		cleanHost(h)
 		if h.ID == "" {
@@ -1489,8 +1494,9 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
 		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r),
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
-		"security":  a.secViewLocked(r, a.data.Settings, time.Now()),
-		"osLife":    agentOSLife(r, time.Now()),
+		"security": a.secViewLocked(r, a.data.Settings, time.Now()),
+		"osLife":   agentOSLife(r, time.Now()),
+		"swBanned": a.swBannedLocked(r), "activation": activationState(softwareOf(r)),
 		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings)})
 }
 

@@ -147,7 +147,7 @@ begin
   if WasInstalled then
     ChecksPage.SubCaptionLabel.Caption := 'Агент уже был установлен: если оставить все галочки, сохранится выбор, сделанный в NetMonitor. ' +
       'Снятые здесь галочки заменят его.';
-  SetArrayLength(CheckID, 15);
+  SetArrayLength(CheckID, 16);
   CheckID[0] := 'disks';    ChecksPage.Add('Место на дисках — мало места, прогноз заполнения');
   CheckID[1] := 'smart';    ChecksPage.Add('Здоровье дисков — S.M.A.R.T., Storage Spaces, перегрев');
   CheckID[2] := 'load';     ChecksPage.Add('Загрузка ЦП и памяти');
@@ -157,13 +157,14 @@ begin
   CheckID[6] := 'backups';  ChecksPage.Add('Резервные копии — папки с копиями, Windows Server Backup, Veeam');
   CheckID[7] := 'av';       ChecksPage.Add('Антивирус — защита выключена');
   CheckID[8] := 'updates';  ChecksPage.Add('Обновления Windows — давно не устанавливались, Центр обновления не работает');
-  CheckID[9] := 'security'; ChecksPage.Add('Безопасность — подбор паролей, новые администраторы, шифровальщики');
-  CheckID[10] := 'threats';  ChecksPage.Add('Вредоносные программы и аномалии — майнеры, шифровальщики, DDoS-боты, необычная нагрузка и трафик');
-  CheckID[11] := 'hyperv';  ChecksPage.Add('Hyper-V — виртуальные машины');
-  CheckID[12] := 'ups';     ChecksPage.Add('ИБП по USB — работа от батареи, замена батареи');
-  CheckID[13] := 'isp';     ChecksPage.Add('Качество интернета — потери и обрывы канала');
-  CheckID[14] := 'offline'; ChecksPage.Add('Агент на связи — тревога, если агент перестал присылать отчёты');
-  for I := 0 to 14 do
+  CheckID[9] := 'software'; ChecksPage.Add('Программы и активация — запрещённые программы (AnyDesk, TeamViewer…), Windows или Office не активированы');
+  CheckID[10] := 'security'; ChecksPage.Add('Безопасность — подбор паролей, новые администраторы, шифровальщики');
+  CheckID[11] := 'threats';  ChecksPage.Add('Вредоносные программы и аномалии — майнеры, шифровальщики, DDoS-боты, необычная нагрузка и трафик');
+  CheckID[12] := 'hyperv';  ChecksPage.Add('Hyper-V — виртуальные машины');
+  CheckID[13] := 'ups';     ChecksPage.Add('ИБП по USB — работа от батареи, замена батареи');
+  CheckID[14] := 'isp';     ChecksPage.Add('Качество интернета — потери и обрывы канала');
+  CheckID[15] := 'offline'; ChecksPage.Add('Агент на связи — тревога, если агент перестал присылать отчёты');
+  for I := 0 to 15 do
     ChecksPage.Values[I] := True;
 
   SvcPage := CreateInputOptionPage(ChecksPage.ID,

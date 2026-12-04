@@ -335,6 +335,7 @@ var allowedCommands = map[string]string{
 	"wu-scan":         "Проверка обновлений Windows",
 	"wu-install":      "Установка обновлений Windows",
 	"wu-cancel":       "Отмена установки обновлений Windows",
+	"sw-scan":         "Опись установленных программ",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
@@ -365,6 +366,11 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 	}
 	if strings.HasPrefix(action, "service-") && !cmdServiceRe.MatchString(arg) {
 		return nil, nil, fmt.Errorf("неверное имя службы")
+	}
+	if action == "sw-scan" {
+		if err := swCheckArg(rec, arg); err != nil {
+			return nil, nil, err
+		}
 	}
 	if strings.HasPrefix(action, "wu-") {
 		if err := wuCheckArg(rec, action, arg); err != nil {

@@ -4,6 +4,7 @@ package report
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -220,6 +221,57 @@ type Report struct {
 	// the night installation ordered from NetMonitor (1.0.48; nil — not
 	// checked yet or an older agent).
 	WinUpdate *WinUpdate `json:"winUpdate,omitempty"`
+	// Software: the installed programs and the activation of Windows and
+	// Office (1.0.48; every 6 hours). Items travel only when NetMonitor does
+	// not have this list yet (Reply.SoftwareSum differs from Sum).
+	Software *SoftwareInv `json:"software,omitempty"`
+}
+
+// SoftwareInv is the software inventory of a computer.
+type SoftwareInv struct {
+	CheckedAt time.Time `json:"checkedAt"`
+	// Sum identifies the list (SoftwareSum); Full — Items carries the list
+	// (else NetMonitor keeps the list it got with the same Sum).
+	Sum        string       `json:"sum"`
+	Full       bool         `json:"full,omitempty"`
+	Count      int          `json:"count"`
+	Items      []SWItem     `json:"items,omitempty"`
+	Activation []Activation `json:"activation"`
+	ActError   string       `json:"actError,omitempty"` // the activation could not be read
+	// Running: the names of the running programs at CheckedAt (lower case,
+	// without .exe) — portable programs are not in Items.
+	Running []string `json:"running"`
+	Error   string   `json:"error,omitempty"`
+}
+
+// SWItem is an installed program (Programs and Features).
+type SWItem struct {
+	Name      string `json:"name"`
+	Version   string `json:"version,omitempty"`
+	Publisher string `json:"publisher,omitempty"`
+	Installed string `json:"installed,omitempty"` // YYYYMMDD
+	User      string `json:"user,omitempty"`      // installed for one user only (the account)
+}
+
+// Activation is a licensed product of SoftwareLicensingProduct: Windows or
+// Office (2013+). Status: 0 unlicensed, 1 licensed, 2 OOB grace, 3 OOT
+// grace, 4 non-genuine grace, 5 notification, 6 extended grace.
+type Activation struct {
+	Kind     string `json:"kind"` // windows, office
+	Name     string `json:"name"`
+	Channel  string `json:"channel,omitempty"` // Retail, OEM, Volume:MAK, Volume:KMS…
+	Status   int    `json:"status"`
+	GraceMin int    `json:"graceMin,omitempty"` // minutes until the grace period / KMS activation ends
+	Key      string `json:"key,omitempty"`      // the last 5 characters of the key
+}
+
+// SoftwareSum is the identity of a list of programs (the same on both sides).
+func SoftwareSum(items []SWItem) string {
+	h := sha256.New()
+	for _, it := range items {
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\n", it.Name, it.Version, it.Publisher, it.Installed, it.User)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // WinUpdate is the state of Windows Update found by the agent (every 6 hours
@@ -934,6 +986,10 @@ type Reply struct {
 	// (internal/pwhash), never a password, and only over the pinned TLS
 	// channel. An empty list removes the accounts.
 	ConsoleAuth *ConsoleAuth `json:"consoleAuth,omitempty"`
+	// SoftwareSum: the list of programs NetMonitor has for this agent
+	// (SoftwareInv.Sum; 1.0.48) — the agent sends the list when its own
+	// differs.
+	SoftwareSum string `json:"softwareSum,omitempty"`
 }
 
 // ConsoleAuth: Reply.ConsoleAuth.

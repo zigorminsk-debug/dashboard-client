@@ -761,7 +761,21 @@ README, `docs/SECURITY-FINDINGS.md`):
       (несколько агентов, `scan`, `cancel`), ближайшее окно обслуживания (`nextWindowStart`). Интерфейс — `web/updates.js`
       (карточка агента, окно установки, карточка «Отчётов»). Тесты `TestParseWUScan`, `TestParseWUArg`,
       `TestWUJob*`, `TestWUScanKeepsListOnError`, `TestWURunningInterrupted`, `TestWinUpdate*`, `TestNextWindowStart`.
-- [ ] 3. Инвентаризация программ, запрещённые программы, активация Windows и Office.
+- [x] 3. **Инвентаризация программ, запрещённые программы, активация** (`agent/software*.go`,
+  `admin/software.go`, `web/software.js`):
+  - агент раз в 6 ч (первый раз через 4 мин, команда `sw-scan`) снимает реестр Uninstall (HKLM 64/32 и HKU
+    загруженных профилей; без SystemComponent, ParentKeyName и обновлений), активацию из `SoftwareLicensingProduct`
+    и `OfficeSoftwareProtectionProduct` и имена запущенных процессов; результат хранится в `software.json`;
+  - список уходит, только когда `SoftwareInv.Sum` не совпадает с `Reply.SoftwareSum`; без списка сервер берёт его
+    из сохранённого отчёта (`keepSoftware`);
+  - запреты: `Settings.SWBanned` + `Client.SWBanned` − `Client.SWAllowed`, подстрока имени программы или процесса
+    без пробелов; тревоги `swban`, `act:windows`, `act:office` (группа `software` в `checkCats` и в установщике);
+  - страница `#/software[/<запрос>]` (кнопка «📦 Программы» в «Инвентаризации», навигация подсвечивает
+    «Инвентаризацию»), `/api/software`, `/api/software.csv`, карточка «📦 Программы» на странице агента, карточка
+    «📦 Программы» в редактировании клиента, исключения клиента в «🔕 Исключениях», строка «📦 Найти программу
+    «…»» в Ctrl+K;
+  - тесты `TestParseSWScan`, `TestSWMonitorAttachAck`, `TestSoftwareBannedAndActivation`, `TestSoftwareAPI`,
+    `TestSWLists`; jsdom: карточка, страница и поиск, экранирование.
 - [ ] 4. История входов. - [ ] 5. Сообщение пользователям. - [ ] 6. Кнопка «Позвать администратора».
 - [ ] 7. Учёт времени и акт. - [ ] 8. Внешнее сканирование портов. - [ ] 9. Проверки домена.
 - [ ] 10. Сертификаты в хранилищах Windows → «Сроки». - [ ] 11. Автодействия по правилам. - [ ] 12. Лицензия ESXi → «Сроки».

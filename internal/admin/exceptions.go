@@ -35,6 +35,7 @@ type excClient struct {
 	PausedUntil    time.Time `json:"pausedUntil"`
 	ChecksOff      []string  `json:"checksOff"`
 	IgnoreServices string    `json:"ignoreServices,omitempty"`
+	SWAllowed      string    `json:"swAllowed,omitempty"` // programs allowed despite Settings.SWBanned
 	Maintenance    []string  `json:"maintenance"`
 	DisabledHosts  []excHost `json:"disabledHosts"`
 }
@@ -71,7 +72,7 @@ func (a *App) exceptionsJSON() map[string]interface{} {
 	clients := []excClient{}
 	for _, c := range a.sortedClients() {
 		e := excClient{ID: c.ID, Name: c.Name, Paused: c.IsPaused(now), PausedUntil: c.PausedUntil,
-			ChecksOff: append([]string{}, c.ChecksOff...), IgnoreServices: c.IgnoreServices,
+			ChecksOff: append([]string{}, c.ChecksOff...), IgnoreServices: c.IgnoreServices, SWAllowed: c.SWAllowed,
 			Maintenance: []string{}, DisabledHosts: []excHost{}}
 		for _, w := range c.Maintenance {
 			e.Maintenance = append(e.Maintenance, describeWindow(w))
@@ -81,7 +82,7 @@ func (a *App) exceptionsJSON() map[string]interface{} {
 				e.DisabledHosts = append(e.DisabledHosts, excHost{h.ID, h.Name})
 			}
 		}
-		if !e.Paused && len(e.ChecksOff) == 0 && e.IgnoreServices == "" && len(e.Maintenance) == 0 && len(e.DisabledHosts) == 0 {
+		if !e.Paused && len(e.ChecksOff) == 0 && e.IgnoreServices == "" && e.SWAllowed == "" && len(e.Maintenance) == 0 && len(e.DisabledHosts) == 0 {
 			continue
 		}
 		clients = append(clients, e)

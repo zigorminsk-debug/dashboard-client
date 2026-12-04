@@ -176,6 +176,9 @@ func Run(stop <-chan struct{}) error {
 	wu := newWUMonitor(Dir()) // Windows Update (winupdate.go)
 	wuMon = wu
 	go wu.Loop(stop)
+	sw := newSWMonitor(Dir()) // installed programs and activation (software.go)
+	swMon = sw
+	go sw.Loop(stop)
 	rl := newRelay(id.MachineID) // the main agent of the network (relay.go)
 	rl.setConfig(cfg)
 	rl.apply(cfg.RelayPort)
@@ -224,6 +227,7 @@ func Run(stop <-chan struct{}) error {
 		case <-scanner.Wake:
 		case <-sec.Wake:
 		case <-wu.Wake:
+		case <-sw.Wake:
 		}
 		if !timer.Stop() {
 			select {
@@ -260,6 +264,7 @@ func Run(stop <-chan struct{}) error {
 		meter.attach(rep, time.Now())
 		sec.attach(rep)
 		wu.attach(rep)
+		sw.attach(rep)
 		rep.SecLog = secLogOut
 		rep.Relay = rl.state()
 		inst.attach(rep)
@@ -318,6 +323,7 @@ func Run(stop <-chan struct{}) error {
 				return ErrRestart
 			}
 			meter.delivered()
+			sw.ack(reply.SoftwareSum)
 			watch.ok(rep.Hostname, time.Now())
 			if reply.WatchSet {
 				watch.apply(reply.Watch)
