@@ -396,6 +396,10 @@ func (c *console) state() map[string]interface{} {
 	for _, n := range LocalNets() {
 		out["nets"] = append(out["nets"].([]string), n.String())
 	}
+	// who is logged on to this computer (1.0.48)
+	if ss, ok := userSessions(); ok {
+		out["sessions"] = ss
+	}
 	if cfgErr != nil {
 		out["configError"] = cfgErr.Error()
 	}

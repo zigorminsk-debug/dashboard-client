@@ -116,7 +116,7 @@ function searchIndex() {
   });
   (st.agents || []).forEach(a => {
     const cn = ((st.clients || []).find(c => c.id === a.clientId) || {}).name;
-    out.push({ ic: a.source === 'hardware' ? '🧱' : '⛁', t: a.hostname, sub: [a.source === 'hardware' ? 'оборудование' : a.source === 'zabbix' ? 'Zabbix' : 'сервер с агентом', cn, a.remoteAddr, (a.relayIPs || []).join(' ')].filter(Boolean).join(' · '), href: '#/agent/' + a.id });
+    out.push({ ic: a.source === 'hardware' ? '🧱' : '⛁', t: a.hostname, sub: [a.source === 'hardware' ? 'оборудование' : a.source === 'zabbix' ? 'Zabbix' : 'сервер с агентом', cn, a.remoteAddr, (a.relayIPs || []).join(' '), (a.users || []).length ? '👤 ' + a.users.join(', ') : ''].filter(Boolean).join(' · '), href: '#/agent/' + a.id });
   });
   (st.alerts || []).filter(a => a.active).forEach(a => { const tg = alertTarget(a); out.push({ ic: alIcon(a), t: a.title, sub: 'тревога · ' + (a.message || ''), href: tg ? tg.href : '#/alerts' }); });
   SETTINGS.forEach(([title, fields]) => fields.forEach(([k, label]) => out.push({ ic: '⚙', t: label, sub: 'настройка · ' + title, href: '#/settings', key: k })));
@@ -126,7 +126,7 @@ function palette() {
   if (typeof Radar !== 'undefined' && Radar.open) return;
   const idx = searchIndex();
   let cur = 0, res = [];
-  modal(`<div class="pal"><input id="pal-q" class="search" placeholder="Клиент, узел, сервер, IP, телефон, настройка…" autocomplete="off"><div id="pal-r" class="pal-r"></div>
+  modal(`<div class="pal"><input id="pal-q" class="search" placeholder="Клиент, узел, сервер, IP, пользователь, телефон, настройка…" autocomplete="off"><div id="pal-r" class="pal-r"></div>
     <div class="small muted" style="margin-top:8px">↑ ↓ — выбор · Enter — открыть · Esc — закрыть · горячие клавиши: <b>?</b></div></div>`);
   const q = $('#pal-q'), box = $('#pal-r');
   const draw = () => {
@@ -156,7 +156,7 @@ function palette() {
 }
 function hotkeysHelp() {
   modal(`<h2>⌨ Горячие клавиши</h2><table class="nosort"><tr><th>Клавиша</th><th>Что делает</th></tr>
-    <tr><td><b>Ctrl+K</b> или <b>/</b></td><td>Поиск по всему: клиенты, узлы, серверы, IP, телефоны, тревоги, настройки</td></tr>
+    <tr><td><b>Ctrl+K</b> или <b>/</b></td><td>Поиск по всему: клиенты, узлы, серверы, IP, вошедшие пользователи, телефоны, тревоги, настройки</td></tr>
     <tr><td><b>A</b></td><td>Тревоги</td></tr><tr><td><b>O</b></td><td>Обзор</td></tr><tr><td><b>R</b></td><td>Радар на весь экран</td></tr>
     <tr><td><b>Esc</b></td><td>Закрыть окно</td></tr><tr><td><b>?</b></td><td>Эта подсказка</td></tr></table>
     <p class="small muted">Клавиши работают, когда курсор не в поле ввода; русская раскладка тоже подходит (Ф, Щ, К).</p>

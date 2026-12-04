@@ -317,7 +317,8 @@ views.overview = () => {
         ${r && r.err ? `<div>Ошибка</div><div class="errc">${esc(r.err)}</div>` : ''}</div>
       <div class="row" style="margin-top:8px"><button class="btn sm" data-go="peers">Агенты сети</button><button class="btn sm" data-fix="firewall" title="Правило брандмауэра Windows для порта главного агента: только локальная подсеть, профили «Домен» и «Частная»">Открыть порт в брандмауэре</button></div></div>`;
   const hostCard = `<div class="card"><div class="muted small">Этот компьютер</div><div class="big">${esc(st.host)}</div>
-    <div class="kv small"><div>Сети</div><div class="mono">${esc((st.nets || []).join(', ') || '—')}</div>
+    <div class="kv small">${st.sessions ? `<div>Вошли в систему</div><div>${st.sessions.length ? st.sessions.map(x => `<b class="${x.state === 'active' ? '' : 'muted'}">${esc(x.user)}</b> <span class="muted">${esc(stationText(x))}${x.state !== 'active' ? ' · ' + esc(SESS[x.state] || x.state) : ''}</span>`).join('<br>') : '<span class="muted">никто</span>'}</div>` : ''}
+      <div>Сети</div><div class="mono">${esc((st.nets || []).join(', ') || '—')}</div>
       ${r && r.nets && r.nets.length ? `<div>Профили</div><div>${r.nets.map(n => `${esc(n.alias)}: <span class="${n.category === 'Public' ? 'warnc' : ''}">${esc(n.category === 'Public' ? 'общественная' : n.category === 'Private' ? 'частная' : n.category === 'DomainAuthenticated' ? 'домен' : n.category)}</span>`).join('<br>')}</div>` : ''}
       <div>Папка данных</div><div class="mono">${esc(st.dir)}</div></div></div>`;
   const probs = st.problems || [];

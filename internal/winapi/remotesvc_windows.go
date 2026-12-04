@@ -36,7 +36,7 @@ func openRemoteSCM(host string, access uintptr) (uintptr, error) {
 // service of its service control manager (RPC over the SMB named pipe
 // \pipe\svcctl — works where WMI is closed by the firewall but file sharing
 // is open). The service is deleted at once; binPath is not a real service, so
-// StartService waits about 30 s and reports 1053 — that is the normal result:
+// StartService waits about 30 s and reports 1053 (or 1067) — the normal result:
 // the command was started (it must detach the long work, e.g. cmd /c start).
 func RemoteRunOnce(host, name, display, binPath string) error {
 	scm, err := openRemoteSCM(host, scManagerConnect|scManagerCreateService)
@@ -70,7 +70,9 @@ func RemoteRunOnce(host, name, display, binPath string) error {
 	defer procCloseServiceHandle.Call(s)
 	defer procDeleteService.Call(s)
 	if r, _, e := procStartServiceW.Call(s, 0, 0); r == 0 {
-		if errno, ok := e.(syscall.Errno); ok && errno == 1053 { // ERROR_SERVICE_REQUEST_TIMEOUT
+		// ERROR_SERVICE_REQUEST_TIMEOUT; ERROR_PROCESS_ABORTED — cmd ended at once after «start»
+		// (the caller checks that the installer really ran)
+		if errno, ok := e.(syscall.Errno); ok && (errno == 1053 || errno == 1067) {
 			return nil
 		}
 		return scmErr("StartService", e)
