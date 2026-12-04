@@ -229,7 +229,7 @@ function uptime(sec) {
   return d ? d + ' дн ' + h + ' ч' : h + ' ч ' + Math.floor(sec % 3600 / 60) + ' мин';
 }
 const SVC = { running: 'работает', stopped: 'остановлена', pending: 'запускается / останавливается', 'not installed': 'не установлена' };
-const CMDS = { refresh: 'Обновить данные', 'update-agent': 'Обновить агента', 'flush-dns': 'Сбросить кэш DNS', 'clean-temp': 'Очистить временные файлы',
+const CMDS = { msg: 'Показать сообщение…', refresh: 'Обновить данные', 'update-agent': 'Обновить агента', 'flush-dns': 'Сбросить кэш DNS', 'clean-temp': 'Очистить временные файлы',
   reboot: 'Перезагрузить (через 2 мин)', 'reboot-cancel': 'Отменить перезагрузку', 'service-restart': 'Перезапустить службу…', 'service-start': 'Запустить службу…', 'service-stop': 'Остановить службу…' };
 const STAGE = { queued: ['warn', 'ждёт отчёта агента'], sent: ['info', 'передана, ждём результат'], done: ['ok', 'выполнена'], expired: ['err', 'не доставлена'] };
 const ISTAGE = { pending: 'в очереди', download: 'скачивание установщика', copy: 'копирование', start: 'запуск', 'start-svc': 'WMI закрыт — запуск через диспетчер служб', wait: 'установка', installed: 'установлен, ждём первый отчёт', error: 'ошибка' };
@@ -315,7 +315,7 @@ views.overview = () => {
         ${r ? `<div>Передано отчётов</div><div>${r.forwarded || 0}${r.updates ? ' · обновлений: ' + r.updates : ''}</div>` : ''}
         ${r && r.rejected ? `<div>Отклонено</div><div>${r.rejected}</div>` : ''}
         ${r && r.err ? `<div>Ошибка</div><div class="errc">${esc(r.err)}</div>` : ''}</div>
-      <div class="row" style="margin-top:8px"><button class="btn sm" data-go="peers">Агенты сети</button><button class="btn sm" data-fix="firewall" title="Правило брандмауэра Windows для порта главного агента: только локальная подсеть, профили «Домен» и «Частная»">Открыть порт в брандмауэре</button></div></div>`;
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-go="peers">Агенты сети</button><button class="btn sm" data-fix="firewall" title="Правило брандмауэра Windows для порта главного агента: только локальная подсеть, профили «Домен» и «Частная»">Открыть порт в брандмауэре</button><button class="btn sm" data-self-msg="1" title="Показать окно с текстом всем вошедшим пользователям этого компьютера">💬 Сообщение пользователям</button></div></div>`;
   const hostCard = `<div class="card"><div class="muted small">Этот компьютер</div><div class="big">${esc(st.host)}</div>
     <div class="kv small">${st.sessions ? `<div>Вошли в систему</div><div>${st.sessions.length ? st.sessions.map(x => `<b class="${x.state === 'active' ? '' : 'muted'}">${esc(x.user)}</b> <span class="muted">${esc(stationText(x))}${x.state !== 'active' ? ' · ' + esc(SESS[x.state] || x.state) : ''}</span>`).join('<br>') : '<span class="muted">никто</span>'}</div>` : ''}
       <div>Сети</div><div class="mono">${esc((st.nets || []).join(', ') || '—')}</div>
@@ -370,6 +370,11 @@ function peerCmd(ip, a) {
   if (a.startsWith('service-')) {
     arg = prompt('Имя службы Windows (как в services.msc → «Имя службы»), например Spooler:', '');
     if (!arg) return;
+  }
+  if (a === 'msg') {
+    arg = prompt('Текст сообщения пользователям (окно появится во всех сеансах вошедших пользователей, закроется само через 5 минут):', '');
+    if (!arg || !arg.trim()) return;
+    arg = arg.trim();
   }
   if (a === 'reboot') {
     const p = peers().find(x => x.ip === ip) || {};
@@ -631,6 +636,11 @@ async function fix(kind, arg) {
 }
 function bind() {
   $$('[data-fix]').forEach(b => b.onclick = () => fix(b.dataset.fix, b.dataset.arg));
+  $$('[data-self-msg]').forEach(b => b.onclick = () => {
+    const text = prompt('Текст сообщения пользователям этого компьютера (окно появится во всех сеансах вошедших пользователей, закроется само через 5 минут):', '');
+    if (!text || !text.trim()) return;
+    act(() => api('POST', 'message', { text: text.trim() }));
+  });
   $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
   $$('[data-svc]').forEach(b => b.onclick = () => {
     if (b.dataset.svc === 'stop' && !confirm('Остановить службу агента? Этот компьютер и агенты сети за ним пропадут из NetMonitor, пока служба не запущена.')) return;

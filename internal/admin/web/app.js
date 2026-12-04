@@ -569,6 +569,7 @@ views.client = {
     $('#view').innerHTML = `
       <div class="toolbar"><a href="#/" class="btn sm">←</a><h1 id="cl-title"></h1><span class="grow"></span>
         <button class="btn" id="cl-check">⟳ Проверить</button>
+        <button class="btn" id="cl-msg" title="Показать окно с текстом на всех компьютерах клиента, где есть агент">💬 Сообщение</button>
         <button class="btn" id="cl-report" title="Ежемесячный отчёт для клиента (печать / PDF)">📄 Отчёт</button>
         <button class="btn" id="cl-pause"></button>
         <a class="btn primary" href="#/edit/${c.id}">✎ Редактировать</a>
@@ -579,6 +580,7 @@ views.client = {
       <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
       <div id="cl-live"></div>`;
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
+    $('#cl-msg').onclick = () => msgModalClient(c);
     $('#cl-del').onclick = async () => { if (await confirmBox(`Удалить клиента «${c.name}» со всеми узлами?`)) { await act(() => api('DELETE', 'clients/' + c.id), 'Клиент удалён'); location.hash = '#/'; } };
     $('#cl-pause').onclick = () => this.pauseMenu();
     $('#cl-report').onclick = () => { const n = new Date(), d = new Date(n.getFullYear(), n.getMonth() - (n.getDate() < 5 ? 1 : 0), 1); window.open(`/api/report?client=${c.id}&month=${d.getFullYear()}-${pad(d.getMonth() + 1)}`, '_blank'); };
@@ -2839,7 +2841,31 @@ function osLifeKv(o) {
 }
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ' };
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям' };
+// msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
+const msgArg = (sec, text) => sec + '|' + text;
+// msgModal: the on-screen message for the users of one agent (💬 on the agent
+// page) — the text, the auto-close time; the result comes with the command.
+function msgModal(agent, onDone) {
+  modal(`<h2>💬 Сообщение пользователям «${esc(agent.hostname || '')}»</h2>
+    <p class="small muted">Появится окно с текстом в каждом сеансе вошедшего пользователя — за компьютером и в RDP. Выполняет только показ текста, ничего не запускает.</p>
+    <label class="f"><span>Текст сообщения (до 1000 знаков)</span><textarea id="mm-text" rows="4" maxlength="1000" placeholder="Например: В 18:00 сервер будет перезагружен. Сохраните документы."></textarea></label>
+    <label class="f"><span>Закрыть само</span><select id="mm-time"><option value="300">через 5 минут</option><option value="60">через 1 минуту</option><option value="1800">через 30 минут</option><option value="0">только кнопкой «ОК»</option></select></label>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="mm-no">Отмена</button><button class="btn primary" id="mm-ok">Показать</button></div>`);
+  $('#mm-text').focus();
+  $('#mm-no').onclick = closeModal;
+  $('#mm-ok').onclick = async () => {
+    const text = $('#mm-text').value.trim();
+    if (!text) { $('#mm-text').focus(); return; }
+    $('#mm-ok').disabled = true;
+    try {
+      await api('POST', `agents/${agent.id}/command`, { action: 'msg', arg: msgArg(+$('#mm-time').value, text) });
+      closeModal();
+      toast(`Сообщение поставлено в очередь — пользователь${agent.hostname ? 'ы компьютера «' + agent.hostname + '»' : 'и'} увидят его со следующим отчётом агента (до минуты)`, 'ok');
+      if (onDone) onDone();
+    } catch (e) { $('#mm-ok').disabled = false; toast(e.message, 'err'); }
+  };
+}
 // agents run "update-agent" since 1.0.12; verLess is defined above
 const devBuild = () => String(S.st?.version || '').startsWith('0.0.0');
 const agentOld = v => !!v && !devBuild() && verLess(String(v), String(S.st?.version || ''));
@@ -2861,7 +2887,30 @@ async function updateAllAgents() {
   $('#au-ok').onclick = closeModal;
   views.agents.refresh();
 }
+// msgModalClient: the message to all computers of the client (💬 on the
+// client card): one text — the server queues the command for every agent.
+function msgModalClient(c) {
+  modal(`<h2>💬 Сообщение пользователям «${esc(c.name)}»</h2>
+    <p class="small muted">Появится окно с текстом на всех компьютерах клиента, где установлен агент, — в каждом сеансе вошедшего пользователя. Показывается только текст, ничего не запускается.</p>
+    <label class="f"><span>Текст сообщения (до 1000 знаков)</span><textarea id="mm-text" rows="4" maxlength="1000" placeholder="Например: Сегодня в 19:00 будет отключён интернет на 10 минут."></textarea></label>
+    <label class="f"><span>Закрыть само</span><select id="mm-time"><option value="300">через 5 минут</option><option value="60">через 1 минуту</option><option value="1800">через 30 минут</option><option value="0">только кнопкой «ОК»</option></select></label>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="mm-no">Отмена</button><button class="btn primary" id="mm-ok">Показать</button></div>`);
+  $('#mm-text').focus();
+  $('#mm-no').onclick = closeModal;
+  $('#mm-ok').onclick = async () => {
+    const text = $('#mm-text').value.trim();
+    if (!text) { $('#mm-text').focus(); return; }
+    $('#mm-ok').disabled = true;
+    try {
+      const r = await api('POST', `clients/${c.id}/msg`, { text, timeout: +$('#mm-time').value });
+      closeModal();
+      const n = (r.queued || []).length;
+      toast(n ? `Сообщение отправлено на ${n} комп.: ${r.queued.join(', ')}` : 'Компьютеров с агентом не нашлось', n ? 'ok' : 'warn');
+    } catch (e) { $('#mm-ok').disabled = false; toast(e.message, 'err'); }
+  };
+}
 async function agentCommand(agent, action, arg) {
+  if (action === 'msg') return msgModal(agent, () => views.agent.refresh());
   const host = agent.hostname;
   const title = CMD_TITLES[action] + (arg ? ' «' + arg + '»' : '');
   if (action === 'reboot') {
@@ -2933,7 +2982,7 @@ function agentExtras(a, r, verdicts) {
     <td><span class="badge ${!db.state || /online/i.test(db.state) ? 'ok' : 'err'}">${esc(db.state || '')}</span></td>
     <td>${(db.dataMB / 1024).toFixed(2)} ГБ</td><td class="${db.logMB > 1024 && db.logMB > db.dataMB ? 'warnc' : ''}">${(db.logMB / 1024).toFixed(2)} ГБ</td>
     <td class="small">${db.backupKnown ? fmtTime(db.lastFull) : '<span class="muted">нет доступа к msdb</span>'}${db.recovery === 'FULL' && db.backupKnown ? `<div class="muted">журнал: ${fmtTime(db.lastLog)}</div>` : ''}</td></tr>`).join('');
-  const cmds = (a.commands || []).slice().reverse().slice(0, 12).map(c => `<tr><td class="small">${fmtTime(c.created, true)}</td><td><b>${esc(CMD_TITLES[c.action] || c.action)}</b>${c.arg ? ' <span class="mono small">' + esc(c.arg) + '</span>' : ''}</td>
+  const cmds = (a.commands || []).slice().reverse().slice(0, 12).map(c => `<tr><td class="small">${fmtTime(c.created, true)}</td><td><b>${esc(CMD_TITLES[c.action] || c.action)}</b>${c.arg ? ' <span class="mono small">' + esc(c.action === 'msg' ? c.arg.replace(/^\d+\|/, '') : c.arg) + '</span>' : ''}</td>
     <td><span class="badge ${c.status === 'done' ? (c.ok ? 'ok' : 'err') : c.status === 'expired' ? 'err' : 'warn'}">${{ pending: 'в очереди', sent: 'выполняется', done: c.ok ? 'выполнено' : 'ошибка', expired: 'агент не забрал' }[c.status] || c.status}</span></td>
     <td class="small pre">${esc(c.output || '')}</td></tr>`).join('');
   const stoppedBtns = r.commandsEnabled ? (r.stoppedServices || []).slice(0, 8).map(sv => `<button class="btn sm" data-cmd="service-start" data-arg="${esc(sv.name)}" title="Запустить службу «${esc(sv.display)}» (имя службы: ${esc(sv.name)})">▶ ${esc(sv.display)}</button>`).join(' ') : '';
@@ -2949,6 +2998,7 @@ function agentExtras(a, r, verdicts) {
         <button class="btn sm" data-cmd="refresh" title="Агент сразу соберёт полные данные (диски, службы, бэкапы, обновления) и пришлёт их со следующим отчётом">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns" title="Очистить кэш DNS на сервере (ipconfig /flushdns) — если сервер «не видит» сайт или компьютер после смены адреса">Сброс DNS</button>
         ${verLess(r.agentVersion || '', '1.0.12') ? '' : `<button class="btn sm${agentOld(r.agentVersion) ? ' primary' : ''}" data-cmd="update-agent" title="Агент сразу проверит GitHub и, если есть новая версия, обновится и перезапустится">⬆ Обновить агент${agentOld(r.agentVersion) ? ' до ' + esc(S.st.version) : ''}</button>`}
         <button class="btn sm" data-cmd="clean-temp" title="Удалить временные файлы старше суток из папок TEMP Windows и пользователей — освобождает место на диске C:">🧹 Очистить TEMP (старше суток)</button>
+        ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}

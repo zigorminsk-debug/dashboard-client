@@ -336,6 +336,7 @@ var allowedCommands = map[string]string{
 	"wu-install":      "Установка обновлений Windows",
 	"wu-cancel":       "Отмена установки обновлений Windows",
 	"sw-scan":         "Опись установленных программ",
+	"msg":             "Сообщение пользователям на экран",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
@@ -371,6 +372,13 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 		if err := swCheckArg(rec, arg); err != nil {
 			return nil, nil, err
 		}
+	}
+	if action == "msg" {
+		timeout, text, err := parseMsgArg(arg)
+		if err != nil {
+			return nil, nil, err
+		}
+		arg = fmt.Sprintf("%d|%s", timeout, text) // the normalized form in the journal
 	}
 	if strings.HasPrefix(action, "wu-") {
 		if err := wuCheckArg(rec, action, arg); err != nil {
@@ -543,6 +551,11 @@ func (a *App) apiAgentCommand(w http.ResponseWriter, r *http.Request, id string)
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, err.Error())
+		return
+	}
+	if req.Action == "msg" && r.Header.Get("X-NM-Role") == "view" {
+		// a workstation with the «view» role does not show anything to users
+		writeErr(w, 403, "недостаточно прав")
 		return
 	}
 	a.mu.Lock()

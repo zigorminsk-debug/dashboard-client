@@ -78,6 +78,8 @@ func execute(c report.Command, col *Collector) (string, error) {
 			return "", fmt.Errorf("опись программ недоступна")
 		}
 		return swMon.requestScan(), nil
+	case "msg": // сообщение пользователям на экран (1.0.48, message.go)
+		return messageToUsers(c.Arg)
 	case "refresh":
 		resetScanCache()
 		if col != nil {

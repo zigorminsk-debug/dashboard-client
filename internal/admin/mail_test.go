@@ -260,3 +260,62 @@ func TestLogonsReportAndSearch(t *testing.T) {
 		t.Errorf("apiGetAgent lacks the history")
 	}
 }
+
+func TestMsgCommand(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа"}}
+	a.agents = map[string]*AgentRec{
+		"a1": {ID: "a1", Hostname: "SRV", ClientID: "c1", LastSeen: now,
+			Report: &report.Report{Hostname: "SRV", CommandsEnabled: true}},
+		"a2": {ID: "a2", Hostname: "NOCMD", ClientID: "c1", LastSeen: now,
+			Report: &report.Report{Hostname: "NOCMD", CommandsEnabled: false}},
+		"a3": {ID: "a3", Hostname: "HW", ClientID: "c1", LastSeen: now, Source: "hardware"},
+	}
+	// the whitelist accepts msg, the argument is normalized
+	a.mu.Lock()
+	cl, err := a.queueCommandLocked("a1", "msg", "Перезагрузка в 18:00")
+	a.mu.Unlock()
+	if err != nil {
+		t.Fatalf("queue msg: %v", err)
+	}
+	if !strings.HasPrefix(cl.Arg, "300|Перезагрузка в 18:00") {
+		t.Errorf("arg not normalized: %q", cl.Arg)
+	}
+	// an empty and a bad argument are rejected
+	a.mu.Lock()
+	_, err = a.queueCommandLocked("a1", "msg", "")
+	a.mu.Unlock()
+	if err == nil {
+		t.Error("an empty message is accepted")
+	}
+	a.mu.Lock()
+	_, err = a.queueCommandLocked("a1", "msg", "999999|текст")
+	a.mu.Unlock()
+	if err == nil {
+		t.Error("a bad timeout is accepted")
+	}
+	// the message to the whole client: only agents with commands
+	w := httptest.NewRecorder()
+	a.apiClientMessage(w, httptest.NewRequest("POST", "/api/clients/c1/msg", strings.NewReader(`{"text":"Обед с 13 до 14","timeout":60}`)), "c1")
+	if w.Code != 200 {
+		t.Fatalf("client msg: %d %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"queued":["SRV"]`) {
+		t.Errorf("queued: %s", w.Body.String())
+	}
+	// the viewer cannot send anything
+	w = httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/clients/c1/msg", strings.NewReader(`{"text":"х","timeout":60}`))
+	r.Header.Set("X-NM-Role", "view")
+	a.apiClientMessage(w, r, "c1")
+	if w.Code != 403 {
+		t.Errorf("viewer: %d", w.Code)
+	}
+	// an unknown client — 404
+	w = httptest.NewRecorder()
+	a.apiClientMessage(w, httptest.NewRequest("POST", "/api/clients/nope/msg", strings.NewReader(`{"text":"х","timeout":60}`)), "nope")
+	if w.Code != 404 {
+		t.Errorf("nope: %d", w.Code)
+	}
+}

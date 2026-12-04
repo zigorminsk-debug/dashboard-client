@@ -285,6 +285,8 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		c.apiFirewall(w, r)
 	case "POST /api/netprivate":
 		c.apiNetPrivate(w, r)
+	case "POST /api/message":
+		c.apiMessage(w, r)
 	case "POST /api/scan":
 		c.apiScan(w, r)
 	case "POST /api/install":
@@ -959,6 +961,7 @@ var consoleActions = map[string]string{
 	"service-restart": "перезапустить службу",
 	"service-start":   "запустить службу",
 	"service-stop":    "остановить службу",
+	"msg":             "показать сообщение пользователям",
 }
 
 func (c *console) apiPeer(w http.ResponseWriter, r *http.Request) {
@@ -982,12 +985,20 @@ func (c *console) apiPeer(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	q.Arg = strings.TrimSpace(q.Arg)
-	if strings.HasPrefix(q.Action, "service-") {
+	switch {
+	case strings.HasPrefix(q.Action, "service-"):
 		if !serviceNameRe.MatchString(q.Arg) {
 			consoleJSON(w, 400, map[string]string{"error": "укажите имя службы"})
 			return
 		}
-	} else {
+	case q.Action == "msg":
+		if _, text, err := parseMsgArg(q.Arg); err != nil {
+			consoleJSON(w, 400, map[string]string{"error": err.Error()})
+			return
+		} else {
+			q.Arg = text // текст без таймаута: агент закроет окно сам через 5 минут
+		}
+	default:
 		q.Arg = ""
 	}
 	cmd := consoleCmd{ID: newConsoleID(), IP: ip.String(), Action: q.Action, Arg: q.Arg, At: time.Now().UTC(), User: c.user}
@@ -1020,4 +1031,35 @@ func (c *console) apiPeerCancel(w http.ResponseWriter, r *http.Request) {
 	}
 	c.event("команда " + q.ID + " отменена до отправки")
 	consoleJSON(w, 200, map[string]bool{"ok": true})
+}
+
+// apiMessage: POST /api/message {text} — «💬 Сообщение» на «Обзоре» консоли:
+// показать сообщение пользователям ЭТОГО компьютера (message_windows.go).
+// На компьютеры сети — через команду агента (apiPeer, действие «msg»).
+func (c *console) apiMessage(w http.ResponseWriter, r *http.Request) {
+	var q struct {
+		Text string `json:"text"`
+	}
+	if err := readConsoleJSON(r, &q); err != nil {
+		consoleJSON(w, 400, map[string]string{"error": "неверный запрос"})
+		return
+	}
+	out, err := messageToUsers(q.Text)
+	c.event("сообщение пользователям этого компьютера: «" + trimStr(q.Text, 200) + "» — " + firstLine(out, err))
+	if err != nil {
+		consoleJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	consoleJSON(w, 200, map[string]interface{}{"ok": true, "message": out})
+}
+
+// firstLine is the result or the error for the journal.
+func firstLine(out string, err error) string {
+	if err != nil {
+		return err.Error()
+	}
+	if i := strings.IndexByte(out, ';'); i > 0 {
+		return out[:i]
+	}
+	return out
 }
