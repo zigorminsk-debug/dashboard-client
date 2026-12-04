@@ -68,6 +68,9 @@ func parseSecurity(out string, now time.Time) (*report.SecReport, []string) {
 			if v, ok := kv["n"]; ok && v != "" {
 				r.Shadows = int(inum(v))
 			}
+			if v, ok := kv["old"]; ok && v != "" && r.Shadows >= 0 {
+				r.ShadowAges, r.ShadowsOld, r.ShadowNewest = true, int(inum(v)), inum(kv["newest"])
+			}
 		case "RDP":
 			r.RDP = &report.SecRDP{Enabled: kv["deny"] == "0", Port: int(inum(kv["port"])), NLA: kv["nla"] == "1"}
 			if r.RDP.Port == 0 {

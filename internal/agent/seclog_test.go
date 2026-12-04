@@ -110,6 +110,19 @@ func TestSecNotes(t *testing.T) {
 			t.Errorf("missing %q in\n%s", want, s)
 		}
 	}
+	// a backup deletes its temporary copies: info; long-lived ones: warning (1.0.48)
+	for _, c := range []struct {
+		old  int
+		want string
+	}{{0, "info|shadows||Теневые копии удалены"}, {3, "warning|shadows||Удалены все теневые копии, в том числе"}} {
+		st2 := &secLogState{Shadows: -1}
+		rb := report.SecReport{At: now, Shadows: 5, ShadowAges: true, ShadowsOld: c.old}
+		secNotes(&rb, o, st2, now)
+		rb.Shadows, rb.ShadowsOld = 0, 0
+		if s := text(secNotes(&rb, o, st2, now.Add(time.Minute))); !strings.Contains(s, c.want) {
+			t.Errorf("old=%d: missing %q in\n%s", c.old, c.want, s)
+		}
+	}
 	// the next hour of the same attack: a new entry
 	r3 := *r
 	r3.Attacks = []report.SecFail{{IP: "185.1.2.3", Count: 100, Types: []int{10}, Last: now.Add(time.Hour)}}

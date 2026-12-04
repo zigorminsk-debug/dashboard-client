@@ -158,9 +158,13 @@ if ((Get-WmiObject Win32_ComputerSystem).DomainRole -ge 4) {
 }
 O 'ADMOK' @{ok=$adm}
 
-$sc = -1
-try { $l = Get-WmiObject Win32_ShadowCopy -ErrorAction Stop; $sc = @($l | Where-Object { $_ }).Count } catch {}
-O 'SHADOW' @{n=$sc}
+$sc = -1; $so = ''; $sn = 0
+try {
+  $l = @(Get-WmiObject Win32_ShadowCopy -ErrorAction Stop | Where-Object { $_ }); $sc = $l.Count; $so = 0
+  $lim = [DateTime]::UtcNow.AddDays(-3); $ep = New-Object DateTime 1970, 1, 1, 0, 0, 0, ([DateTimeKind]::Utc)
+  foreach ($s in $l) { try { $d = [Management.ManagementDateTimeConverter]::ToDateTime($s.InstallDate).ToUniversalTime(); if ($d -lt $lim) { $so++ }; $u = [int64]($d - $ep).TotalSeconds; if ($u -gt $sn) { $sn = $u } } catch {} }
+} catch {}
+O 'SHADOW' @{n=$sc; old=$so; newest=$sn}
 
 $ts = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server'
 $rt = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp'

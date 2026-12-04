@@ -353,8 +353,14 @@ type SecReport struct {
 	Admins   []SecMember `json:"admins,omitempty"`
 	AdminsOK bool        `json:"adminsOk,omitempty"`
 	// Shadow copies (previous versions) on all volumes, -1 = unknown.
-	Shadows int     `json:"shadows"`
-	RDP     *SecRDP `json:"rdp,omitempty"`
+	// ShadowAges (1.0.48): ShadowsOld — of them created more than 3 days
+	// ago (long-lived copies: «Previous Versions», not the temporary copies
+	// of a backup program), ShadowNewest — the creation of the newest (unix).
+	Shadows      int     `json:"shadows"`
+	ShadowAges   bool    `json:"shadowAges,omitempty"`
+	ShadowsOld   int     `json:"shadowsOld,omitempty"`
+	ShadowNewest int64   `json:"shadowNewest,omitempty"`
+	RDP          *SecRDP `json:"rdp,omitempty"`
 	// LogonAudit is false when failed logons are not written to the
 	// Security log (password guessing cannot be detected).
 	LogonAudit *bool `json:"logonAudit,omitempty"`

@@ -76,6 +76,8 @@ func TestEventRules(t *testing.T) {
 		{ev(1, "Application", "Application Error", 1000, 2, "Имя сбойного приложения: chrome.exe"), ""},
 		{ev(1, "System", "Service Control Manager", 7031, 2, "Служба \"Агент сервера 1С:Предприятия 8.3 (x86-64)\" неожиданно завершена. Это произошло 1 раз(а)."), "svc-crash"},
 		{ev(1, "System", "volsnap", 25, 2, "Теневые копии тома D: были удалены"), "shadow"},
+		// the oldest copy deleted to stay within the limit: normal rotation (1.0.48)
+		{ev(1, "System", "volsnap", 33, 3, "Самая старая теневая копия тома C: была удалена"), ""},
 	}
 	for _, c := range cases {
 		ru := matchEventRule(c.e)
