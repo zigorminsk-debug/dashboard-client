@@ -155,6 +155,9 @@ func localOnlySettings(s *Settings, cur Settings) {
 	s.RemoteServer, s.RemoteFP, s.RemoteToken, s.RemoteTokenEnc = cur.RemoteServer, cur.RemoteFP, cur.RemoteToken, ""
 	s.WinboxPath = cur.WinboxPath
 	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = cur.FailoverKey, cur.StandbyOff, cur.FailoverOff, cur.FailoverAfterSec
+	// logins of the local console of the main agents (1.0.45): only on
+	// /api/console-users — a file neither brings nor carries them
+	s.ConsoleUsers = cur.ConsoleUsers
 }
 
 // cleanImportedFilters applies the checks of the filter editor to the noise

@@ -23,6 +23,7 @@ var viewerSecrets = map[string]string{
 	"heartbeat url":    "SECRET-HEARTBEAT-URL-0009",
 	"remote token":     "SECRET-REMOTE-TOKEN-0010",
 	"gui token":        "SECRET-GUI-TOKEN-0011",
+	"console hash":     "SECRET-CONSOLE-HASH-0012",
 }
 
 func plantSecrets(t *testing.T, a *App) (clientID, hostID, agentID string) {
@@ -32,6 +33,7 @@ func plantSecrets(t *testing.T, a *App) (clientID, hostID, agentID string) {
 	s.AgentKey, s.TelegramToken, s.FailoverKey = viewerSecrets["global agent key"], viewerSecrets["telegram token"], viewerSecrets["failover key"]
 	s.DataBackupPassword, s.HeartbeatURL, s.RemoteToken = viewerSecrets["backup password"], "https://hc.example/"+viewerSecrets["heartbeat url"], viewerSecrets["remote token"]
 	s.GUIToken = viewerSecrets["gui token"]
+	s.ConsoleUsers = []ConsoleUser{{ID: "cu1", Login: "ivanov", Hash: "pbkdf2-sha256$210000$" + viewerSecrets["console hash"]}}
 	h := &Host{ID: "h1", Name: "Роутер", Kind: "router", Conn: "direct", Address: "93.84.1.2", Login: "admin", Password: viewerSecrets["host password"],
 		SNMP: true, SNMPCommunity: viewerSecrets["snmp community"], Ping: true, Enabled: true}
 	c := &Client{ID: "c1", Name: "Ромашка", AgentKey: viewerSecrets["client agent key"], Secrets: viewerSecrets["client secrets"], Hosts: []*Host{h}}
@@ -53,7 +55,7 @@ func TestViewerSeesNoSecrets(t *testing.T) {
 		"state", "clients/" + cid, "settings", "agents/" + aid, "events", "incidents", "watch", "backupjobs",
 		"history?key=host:" + hid + ":up", "isp", "security", "forecasts", "report?client=" + cid + "&month=" + month,
 		"report?client=all&month=" + month, "oncall", "lan/" + cid, "router/" + hid, "deadlines", "deadlines.ics",
-		"inventory", "inventory.csv", "remote", "failover/plan",
+		"inventory", "inventory.csv", "remote", "failover/plan", "console-users",
 	}
 	rc := newRemoteConn(ci)
 	for _, p := range paths {

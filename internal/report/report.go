@@ -2,6 +2,9 @@
 package report
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
+	"sort"
 	"strings"
 	"time"
 )
@@ -202,6 +205,11 @@ type Report struct {
 	InstallBatch bool `json:"installBatch,omitempty"`
 	// SecLog: the local security log requested by NetMonitor (1.0.33).
 	SecLog *SecLogData `json:"secLog,omitempty"`
+	// ConsoleAuthOK: this agent understands Reply.ConsoleAuth (1.0.45);
+	// ConsoleAuthRev: the revision of the console accounts it keeps ("" —
+	// none: the console opens with the administrator rights of Windows only).
+	ConsoleAuthOK  bool   `json:"consoleAuthOk,omitempty"`
+	ConsoleAuthRev string `json:"consoleAuthRev,omitempty"`
 }
 
 // DataDirState is reported for 7 days after a finding.
@@ -858,6 +866,39 @@ type Reply struct {
 	// agent still takes the latest release itself (GitHub or its main agent)
 	// and verifies its signature — this is not a remote command.
 	AgentLatest string `json:"agentLatest,omitempty"`
+	// ConsoleAuth: the accounts of the local console of a main agent
+	// (1.0.45), sent when the revision the agent reports differs. They are
+	// managed in NetMonitor only; the agent gets login and password hash
+	// (internal/pwhash), never a password, and only over the pinned TLS
+	// channel. An empty list removes the accounts.
+	ConsoleAuth *ConsoleAuth `json:"consoleAuth,omitempty"`
+}
+
+// ConsoleAuth: Reply.ConsoleAuth.
+type ConsoleAuth struct {
+	Rev   string           `json:"rev"`
+	Users []ConsoleAccount `json:"users"`
+}
+
+// ConsoleAccount: a login of the local console and the hash of its password.
+type ConsoleAccount struct {
+	Login string `json:"login"`
+	Hash  string `json:"hash"`
+}
+
+// ConsoleAuthRev: the revision of a list of accounts — the same on both sides
+// ("" for an empty list).
+func ConsoleAuthRev(users []ConsoleAccount) string {
+	if len(users) == 0 {
+		return ""
+	}
+	l := append([]ConsoleAccount(nil), users...)
+	sort.Slice(l, func(i, j int) bool { return l[i].Login < l[j].Login })
+	h := sha256.New()
+	for _, u := range l {
+		h.Write([]byte(u.Login + "\x00" + u.Hash + "\x00"))
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
 // Check is the outcome of a single probe (ping, tcp/3389, http).

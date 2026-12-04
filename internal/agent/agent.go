@@ -259,6 +259,8 @@ func Run(stop <-chan struct{}) error {
 		rep.Relay = rl.state()
 		inst.attach(rep)
 		rep.InstallBatch = true // accepts a list of computers in one command (install.go)
+		// logins of the local console from NetMonitor (consoleauth.go)
+		rep.ConsoleAuthOK, rep.ConsoleAuthRev = true, consoleAuthRev()
 		evs, evFiles := pendingConsoleEvents(time.Now())
 		rep.ConsoleEvents = evs
 		if failures > 0 {
@@ -330,6 +332,19 @@ func Run(stop <-chan struct{}) error {
 				}
 				rl.apply(cfg.RelayPort)
 				quick = true // report the listener (fingerprint) right away
+			}
+			if reply.ConsoleAuth != nil {
+				// accounts of the local console: only from the server authenticated by
+				// its pinned certificate — never over plain http
+				if !consoleAuthTrusted(cfg) {
+					log.Printf("Учётные записи локальной консоли не приняты: связь с NetMonitor без TLS с закреплённым сертификатом")
+				} else if changed, err := applyConsoleAuth(reply.ConsoleAuth); err != nil {
+					log.Printf("Учётные записи локальной консоли не приняты: %v", err)
+				} else if changed && len(reply.ConsoleAuth.Users) == 0 {
+					log.Printf("Учётные записи локальной консоли удалены в NetMonitor: консоль открывается без входа (с правами администратора Windows)")
+				} else if changed {
+					log.Printf("Учётные записи локальной консоли обновлены из NetMonitor (%d): %s", len(reply.ConsoleAuth.Users), consoleLogins(reply.ConsoleAuth))
+				}
 			}
 			if reply.Client != "" {
 				client = reply.Client

@@ -204,6 +204,7 @@ const UI_ACTIONS = {
   radar: () => { if (typeof Radar !== 'undefined') Radar.show(); }, // radar.js: const Radar
   oncall: () => { location.hash = '#/oncall'; },
   focard: () => setTimeout(() => { const c = $('#fo-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 300),
+  cucard: () => { location.hash = '#/security'; setTimeout(() => { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 400); },
   open: el => { const u = el.dataset.url || ''; if (u.startsWith('/')) window.open(u, '_blank'); },
 };
 document.addEventListener('click', e => {
@@ -1196,11 +1197,19 @@ function relayCard(a, sm, cl, key) {
     <div class="kv small">${st?.fingerprint ? `<div>Отпечаток</div><div class="mono copy" data-copy="${esc(st.fingerprint)}">${esc(st.fingerprint.slice(0, 32))}…</div>` : ''}
       <div>Агентов за ним</div><div>${behind.length}</div>
       ${st ? `<div>Передано отчётов</div><div>${st.forwarded || 0}${st.updates ? ' · обновлений: ' + st.updates : ''}</div>` : ''}
-      ${st?.rejected ? `<div>Отклонено</div><div>${st.rejected}${st.lastReject ? ` <span class="muted">(${esc(st.lastReject)})</span>` : ''}</div>` : ''}</div>
+      ${st?.rejected ? `<div>Отклонено</div><div>${st.rejected}${st.lastReject ? ` <span class="muted">(${esc(st.lastReject)})</span>` : ''}</div>` : ''}
+      <div>Вход в консоль</div><div>${consoleSyncHTML(a)} <a href="#/security" data-ui="cucard">учётные записи</a></div></div>
     ${peers ? `<table class="hi-disks" style="margin-top:8px"><tr><th>Адрес</th><th>Компьютер</th><th>Последний отчёт</th><th></th></tr>${peers}</table>` : ''}
     ${key ? `<h3>Подключить компьютер сети</h3>${a.viaGlobalKey ? '<p class="small muted">Этот агент установлен с <b>общим ключом</b>, поэтому агенты за ним ставятся с общим ключом. NetMonitor сам привяжет их к этому клиенту.</p>' : ''}${relayCmds(a, key)}
       <div class="row" style="margin-top:10px"><button class="btn sm danger" id="relay-off">Больше не главный</button></div>` : ''}
     <div class="small muted" style="margin-top:8px">Порт открыт в брандмауэре Windows только для локальной подсети (профили «Домен» и «Частная»). Отчёты принимаются только с тем же ключом, что у главного агента, и только с адресов локальной сети.</div></div>`;
+}
+// the logins of the local console on a main agent (1.0.45, security.js)
+const CONSOLE_SYNC = { ok: ['ok', 'учётные записи получены'], wait: ['warn', 'ждём отчёт агента'], old: ['err', 'агент старой версии — обновите'], notls: ['err', 'не передаются: включите TLS для агентов'] };
+function consoleSyncHTML(a) {
+  const s = CONSOLE_SYNC[a.consoleSync];
+  if (!s) return '<span class="muted">без входа (учётных записей нет) — только права администратора Windows</span>';
+  return `<span class="badge ${s[0]}">${esc(s[1])}</span>${a.consoleLogins ? ` <span class="muted">учётных записей: ${a.consoleLogins}</span>` : ''}`;
 }
 function bindRelay(a, done) {
   if ($('#relay-on')) $('#relay-on').onclick = () => act(() => api('POST', `agents/${a.id}/relay`, { port: +$('#relay-port').value || RELAY_PORT }), 'Агент станет главным со следующим отчётом').then(done);

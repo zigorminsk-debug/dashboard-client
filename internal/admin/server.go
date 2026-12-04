@@ -294,6 +294,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s)
 	case p == "settings" && m == "POST":
 		a.apiSaveSettings(w, r)
+	case p == "console-users" && (m == "GET" || m == "POST"):
+		a.apiConsoleUsers(w, r)
 	case p == "oncall" && (m == "GET" || m == "POST"):
 		a.apiOnCall(w, r, seg)
 	case len(seg) >= 2 && len(seg) <= 4 && seg[0] == "router":
@@ -500,6 +502,10 @@ type agentSummary struct {
 	// RelayGlobal: the main agent uses the common key — the agents behind it
 	// are installed with the common key too (1.0.30)
 	RelayGlobal bool `json:"relayGlobal,omitempty"`
+	// ConsoleSync / ConsoleLogins: the logins of the local console on a main
+	// agent (consoleusers.go): ok, wait, old, notls; how many accounts it must keep
+	ConsoleSync   string `json:"consoleSync,omitempty"`
+	ConsoleLogins int    `json:"consoleLogins,omitempty"`
 }
 
 // groupAgentsLocked sets Parent of the records that are not NetMonitor Agents
@@ -631,6 +637,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	v.RunsOn = a.vmHostLocked(r)
 	v.RelayPort, v.Relay = r.RelayPort, relayStateOf(r)
 	v.RelayGlobal = r.RelayPort > 0 && r.ViaGlobalKey
+	v.ConsoleSync, v.ConsoleLogins = a.consoleSyncLocked(r)
 	if v.Relay != nil && r.Report != nil {
 		v.RelayIPs = a.relayAddrsLocked(r) // the client's LAN first
 		v.RelayIP = lanAddr(r.Report.IPs)
@@ -930,7 +937,8 @@ func (w tlsErrLog) Write(p []byte) (int, error) {
 func (a *App) settingsJSON() Settings {
 	s := a.Settings()
 	s.RemoteToken, s.RemoteTokenEnc = "", ""
-	s.RemoteUsers = nil // managed on the "remote" endpoints
+	s.RemoteUsers = nil  // managed on the "remote" endpoints
+	s.ConsoleUsers = nil // /api/console-users, without the hashes
 	s.FailoverKey = ""
 	return s
 }
@@ -1390,8 +1398,9 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	s.RemoteServer, s.RemoteFP, s.RemoteToken, s.RemoteTokenEnc = old.RemoteServer, old.RemoteFP, old.RemoteToken, ""
 	// failover settings are changed on remote/failover and local/failover
 	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = old.FailoverKey, old.StandbyOff, old.FailoverOff, old.FailoverAfterSec
-	s.OnCall = old.OnCall         // changed on /api/oncall
-	s.SecFilters = old.SecFilters // changed on /api/security/filters
+	s.OnCall = old.OnCall             // changed on /api/oncall
+	s.SecFilters = old.SecFilters     // changed on /api/security/filters
+	s.ConsoleUsers = old.ConsoleUsers // changed on /api/console-users
 	if r.Header.Get("X-NM-Role") != "" {
 		// audit A-07: the program started by the Winbox button is a setting
 		// of this computer; another administrator's workstation cannot set it

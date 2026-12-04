@@ -81,6 +81,11 @@ pre.log .e { color: var(--err); } pre.log .w { color: var(--warn); }
 .dot.ok { background: var(--ok); } .dot.err { background: var(--err); } .dot.warn { background: var(--warn); } .dot.idle { background: var(--idle); }
 .empty { color: var(--muted); padding: 16px 0; text-align: center; }
 #menu-btn { display: none; }
+#login { position: fixed; inset: 0; background: var(--bg); display: none; align-items: center; justify-content: center; z-index: 8; padding: 16px; }
+#login.on { display: flex; }
+#login form { width: 360px; max-width: 100%; margin: 0; }
+#login input { width: 100%; }
+#login .err { color: var(--err); min-height: 18px; margin-top: 8px; font-size: 13px; }
 @media (max-width: 800px) {
   #app { flex-direction: column; height: auto; }
   .sidebar { width: auto; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -105,6 +110,7 @@ pre.log .e { color: var(--err); } pre.log .w { color: var(--warn); }
     </nav>
     <div class="side-foot">
       <div id="f-user"></div>
+      <div id="f-login" class="row" style="display:none"><span id="f-login-name"></span><button class="btn sm" id="logout" title="Завершить вход: для продолжения понадобятся логин и пароль">Выйти из учётной записи</button></div>
       <div>Консоль доступна только с этого компьютера. Все изменения пишутся в журнал агента и в журнал NetMonitor.</div>
       <button class="btn sm" id="theme">◐ Тема</button>
       <button class="btn sm danger" id="quit">⏻ Выйти из консоли</button>
@@ -112,6 +118,15 @@ pre.log .e { color: var(--err); } pre.log .w { color: var(--warn); }
   </aside>
   <main><div id="view"></div></main>
 </div>
+<div id="login"><form class="card" id="lg-form" autocomplete="off">
+  <h2>Вход в консоль агента</h2>
+  <div class="muted small" id="lg-host"></div>
+  <label class="f" for="lg-login">Логин</label><input id="lg-login" autocomplete="username" autocapitalize="none" spellcheck="false" maxlength="32">
+  <label class="f" for="lg-pass">Пароль</label><input id="lg-pass" type="password" autocomplete="current-password" maxlength="128">
+  <div class="err" id="lg-err"></div>
+  <div class="row" style="margin-top:8px"><button class="btn primary" type="submit" id="lg-go">Войти</button><button class="btn danger" type="button" id="lg-quit">Закрыть консоль</button></div>
+  <div class="hint">Учётные записи консоли создаёт, удаляет и меняет им пароли администратор в NetMonitor: «Безопасность» → «Вход в консоль главных агентов». На самом агенте их изменить нельзя. Вход работает и без связи с NetMonitor.</div>
+</form></div>
 <div id="toast"></div>
 <script>
 'use strict';
@@ -122,8 +137,9 @@ const S = { view: 'overview', st: null, scan: null, log: null, sorts: {}, logQ: 
 try { S.sorts = JSON.parse(localStorage.getItem('nmc-sorts') || '{}') || {}; } catch (e) { S.sorts = {}; }
 if (localStorage.getItem('nmc-theme') === 'light') document.body.classList.add('light');
 
-async function api(method, path, body) {
+async function api(method, path, body, poll) {
   const opt = { method, headers: {} };
+  if (poll) opt.headers['X-NetMonitor-Poll'] = '1'; // a background refresh does not keep an idle login alive
   if (method === 'POST') {
     opt.headers['Content-Type'] = 'application/json';
     opt.headers['X-NetMonitor-Console'] = '1';
@@ -132,9 +148,42 @@ async function api(method, path, body) {
   const r = await fetch('/api/' + path, opt);
   let j = {};
   try { j = await r.json(); } catch (e) { /* not JSON */ }
+  if (r.status === 401 && j.login) { showLogin(j.error); const e = new Error(j.error || 'Нужен вход'); e.login = true; throw e; }
   if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
 }
+// ---- the login: accounts are managed in NetMonitor only ----
+function showLogin(msg) {
+  const was = $('#login').classList.contains('on');
+  $('#login').classList.add('on');
+  $('#lg-host').textContent = S.st ? S.st.host + (S.st.user ? ' · Windows: ' + S.st.user : '') : '';
+  if (!was) {
+    $('#lg-pass').value = '';
+    $('#lg-err').textContent = S.hadLogin && !S.loggedOut ? 'Сеанс завершён (30 минут без действий или пароль изменён в NetMonitor). Войдите снова.' : '';
+    S.hadLogin = S.loggedOut = false;
+    if (!S.st) api('GET', 'auth').then(a => { $('#lg-host').textContent = a.user ? 'Windows: ' + a.user : ''; }).catch(() => {});
+    setTimeout(() => ($('#lg-login').value ? $('#lg-pass') : $('#lg-login')).focus(), 0);
+  }
+}
+$('#lg-form').onsubmit = async e => {
+  e.preventDefault();
+  const login = $('#lg-login').value.trim(), password = $('#lg-pass').value;
+  if (!login || !password) { $('#lg-err').textContent = 'Введите логин и пароль'; return; }
+  $('#lg-go').disabled = true;
+  try {
+    await api('POST', 'login', { login, password });
+    $('#lg-pass').value = '';
+    $('#lg-err').textContent = '';
+    $('#login').classList.remove('on');
+    S.rendered = '';
+    await refresh();
+    if (S.view === 'log') loadLog();
+  } catch (err) {
+    $('#lg-err').textContent = err.message;
+    $('#lg-pass').value = '';
+    $('#lg-pass').focus();
+  } finally { $('#lg-go').disabled = false; }
+};
 function toast(msg, err) {
   const d = document.createElement('div');
   if (err) d.className = 'err';
@@ -201,11 +250,13 @@ document.addEventListener('click', e => {
 });
 
 // ---- data ----
-async function refresh() {
+async function refresh(poll) {
   try {
-    S.st = await api('GET', 'state');
-    if (S.view === 'network') S.scan = await api('GET', 'scan');
+    S.st = await api('GET', 'state', null, poll);
+    if (S.view === 'network') S.scan = await api('GET', 'scan', null, poll);
+    $('#login').classList.remove('on'); // no login needed (any more)
   } catch (e) {
+    if (e.login) return; // the login form is shown
     $('#view').innerHTML = `<div class="card err"><h2>Консоль недоступна</h2><div>${esc(e.message)}</div><div class="hint">Окно консоли закрыто или адрес устарел. Запустите консоль заново: ярлык «NetMonitor Agent — локальная консоль» или «NetMonitorAgent.exe console».</div></div>`;
     S.st = null;
     return;
@@ -380,7 +431,7 @@ views.log = () => {
 };
 
 async function loadLog() {
-  try { S.log = await api('GET', 'log?n=' + S.logN + '&q=' + encodeURIComponent(S.logQ)); } catch (e) { toast(e.message, true); }
+  try { S.log = await api('GET', 'log?n=' + S.logN + '&q=' + encodeURIComponent(S.logQ)); } catch (e) { if (!e.login) toast(e.message, true); }
   if (S.view === 'log') { render(); const p = $('#l-pre'); if (p) p.scrollTop = p.scrollHeight; }
 }
 
@@ -399,7 +450,10 @@ function render() {
   S.rendered = S.view;
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.v === S.view));
   $('#b-host').textContent = S.st.host + ' · ' + S.st.version;
-  $('#f-user').textContent = S.st.user ? 'Пользователь: ' + S.st.user : '';
+  $('#f-user').textContent = S.st.user ? 'Пользователь Windows: ' + S.st.user : '';
+  if (S.st.login) S.hadLogin = true;
+  $('#f-login').style.display = S.st.login ? '' : 'none';
+  $('#f-login-name').textContent = S.st.login ? 'Вход: ' + S.st.login : '';
   counts();
   bind();
 }
@@ -526,6 +580,13 @@ $('#quit').onclick = async () => {
   document.body.innerHTML = '<div style="padding:40px;font:16px sans-serif">Консоль закрыта. Агент продолжает работать. Окно браузера можно закрыть.</div>';
   S.closed = true;
 };
+$('#logout').onclick = async () => {
+  try { await api('POST', 'logout', {}); } catch (e) { /* the login form */ }
+  S.loggedOut = true;
+  $('#view').innerHTML = '';
+  showLogin();
+};
+$('#lg-quit').onclick = () => $('#quit').onclick();
 $('#theme').onclick = () => {
   document.body.classList.toggle('light');
   localStorage.setItem('nmc-theme', document.body.classList.contains('light') ? 'light' : 'dark');
@@ -533,7 +594,12 @@ $('#theme').onclick = () => {
 const h = location.hash.slice(1);
 if (views[h]) S.view = h;
 refresh().then(() => { if (S.view === 'log') loadLog(); if (S.view === 'network') go('network'); });
-setInterval(() => { if (!S.closed && !document.hidden) refresh(); }, 4000);
+setInterval(() => { if (!S.closed && !document.hidden && !$('#login').classList.contains('on')) refresh(true); }, 4000);
+// the login form is open: notice when NetMonitor removed the last account (the console opens without a login)
+setInterval(async () => {
+  if (S.closed || !$('#login').classList.contains('on')) return;
+  try { const a = await api('GET', 'auth'); if (!a.required) { $('#login').classList.remove('on'); S.rendered = ''; refresh(); } } catch (e) { /* closed */ }
+}, 15000);
 </script>
 </body>
 </html>

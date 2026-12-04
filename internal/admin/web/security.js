@@ -50,13 +50,55 @@ views.security = {
         <select id="bl-client" style="width:auto"><option value="all">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${S.blClient === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         <label class="small" title="Через сколько дней роутер сам удалит адрес (timeout). 0 — не удалять: список обновляется повторным импортом">срок на роутере, дн. <input type="number" id="bl-timeout" min="0" max="3650" value="${S.blTimeout || 0}" style="width:70px"></label></div>
         <div id="bl" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>
       <div class="card section" id="secs-card"><h2>Настройки безопасности</h2><div id="secs" class="muted small">Загрузка…</div></div>`;
     $('#sec-bad').onchange = e => { S.secBad = e.target.checked; this.sec(); };
     $('#bl-client').onchange = e => { S.blClient = e.target.value; this.bl(); };
     $('#bl-timeout').onchange = e => { S.blTimeout = Math.max(0, Math.min(3650, +e.target.value || 0)); this.bl(); };
-    this.alerts(); this.form(); this.sec(); this.bl();
+    this.alerts(); this.form(); this.sec(); this.bl(); this.cu();
   },
-  refresh() { this.alerts(); this.sec(); }, // the settings form is not redrawn while being edited
+  refresh() { // the settings form is not redrawn while being edited
+    this.alerts(); this.sec();
+    if (Date.now() - (this.cuAt || 0) > 15000) this.cu();
+  },
+  // logins of the local console of the main agents (1.0.45, consoleusers.go): created, deleted
+  // and given new passwords only here; NetMonitor keeps only the hashes and sends them to the agents
+  async cu() {
+    this.cuAt = Date.now();
+    let d;
+    try { d = await api('GET', 'console-users'); } catch (e) { if ($('#cu')) $('#cu').textContent = e.message; return; }
+    const el = $('#cu'); if (!el) return;
+    const ro = typeof canEditServer === 'function' && !canEditServer();
+    const cl = S.st?.clients || [];
+    const cname = id => (cl.find(c => c.id === id) || {}).name || 'удалённый клиент';
+    const scope = u => u.clients.length ? u.clients.map(cname).map(esc).join(', ') : '<span class="muted">все клиенты</span>';
+    const ag = d.agents || [], users = d.users || [];
+    const AGS = { ok: ['ok', 'получены'], wait: ['warn', 'ждём отчёт'], old: ['err', 'старая версия агента'], notls: ['err', 'нет TLS'], none: ['', 'без входа'] };
+    $('#cu-add-wrap').innerHTML = ro ? '' : '<button class="btn primary sm" id="cu-add">＋ Учётная запись</button>';
+    el.classList.remove('muted', 'small');
+    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Локальная консоль главного агента («NetMonitor Agent — локальная консоль» на сервере) открывается только у администратора Windows. Когда здесь есть хотя бы одна учётная запись, консоль дополнительно спрашивает логин и пароль. Создать, удалить учётную запись и сменить пароль можно <b>только здесь</b>: на агенте этого сделать нельзя. NetMonitor хранит только хеш пароля и передаёт его главным агентам со следующим отчётом (только по TLS), поэтому вход работает и без связи с NetMonitor. Сеанс завершается через 30 минут без действий; после 5 неверных паролей — пауза.</div>
+      ${!d.tls && users.length ? '<div class="small warnc" style="margin-bottom:8px;padding:8px 10px;border:1px solid var(--warn);border-radius:8px">⚠ Шифрование TLS для агентов выключено («Настройки» → «Подключение агентов»): учётные записи не передаются агентам и не удаляются с них. Агент, который их ещё не получал, открывает консоль без входа.</div>' : ''}
+      ${users.length ? `<table class="small"><tr><th>Логин</th><th>Действует у клиентов</th><th>Примечание</th><th>Пароль задан</th><th>Кем</th><th></th></tr>
+        ${users.map(u => `<tr><td class="mono"><b>${esc(u.login)}</b></td><td>${scope(u)}</td><td>${esc(u.note || '')}</td><td>${fmtTime(u.changed)}</td><td>${esc(u.by || '')}</td>
+          <td style="white-space:nowrap">${ro ? '' : `<button class="btn sm" data-cu-pass="${esc(u.id)}" title="Задать новый пароль">🔑 Пароль</button> <button class="btn sm" data-cu-edit="${esc(u.id)}" title="Клиенты и примечание">✎</button> <button class="btn sm danger" data-cu-del="${esc(u.id)}" title="Удалить учётную запись">✕</button>`}</td></tr>`).join('')}</table>`
+        : '<div class="muted">Учётных записей нет — консоли главных агентов открываются без логина, только с правами администратора Windows.</div>'}
+      <h3>Главные агенты</h3>
+      ${ag.length ? `<table class="small"><tr><th>Агент</th><th>Клиент</th><th>Версия</th><th>Учётных записей</th><th>Состояние</th></tr>
+        ${ag.map(a => { const s = AGS[a.state] || AGS.none; return `<tr><td><a href="#/agent/${esc(a.id)}"><b>${esc(a.hostname)}</b></a>${a.online ? '' : ' <span class="badge">не на связи</span>'}</td><td>${esc(cname(a.clientId))}</td><td>${esc(a.version || '')}</td><td>${a.logins}</td><td><span class="badge ${s[0]}">${esc(s[1])}</span></td></tr>`; }).join('')}</table>`
+        : '<div class="muted small">Главных агентов нет. Учётные записи действуют только на главных агентах (страница агента → «Сделать главным агентом»).</div>'}`;
+    const find = id => users.find(u => u.id === id);
+    const again = () => { this.cu(); };
+    if ($('#cu-add')) $('#cu-add').onclick = () => consoleUserModal(null, d, again);
+    $$('[data-cu-pass]').forEach(b => b.onclick = () => consoleUserModal(find(b.dataset.cuPass), d, again, true));
+    $$('[data-cu-edit]').forEach(b => b.onclick = () => consoleUserModal(find(b.dataset.cuEdit), d, again));
+    $$('[data-cu-del]').forEach(b => b.onclick = async () => {
+      const u = find(b.dataset.cuDel); if (!u) return;
+      const last = users.length === 1;
+      if (!(await confirmBox(`Удалить учётную запись «${u.login}»? На главных агентах она перестанет действовать после их следующего отчёта.${last ? ' Это последняя учётная запись: консоли главных агентов снова будут открываться без логина, только с правами администратора Windows.' : ''}`, 'Удалить'))) return;
+      try { await act(() => api('POST', 'console-users', { op: 'delete', id: u.id }), 'Учётная запись удалена'); } catch (e) { /* toast */ }
+      again();
+    });
+  },
   alerts() {
     const el = $('#sec-alerts'); if (!el) return;
     const al = secAlerts(S.st);
@@ -174,3 +216,50 @@ views.security = {
     });
   },
 };
+// consoleUserModal: a new account (u = null), a new password (pass) or the clients and the note
+function consoleUserModal(u, d, done, pass) {
+  const cl = S.st?.clients || [];
+  const min = d.minPassword || 8;
+  const isNew = !u, sel = new Set((u && u.clients) || []);
+  const pw = isNew || pass;
+  const title = isNew ? 'Новая учётная запись консоли' : pass ? `Новый пароль «${u.login}»` : `Учётная запись «${u.login}»`;
+  modal(`<h2>${esc(title)}</h2>
+    ${isNew ? `<label class="f"><span>Логин (латинские буквы, цифры, «.», «-», «_»)</span><input id="cu-login" maxlength="32" autocomplete="off" autocapitalize="none" spellcheck="false"></label>` : ''}
+    ${pw ? `<div class="grid2"><label class="f"><span>Пароль (не меньше ${min} символов)</span><input id="cu-pass" type="password" maxlength="128" autocomplete="new-password"></label>
+      <label class="f"><span>Пароль ещё раз</span><input id="cu-pass2" type="password" maxlength="128" autocomplete="new-password"></label></div>
+      <div class="row small" style="margin-top:6px"><button class="btn sm" id="cu-gen" type="button">🎲 Придумать пароль</button><span id="cu-gen-out" class="mono"></span></div>
+      <p class="small muted">Пароль не хранится и больше нигде не показывается — запишите его или передайте администратору. Забытый пароль не восстановить: задайте новый.</p>` : ''}
+    ${pass ? '' : `<label class="f"><span>Примечание (кто это, зачем)</span><input id="cu-note" maxlength="200" value="${esc((u && u.note) || '')}"></label>
+      <div class="f" style="margin-top:8px"><span class="small muted">Действует на главных агентах</span>
+        <label class="chk small" style="margin:4px 0"><input type="checkbox" id="cu-all" ${sel.size ? '' : 'checked'}> всех клиентов</label>
+        <div id="cu-cl" class="small" style="max-height:200px;overflow:auto;${sel.size ? '' : 'display:none'}">${cl.length ? cl.map(c => `<label class="chk"><input type="checkbox" data-cu-cl="${esc(c.id)}" ${sel.has(c.id) ? 'checked' : ''}> ${esc(c.name)}</label>`).join('') : '<span class="muted">Клиентов нет</span>'}</div></div>`}
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="cu-ok">${isNew ? 'Создать' : 'Сохранить'}</button></div>`);
+  if ($('#cu-all')) $('#cu-all').onchange = e => { $('#cu-cl').style.display = e.target.checked ? 'none' : ''; };
+  if ($('#cu-gen')) $('#cu-gen').onclick = () => {
+    const abc = 'abcdefghijkmnpqrstuvwxyzABCDEFGHJKLMNPQRSTUVWXYZ23456789', r = new Uint32Array(14);
+    crypto.getRandomValues(r);
+    const p = Array.from(r, x => abc[x % abc.length]).join('').replace(/(.{4})(?=.)/g, '$1-');
+    $('#cu-pass').value = $('#cu-pass2').value = p;
+    $('#cu-gen-out').innerHTML = `${esc(p)} <a data-copy="${esc(p)}" style="cursor:pointer">копировать</a>`;
+  };
+  setTimeout(() => { const f = $('#cu-login') || $('#cu-pass') || $('#cu-note'); if (f) f.focus(); }, 0);
+  $('#cu-ok').onclick = async () => {
+    const body = { op: isNew ? 'add' : pass ? 'password' : 'edit', id: u ? u.id : '' };
+    if (isNew) body.login = $('#cu-login').value.trim().toLowerCase();
+    if (pw) {
+      body.password = $('#cu-pass').value;
+      if (body.password.length < min) return toast(`Пароль: не меньше ${min} символов`, 'err');
+      if (body.password !== $('#cu-pass2').value) return toast('Пароли не совпадают', 'err');
+    }
+    if (!pass) {
+      body.note = $('#cu-note').value.trim();
+      body.clients = $('#cu-all').checked ? [] : $$('[data-cu-cl]').filter(x => x.checked).map(x => x.dataset.cuCl);
+      if (!$('#cu-all').checked && !body.clients.length) return toast('Выберите клиентов или «всех клиентов»', 'err');
+    }
+    $('#cu-ok').disabled = true;
+    try {
+      await act(() => api('POST', 'console-users', body), isNew ? 'Учётная запись создана — главные агенты получат её со следующим отчётом' : pass ? 'Пароль изменён — главные агенты получат его со следующим отчётом' : 'Сохранено');
+      closeModal(); done();
+    } catch (e) { $('#cu-ok').disabled = false; }
+  };
+}

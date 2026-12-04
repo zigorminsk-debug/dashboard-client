@@ -116,6 +116,10 @@ type Settings struct {
 	// /api/security/filters only, the settings page keeps the stored value.
 	SecLogDays int                `json:"secLogDays"`
 	SecFilters []report.SecFilter `json:"secFilters"`
+	// ConsoleUsers: logins of the local console of the main agents (1.0.45,
+	// consoleusers.go) — changed on /api/console-users only, never from the
+	// settings page or a file; the hashes never go to the interface.
+	ConsoleUsers []ConsoleUser `json:"consoleUsers,omitempty"`
 
 	// Telegram bot.
 	TelegramCommands bool   `json:"telegramCommands"`
