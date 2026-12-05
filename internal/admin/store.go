@@ -24,9 +24,14 @@ type Settings struct {
 	AutoUpdate      bool   `json:"autoUpdate"`
 	UpdateHours     int    `json:"updateHours"`
 
-	AgentListen   bool   `json:"agentListen"`
-	AgentPort     int    `json:"agentPort"`
-	AgentTLS      bool   `json:"agentTls"`
+	AgentListen bool `json:"agentListen"`
+	AgentPort   int  `json:"agentPort"`
+	AgentTLS    bool `json:"agentTls"`
+	// AgentCommands: общий переключатель «Разрешать удалённые команды на
+	// агентах» — уходит каждому агенту в ответе (Reply.CommandsSet), агент
+	// применяет к своей конфигурации (1.0.49). По умолчанию включено: так
+	// работают установка агентов по сети и все удалённые действия.
+	AgentCommands bool   `json:"agentCommands"`
 	AgentKey      string `json:"agentKey"`
 	AgentInterval int    `json:"agentInterval"`
 	PublicAddress string `json:"publicAddress"` // address agents use to reach this PC (white IP / Radmin IP)
@@ -68,6 +73,10 @@ type Settings struct {
 	CertWarnDays   int `json:"certWarnDays"`
 	CertCritDays   int `json:"certCritDays"`
 	CertCheckHours int `json:"certCheckHours"`
+	// CertLocalOff: не отслеживать SSL-сертификаты локальных серверов —
+	// внутренние имена (*.local, одиночное имя), приватные IP (certs.go
+	// certIsLocal) и сертификаты хранилищ Windows с такими именами (1.0.49).
+	CertLocalOff bool `json:"certLocalOff"`
 
 	// Printers: alert when a supply has ≤ PrinterLowPct percent left (0 = 10).
 	PrinterLowPct int `json:"printerLowPct"`
@@ -201,6 +210,7 @@ func defaultSettings() Settings {
 	return Settings{
 		GUIPort: 8765, OpenInAppWindow: true, AutoStart: true, AutoUpdate: true, UpdateHours: 6,
 		AgentListen: true, AgentPort: 8766, AgentTLS: true, AgentInterval: 60,
+		AgentCommands:   true,
 		DefaultInterval: 60, DefaultTimeout: 2000, FailThreshold: 3,
 		SoundEnabled: true, SoundOnWarning: false, SoundOnRecovery: true, SoundRepeatMin: 5,
 		NotifyRecovery: true, NotifyWarnings: true,

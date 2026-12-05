@@ -934,3 +934,82 @@ func TestEsxiLicenseToExpiry(t *testing.T) {
 	}
 	a.mu.Unlock()
 }
+
+// certIsLocal: внутренние имена, одиночное имя и приватный IP — «локальные».
+func TestCertIsLocal(t *testing.T) {
+	local := []string{"Server-1C", "srv-1c.ufortana.local", "PC73.LAN", "gw.corp", "host.internal",
+		"srv.intra", "x.home", "a.localdomain", "192.168.10.7", "192.168.10.7:443", "10.0.0.1"}
+	pub := []string{"vpn.office.by", "mail.example.com", "vpn.example.by:8443", "example.by", ""}
+	for _, s := range local {
+		if !certIsLocal(s) {
+			t.Fatalf("must be local: %q", s)
+		}
+	}
+	for _, s := range pub {
+		if certIsLocal(s) {
+			t.Fatalf("must be public: %q", s)
+		}
+	}
+}
+
+// «Не отслеживать SSL-сертификаты локальных серверов»: локальные цели
+// (CertHosts и хранилища Windows) вычищаются вместе с тревогами, публичные —
+// остаются; галочка снята — отслеживаются все.
+func TestCertLocalOff(t *testing.T) {
+	a := newTestApp(t)
+	c := &Client{ID: "c1", Name: "Альфа", CertHosts: "vpn.example.by:8443, srv-1c.ufortana.local, 192.168.10.7:443"}
+	a.data.Clients = []*Client{c}
+	scLocal := report.StoreCert{Store: "My", Thumb: "AB12AB12AB12AB12AB12AB12AB12AB12AB12AB12",
+		Subject: "CN=srv-1c.ufortana.local", NotAfter: time.Now().AddDate(0, 0, 20)}
+	scPub := report.StoreCert{Store: "My", Thumb: "CD34CD34CD34CD34CD34CD34CD34CD34CD34CD34",
+		Subject: "CN=vpn.example.by", NotAfter: time.Now().AddDate(0, 0, 20)}
+	a.agents["a1"] = &AgentRec{ID: "a1", Hostname: "SRV-1C", ClientID: "c1",
+		Report: &report.Report{Certs: []report.StoreCert{scLocal, scPub}}}
+	now := time.Now()
+	a.mu.Lock()
+	a.expiry["cert|c1|srv-1c.ufortana.local"] = ExpiryStatus{Kind: "cert", ClientID: "c1", Target: "srv-1c.ufortana.local",
+		Expires: now.AddDate(0, 0, 20), DaysLeft: 20, CheckedAt: now}
+	a.expiry["cert|c1|192.168.10.7:443"] = ExpiryStatus{Kind: "cert", ClientID: "c1", Target: "192.168.10.7:443",
+		Expires: now.AddDate(0, 0, 20), DaysLeft: 20, CheckedAt: now}
+	a.alerts = []*Alert{{Key: "cert:c1:192.168.10.7:443:30", ClientID: "c1", Severity: "warning", Title: "старая", Active: true}}
+	a.mu.Unlock()
+
+	// галочка выключена (по умолчанию) — ничего не вычищается (force=false:
+	// всё свежее, сетевых проверок нет; чистка выполняется при каждом прогоне)
+	a.runExpiryChecks(false)
+	a.mu.Lock()
+	_, l1 := a.expiry["cert|c1|srv-1c.ufortana.local"]
+	_, l2 := a.expiry["cert|c1|192.168.10.7:443"]
+	st1 := a.expiry["cert|c1|store:ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"]
+	st2 := a.expiry["cert|c1|store:cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34"]
+	a.mu.Unlock()
+	if !l1 || !l2 || st1.Source != "store" || st2.Source != "store" {
+		t.Fatalf("off: local=%v priv=%v storeLocal=%+v storePub=%+v", l1, l2, st1, st2)
+	}
+
+	// галочка включена: локальные цель и сертификат хранилища уходят, публичные — остаются
+	a.data.Settings.CertLocalOff = true
+	a.runExpiryChecks(false)
+	a.mu.Lock()
+	_, l1 = a.expiry["cert|c1|srv-1c.ufortana.local"]
+	_, l2 = a.expiry["cert|c1|192.168.10.7:443"]
+	st1ok := a.expiry["cert|c1|store:ab12ab12ab12ab12ab12ab12ab12ab12ab12ab12"]
+	st2ok := a.expiry["cert|c1|store:cd34cd34cd34cd34cd34cd34cd34cd34cd34cd34"]
+	pubKept := a.expiry["cert|c1|vpn.example.by:8443"]
+	var alActive bool
+	for _, x := range a.alerts {
+		if x.Key == "cert:c1:192.168.10.7:443:30" && x.Active {
+			alActive = true
+		}
+	}
+	a.mu.Unlock()
+	if l1 || l2 || st1ok.Source == "store" {
+		t.Fatalf("on: local cert=%v priv=%v storeLocal=%+v", l1, l2, st1ok)
+	}
+	if st2ok.Source != "store" || pubKept.CheckedAt.IsZero() {
+		t.Fatalf("on: public store=%+v pub cert=%+v", st2ok, pubKept)
+	}
+	if alActive {
+		t.Fatal("alert of the skipped local target still active")
+	}
+}

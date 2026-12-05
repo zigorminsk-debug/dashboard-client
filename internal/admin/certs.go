@@ -225,6 +225,33 @@ func vcardFN(raw json.RawMessage) string {
 	return ""
 }
 
+// certIsLocal: имя указывает на локальный сервер — одиночное имя без точки
+// (Server-1C), внутренний домен (*.local, *.lan, *.intra, *.internal, *.corp,
+// *.home, *.localdomain) или приватный IP. Такие сертификаты просрочены
+// сплошь и рядом и не влияют на пользователей — их можно не отслеживать
+// (Настройки → «Не отслеживать SSL-сертификаты локальных серверов»).
+func certIsLocal(target string) bool {
+	host := strings.ToLower(strings.TrimSpace(target))
+	if h, _, err := net.SplitHostPort(host); err == nil {
+		host = h
+	}
+	host = strings.TrimSuffix(host, ".")
+	if host == "" {
+		return false
+	}
+	if isPrivateHost(host) {
+		return true
+	}
+	if !strings.Contains(host, ".") {
+		return true
+	}
+	switch labels := strings.Split(host, "."); labels[len(labels)-1] {
+	case "local", "lan", "intra", "internal", "corp", "home", "localdomain":
+		return true
+	}
+	return false
+}
+
 // certCN extracts the common name of a distinguished name
 // («CN=vpn.office.by, OU=…» → «vpn.office.by»); without CN — the whole DN.
 func certCN(dn string) string {
@@ -491,6 +518,9 @@ func (a *App) runExpiryChecks(force bool) {
 	keep := map[string]bool{}
 	for _, c := range a.data.Clients {
 		for _, t := range splitList(c.CertHosts) {
+			if s.CertLocalOff && certIsLocal(t) {
+				continue // локальный сертификат не отслеживаем: запись и тревога уйдут с чисткой
+			}
 			k := "cert|" + c.ID + "|" + strings.ToLower(t)
 			keep[k] = true
 			if st, ok := a.expiry[k]; force || !ok || now.Sub(st.CheckedAt) >= certEvery || (st.Error != "" && now.Sub(st.CheckedAt) > 30*time.Minute) {
@@ -527,6 +557,9 @@ func (a *App) runExpiryChecks(force bool) {
 			name := certCN(sc.Subject)
 			if name == "" {
 				name = thumb[:8]
+			}
+			if s.CertLocalOff && certIsLocal(name) {
+				continue
 			}
 			name += " (" + ag.Hostname + ")"
 			k := "cert|" + c.ID + "|store:" + thumb

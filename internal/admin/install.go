@@ -87,7 +87,7 @@ func (a *App) installMainLocked(c *Client, target string) (*AgentRec, string) {
 			why = fmt.Sprintf("главный агент %s версии %s ещё не умеет устанавливать агентов — нужна %s или новее (кнопка «Обновить агент» на его странице)", r.Hostname, r.Report.AgentVersion, minInstallAgent)
 			continue
 		case !r.Report.CommandsEnabled:
-			why = "на главном агенте " + r.Hostname + " запрещены удалённые команды (allowCommands=false или нет TLS)"
+			why = "на главном агенте " + r.Hostname + " запрещены удалённые команды (allowCommands=false или нет TLS) — включите «Разрешать удалённые команды на агентах» в Настройках → «Подключение агентов» (агент 1.0.49+ применит сам; раньше — в локальной консоли агента)"
 			continue
 		case r.Report.Relay == nil || !r.Report.Relay.Listening || r.Report.Relay.Fingerprint == "":
 			why = "главный агент " + r.Hostname + " не принимает отчёты агентов сети (порт не открыт) — новый агент не сможет передать данные"

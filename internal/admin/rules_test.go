@@ -197,3 +197,29 @@ func TestRuleValidateAndAPI(t *testing.T) {
 		t.Fatal("delete unknown must be 404")
 	}
 }
+
+// Общий переключатель «Разрешать удалённые команды на агентах»: сервер
+// присылает его каждому агенту в ответе (Reply.CommandsSet/AllowCommands).
+func TestReplyCommandsSet(t *testing.T) {
+	a := newTestApp(t)
+	c := &Client{ID: "c1", Name: "Альфа", AgentKey: "k1"}
+	a.data.Clients = []*Client{c}
+
+	r := &report.Report{Hostname: "PC73", MachineID: "mid-1"}
+	rep, err := a.handleReport("k1", "192.168.10.33", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.CommandsSet || !rep.AllowCommands {
+		t.Fatalf("default: commandsSet=%v allowCommands=%v", rep.CommandsSet, rep.AllowCommands)
+	}
+
+	a.data.Settings.AgentCommands = false
+	rep, err = a.handleReport("k1", "192.168.10.33", r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !rep.CommandsSet || rep.AllowCommands {
+		t.Fatalf("off: commandsSet=%v allowCommands=%v", rep.CommandsSet, rep.AllowCommands)
+	}
+}
