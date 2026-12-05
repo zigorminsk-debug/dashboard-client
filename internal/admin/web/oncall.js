@@ -25,7 +25,7 @@ views.oncall = {
     const local = t => { if (!t) return ''; const x = new Date(t); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
     const warnTg = !d.telegram ? '<div class="alert warning"><div>⚠</div><div><div class="t">Telegram не настроен</div><div class="small">Личные сообщения дежурным отправляет бот NetMonitor: укажите токен бота в «Настройки → Telegram».</div></div></div>'
       : !d.commands ? '<div class="alert warning"><div>ℹ</div><div class="small">Включите «Управление через бота» (Настройки → Telegram), иначе в сообщениях дежурным не будет кнопок «Беру в работу» и «Подтвердить», а команды /oncall и /дежурю не работают.</div></div>' : '';
-    $('#view').innerHTML = `<div class="toolbar"><h1>Дежурства и эскалация</h1><span class="grow"></span>${ro ? '' : '<button class="btn primary" id="oc-save">💾 Сохранить</button>'}</div>
+    setView(`<div class="toolbar"><h1>Дежурства и эскалация</h1><span class="grow"></span>${ro ? '' : '<button class="btn primary" id="oc-save">💾 Сохранить</button>'}</div>
       ${warnTg}
       <div class="grid2">
         <div class="card"><h2>Сейчас</h2>${now ? `<div class="oc-now"><div class="oc-who">🛡 ${esc(now.name)}</div><div class="small muted">${now.phone ? '📞 <span class="copy" data-copy="' + esc(now.phone) + '">' + esc(now.phone) + '</span> · ' : ''}до ${fmt(now.to)}${now.override ? ' · подмена' + (now.note ? ': ' + esc(now.note) : '') : ''}</div></div>

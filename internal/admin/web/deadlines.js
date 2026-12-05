@@ -95,7 +95,7 @@ views.deadlines = {
   client: '', days: 90,
   mount() {
     const cl = S.st?.clients || [];
-    $('#view').innerHTML = `<div class="toolbar"><h1>Сроки</h1><span class="grow"></span>
+    setView(`<div class="toolbar"><h1>Сроки</h1><span class="grow"></span>
       <div class="chips" id="dl-days">${[[30, '30 дней'], [90, '3 месяца'], [365, 'Год'], [0, 'Все']].map(([d, t]) => `<span class="chip ${d === this.days ? 'active' : ''}" data-days="${d}">${t}</span>`).join('')}</div>
       <select id="dl-cl" style="width:220px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${esc(c.id)}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <a class="btn" href="/api/deadlines.ics" title="Файл календаря с напоминаниями: откройте в Outlook, Google Календаре или на телефоне">📆 В календарь (.ics)</a>

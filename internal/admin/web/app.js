@@ -336,7 +336,7 @@ const views = {};
 
 views.dash = {
   mount() {
-    $('#view').innerHTML = `
+    setView(`
       <div class="toolbar"><h1>Обзор</h1><span class="grow"></span>
         <input class="search" id="q" placeholder="Поиск клиента, IP, телефона…" value="${esc(S.q)}">
         <div class="chips" id="flt">
@@ -346,7 +346,7 @@ views.dash = {
         <button class="btn radar-btn" data-ui="radar" title="Радар на весь экран: основные серверы клиентов, цвет — проблемы за сервером, наведите мышь — список проблем (клавиша R)">◎ Радар</button>
         <button class="btn" id="chk-all" title="Проверить все узлы сейчас">⟳ Проверить</button>
         <a class="btn primary" href="#/new">＋ Клиент</a>
-      </div><div id="live"></div>`;
+      </div><div id="live"></div>`);
     $('#q').oninput = e => { S.q = e.target.value; this.refresh(); };
     $$('#flt .chip').forEach(ch => ch.onclick = () => { S.filter = ch.dataset.f; this.refresh(); });
     $('#dsort').onchange = e => { S.dsort = e.target.value; try { localStorage.setItem('nm-dsort', S.dsort); } catch (x) { } this.refresh(); };
@@ -396,7 +396,7 @@ views.dash = {
     } else {
       html += '<div class="clients masonry">' + list.map(({ c, s }) => clientCard(c, s)).join('') + '</div>';
     }
-    $('#live').innerHTML = html;
+    setHTML($('#live'), html);
     $$('#live [data-flt]').forEach(t => t.onclick = e => { e.preventDefault(); S.filter = t.dataset.flt; this.refresh(); });
     if (typeof bindAway === 'function') bindAway('#live');
     masonry();
@@ -463,7 +463,7 @@ function clientCard(c, s) {
   const hostRow = h => {
     const st = h.status;
     const lat = st.state === 'up' ? `<span class="small muted">${st.latencyMs < 1 ? '<1' : Math.round(st.latencyMs)} мс</span>` : st.state === 'down' ? `<span class="small" style="color:var(--err)">${esc(dur((Date.now() - new Date(st.since)) / 1000))}</span>` : `<span class="small muted">${esc(STATE[st.state] || '')}</span>`;
-    const err = st.state !== 'up' && st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : '';
+    const err = st.state !== 'up' && st.lastError ? errFold(st.lastError) : '';
     return `<div class="hrow go" data-go="#/client/${esc(c.id)}/host/${esc(h.id)}" title="${esc((st.lastError ? st.lastError + '\n' : '') + 'Открыть узел')}">${stateDot(st.state)}<span class="ic">${kindIcon(h.kind)}</span><div class="hmain"><div class="nm">${esc(h.name)}</div><div class="addr small muted">${hostAddr(h)}</div>${err}</div>${spark(st.history, 56, 18)}<span class="lat">${lat}</span></div>`;
   };
   const ordered = hostOrder(all).map(x => x.h);
@@ -517,7 +517,7 @@ views.client = {
   worksMonth: '',
   async mount(id) {
     this.id = id;
-    $('#view').innerHTML = '<div class="muted">Загрузка…</div>';
+    setView('<div class="muted">Загрузка…</div>');
     await this.refresh(true);
     if (this.focusHost && this.d && S.view === 'client' && this.id === id) {
       const hid = this.focusHost;
@@ -539,7 +539,7 @@ views.client = {
   async refresh(full) {
     let d;
     const g = S.gen;
-    try { d = await api('GET', 'clients/' + this.id); } catch (e) { if (g !== S.gen) return; $('#view').innerHTML = `<div class="empty">${esc(e.message)}<br><br><a href="#/">← К обзору</a></div>`; return; }
+    try { d = await api('GET', 'clients/' + this.id); } catch (e) { if (g !== S.gen) return; setView(`<div class="empty">${esc(e.message)}<br><br><a href="#/">← К обзору</a></div>`); return; }
     if (g !== S.gen) return;
     this.d = d;
     if (full || !$('#cl-live')) this.renderFull();
@@ -570,7 +570,7 @@ views.client = {
       c.notes ? `<div class="card"><h2>Заметки</h2><div class="pre">${esc(c.notes)}</div></div>` : '',
     ].filter(Boolean);
     const missing = [!hasContacts && 'контакты', !info && 'сведения'].filter(Boolean);
-    $('#view').innerHTML = `
+    setView(`
       <div class="toolbar"><a href="#/" class="btn sm">←</a><h1 id="cl-title"></h1><span class="grow"></span>
         <button class="btn" id="cl-check">⟳ Проверить</button>
         <button class="btn" id="cl-msg" title="Показать окно с текстом на всех компьютерах клиента, где есть агент">💬 Сообщение</button>
@@ -582,7 +582,7 @@ views.client = {
       ${top.length ? `<div class="cl-top">${top.join('')}</div>` : ''}
       ${missing.length ? `<div class="cl-missing small muted">Не заполнены ${missing.join(' и ')} — <a href="#/edit/${c.id}">добавить</a></div>` : ''}
       <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="works">Учёт времени</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
-      <div id="cl-live"></div>`;
+      <div id="cl-live"></div>`);
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
     $('#cl-msg').onclick = () => msgModalClient(c);
     $('#cl-del').onclick = async () => { if (await confirmBox(`Удалить клиента «${c.name}» со всеми узлами?`)) { await act(() => api('DELETE', 'clients/' + c.id), 'Клиент удалён'); location.hash = '#/'; } };
@@ -599,7 +599,7 @@ views.client = {
       const v = await api('GET', 'lan/' + c.id);
       this.lanData = { cid: c.id, v };
       const box = $('#lan-box');
-      if (box && this.tab === 'lan') { box.innerHTML = lanHTML(v, c); bindLan(c, v, () => { this.lanData = null; this.loadLan(c); }); }
+      if (box && this.tab === 'lan') { setHTML(box, lanHTML(v, c)); bindLan(c, v, () => { this.lanData = null; this.loadLan(c); }); }
     } catch (e) { const box = $('#lan-box'); if (box) box.innerHTML = `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`; }
     this.lanBusy = false;
   },
@@ -615,7 +615,7 @@ views.client = {
     const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive, extscan } = this.d;
     const cv = (S.st?.clients || []).find(x => x.id === c.id);
     const s = cv ? clientState(cv) : 'unknown';
-    $('#cl-title').innerHTML = `<span class="dot ${stDot(s)}"></span> ${esc(c.name)} ${c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий приоритет</span>' : ''}`;
+    setHTML($('#cl-title'), `<span class="dot ${stDot(s)}"></span> ${esc(c.name)} ${c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий приоритет</span>' : ''}`);
     $('#cl-pause').textContent = c.paused ? '▶ Возобновить' : '⏸ Обслуживание';
     $$('#cl-tabs a').forEach(a => a.classList.toggle('active', a.dataset.t === this.tab));
     const al = clientAlerts(c.id);
@@ -648,9 +648,9 @@ views.client = {
     } else {
       html += `<div class="card">${eventsTable(events || [])}</div>`;
     }
-    $('#cl-live').innerHTML = html;
+    setHTML($('#cl-live'), html);
     const ca = $('#cl-alerts'); // the problems come first, above the contacts and the notes (1.0.43)
-    if (ca) { ca.innerHTML = al.slice().sort(alSort).map(x => alertHTML(x)).join(''); bindAlerts('#cl-alerts'); }
+    if (ca) { setHTML(ca, al.slice().sort(alSort).map(x => alertHTML(x)).join('')); bindAlerts('#cl-alerts'); }
     $$('#cl-live [data-relay-on]').forEach(b => b.onclick = () => act(() => api('POST', `agents/${b.dataset.relayOn}/relay`, { port: RELAY_PORT }), 'Агент станет главным со следующим отчётом (около минуты)').then(() => poll()));
     if (this.tab === 'lan') this.loadLan(c);
     $$('#cl-live [data-host]').forEach(b => b.onclick = () => hostInfo(hosts.find(h => h.id === b.dataset.host)));
@@ -833,7 +833,7 @@ function lanHTML(v, c) {
 function bindLan(c, v, reload) {
   const dev = k => (v.devices || []).find(d => d.key === k);
   const sel = lanSel(c.id), free = lanInstFree(v);
-  const redraw = () => { const box = $('#lan-box'); if (box) { box.innerHTML = lanHTML(v, c); bindLan(c, v, reload); } };
+  const redraw = () => { const box = $('#lan-box'); if (box) { setHTML(box, lanHTML(v, c)); bindLan(c, v, reload); } };
   $$('[data-lan-sel]').forEach(b => b.onchange = () => { if (b.checked) sel.add(b.dataset.lanSel); else sel.delete(b.dataset.lanSel); redraw(); });
   const sa = $('#lan-sel-all'); if (sa) sa.onclick = () => { const w = free.filter(d => d.smb); (w.length ? w : free).slice(0, 50).forEach(d => sel.add(d.key)); redraw(); };
   const sn = $('#lan-sel-none'); if (sn) sn.onclick = () => { sel.clear(); redraw(); };
@@ -1375,6 +1375,24 @@ function alertTarget(a) {
 // alertHTML: one alert. opt.full (the «Тревоги» page): a checkbox for the group
 // actions, «⚡ Что делать» and the phone of the client, the quick actions of the
 // host (RDP / Веб / Winbox) — everything to start fixing without leaving the page.
+// alertFix: кнопка починки прямо в тревоге (1.0.51) — одна команда агенту:
+// RDP без NLA → включить NLA, антивирус выключен → включить защиту,
+// базы устарели → обновить базы. Только для активных тревог сервера
+// с агентом на TLS и разрешёнными командами.
+function alertFix(a) {
+  if (!a.active || !a.agentId) return '';
+  const ag = (S.st?.agents || []).find(x => x.id === a.agentId);
+  if (!ag || ag.source || !ag.commandsEnabled) return '';
+  const m = (a.key || '').match(/:(rdp-nla|av-sig|av)$/);
+  if (!m) return '';
+  const btn = (action, label, title) => `<button class="btn sm" data-afix="${action}" data-afix-ag="${esc(a.agentId)}" title="${esc(title)}">${label}</button>`;
+  switch (m[1]) {
+    case 'rdp-nla': return btn('rdp-nla-on', '🔑 Включить NLA', 'Включить проверку учётных данных (NLA) в RDP на этом сервере — тревога закроется после следующего отчёта');
+    case 'av': return btn('av-on', '🛡 Включить защиту', 'Включить защиту Microsoft Defender в реальном времени; если управляет политика или защита от подделки — в выводе команды будет отказ');
+    case 'av-sig': return btn('av-update', '⬇ Обновить базы', 'Обновить базы антивируса (Update-MpSignature), обычно 1–2 минуты');
+  }
+  return '';
+}
 function alertHTML(a, opt) {
   opt = opt && typeof opt === 'object' ? opt : {};
   const tg = alertTarget(a);
@@ -1390,6 +1408,7 @@ function alertHTML(a, opt) {
   const rb = a.active && typeof runbookHTML === 'function' ? runbookHTML(a) : '';
   const shotURL = a.callShot && a.agentId && a.callNonce ? '/api/agents/' + encodeURIComponent(a.agentId) + '/calls/' + encodeURIComponent(a.callNonce) + '/shot' : '';
   const isCall = (a.key || '').startsWith('call:');
+  const afix = alertFix(a);
   return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}${isCall ? ' call' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
     <div>${alIcon(a)}</div>
@@ -1400,6 +1419,7 @@ function alertHTML(a, opt) {
       ${shotURL ? `<a class="call-shot" href="${esc(shotURL)}" target="_blank" rel="noopener" title="Открыть снимок экрана целиком"><img src="${esc(shotURL)}" loading="lazy" alt="Снимок экрана пользователя"></a>` : ''}
       ${a.diag ? diagSummary(a.diag, a.hostId) : ''}
       ${rb}
+      ${afix ? `<div class="row" style="margin-top:6px">${afix}</div>` : ''}
       ${qa ? `<div class="row al-qa">${qa}</div>` : ''}
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
@@ -1507,6 +1527,7 @@ function bindAlerts(root) {
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
+  $$(root + ' [data-afix]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах» страницы сервера').then(poll); });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {
     if (e.target.closest('a,button,details,summary,input,textarea,select,[data-copy]') || getSelection().toString()) return;
@@ -1536,7 +1557,7 @@ views.edit = {
     let c = { name: '', priority: 'normal', contacts: [{}], hosts: [], maintenance: [], backups: [] };
     if (id) {
       const g = S.gen;
-      try { c = (await api('GET', 'clients/' + id)).client; } catch (e) { $('#view').innerHTML = esc(e.message); return; }
+      try { c = (await api('GET', 'clients/' + id)).client; } catch (e) { setView(esc(e.message)); return; }
       if (g !== S.gen) return;
       if (!c.contacts || !c.contacts.length) c.contacts = [{}];
       c.hosts = c.hosts || [];
@@ -1547,7 +1568,7 @@ views.edit = {
     this.c = c;
     const f = (k, label, ph = '', type = 'text') => `<label class="f"><span>${label}</span><input data-k="${k}" type="${type}" value="${esc(c[k] ?? '')}" placeholder="${esc(ph)}"></label>`;
     const ta = (k, label, ph = '') => `<label class="f"><span>${label}</span><textarea data-k="${k}" placeholder="${esc(ph)}">${esc(c[k] ?? '')}</textarea></label>`;
-    $('#view').innerHTML = `
+    setView(`
       <div class="toolbar"><a href="${id ? '#/client/' + id : '#/'}" class="btn sm">←</a><h1>${id ? 'Редактирование: ' + esc(c.name) : 'Новый клиент'}</h1><span class="grow"></span>
         <a class="btn" href="${id ? '#/client/' + id : '#/'}">Отмена</a><button class="btn primary" id="save">💾 Сохранить</button></div>
       <div class="card section"><h2>Клиент</h2>
@@ -1592,7 +1613,7 @@ views.edit = {
       <div class="card section"><h2>💾 Резервные копии (проверяет агент)</h2>
         <p class="small muted">Агент на сервере клиента находит самый свежий файл в папке (с подпапками) и сообщает, если копия старше нормы. Windows Server Backup и Veeam проверяются автоматически без настройки.</p>
         <div id="brules"></div><button class="btn sm" id="add-br">＋ Папка с бэкапами</button></div>
-      <div class="row" style="justify-content:flex-end"><button class="btn primary" id="save2">💾 Сохранить</button></div>`;
+      <div class="row" style="justify-content:flex-end"><button class="btn primary" id="save2">💾 Сохранить</button></div>`);
     this.renderContacts(); this.renderHosts(); this.renderExtra();
     $('#add-mw').onclick = () => { this.collect(); this.c.maintenance.push({ days: [], from: '02:00', to: '04:00' }); this.renderExtra(); };
     $('#add-br').onclick = () => { this.collect(); this.c.backups.push({ maxAgeHours: 26 }); this.renderExtra(); };
@@ -1805,11 +1826,11 @@ views.edit = {
 
 // ---------------------------------------------------------------- agent detail
 views.agent = {
-  async mount(id) { this.id = id; logonsCard.q = ''; $('#view').innerHTML = '<div class="muted">Загрузка…</div>'; await this.refresh(); },
+  async mount(id) { this.id = id; logonsCard.q = ''; setView('<div class="muted">Загрузка…</div>'); await this.refresh(); },
   async refresh() {
     let d;
     const g = S.gen;
-    try { d = await api('GET', 'agents/' + this.id); } catch (e) { if (g !== S.gen) return; $('#view').innerHTML = `<div class="empty">${esc(e.message)}<br><br><a href="#/agents">← К агентам</a></div>`; return; }
+    try { d = await api('GET', 'agents/' + this.id); } catch (e) { if (g !== S.gen) return; setView(`<div class="empty">${esc(e.message)}<br><br><a href="#/agents">← К агентам</a></div>`); return; }
     if (g !== S.gen) return;
     const a = d.agent, r = a.report || {}, sm = d.summary;
     const cl = (S.st?.clients || []).find(c => c.id === a.clientId);
@@ -1817,7 +1838,7 @@ views.agent = {
     const kv = (k, v) => v ? `<div>${k}</div><div>${esc(v)}</div>` : '';
     const s = S.st?.settings || {};
     if (a.source === 'hardware') {
-      $('#view').innerHTML = hwAgentPage(d, cl, sm);
+      setView(hwAgentPage(d, cl, sm));
       $('main').scrollTop = sc;
       bindAlerts('#view');
       if ($('#ag-watch')) $('#ag-watch').onclick = () => watchModal(a, d, () => this.refresh());
@@ -1828,7 +1849,7 @@ views.agent = {
     const ex = agentExtras(a, r, d.backupVerdicts);
     const ck = !a.source && cl ? await clientKey(cl.id) : '';
     if (g !== S.gen) return;
-    $('#view').innerHTML = `
+    setView(`
       <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${agDot(sm)} ${esc(a.hostname)}</h1>${agOffBadge(sm)}
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
         ${a.source === 'zabbix' ? `<span class="badge info" title="Данные получены от Zabbix-агента сервера${a.via ? ' (опрашивает агент ' + esc(a.via) + ')' : ''}">Zabbix</span>` : ''}
@@ -1875,9 +1896,9 @@ views.agent = {
           <div class="card"><h2>Остановленные службы (автозапуск)</h2>${(r.stoppedServices || []).length ? `<table>${r.stoppedServices.map(sv => `<tr><td>${esc(sv.display)}</td><td class="mono small muted">${esc(sv.name)}</td><td>${esc(sv.state)}</td></tr>`).join('')}</table>` : '<div class="muted">Все службы с автозапуском работают</div>'}</div>
           ${a.source === 'zabbix' ? `<div class="card"><h2>Источник данных — Zabbix-агент</h2><div class="small muted">Опрос ${a.via ? 'выполняет агент NetMonitor «' + esc(a.via) + '»' : 'выполняет этот компьютер'} по адресу <span class="mono">${esc(a.remoteAddr)}</span>.${a.pollErr ? ` <span style="color:var(--err)">Последняя ошибка: ${esc(a.pollErr)}</span>` : ''}<br>Журнал событий Windows, S.M.A.R.T., резервные копии, базы SQL и удалённые команды Zabbix-агент в пассивном режиме не отдаёт — для них установите агент NetMonitor.</div></div>` : ''}
           ${keyEventsCard(d.keyEvents)}
-          <div class="card"><h2>Критические события и ошибки за 24 часа</h2>${(r.events || []).length ? `<table><tr><th style="width:110px">Время</th><th>Источник</th><th>Сообщение</th></tr>${r.events.map(e => `<tr><td class="small">${fmtTime(e.time)}<div><span class="sev ${e.level === 1 ? 'critical' : 'warning'}">${e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(e.source)}</b><div class="muted">${esc(e.log)} · ID ${e.id}</div></td><td class="small">${esc(e.message)}</td></tr>`).join('')}</table>` : '<div class="muted">Нет событий</div>'}</div>
+          <div class="card"><h2>Критические события и ошибки за 24 часа</h2>${(r.events || []).length ? `<table><tr><th style="width:110px">Время</th><th>Источник</th><th>Сообщение</th></tr>${moreBlock(evGroups(r.events), 'события', 12)}</table>` : '<div class="muted">Нет событий</div>'}</div>
         </div>
-      </div>`;
+      </div>`);
     $('main').scrollTop = sc;
     bindAlerts('#view');
     bindAgentCommands(a);
@@ -1886,7 +1907,8 @@ views.agent = {
     if ($('#ag-watch')) $('#ag-watch').onclick = wm;
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
     bindDiskRules(a, () => this.refresh());
-    $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; this.refresh(); });
+    $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; refreshKeep(this); });
+    if ($('#ag-charts-toggle')) $('#ag-charts-toggle').onclick = () => { localStorage.setItem('agChartsOpen', agentChartsOpen() ? '0' : '1'); refreshKeep(this); };
     if ($('#lg-q')) $('#lg-q').oninput = e => { // the search filters the rows in place: no re-render, focus is kept
       const q = e.target.value.trim().toLowerCase();
       let n = 0;
@@ -1895,7 +1917,7 @@ views.agent = {
       logonsCard.q = e.target.value;
     };
     bindRelay(a, () => this.refresh());
-    bindSecLog(a, d.security, () => this.refresh());
+    bindSecLog(a, d.security, () => refreshKeep(this));
     $('#ag-del').onclick = async () => { if (await confirmBox('Удалить агента из списка?')) { await act(() => api('DELETE', 'agents/' + a.id), 'Удалено'); location.hash = '#/agents'; } };
   }
 };
@@ -1914,14 +1936,14 @@ views.alerts = {
     this.sort = localStorage.getItem('nm-al-sort') || 'rank';
     this.group = localStorage.getItem('nm-al-group') === '1';
     const cl = S.st?.clients || [];
-    $('#view').innerHTML = `<div class="toolbar"><h1>Тревоги</h1><span class="grow"></span>
+    setView(`<div class="toolbar"><h1>Тревоги</h1><span class="grow"></span>
         <input class="search" id="al-q" placeholder="Поиск по тексту…" value="${esc(this.q)}">
         <select id="al-cl" style="width:200px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         <select id="al-sort" style="width:auto" title="Порядок">${[['rank', 'Сначала важные'], ['new', 'Сначала свежие'], ['old', 'Сначала давние'], ['client', 'По клиенту']].map(([v, t]) => `<option value="${v}" ${this.sort === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
         <label class="chk small"><input type="checkbox" id="al-grp" ${this.group ? 'checked' : ''}> по клиентам</label>
         <button class="btn" id="ack-all2">Подтвердить все</button></div>
       <div class="chips" id="al-f" style="margin-bottom:10px"></div>
-      <div id="al-bulk"></div><div id="live"></div>`;
+      <div id="al-bulk"></div><div id="live"></div>`);
     $('#al-q').oninput = e => { this.q = e.target.value; this.refresh(); };
     $('#al-cl').onchange = e => { this.client = e.target.value; this.refresh(); };
     $('#al-sort').onchange = e => { this.sort = e.target.value; localStorage.setItem('nm-al-sort', this.sort); this.refresh(); };
@@ -1962,10 +1984,10 @@ views.alerts = {
           return `<div class="al-group"><h3>${cv ? `<a href="#/client/${esc(cid)}">${esc(cv.name)}</a>` : 'Без клиента'} <span class="muted small">${list.length}</span>${cv && cv.phone ? ` <a class="small" href="tel:${esc(cv.phone.replace(/[^+\d]/g, ''))}">📞 ${esc(cv.phone)}</a>` : ''}</h3>${list.map(one).join('')}</div>`; }).join('');
     } else body = active.map(one).join('');
     const resolved = al.filter(a => !a.active && this.match(a)).slice(0, 40);
-    $('#live').innerHTML = `<div class="row" style="margin:4px 0 6px"><h3 class="grow" style="margin:0">Активные (${active.length}${active.length !== base.length ? ' из ' + base.length : ''})</h3>
+    setHTML($('#live'), `<div class="row" style="margin:4px 0 6px"><h3 class="grow" style="margin:0">Активные (${active.length}${active.length !== base.length ? ' из ' + base.length : ''})</h3>
         ${active.length ? `<label class="chk small"><input type="checkbox" id="al-all" ${active.length && active.every(a => this.sel.has(a.id)) ? 'checked' : ''}> отметить все показанные</label>` : ''}</div>
       ${body || `<div class="card muted">${base.length ? 'Под этот фильтр ничего не подходит' : 'Всё работает ✅'}</div>`}
-      <h3>Недавно устранённые</h3>${resolved.map(a => alertHTML(a)).join('') || '<div class="muted">—</div>'}`;
+      <h3>Недавно устранённые</h3>${resolved.map(a => alertHTML(a)).join('') || '<div class="muted">—</div>'}`);
     bindAlerts('#live');
     $$('#live [data-sel]').forEach(c => c.onchange = () => { c.checked ? this.sel.add(c.dataset.sel) : this.sel.delete(c.dataset.sel); this.bulk(); });
     const all = $('#al-all'); if (all) all.onchange = () => { active.forEach(a => all.checked ? this.sel.add(a.id) : this.sel.delete(a.id)); this.refresh(); };
@@ -1991,7 +2013,7 @@ views.alerts = {
 };
 views.agents = {
   mount() {
-    $('#view').innerHTML = `<div class="toolbar"><h1>Агенты на серверах клиентов</h1><span class="grow"></span><span id="ag-old" class="small muted"></span><button class="btn sm" id="ag-upd" title="Поставить команду «Обновить агент» всем устаревшим агентам">⬆ Обновить все агенты</button></div><div id="live"></div><div id="guide"></div>`;
+    setView(`<div class="toolbar"><h1>Агенты на серверах клиентов</h1><span class="grow"></span><span id="ag-old" class="small muted"></span><button class="btn sm" id="ag-upd" title="Поставить команду «Обновить агент» всем устаревшим агентам">⬆ Обновить все агенты</button></div><div id="live"></div><div id="guide"></div>`);
     $('#ag-upd').onclick = () => updateAllAgents();
     this.refresh();
   },
@@ -2004,7 +2026,7 @@ views.agents = {
     const rejHtml = rej.length ? `<div class="alert warning"><div>⚠</div><div><div class="t">Отклонённые подключения агентов за сутки: ${rej.length}</div>
       <div class="small">Эти серверы пытаются отправить отчёт, но NetMonitor его не принимает — такие агенты «не на связи». Чаще всего ключ агента не совпадает ни с одним ключом клиента (ключ сменили кнопкой «Новый ключ», ввели с ошибкой или взяли из другой программы). Исправить на сервере клиента: <span class="mono">NetMonitorAgent.exe config --key КЛЮЧ</span> (ключ — в карточке клиента, вкладка «Агент мониторинга»).</div>
       <table class="small" style="margin-top:6px"><tr><th>Сервер</th><th>Адрес</th><th>Версия</th><th>Причина</th><th>Последняя попытка</th><th>Попыток</th></tr>${rej.map(r => `<tr><td><b>${esc(r.host || '—')}</b></td><td class="mono">${esc(r.ip)}</td><td>${esc(r.version || '—')}</td><td>${esc(r.reason)}</td><td>${fmtTime(r.at)} (${ago(r.at)})</td><td>${r.count}</td></tr>`).join('')}</table></div></div>` : '';
-    $('#live').innerHTML = rejHtml + `<div class="card">${ag.length ? agentTable(ag, true) : '<div class="muted">Агенты ещё не подключались. Установите агент на сервер клиента — инструкция ниже или в карточке клиента (вкладка «Агент мониторинга»).</div>'}</div>`;
+    setHTML($('#live'), rejHtml + `<div class="card">${ag.length ? agentTable(ag, true) : '<div class="muted">Агенты ещё не подключались. Установите агент на сервер клиента — инструкция ниже или в карточке клиента (вкладка «Агент мониторинга»).</div>'}</div>`);
     bindAgentRows('#live');
     if (!$('#guide').innerHTML) $('#guide').innerHTML = installGuide(S.st?.agentInfo?.globalKey || '', '', '') + '<p class="small muted">Общий ключ подходит для любого клиента — такие агенты появятся как «не назначен», и их можно привязать к клиенту в таблице выше. Ключ клиента (в карточке клиента) привязывает агента автоматически.</p>';
   }
@@ -2012,8 +2034,8 @@ views.agents = {
 views.events = {
   sev: '', q: '',
   mount() {
-    $('#view').innerHTML = `<div class="toolbar"><h1>Журнал событий</h1><span class="grow"></span><input class="search" id="eq" placeholder="Поиск…" value="${esc(this.q)}">
-      <div class="chips" id="esev">${[['', 'Все'], ['critical', 'Сбои'], ['warning', 'Предупреждения'], ['ok', 'Восстановления'], ['info', 'Инфо']].map(([v, t]) => `<span class="chip" data-v="${v}">${t}</span>`).join('')}</div></div><div class="card" id="live"></div>`;
+    setView(`<div class="toolbar"><h1>Журнал событий</h1><span class="grow"></span><input class="search" id="eq" placeholder="Поиск…" value="${esc(this.q)}">
+      <div class="chips" id="esev">${[['', 'Все'], ['critical', 'Сбои'], ['warning', 'Предупреждения'], ['ok', 'Восстановления'], ['info', 'Инфо']].map(([v, t]) => `<span class="chip" data-v="${v}">${t}</span>`).join('')}</div></div><div class="card" id="live"></div>`);
     $('#eq').oninput = e => { this.q = e.target.value; this.refresh(); };
     $$('#esev .chip').forEach(ch => ch.onclick = () => { this.sev = ch.dataset.v; this.refresh(); });
     this.refresh();
@@ -2023,7 +2045,7 @@ views.events = {
     const g = S.gen;
     const ev = await api('GET', `events?limit=500&severity=${encodeURIComponent(this.sev)}&q=${encodeURIComponent(this.q)}`);
     if (g !== S.gen || S.view !== 'events') return;
-    $('#live').innerHTML = eventsTable(ev || []);
+    setHTML($('#live'), eventsTable(ev || []));
   }
 };
 
@@ -2232,7 +2254,7 @@ views.settings = {
     const sections = SETTINGS.filter(([title]) => client ? editable || LOCAL_SECTIONS.includes(title) : editable)
       .map(([title, fields, hint]) => [title, client ? fields.filter(f => f[0] !== 'guiPort') : fields, hint]);
     const here = title => client && LOCAL_SECTIONS.includes(title) ? ' <span class="badge">этот компьютер</span>' : '';
-    $('#view').innerHTML = `<div class="toolbar"><h1>Настройки${client ? ' <span class="small muted">· сервер ' + esc(S.local.state?.serverName || S.local.server) + '</span>' : ''}</h1><span class="grow"></span>${sections.length ? '<button class="btn primary" id="ss">💾 Сохранить</button>' : ''}</div>
+    setView(`<div class="toolbar"><h1>Настройки${client ? ' <span class="small muted">· сервер ' + esc(S.local.state?.serverName || S.local.server) + '</span>' : ''}</h1><span class="grow"></span>${sections.length ? '<button class="btn primary" id="ss">💾 Сохранить</button>' : ''}</div>
       <div class="card section" id="rm-card"><h2>Сервер и рабочие места</h2><div id="rm-block"></div></div>
       <div class="card section" id="fo-card"><h2>🛟 Резервный сервер</h2><div id="fo-block"></div></div>
       <div class="card section"><div class="row"><h2 class="grow" style="margin:0">🛡 Безопасность</h2><a class="btn primary" href="#/security">Открыть «Безопасность»</a></div>
@@ -2251,7 +2273,7 @@ views.settings = {
       ${!client ? `<div class="card section"><h2>🤖 Автодействия по правилам</h2><p class="small muted set-hint">ℹ Тревога совпала с правилом — NetMonitor сам выполнит разрешённую команду агенту (перезапустить службу, написать пользователям…). Каждое срабатывание — в журнале и в Telegram; у правила есть «перезарядка», чтобы при флапе команда не уходила каждую минуту. Перечислено в журнале, как обычная команда агенту.</p><div id="rules-block"><div class="muted small">Загрузка…</div></div></div>` : ''}
       <div class="card section"><h2>Данные: перенос и выгрузка</h2><div id="tr-block"></div><div class="row">
         ${isBrowserRemote() ? '' : '<button class="btn" id="od">📁 Открыть папку данных</button>'}
-        <span class="grow"></span>${isBrowserRemote() ? '' : `<button class="btn danger" id="quit">Завершить программу${client ? ' на этом компьютере' : ''}</button>`}</div></div>`;
+        <span class="grow"></span>${isBrowserRemote() ? '' : `<button class="btn danger" id="quit">Завершить программу${client ? ' на этом компьютере' : ''}</button>`}</div></div>`);
     if ($('#ss')) $('#ss').onclick = () => this.save();
     this.toc();
     watchDirty(() => this.save(), '[data-s]');
@@ -2369,11 +2391,11 @@ function devCard() {
     <div class="row" style="margin-top:12px"><a class="btn primary" href="tel:${d.tel}">📞 Позвонить</a><a class="btn" href="mailto:${d.email}?subject=${encodeURIComponent('NetMonitor')}">✉ Написать</a><a class="btn" href="${d.contacts}" target="_blank" rel="noopener">Все контакты на сайте</a></div></div>`;
 }
 views.about = {
-  mount() { $('#view').innerHTML = '<div id="live"></div>'; this.refresh(); },
+  mount() { setView('<div id="live"></div>'); this.refresh(); },
   refresh() {
     const st = S.st; if (!st) return;
     const u = st.update || {};
-    $('#live').innerHTML = `<div class="toolbar"><h1>О программе</h1></div>
+    setHTML($('#live'), `<div class="toolbar"><h1>О программе</h1></div>
       <div class="card"><div class="row"><img src="/favicon.png" width="56"><div><h2 style="margin:0">NetMonitor ${esc(st.version)}</h2>
         <div class="muted small">Мониторинг серверов и роутеров клиентов · сборка ${esc(st.buildDate || 'dev')} ${st.commit ? '· ' + esc(st.commit.slice(0, 7)) : ''}</div>
         <div class="small">Разработчик: <a href="${DEV.site}" target="_blank" rel="noopener">${esc(DEV.name)}</a> · <a href="tel:${DEV.tel}">${esc(DEV.phone)}</a> · <a href="mailto:${DEV.email}">${esc(DEV.email)}</a> · <a href="https://github.com/${esc(st.repo)}/releases" target="_blank">Релизы на GitHub</a></div></div></div></div>
@@ -2385,7 +2407,7 @@ views.about = {
         <div class="kv" style="margin-bottom:10px"><div>Установлена</div><div>${esc(st.version)}</div><div>Последняя на GitHub</div><div>${u.latest ? `<a href="${esc(u.url || `https://github.com/${st.repo}/releases`)}" target="_blank">${esc(u.latest)}</a>` : '—'}</div></div>
         <div class="row"><button class="btn" id="u-check" ${S.updChecking ? 'disabled' : ''}>${S.updChecking ? '⟳ Проверка…' : 'Проверить сейчас'}</button><span class="small muted">Последняя проверка: ${fmtTime(u.checkedAt)}</span></div>
         <p class="small muted">Новая версия появляется на GitHub после того, как изменения приняты в основную ветку (main): сборка получает следующий номер и публикуется как релиз. Программа проверяет релизы каждые ${esc(st.settings?.updateHours || 6)} ч и по этой кнопке.</p>
-        ${u.notes ? `<h3>Что нового в ${esc(u.latest)}</h3><div class="md">${md(u.notes)}</div>` : ''}</div>`;
+        ${u.notes ? `<h3>Что нового в ${esc(u.latest)}</h3><div class="md">${md(u.notes)}</div>` : ''}</div>`);
     $('#u-check').onclick = checkUpdateNow;
     if (location.hash === '#/about/dev') $('#dev').scrollIntoView({ block: 'start' });
     const ui = $('#u-inst'); if (ui) ui.onclick = () => act(() => api('POST', 'update/install'), 'Загрузка обновления…');
@@ -2479,6 +2501,16 @@ function moreBlock(rows, what, limit = 8) {
   if (rows.length <= limit + 2) return rows.join('');
   return rows.slice(0, limit).join('') +
     `<details class="more-rows"><summary>${esc(what)}: ещё ${rows.length - limit} (всего ${rows.length})</summary>${rows.slice(limit).join('')}</details>`;
+}
+
+// errFold: причина недоступности узла — короткая фраза на виду, полный
+// текст (совет, команды) по раскрытию, чтобы строка узла не превращалась
+// в портянку (1.0.51).
+function errFold(text) {
+  const i = text.indexOf('. ');
+  const short = i > 20 && i < 120 ? text.slice(0, i + 1) : text.length > 120 ? text.slice(0, 117) + '…' : text;
+  if (short === text) return `<div class="small brk" style="color:var(--err)">${esc(text)}</div>`;
+  return `<div class="small" style="color:var(--err)">${esc(short)}<details class="more-rows" style="margin:2px 0 0"><summary>причина полностью и что делать</summary><div class="brk" style="color:var(--err)">${esc(text)}</div></details></div>`;
 }
 
 // incidents & comments
@@ -2848,12 +2880,12 @@ views.incidents = {
   client: '', q: '', days: 30,
   mount() {
     const cl = S.st?.clients || [];
-    $('#view').innerHTML = `<div class="toolbar"><h1>Журнал инцидентов</h1><span class="grow"></span>
+    setView(`<div class="toolbar"><h1>Журнал инцидентов</h1><span class="grow"></span>
       <input class="search" id="iq" placeholder="Поиск по тексту и комментариям…" value="${esc(this.q)}">
       <select id="icl" style="width:220px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <select id="idays" style="width:140px">${[[7, '7 дней'], [30, '30 дней'], [90, '90 дней'], [365, 'Год']].map(([d, t]) => `<option value="${d}" ${d === this.days ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <select id="isort" style="width:auto" title="Порядок">${[['new', 'Сначала новые'], ['old', 'Сначала старые'], ['long', 'Самые долгие'], ['open', 'Сначала открытые'], ['client', 'По клиенту']].map(([v, t]) => `<option value="${v}" ${(this.sort || 'new') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
-      <div id="live"></div>`;
+      <div id="live"></div>`);
     $('#iq').oninput = e => { this.q = e.target.value; this.refresh(); };
     $('#icl').onchange = e => { this.client = e.target.value; this.refresh(); };
     $('#idays').onchange = e => { this.days = +e.target.value; this.refresh(); };
@@ -2869,11 +2901,11 @@ views.incidents = {
       client: (a, b) => (a.client || '\uffff').localeCompare(b.client || '\uffff', 'ru') || new Date(b.start) - new Date(a.start) }[this.sort];
     if (srt) list.sort(srt);
     const total = list.reduce((s, i) => s + (i.severity === 'critical' ? i.durationSec : 0), 0);
-    $('#live').innerHTML = `<div class="tiles"><div class="tile"><b>${list.length}</b><span>инцидентов за период</span></div>
+    setHTML($('#live'), `<div class="tiles"><div class="tile"><b>${list.length}</b><span>инцидентов за период</span></div>
       <div class="tile ${list.some(i => i.active) ? 'err' : 'ok'}"><b>${list.filter(i => i.active).length}</b><span>открыто сейчас</span></div>
       <div class="tile"><b>${dur(total)}</b><span>суммарная длительность сбоев</span></div>
       <div class="tile"><b>${list.filter(i => (i.comments || []).length).length}</b><span>с комментариями</span></div></div>
-      <div class="card">${list.length ? moreBlock(list.map(i => incidentRow(i, true)), 'инциденты', 15) : '<div class="muted">Инцидентов нет 🎉</div>'}</div>`;
+      <div class="card">${list.length ? moreBlock(list.map(i => incidentRow(i, true)), 'инциденты', 15) : '<div class="muted">Инцидентов нет 🎉</div>'}</div>`);
     bindComments('#live', () => this.refresh());
   }
 };
@@ -2885,7 +2917,7 @@ views.reports = {
     const prev = new Date(now.getFullYear(), now.getMonth() - (now.getDate() < 5 ? 1 : 0), 1);
     const m = prev.getFullYear() + '-' + pad(prev.getMonth() + 1);
     const cl = S.st?.clients || [];
-    $('#view').innerHTML = `<div class="toolbar"><h1>Отчёты</h1></div>
+    setView(`<div class="toolbar"><h1>Отчёты</h1></div>
       <div class="card section" id="bj-card"><div class="row"><h2 style="margin:0">Резервные копии всех клиентов</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="bj-bad" ${S.bjBad ? 'checked' : ''}> только проблемы</label></div><div id="bj" class="muted small">Загрузка…</div></div>
       <div class="card section"><div class="row"><h2 class="grow" style="margin:0">🛡 Безопасность серверов и чёрный список для MikroTik</h2><a class="btn" href="#/security">Открыть «Безопасность»</a></div></div>
@@ -2903,7 +2935,7 @@ views.reports = {
         <div class="grid3" style="max-width:820px"><label class="f"><span>Клиент</span><select id="r-client"><option value="all">Все клиенты (сводный)</option>${cl.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
           <label class="f"><span>Месяц</span><input type="month" id="r-month" value="${m}"></label>
           <label class="f"><span>&nbsp;</span><button class="btn primary" id="r-open">📄 Открыть отчёт</button></label></div></div>
-      <div class="card"><h2>Быстрые ссылки</h2><div class="row">${[0, 1, 2].map(i => { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); const v = d.getFullYear() + '-' + pad(d.getMonth() + 1); return `<button class="btn" data-month="${v}">Все клиенты · ${d.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</button>`; }).join('')}</div></div>`;
+      <div class="card"><h2>Быстрые ссылки</h2><div class="row">${[0, 1, 2].map(i => { const d = new Date(now.getFullYear(), now.getMonth() - i, 1); const v = d.getFullYear() + '-' + pad(d.getMonth() + 1); return `<button class="btn" data-month="${v}">Все клиенты · ${d.toLocaleDateString('ru-RU', { month: 'long', year: 'numeric' })}</button>`; }).join('')}</div></div>`);
     const open = (client, month) => window.open(`/api/report?client=${encodeURIComponent(client)}&month=${encodeURIComponent(month)}`, '_blank');
     $('#r-open').onclick = () => open($('#r-client').value, $('#r-month').value);
     $$('[data-month]').forEach(b => b.onclick = () => open('all', b.dataset.month));
@@ -3420,7 +3452,7 @@ function secCard(v, a) {
       <div>Неудачных входов за час</div><div><b class="${fails.some(f => f.kind === 'attack') ? 'errc' : ''}">${v.failed}</b> <span class="muted small">порог атаки — ${v.threshold} с адреса</span></div>
       <div>Администраторы</div><div>${v.adminsOk ? (v.admins || []).map(m => esc(m.name)).join(', ') || '—' : '<span class="muted">не удалось получить</span>'}</div>
       <div>Теневые копии</div><div>${v.shadows >= 0 ? (v.shadows ? v.shadows : '<span class="warnc">нет</span>') : '—'}</div>
-      <div>RDP</div><div>${v.rdp ? (v.rdp.enabled ? `включён, порт ${v.rdp.port}, ${v.rdp.nla ? 'NLA' : '<span class="warnc">без NLA</span>'}` : 'выключен') : '—'}</div>
+      <div>RDP</div><div>${v.rdp ? (v.rdp.enabled ? `включён, порт ${v.rdp.port}, ${v.rdp.nla ? 'NLA' : '<span class="warnc">без NLA</span>'}${canEditServer() ? ` <button class="btn sm" data-afix="rdp-nla-on" data-afix-ag="${esc(a.id)}" title="Включить проверку учётных данных (NLA) в RDP прямо сейчас">🔑 Включить NLA</button>` : ''}` : 'выключен') : '—'}</div>
       <div>Аудит входов</div><div>${v.audit == null ? '<span class="muted">неизвестно</span>' : v.audit ? 'неудачные входы записываются' : '<span class="warnc">выключен</span>'}</div>
       <div>Контрольные файлы</div><div>${cn.length ? `${cn.filter(c => c.state === 'ok').length} из ${cn.length} в порядке` : '<span class="muted">нет (выключены или нет общих папок)</span>'}</div>
       <div>Проверено</div><div>${fmtTime(v.at)}</div></div>
@@ -3456,7 +3488,10 @@ function secBehaviour(v) {
   }
   if (an.length && !v.anomalyOff) {
     const learning = an.every(x => x.learning || x.noData);
-    h += `<table class="small" style="margin-top:6px"><tr><th>Показатель</th><th>Сейчас (15 мин)</th><th>Обычно в это время</th><th>Порог</th></tr>${an.map(x => `<tr><td>${esc(x.title)}</td><td>${x.noData ? '<span class="muted">нет данных</span>' : `<b class="${x.hit ? 'errc' : ''}">${num(x.cur)}</b>${unit(x.unit)}`}</td><td>${x.learning ? `<span class="muted" title="Обычный уровень строится по средним за час в это же время суток за 14 дней">изучаю (${x.hours} из 8 ч)</span>` : num(x.base) + unit(x.unit)}</td><td class="muted">${x.learning ? '—' : num(x.threshold) + unit(x.unit)}</td></tr>`).join('')}</table>`;
+    const row = x => `<tr><td>${esc(x.title)}</td><td>${x.noData ? '<span class="muted">нет данных</span>' : `<b class="${x.hit ? 'errc' : ''}">${num(x.cur)}</b>${unit(x.unit)}`}</td><td>${x.learning ? `<span class="muted" title="Обычный уровень строится по средним за час в это же время суток за 14 дней">изучаю (${x.hours} из 8 ч)</span>` : num(x.base) + unit(x.unit)}</td><td class="muted">${x.learning ? '—' : num(x.threshold) + unit(x.unit)}</td></tr>`;
+    const anOk = an.filter(x => !x.noData && !x.learning), anIdle = an.filter(x => x.noData || x.learning);
+    if (anOk.length) h += `<table class="small" style="margin-top:6px"><tr><th>Показатель</th><th>Сейчас (15 мин)</th><th>Обычно в это время</th><th>Порог</th></tr>${anOk.map(row).join('')}</table>`;
+    if (anIdle.length) h += `<details class="more-rows" style="margin-top:4px"><summary>показатели без данных (ещё изучаются): ${anIdle.length}</summary><table class="small"><tr><th>Показатель</th><th>Сейчас (15 мин)</th><th>Обычно в это время</th><th>Порог</th></tr>${anIdle.map(row).join('')}</table></details>`;
     if (learning) h += '<div class="small muted">Сервер изучается: сравнение с обычным уровнем начнётся примерно через 3 суток наблюдения.</div>';
   }
   if (act) {
@@ -3485,6 +3520,7 @@ const SEC_KIND_ALL = { lockout: 1, service: 1, logon: 1 }; // may hide every not
 function bindSecLog(a, v, refresh) {
   if (!v || !$('#sl-open')) return;
   $('#sl-open').onclick = () => secLogModal(a);
+  $$('#view [data-afix]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах»').then(() => refresh && refresh()); });
   $('#sl-days').onclick = () => secLogDaysModal(a, v, refresh);
   $('#sl-filters').onclick = () => secFiltersModal(a, refresh);
 }
@@ -3611,17 +3647,21 @@ async function secFiltersModal(a, refresh, pre) {
   };
 }
 const agentHist = { id: '', days: 7, at: 0, data: null, loading: false };
+// Графики скрыты по умолчанию (1.0.51): вместо пяти диаграмм на весь экран —
+// одна строка-сводка; графики открываются кнопкой, выбор запоминается.
+function agentChartsOpen() { return localStorage.getItem('agChartsOpen') === '1'; }
 function agentCharts(a) {
-  const H = agentHist;
+  const H = agentHist, open = agentChartsOpen();
   if (H.id !== a.id) { H.id = a.id; H.data = null; H.at = 0; }
-  if (!H.loading && Date.now() - H.at > 60000) {
+  if (open && !H.loading && Date.now() - H.at > 60000) {
     H.loading = true;
     api('GET', `history?prefix=${encodeURIComponent('agent:' + a.id + ':')}&days=${H.days}`).then(d => { H.data = d; H.at = Date.now(); }).catch(() => { }).finally(() => {
       H.loading = false;
-      const el = $('#ag-charts'); if (el && S.view === 'agent') el.innerHTML = agentChartsBody(a);
+      const el = $('#ag-charts'); if (el && S.view === 'agent' && agentChartsOpen()) el.innerHTML = agentChartsBody(a);
     });
   }
-  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">История нагрузки и дисков</h2><span id="ag-period">${periodChips(H.days)}</span></div><div id="ag-charts">${agentChartsBody(a)}</div></div>`;
+  const summary = `<div class="small muted" style="margin-top:4px">Сейчас: ЦП ${pct(a.cpu)} · ОЗУ ${pct(a.mem)}${a.diskMinPct != null ? ` · свободно на ${esc(a.diskMin || 'диске')} ${pct(a.diskMinPct)}` : ''}</div>`;
+  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">История нагрузки и дисков</h2>${open ? `<span id="ag-period">${periodChips(H.days)}</span>` : ''}<button class="btn sm" id="ag-charts-toggle" title="${open ? 'Скрыть графики — останется строка-сводка' : 'Показать графики ЦП, памяти, дисков и интернета за выбранный период'}">${open ? '▾ Скрыть графики' : '📈 Показать графики'}</button></div>${open ? `<div id="ag-charts">${agentChartsBody(a)}</div>` : summary}</div>`;
 }
 function agentChartsBody(a) {
   const d = agentHist.data;
@@ -3740,6 +3780,7 @@ function route() {
   closeModal();
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === navKey));
   $('main').scrollTop = 0;
+  S.scrollAnchor = null;
   views[v].mount(arg);
 }
 window.addEventListener('hashchange', route);
@@ -3775,6 +3816,69 @@ tablesObs.observe(document.body, { childList: true, subtree: true });
 window.addEventListener('resize', fitSoon);
 
 let polling = false;
+// setHTML: обновить блок, только если разметка изменилась. Полная пересборка
+// #view по таймеру (poll каждые 3 с) сбрасывала прокрутку и схлопывала
+// раскрытые списки <details> — теперь неизменённый DOM не трогается вовсе,
+// а при реальной пересборке открытые списки переоткрываются (1.0.51).
+function openKey(d, box) {
+  const parts = []; let el = d;
+  while (el && el !== box) { const p = el.parentElement; if (!p) return null; parts.unshift([...p.children].indexOf(el)); el = p; }
+  return el === box && parts.length ? parts.join('/') : null;
+}
+function setHTML(box, html) {
+  if (!box || box.__html === html) return false;
+  const open = [...box.querySelectorAll('details[open]')].map(d => openKey(d, box)).filter(Boolean);
+  box.innerHTML = html; box.__html = html;
+  if (open.length) box.querySelectorAll('details').forEach(d => { const k = openKey(d, box); if (k && open.includes(k) && !d.open) d.open = true; });
+  return true;
+}
+function setView(html) { if (setHTML($('#view'), html)) S.viewWritten = true; }
+// «место на экране»: какой блок был у верхней кромки и насколько он был ниже
+// неё; после пересборки возвращаем именно этот блок на то же место — отскока
+// нет, даже если пользователь прокручивал экран прямо во время обновления.
+function scrollInfo() {
+  const m = $('main'), v = $('#view');
+  if (!m || !v || m.scrollTop < 4) return null;
+  const y = m.scrollTop, vtop = v.getBoundingClientRect().top;
+  let best = null, bestTop = 0;
+  v.querySelectorAll('.card,.alert,.tile,table,h1,h2,.toolbar').forEach(el => {
+    const t = el.getBoundingClientRect().top - vtop;
+    if (t <= y + 8 && t >= bestTop) { best = el; bestTop = t; }
+  });
+  if (!best) return null;
+  return { key: openKey(best, v), pkey: best.parentElement ? openKey(best.parentElement, v) : null, off: y - bestTop };
+}
+function restoreAnchor() {
+  const m = $('main'), v = $('#view'), a = S.scrollAnchor;
+  if (!m || !v || !a || !a.key) return;
+  const el = elemByKey(v, a.key) || (a.pkey ? elemByKey(v, a.pkey) : null);
+  if (!el) return;
+  const t = el.getBoundingClientRect().top - v.getBoundingClientRect().top + a.off;
+  if (Math.abs(m.scrollTop - t) > 1) {
+    S.freezeScroll = true;
+    m.scrollTop = Math.max(0, t);
+    setTimeout(() => S.freezeScroll = false, 150);
+  }
+}
+function elemByKey(root, key) {
+  let el = root;
+  for (const i of (key || '').split('/')) { if (!key) return null; el = el.children[+i]; if (!el) return null; }
+  return el;
+}
+function watchScroll() {
+  const m = $('main'); if (!m || m.__sc) return; m.__sc = 1;
+  let raf = 0;
+  m.addEventListener('scroll', () => {
+    if (raf) return;
+    raf = requestAnimationFrame(() => { raf = 0; if (!S.freezeScroll) S.scrollAnchor = scrollInfo(); });
+  }, { passive: true });
+}
+// перерисовать текущий экран, сохранив место прокрутки и раскрытые списки
+async function refreshKeep(view) {
+  S.viewWritten = false;
+  await view.refresh();
+  if (S.viewWritten && S.gen) restoreAnchor();
+}
 async function poll() {
   if (polling) return;
   polling = true;
@@ -3785,9 +3889,9 @@ async function poll() {
     setConn(true);
     renderShell();
     if (!S.editing && S.view && views[S.view].refresh && S.view !== 'events' && S.view !== 'incidents' && $('#modal').classList.contains('hidden')) {
-      const scroll = $('main').scrollTop, g = S.gen;
-      await views[S.view].refresh();
-      if (g === S.gen) $('main').scrollTop = scroll;
+      const g = S.gen;
+      await refreshKeep(views[S.view]);
+      if (g !== S.gen) return;
     }
   } catch (e) {
     setConn(false);
@@ -3801,6 +3905,7 @@ async function init() {
   try { S.st = await api('GET', 'state'); S.st.settings = await api('GET', 'settings').catch(() => ({})); setConn(true); renderShell(); } catch (e) { setConn(false); }
   try { S.dsort = localStorage.getItem('nm-dsort') || 'state'; } catch (e) { }
   route();
+  watchScroll();
   setInterval(poll, 3000);
   setInterval(async () => { try { if (S.st) S.st.settings = await api('GET', 'settings'); } catch (e) { } }, 30000);
 }
@@ -3824,6 +3929,13 @@ async function watchBlock() {
     </ul></div>`;
 }
 
+// evGroups: одинаковые события (журнал+источник+ID) за сутки — одной строкой
+// с пометкой «×N», чтобы 15 повторов CAP2/7031 не занимали экран (1.0.51).
+function evGroups(evs) {
+  const g = new Map();
+  evs.forEach(e => { const k = e.log + '|' + e.source + '|' + e.id; const x = g.get(k); if (x) x.n++; else g.set(k, { e, n: 1 }); });
+  return [...g.values()].map(x => `<tr><td class="small">${fmtTime(x.e.time)}<div><span class="sev ${x.e.level === 1 ? 'critical' : 'warning'}">${x.e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(x.e.source)}</b><div class="muted">${esc(x.e.log)} · ID ${x.e.id}</div></td><td class="small">${esc(x.e.message)}${x.n > 1 ? ` <span class="badge err" title="Одинаковых событий (журнал, источник, ID) за 24 часа: ${x.n}. Время последнего — в строке">×${x.n}</span>` : ''}</td></tr>`);
+}
 // important Windows events (server rules): reboot, BSOD, disk, crashes ...
 function keyEventsCard(list) {
   if (!list || !list.length) return '';
