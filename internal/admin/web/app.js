@@ -2575,7 +2575,7 @@ function expiryCard(list) {
     const cls = e.error ? 'warn' : e.daysLeft < 0 ? 'err' : e.daysLeft <= (S.st?.settings?.certCritDays || 7) ? 'err' : e.daysLeft <= (S.st?.settings?.certWarnDays || 30) ? 'warn' : 'ok';
     const state = !e.expires || e.expires.startsWith('0001') ? (e.error ? esc(e.error) : 'проверка…') : e.daysLeft < 0 ? 'ИСТЁК ' + fmtTime(e.expires) : `до ${new Date(e.expires).toLocaleDateString('ru-RU')} · осталось ${e.daysLeft} дн.`;
     return `<tr><td>${e.kind === 'cert' ? '🔒 SSL' : '🌐 Домен'}</td><td class="mono">${esc(e.target)}</td><td><span class="badge ${cls}">${state}</span>${e.warning ? `<div class="small" style="color:var(--warn)">${esc(e.warning)}</div>` : ''}</td>
-      <td class="small muted">${esc(e.kind === 'cert' ? e.issuer || '' : e.registrar || '')}${e.source ? ' · ' + e.source.toUpperCase() : ''}</td></tr>`;
+      <td class="small muted">${esc(e.kind === 'cert' ? e.issuer || '' : e.registrar || '')}${e.source === 'store' ? ' · хранилище Windows' : e.source ? ' · ' + e.source.toUpperCase() : ''}</td></tr>`;
   };
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Сертификаты и домены</h2><button class="btn sm" id="exp-check">⟳ Проверить</button></div><table style="margin-top:8px">${list.map(row).join('')}</table></div>`;
 }

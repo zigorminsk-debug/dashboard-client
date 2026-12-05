@@ -44,6 +44,18 @@ if (Get-Command Get-PhysicalDisk -ErrorAction SilentlyContinue) {
 }
 foreach ($p in @(Get-WmiObject -Namespace root\wmi -Class MSStorageDriver_FailurePredictStatus)) { if ($p) { O 'SMART' @{inst=$p.InstanceName; fail=$p.PredictFailure; reason=$p.Reason} } }
 
+# certificates with a private key: personal (IIS, Exchange, 1C web server) and
+# the IIS central certificate store; the RDP store is skipped — Windows
+# renews its self-signed certificate itself
+foreach ($sn in @('My','WebHosting')) {
+  $path = 'Cert:\LocalMachine\' + $sn
+  if (-not (Test-Path $path)) { continue }
+  foreach ($c in @(Get-ChildItem $path)) {
+    if (-not $c.HasPrivateKey) { continue }
+    O 'CERT' @{store=$sn; thumb=$c.Thumbprint; subject=$c.Subject; issuer=$c.Issuer; notafter=$c.NotAfter.ToUniversalTime().ToString('o'); self=($c.Subject -eq $c.Issuer)}
+  }
+}
+
 $since = (Get-Date).AddHours(-24)
 $ev = @()
 try { $ev = @(Get-WinEvent -FilterHashtable @{LogName='System','Application'; Level=1,2; StartTime=$since} -MaxEvents 60 -ErrorAction Stop) } catch { $ev = @() }
@@ -249,6 +261,8 @@ func collectHeavy() *heavyData {
 				Temperature: num(kv["temp"]), Wear: num(kv["wear"]), ReadErrors: inum(kv["rerr"]), WriteErrors: inum(kv["werr"]), PowerOnHours: inum(kv["hours"]),
 				PredictFailure: strings.EqualFold(kv["health"], "Pred Fail"),
 			})
+		case "CERT":
+			h.Certs = append(h.Certs, parseStoreCert(kv))
 		case "SMART":
 			if strings.EqualFold(kv["fail"], "True") {
 				h.PhysDisks = append(h.PhysDisks, report.PhysDisk{Name: kv["inst"], Health: "Pred Fail", PredictFailure: true})

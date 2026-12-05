@@ -40,7 +40,8 @@ type heavyData struct {
 	Databases     []report.Database
 	DBError       string
 	HyperV        *report.HyperV
-	USBUPS        []report.UPS // identity of USB UPSes (Win32_Battery); the state is read on every report
+	USBUPS        []report.UPS       // identity of USB UPSes (Win32_Battery); the state is read on every report
+	Certs         []report.StoreCert // certificates with a private key (LocalMachine\My, \WebHosting)
 
 	folderBackups []report.Backup
 	backupsOK     bool
@@ -227,6 +228,7 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 		r.Apps, r.Databases, r.DBError = h.Apps, h.Databases, h.DBError
 		r.HyperV = h.HyperV
 		r.UPS = usbUPSState(h.USBUPS)
+		r.Certs = h.Certs
 		if !h.BootTime.IsZero() {
 			r.BootTime = h.BootTime
 		}
@@ -238,6 +240,16 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 		r.Events = []report.Event{}
 	}
 	return r
+}
+
+// parseStoreCert makes a report.StoreCert from the CERT record of the
+// PowerShell collector: subject/issuer stay the full DN, the CN is extracted
+// on the server side (admin/certs.go certCN).
+func parseStoreCert(kv map[string]string) report.StoreCert {
+	c := report.StoreCert{Store: kv["store"], Thumb: strings.ToLower(kv["thumb"]),
+		Subject: kv["subject"], Issuer: kv["issuer"], Self: strings.EqualFold(kv["self"], "True")}
+	c.NotAfter = ptime(kv["notafter"])
+	return c
 }
 
 // parseUSBUPS makes the identity of a USB UPS from Win32_Battery: the name is
