@@ -3829,6 +3829,7 @@ function setHTML(box, html) {
   if (!box || box.__html === html) return false;
   const open = [...box.querySelectorAll('details[open]')].map(d => openKey(d, box)).filter(Boolean);
   box.innerHTML = html; box.__html = html;
+  S.viewVer = (S.viewVer || 0) + 1; // сбросить кэш кандидатов якоря (scrollInfo)
   if (open.length) box.querySelectorAll('details').forEach(d => { const k = openKey(d, box); if (k && open.includes(k) && !d.open) d.open = true; });
   return true;
 }
@@ -3841,7 +3842,10 @@ function scrollInfo() {
   if (!m || !v || m.scrollTop < 4) return null;
   const y = m.scrollTop, vtop = v.getBoundingClientRect().top;
   let best = null, bestTop = 0;
-  v.querySelectorAll('.card,.alert,.tile,table,h1,h2,.toolbar').forEach(el => {
+  // кандидаты кэшируются на одну отрисовку экрана: без кэша поиск блоков
+  // на каждый кадр прокрутки подтормаживал скролл на больших экранах
+  if (!v.__scan || v.__scanVer !== S.viewVer) { v.__scanVer = S.viewVer; v.__scan = [...v.querySelectorAll('.card,.alert,.tile,table,h1,h2,.toolbar')]; }
+  v.__scan.forEach(el => {
     const t = el.getBoundingClientRect().top - vtop;
     if (t <= y + 8 && t >= bestTop) { best = el; bestTop = t; }
   });
