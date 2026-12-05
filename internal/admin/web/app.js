@@ -511,6 +511,7 @@ function clientCard(c, s) {
 
 views.client = {
   tab: 'main',
+  worksMonth: '',
   async mount(id) {
     this.id = id;
     $('#view').innerHTML = '<div class="muted">Загрузка…</div>';
@@ -577,7 +578,7 @@ views.client = {
       <div id="cl-alerts"></div>
       ${top.length ? `<div class="cl-top">${top.join('')}</div>` : ''}
       ${missing.length ? `<div class="cl-missing small muted">Не заполнены ${missing.join(' и ')} — <a href="#/edit/${c.id}">добавить</a></div>` : ''}
-      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
+      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="works">Учёт времени</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
       <div id="cl-live"></div>`;
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
     $('#cl-msg').onclick = () => msgModalClient(c);
@@ -608,7 +609,7 @@ views.client = {
     $$('#modal [data-m]').forEach(b => b.onclick = () => { closeModal(); act(() => api('POST', `clients/${c.id}/pause`, { paused: true, minutes: +b.dataset.m }), 'Включён режим обслуживания').then(() => this.refresh(true)); });
   },
   renderLive() {
-    const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive } = this.d;
+    const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive, extscan } = this.d;
     const cv = (S.st?.clients || []).find(x => x.id === c.id);
     const s = cv ? clientState(cv) : 'unknown';
     $('#cl-title').innerHTML = `<span class="dot ${stDot(s)}"></span> ${esc(c.name)} ${c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий приоритет</span>' : ''}`;
@@ -623,11 +624,17 @@ views.client = {
       if (agents?.length) html += `<div class="card"><h2>Серверы с агентом</h2>${agentTable(agents, false)}</div>`;
       if (typeof deadlinesCard === 'function') html += deadlinesCard(c.id, deadlines);
       html += expiryCard(expiry);
+      html += extPortsCard(c, extscan);
       if (maintenance?.length) html += `<div class="card"><h2>Плановые окна обслуживания</h2><div class="small">${maintenance.map(esc).join('<br>')}</div></div>`;
     } else if (this.tab === 'map') {
       html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name, ($('#cl-live')?.clientWidth || 600) - 34)}</div>`;
     } else if (this.tab === 'incidents') {
       html += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Инциденты</h2><a class="btn sm" href="#/incidents">Весь журнал →</a></div><div style="margin-top:10px">${(incidents || []).map(i => incidentRow(i, false)).join('') || '<div class="muted">Инцидентов не было</div>'}</div></div>`;
+    } else if (this.tab === 'works') {
+      if (!this.worksMonth) this.worksMonth = wkMonthISO(new Date());
+      const wt = worksTab(c, canEditServer());
+      html += wt.html;
+      this.worksBind = wt.bind;
     } else if (this.tab === 'lan') {
       html += `<div id="lan-box">${this.lanData && this.lanData.cid === c.id ? lanHTML(this.lanData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'agent') {
@@ -651,7 +658,14 @@ views.client = {
       $('#dl-add').onclick = () => dlEdit(c.id, null, () => this.refresh(true));
       dlBind('#dl-card', deadlines || [], () => this.refresh(true));
     }
+    if (this.tab === 'works' && this.worksBind) { const wb = this.worksBind; this.worksBind = null; wb(() => this.refresh(true)); }
     const ec = $('#exp-check'); if (ec) ec.onclick = () => act(() => api('POST', 'expiry/check'), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 5000));
+    const es = $('#ext-rescan');
+    if (es) es.onclick = async () => {
+      es.disabled = true; es.textContent = 'Проверяем… (до 30 с)';
+      try { await api('POST', 'portscan', { id: c.id }); await this.refresh(true); }
+      catch (e) { toast(e.message, 'err'); es.disabled = false; es.textContent = '🔓 Проверить сейчас'; }
+    };
     bindAlerts('#cl-live');
     bindAgentRows('#cl-live');
     const rk = $('#regen-key'); if (rk) rk.onclick = async () => { if (await confirmBox('Создать новый ключ? Уже установленные агенты этого клиента перестанут подключаться, пока не получат новый ключ.', 'Создать')) { await act(() => api('POST', `clients/${c.id}/regenkey`), 'Ключ обновлён'); this.refresh(true); } };
@@ -1386,6 +1400,7 @@ function alertHTML(a, opt) {
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано">💬</button>` : ''}
+    ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
     ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
@@ -1486,6 +1501,7 @@ function bindAlerts(root) {
   $$(root + ' [data-pause1h]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', `clients/${b.dataset.pause1h}/pause`, { paused: true, minutes: 60 }), `«${b.dataset.cname}»: обслуживание на 1 час`).then(poll); });
   $$(root + ' [data-call-msg]').forEach(b => b.onclick = e => { e.stopPropagation(); msgModalClient({ id: b.dataset.callMsg, name: b.dataset.cname || 'клиент' }); });
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
+  $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {
@@ -1533,7 +1549,8 @@ views.edit = {
         <div class="grid3">${f('name', 'Название *', 'ООО «Ромашка», офис на Ленина')}${f('legalName', 'Юридическое лицо')}
           <label class="f"><span>Приоритет</span><select data-k="priority">${[['normal', 'Обычный'], ['high', 'Высокий'], ['vip', 'VIP']].map(([v, t]) => `<option value="${v}" ${c.priority === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
           ${f('address', 'Адрес', 'г. Минск, ул. ..., офис ...')}${f('workHours', 'Режим работы', 'пн-пт 9:00-18:00')}${f('tags', 'Теги', 'бухгалтерия, 1С')}
-          ${f('contract', 'Договор обслуживания', '№ 12/2025 от ...')}${f('sla', 'SLA / время реакции', '2 часа')}${f('externalIp', 'Внешний IP офиса')}</div>
+          ${f('contract', 'Договор обслуживания', '№ 12/2025 от ...')}${f('sla', 'SLA / время реакции', '2 часа')}${f('externalIp', 'Внешний IP офиса')}
+          ${f('rate', 'Ставка за час (для акта, необязательно)', '35', 'number')}</div>
       </div>
       <div class="card section"><h2>Контактные лица</h2><div id="contacts"></div><button class="btn sm" id="add-contact">＋ Контакт</button></div>
       <div class="card section"><h2>Узлы для мониторинга (серверы, роутеры…)</h2>
@@ -1751,7 +1768,7 @@ views.edit = {
   },
   collect() {
     const c = this.c;
-    $$('[data-k]').forEach(el => c[el.dataset.k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.value);
+    $$('[data-k]').forEach(el => c[el.dataset.k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.type === 'number' ? (+el.value || 0) : el.value);
     if ($$('[data-chkcat]').length) c.checksOff = $$('[data-chkcat]').filter(el => !el.checked).map(el => el.dataset.chkcat);
     c.contacts = $$('.contact').map(row => { const o = {}; $$('[data-c]', row).forEach(el => o[el.dataset.c] = el.value.trim()); return o; });
     c.hosts = $$('.hostedit').map(el => {
@@ -2005,6 +2022,85 @@ views.events = {
   }
 };
 
+// ---------------------------------------------------------------- rules (автодействия по правилам, 1.0.50)
+// same list as ruleCommands in admin/rules.go (перезагрузка, обновление агента,
+// установка агента и установка обновлений правилами запрещены — слишком серьёзно)
+const RULE_ACTIONS = [
+  ['service-restart', 'Перезапуск службы'],
+  ['service-start', 'Запуск службы'],
+  ['service-stop', 'Остановка службы'],
+  ['clean-temp', 'Очистка временных файлов'],
+  ['flush-dns', 'Сброс кэша DNS'],
+  ['refresh', 'Обновление данных'],
+  ['sw-scan', 'Опись установленных программ'],
+  ['wu-scan', 'Проверка обновлений Windows'],
+  ['msg', 'Сообщение пользователям на экран'],
+];
+const RULE_SEVS = [['', 'Любая'], ['warning', 'Предупреждение или сбой'], ['critical', 'Только сбои']];
+function ruleActionText(r) {
+  const t = (RULE_ACTIONS.find(a => a[0] === r.action) || ['', r.action])[1];
+  return t + (r.arg && r.action !== 'msg' ? ': ' + r.arg : r.action === 'msg' ? ' «' + r.arg + '»' : '');
+}
+function ruleRow(r, ed) {
+  const cl = (S.st?.clients || []).find(c => c.id === r.clientId);
+  const cond = r.minSeverity === 'critical' ? 'только сбои, ' : r.minSeverity === 'warning' ? 'предупреждения и сбои, ' : '';
+  const last = r.lastAt && !r.lastAt.startsWith('0001') ? `${fmtTime(r.lastAt, true)} (${ago(r.lastAt)})` : 'не срабатывало';
+  const btns = ed === false ? '' : `<td style="white-space:nowrap"><button class="btn sm" data-rules-on="${esc(r.id)}" title="${r.enabled ? 'Выключить' : 'Включить'}">${r.enabled ? '⏸' : '▶'}</button> <button class="btn sm" data-rules-edit="${esc(r.id)}">✏️</button> <button class="btn sm danger" data-rules-del="${esc(r.id)}">🗑</button></td>`;
+  return `<tr><td><b>${esc(r.name)}</b>${r.enabled ? '' : ' <span class="badge">выключено</span>'}</td>
+    <td class="small">тревога содержит <span class="mono">«${esc(r.match)}»</span>, ${cond}${cl ? 'клиент «' + esc(cl.name) + '»' : 'все клиенты'}</td>
+    <td class="small">${esc(ruleActionText(r))}</td>
+    <td class="small muted">${r.cooldownMin || 30} мин · ${esc(last)} · раз: ${r.fireCount || 0}${r.lastResult ? '<br>' + esc(r.lastResult) : ''}</td>${btns}</tr>`;
+}
+async function rulesBlock() {
+  const el = $('#rules-block');
+  if (!el) return;
+  let list = null;
+  try { list = await api('GET', 'rules'); } catch (e) { /* нет соединения — блок останется «Загрузка…» */ }
+  if (!$('#rules-block')) return;
+  const ed = typeof canEditServer !== 'function' || canEditServer();
+  el.innerHTML = `${list && list.length ? `<table class="nosort"><tr><th>Правило</th><th>Условие</th><th>Действие</th><th>Перезарядка · последнее срабатывание</th>${ed ? '<th></th>' : ''}</tr>${list.map(r => ruleRow(r, ed)).join('')}</table>` : '<div class="muted small">Правил нет. Пример: служба SQL остановилась — перезапустить её автоматически.</div>'}
+    ${ed ? '<div class="row" style="margin-top:10px"><button class="btn primary" id="rules-add">＋ Добавить правило</button></div>' : '<div class="muted small">Рабочее место «только просмотр»: правила видны, менять их — с полными правами.</div>'}`;
+  if (!ed) return;
+  $('#rules-add').onclick = () => ruleEdit(null, rulesBlock);
+  $$('[data-rules-on]').forEach(b => b.onclick = () => act(() => api('POST', `rules/${b.dataset.rulesOn}/toggle`), 'Готово').then(rulesBlock));
+  $$('[data-rules-edit]').forEach(b => b.onclick = async () => { const l = await api('GET', 'rules'); ruleEdit((l || []).find(x => x.id === b.dataset.rulesEdit), rulesBlock); });
+  $$('[data-rules-del]').forEach(b => b.onclick = async () => {
+    if (await confirmBox('Удалить правило? Автодействие больше выполняться не будет.', 'Удалить')) { await act(() => api('DELETE', `rules/${b.dataset.rulesDel}`), 'Удалено'); rulesBlock(); }
+  });
+}
+function ruleEdit(r, done) {
+  const d = r || { name: '', enabled: true, clientId: '', match: '', minSeverity: '', action: 'service-restart', arg: '', cooldownMin: 30 };
+  modal(`<h2>${r ? 'Изменить правило' : 'Новое автодействие'}</h2>
+    <label class="f"><span>Название</span><input id="ru-name" value="${esc(d.name)}" placeholder="Перезапуск SQL при падении"></label>
+    <div class="grid2">
+      <label class="f"><span>Клиент</span><select id="ru-client"><option value="">Все клиенты</option>${(S.st?.clients || []).map(c => `<option value="${esc(c.id)}" ${c.id === d.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <label class="f"><span>Минимальная важность тревоги</span><select id="ru-sev">${RULE_SEVS.map(([v, t]) => `<option value="${v}" ${v === d.minSeverity ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    </div>
+    <label class="f"><span>Условие: что искать в тревоге (часть ключа или названия, без учёта регистра)</span><input id="ru-match" value="${esc(d.match)}" placeholder="stoppedServices" title="Например: «Служба MSSQLSERVER остановлена», «svc:», «диск заполнится». Тревоги видны в журнале — наведите на тревогу и посмотрите ключ в деталях."></label>
+    <div class="grid2">
+      <label class="f"><span>Действие</span><select id="ru-action">${RULE_ACTIONS.map(([v, t]) => `<option value="${v}" ${v === d.action ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="f" id="ru-arg-wrap"><span>Имя службы</span><input id="ru-arg" value="${esc(d.arg || '')}"></label>
+    </div>
+    <label class="f"><span>Перезарядка, минут (0 — стандартные 30; не чаще раза за это время)</span><input type="number" id="ru-cd" min="0" max="1440" value="${d.cooldownMin || 30}"></label>
+    <p class="small muted">Действие — та же команда, что и кнопки на странице сервера: работает только там, где разрешены удалённые команды; перезагрузка, обновление агента и установка обновлений правилами не выполняются. Клиент в режиме обслуживания тревог не поднимает — правило не сработает.</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn" id="ru-cancel">Отмена</button><button class="btn primary" id="ru-save">💾 Сохранить</button></div>`);
+  const argWrap = () => {
+    const a = $('#ru-action').value;
+    const w = $('#ru-arg-wrap');
+    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan'].includes(a) ? 'none' : '';
+    w.querySelector('span').textContent = a === 'msg' ? 'Текст сообщения пользователям (до 400 знаков)' : 'Имя службы';
+  };
+  argWrap();
+  $('#ru-action').onchange = argWrap;
+  $('#ru-cancel').onclick = closeModal;
+  $('#ru-save').onclick = () => act(() => api('POST', 'rules', {
+    id: r ? r.id : '', name: $('#ru-name').value, enabled: r ? r.enabled : true, clientId: $('#ru-client').value,
+    match: $('#ru-match').value, minSeverity: $('#ru-sev').value, action: $('#ru-action').value,
+    arg: $('#ru-arg').value, cooldownMin: +$('#ru-cd').value || 0
+  }), 'Сохранено').then(() => { closeModal(); done(); });
+  $('#ru-name').focus();
+}
+
 // ---------------------------------------------------------------- settings
 const SETTINGS = [
   ['Мониторинг', [
@@ -2047,6 +2143,9 @@ const SETTINGS = [
     ['certCritDays', 'Сбой, когда осталось дней', 'number'],
     ['certCheckHours', 'Проверять сертификаты каждые N часов', 'number'],
   ], 'Какие сайты и домены проверять — в редактировании клиента → «SSL-сертификаты и домены».'],
+  ['Учёт времени и акт', [
+    ['orgName', 'Организация-исполнитель в шапке акта: ООО «Ромашка-Сервис», CSL.BY…', 'text'],
+  ], 'Работы ведутся на вкладке «Учёт времени» карточки клиента; печатный «Акт выполненных работ» — кнопка «🧾 Акт за месяц» там же. Ставка за час — в редактировании клиента.'],
   ['ИБП и принтеры', [
     ['printerLowPct', 'Принтеры: тревога, когда тонера (чернил) осталось N% и меньше (1–50)', 'number'],
   ], 'ИБП и принтеры добавляются как узлы клиента (редактирование клиента → «Узлы»), сводка — «Инвентаризация».'],
@@ -2140,6 +2239,7 @@ views.settings = {
         ${title === 'Контроль работы NetMonitor' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Подключение агентов' && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button>${s.agentKey ? `<span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span>` : ''}</div>` : ''}
       </div>`).join('')}
+      ${!client ? `<div class="card section"><h2>🤖 Автодействия по правилам</h2><p class="small muted set-hint">ℹ Тревога совпала с правилом — NetMonitor сам выполнит разрешённую команду агенту (перезапустить службу, написать пользователям…). Каждое срабатывание — в журнале и в Telegram; у правила есть «перезарядка», чтобы при флапе команда не уходила каждую минуту. Перечислено в журнале, как обычная команда агенту.</p><div id="rules-block"><div class="muted small">Загрузка…</div></div></div>` : ''}
       <div class="card section"><h2>Данные: перенос и выгрузка</h2><div id="tr-block"></div><div class="row">
         ${isBrowserRemote() ? '' : '<button class="btn" id="od">📁 Открыть папку данных</button>'}
         <span class="grow"></span>${isBrowserRemote() ? '' : `<button class="btn danger" id="quit">Завершить программу${client ? ' на этом компьютере' : ''}</button>`}</div></div>`;
@@ -2151,6 +2251,7 @@ views.settings = {
     remoteBlock();
     if (typeof failoverBlock === 'function') failoverBlock();
     transferBlock();
+    rulesBlock();
     const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
     $$('[data-snd]').forEach(b => b.onclick = () => api('POST', 'test/sound', { kind: b.dataset.snd }));
     on('#t-notify', () => act(() => api('POST', 'test/notify'), 'Уведомление отправлено'));
@@ -2527,6 +2628,7 @@ function hwAgentPage(d, cl, sm) {
       <div>
         <div class="card"><h2>Сервер</h2><div class="kv">${kv('Источник', HW_KINDS[x.source])}${kv('Система', x.product)}${kv('Имя хоста', x.host)}${kv('Производитель', x.vendor)}${kv('Модель', x.model)}${kv('Серийный №', x.serial)}${kv('Общее состояние', x.overall ? HWT[x.overall] : '')}
           ${kv('Адрес', a.remoteAddr)}${kv('Опрос', a.via ? 'агентом NetMonitor «' + a.via + '»' : 'с этого компьютера')}${kv('Сертификат', a.hwPin ? a.hwPin.slice(0, 24) + '…' : '')}</div>
+          ${(x.licenses || []).length ? `<div class="small" style="margin-top:8px"><b>Лицензии:</b> ${(x.licenses || []).map(l => `<span class="badge ${l.eval ? 'warn' : 'ok'}" title="${esc(l.key || '')}">${esc(l.name || 'ключ')}${l.eval && l.expires && !isZeroT(l.expires) ? ' · до ' + new Date(l.expires).toLocaleDateString('ru-RU') : ''}</span>`).join(' ')}</div>` : ''}
           ${a.hwPin && !/сертификат/.test(a.pollErr || '') ? '<button class="btn sm" id="hw-resetpin" style="margin-top:8px" title="Если сертификат устройства обновили или устройство заменили">Сбросить сертификат</button>' : ''}
           <div class="small muted" style="margin-top:8px">Узел и логин настраиваются в карточке клиента (узел «${esc(a.hostname.replace(/ \(.*\)$/, ''))}», галочка «Оборудование и RAID»). Чтобы убрать сервер из списка, снимите эту галочку.</div></div>
         <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details${sensBad.length ? '' : ' open'}><summary class="small muted">в норме: ${sensOk.length}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
@@ -2554,10 +2656,47 @@ function expiryCard(list) {
   const row = e => {
     const cls = e.error ? 'warn' : e.daysLeft < 0 ? 'err' : e.daysLeft <= (S.st?.settings?.certCritDays || 7) ? 'err' : e.daysLeft <= (S.st?.settings?.certWarnDays || 30) ? 'warn' : 'ok';
     const state = !e.expires || e.expires.startsWith('0001') ? (e.error ? esc(e.error) : 'проверка…') : e.daysLeft < 0 ? 'ИСТЁК ' + fmtTime(e.expires) : `до ${new Date(e.expires).toLocaleDateString('ru-RU')} · осталось ${e.daysLeft} дн.`;
-    return `<tr><td>${e.kind === 'cert' ? '🔒 SSL' : '🌐 Домен'}</td><td class="mono">${esc(e.target)}</td><td><span class="badge ${cls}">${state}</span>${e.warning ? `<div class="small" style="color:var(--warn)">${esc(e.warning)}</div>` : ''}</td>
-      <td class="small muted">${esc(e.kind === 'cert' ? e.issuer || '' : e.registrar || '')}${e.source ? ' · ' + e.source.toUpperCase() : ''}</td></tr>`;
+    return `<tr><td>${e.kind === 'cert' ? '🔒 SSL' : e.kind === 'esxi' ? '🔑 ESXi' : '🌐 Домен'}</td><td class="mono">${esc(e.target)}</td><td><span class="badge ${cls}">${state}</span>${e.warning ? `<div class="small" style="color:var(--warn)">${esc(e.warning)}</div>` : ''}</td>
+      <td class="small muted">${esc(e.kind === 'cert' ? e.issuer || '' : e.registrar || '')}${e.source === 'store' ? ' · хранилище Windows' : e.source ? ' · ' + e.source.toUpperCase() : ''}</td></tr>`;
   };
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Сертификаты и домены</h2><button class="btn sm" id="exp-check">⟳ Проверить</button></div><table style="margin-top:8px">${list.map(row).join('')}</table></div>`;
+}
+
+// extPortsCard: результат проверки внешних портов офиса (portscan.go,
+// 1.0.50) — карточка под «Сертификатами и доменами» на вкладке
+// «Узлы и состояние». scan — ExtScanResult или null.
+function extPortsCard(c, scan) {
+  const hasIP = !!(c.externalIp || '').trim();
+  if (!hasIP && !scan) return '';
+  const where = scan ? (scan.inside ? '⚠️ адрес приватный — проверка выполнена не из интернета, результат может отличаться от того, что видят снаружи'
+    : scan.vpn ? '⚠️ адрес в сети VPN (Radmin/CGNAT) — проверка идёт по туннелю, а не из интернета' : '') : '';
+  let body = '';
+  if (!scan) {
+    body = `<div class="muted small">Проверка ещё не выполнялась. NetMonitor сам постучится в типовые порты (RDP, SMB, Winbox, базы данных…) на адресе офиса — как это сделал бы взломщик из интернета. Сторонние сервисы не используются.</div>`;
+  } else {
+    const danger = [], other = [], filtered = [];
+    (scan.ports || []).forEach(p => {
+      if (p.open) (p.danger ? danger : other).push(p);
+      else if (p.filtered) filtered.push(p);
+    });
+    const closedN = (scan.ports || []).length - danger.length - other.length - filtered.length;
+    const badge = p => `<span class="badge ${p.danger ? 'err' : 'warn'}" title="Открыт из интернета${p.danger ? ' — такому порту там не место' : ''}">${p.port} ${esc(p.name)}</span>`;
+    const fbadge = p => `<span class="badge" title="Нет ответа за таймаут — обычно так выглядит закрытый файрволом порт">${p.port} ${esc(p.name)} · фильтруется</span>`;
+    const badgeLine = [];
+    if (danger.length) badgeLine.push(danger.map(badge).join(' '));
+    if (other.length) badgeLine.push(other.map(badge).join(' '));
+    if (filtered.length) badgeLine.push(filtered.map(fbadge).join(' '));
+    body = `<div class="small" style="margin-bottom:6px">Проверено ${fmtTime(scan.at, true)} (${dur((Date.now() - new Date(scan.at)) / 1000)} назад${scan.source === 'auto' ? ', автоматически' : ''}) · адрес <span class="mono">${esc(scan.target)}</span> · ${scan.durationMs < 1000 ? '<1' : Math.round(scan.durationMs / 1000)} с · закрыто: ${closedN}</div>
+      ${badgeLine.length ? `<div class="row" style="gap:6px;margin:6px 0">${badgeLine.join(' ')}</div>` : '<div class="okc small">Опасных открытых портов не видно.</div>'}
+      ${where ? `<div class="small warnc" style="margin-top:6px">${esc(where)}</div>` : ''}
+      ${danger.length ? `<div class="small" style="margin-top:6px">Эти службы не должны быть видны из интернета: закройте их (пробросьте VPN, ограничьте доступ по IP в файрволе). Тревога по ним поднимается автоматически.</div>` : ''}`;
+  }
+  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Внешние порты</h2>
+    ${hasIP ? `<button class="btn sm" id="ext-rescan">🔓 Проверить сейчас</button>` : ''}
+    </div>
+    ${!hasIP ? `<div class="small muted" style="margin-bottom:6px">Внешний IP офиса не задан: «Редактировать» → «Внешний IP офиса». Отсканированный список портов:</div>` : ''}
+    ${body}
+    <p class="small muted" style="margin:8px 0 0">Список портов фиксированный (типовые службы Windows, MikroTik, СУБД). Проверяет сам NetMonitor, раз в неделю повторяет автоматически; открытые снаружи опасные порты — тревога «предупреждение».</p></div>`;
 }
 
 // Network colours: every router (or any host other devices depend on) starts its own

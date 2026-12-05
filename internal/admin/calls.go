@@ -24,11 +24,11 @@ import (
 )
 
 const (
-	callTextMax    = 500                  // знаков в тексте заявки (agent/assist.go)
-	callShotMax    = 700 << 10            // base64 снимка в отчёте
-	callKeep       = 7 * 24 * time.Hour   // сколько помнятся nonce и снимки
-	callRemindAfter = 15 * time.Minute    // напоминание в Telegram
-	callRemindMax  = 200                  // размер callSeen/callShots (защита от роста)
+	callTextMax     = 500                // знаков в тексте заявки (agent/assist.go)
+	callShotMax     = 700 << 10          // base64 снимка в отчёте
+	callKeep        = 7 * 24 * time.Hour // сколько помнятся nonce и снимки
+	callRemindAfter = 15 * time.Minute   // напоминание в Telegram
+	callRemindMax   = 200                // размер callSeen/callShots (защита от роста)
 )
 
 // assistCallsLocked обрабатывает report.Calls (a.mu held): журнал + тревога.

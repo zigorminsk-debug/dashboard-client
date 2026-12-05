@@ -804,8 +804,113 @@ README, `docs/SECURITY-FINDINGS.md`):
       `TestAssistStageAndCall`, `TestAssistTextAndCooldown`, `TestAssistStageLimits`, `TestAssistQueueTrim`,
       `TestAssistServeHTTP`, `TestAssistLoopBind`, `TestAssistRunAssistNoService`, `TestAssistSanitize`,
       `TestAssistShotOK`, `TestAssistCalls`, `TestAssistCallsPauseAndShot`, `TestAssistCallReminder`.
+- [x] Учёт времени и акт (пункт 7 плана; `admin/works.go`, `web/works.js`): журнал работ по клиенту
+      (`Client.Works []WorkEntry` — дата YYYY-MM-DD, минуты 1…1440, описание ≤500 знаков с очисткой,
+      источник manual/incident/call, RefID, Created/Updated; `Client.Rate` — ставка за час, поле
+      «Редактировать» → «Ставка за час (для акта, необязательно)», при сохранении клиента из формы журнал
+      сохраняется, как Deadlines). API `POST /api/works` `{clientId, work}` (add/update, view → 403),
+      `DELETE /api/works/{client}/{id}`, `GET /api/works/report?client=&month=YYYY-MM` — печатный акт
+      (шаблон actTmpl: «АКТ выполненных работ за <месяц>», дата и город от руки, исполнитель —
+      `Settings.OrgName` (Настройки → «Учёт времени и акт»), заказчик — юрлицо, договор, таблица по датам
+      с источником, часы по строке «1,5», итог «N ч M мин», при ставке — «Итого к оплате: часы × ставка
+      руб.»), `POST /api/works/email?client=&month=&to=` — акт письмом (получатели: to → MailTo → контакты;
+      print.js кнопка «nm-mail» теперь читает `data-mail-url`/`data-month`). Вкладка «Учёт времени»
+      карточки клиента (`worksTab`: месяц ‹›, итог, таблица, «＋ Добавить работу», «🧾 Акт за месяц»);
+      кнопка «⏱» на карточке тревоги с инцидентом (`worksFromAlert`: дата сегодня, минуты = длительность
+      сбоя с округлением вверх до 15, «Устранение: …» / «Заявка пользователя: …» из названия). Записи
+      пишутся в журнал NetMonitor. Тесты `TestWorksAPI`, `TestWorksKeepOnClientSave`, `TestWorksReport`,
+      `TestWorksEmail`, `TestWorkHelpers`; jsdom: вкладка, фильтр месяца, модальное окно, подстановка
+      из тревоги, права view.
+- [x] Внешнее сканирование портов (пункт 8 плана; `admin/portscan.go`): NetMonitor сам проверяет, какие
+      типовые порты офиса видны из интернета — TCP-connect к `Client.ExternalIP` («Редактировать» →
+      «Внешний IP офиса») на фиксированный список 27 портов (`extPortList`: службы Windows — 135, 139, 445,
+      3389…, MikroTik — 8291/8728, СУБД — 1433/3306/5432/6379, FTP/Telnet/SSH, VNC 5900, SIP, почта; опасные
+      помечены `Danger`), таймаут 2 с (`extScanTimeout`), 8 соединений параллельно (`extScanWorkers`),
+      ответ за таймаут не пришёл = «фильтруется» (`Filtered`), результат сортируется по порту
+      (`scanExtPorts`). Адрес чистится `extTargetClean` (срезает схему/путь/порт; иначе только
+      буквы/цифры/точки/дефисы, ≤255); приватные/петлевые адреса — `Inside`, Radmin 26.x и 100.64/10 —
+      `VPN` (`extIPClass`). Ручная проверка — `POST /api/portscan {id}` (синхронно), последний результат —
+      `GET /api/portscan?client=` (плюс `extscan` в `apiClient`), хранится в `dataFile.ExtPorts`
+      (`extPorts`, попадает в резервную копию). `applyExtScanLocked` пишет журнал («Проверка внешних
+      портов: …» / «Автопроверка…») только когда набор открытых портов изменился или проверка была ручной;
+      при открытых опасных портах — тревога «предупреждение» `extports:<id>` («<имя>: службы видны из
+- [x] Проверки домена (пункт 9 плана; `admin/certs.go` — уже были в коде до составления плана,
+      проверены и дополнены тестом планировщика): `checkDomain` — срок регистрации домена по RDAP
+      (`rdap.org`), при неудаче — WHOIS: серверы зон .by/.бел/.ru/.su/.рф/.com/.net/.org/.kz/.ua/.eu,
+      затем IANA-бутстрап и перенаправление thin-реестров (.com/.net к серверу регистратора); разбор
+      ответа — 15 форматов дат, «paid-till» и другие поля, имя регистратора, «домен не найден».
+      `checkCert` — TLS-соединение с SNI (для IP — без SNI), срок, издатель, предупреждения
+      («выдан на другое имя», «самоподписанный», «цепочка не проверена»). Планировщик `expiryLoop` /
+      `runExpiryChecks`: сертификаты раз в `CertCheckHours` (по умолчанию 12 ч), домены раз в 24 ч,
+      ошибки перепроверяются раньше (30 мин / 3 ч); убранные цели чистятся вместе со своими тревогами;
+      в режиме обслуживания клиента тревоги не поднимаются (проверка выполняется). Тревоги — ступени
+      `certStages` («предупреждение» за `CertWarnDays` и 14 дней, «сбой» за `CertCritDays` и после
+      истечения), смена ступени закрывает предыдущую беззвучно; сертификаты и домены попадают в
+      «Сроки»/календарь сами (`CalendarItem.Auto`). Настройки: Настройки → «SSL-сертификаты и домены»;
+      цели — в редактировании клиента. Тесты `TestCertCheck`, `TestCertStagesAndAlerts`,
+      `TestParseWhoisAndRDAP`, `TestRunExpiryChecks` (подменный RDAP-сервер: первая проверка, тревога
+      порога, чистка убранных целей).
+      П.9 закрывается этой записью; остаётся п.10 — сертификаты из хранилищ Windows (см. ниже).
+- [x] Сертификаты в хранилищах Windows → «Сроки» (пункт 10 плана; `agent/collect*.go`,
+      `admin/certs.go`): агент (1.0.50) в тяжёлой части сбора перечисляет сертификаты с закрытым
+      ключом из `Cert:\LocalMachine\My` и `Cert:\LocalMachine\WebHosting` (PS 2.0-совместимый блок
+      `Get-ChildItem`; хранилище RDP пропущено — Windows сам продлевает свой сертификат; без ключа —
+      мимо) и присылает их в отчёте (`report.StoreCert`: store, thumb — SHA1-отпечаток как
+      стабильный ID, полные DN subject/issuer, NotAfter, self; секция CERT, парсер
+      `parseStoreCert` в collect.go). Сервер в `runExpiryChecks` кладёт их в `a.expiry`
+      (`cert|<client>|store:<thumb>`): Target «CN (компьютер)», Issuer — CN, Source "store",
+      DaysLeft по NotAfter; сетевая проверка не выполняется, статус обновляется из отчёта. Они
+      автоматически попадают в карточку «Сертификаты и домены» и календарь «Сроки»
+      (`CalendarItem.Auto`, пометка «хранилище Windows» в expiryCard) и в те же ступени тревог
+      (`expiryAlertLocked`: 30/14 — предупреждение, CertCritDays/истёк — сбой); переиздали —
+      тревога закрылась, исчез из отчёта (убрали или агент отвалился) — чистка убирает статус и
+      закрывает тревогу; в режиме обслуживания тревоги не поднимаются, но статусы живут.
+      Тесты `TestStoreCertsToExpiry` (статус, тревога, календарь, чистка, paused), `TestCertCN`,
+      `TestParseStoreCert` (агентский парсер).
+- [x] Автодействия по правилам (пункт 11 плана; `admin/rules.go`): правило — условие (подстрока в ключе
+      или названии тревоги без регистра, минимальная важность ''/warning/critical, клиент или все) +
+      действие — команда из безопасного подмножества `ruleCommands` (service-restart/start/stop, clean-temp,
+      flush-dns, refresh, sw-scan, wu-scan, msg; перезагрузка, update-agent, install-agent, wu-install
+      запрещены). Механика: `rulesAlertFiredLocked` вызывается из `raiseLocked` при создании новой активной
+      тревоги и при эскалации warning→critical (resumed-тревоги после перезапуска сервера не срабатывают);
+      адресат — агент тревоги, иначе самый свежий агент клиента с `CommandsEnabled` (`ruleAgentLocked`),
+      нет такого — запись «нет агента с удалёнными командами»; сработавшее правило пишет журнал
+      «Автодействие: …» и в Telegram (`go a.sendTelegram`). Перезарядка `CooldownMin` (0 — 30, до 1440) —
+      попытка любой исход обновляет LastFired. Хранение `dataFile.Rules` (`rules`), сохраняется периодическим
+      saver. API `apiRules`: GET список, POST `{rule}` add/update (`ruleValidate`: имя ≤100, match ≤120,
+      действие из списка, имя службы `cmdServiceRe`, msg ≤400, клиент существует), POST
+      `/rules/{id}/toggle`, DELETE `/rules/{id}`; view → 403. UI — Настройки → «🤖 Автодействия по правилам»
+      (`rulesBlock`/`ruleEdit`/`ruleRow`, каталог RULE_ACTIONS в app.js). Тесты `TestRuleFires` (срабатывание,
+      перезарядка, эскалация, несовпадение, выключенное), `TestRuleNoAgent` (нет команд, paused),
+      `TestRuleValidateAndAPI` (валидация, CRUD, view 403). Рабочее место «только просмотр» видит правила
+      без кнопок изменения (ruleRow принимает флаг прав).
+- [x] Лицензия ESXi → «Сроки» (пункт 12 плана; `hw/esxi.go`, `admin/hardware.go`, `admin/certs.go`):
+      `collectESXi` делает отдельный запрос RetrieveProperties к LicenseManager (`<all>true</all>` —
+      лицензии и evaluation; ошибки не мешают основному сбору), `parseESXiLicenses` разбирает
+      `LicenseManagerLicenseInfo` (имя из labels ProductName, иначе nameKey) и `LicenseEvaluationInfo`
+      (пробный режим; дата в прошлом пропускается — сервер уже лицензирован или остановлен) →
+      `report.Hardware.Licenses []HWLicense` (Name, Key, Eval, Expires). `applyHWLocked` зовёт
+      `esxiLicenseMergeLocked`: пробный режим → `a.expiry` kind "esxi" (`esxi|<client>|<agent>`,
+      Target — имя узла, Source "esxi"), попадает в карточку «Сертификаты и домены» (🔑 ESXi в
+      expiryCard) и календарь «Сроки» (`KindName` «Пробная лицензия ESXi»), ступени тревог — те же
+      (`expiryAlertLocked`, what «Пробная лицензия ESXi <узел>»); дата сменилась — тревога
+      пересчитана, запись исчезла из отчёта — чистка в `runExpiryChecks` (keep по Hardware.Licenses
+      hardware-агентов) убирает её и закрывает тревогу; в режиме обслуживания тревоги не поднимаются.
+      Постоянные лицензии — без срока, только в карточке оборудования (hwAgentPage «Лицензии: …»).
+      Тесты `TestESXiLicense` (подменный LicenseManager: ключ с ProductName, evaluation, прошедшая
+      дата; без licenseManager сбор продолжается), `TestEsxiLicenseToExpiry` (merge, тревога,
+      календарь, чистка, paused).
+- [x] Внешнее сканирование портов (пункт 8 плана; `admin/portscan.go`): NetMonitor сам проверяет, какие
+      клиента с самым старым результатом (старше 7 дней, `extScanEvery`; paused и клиенты без внешнего IP
+      пропускаются). Карточка «🔓 Внешние порты» (`extPortsCard` в app.js, под «Сертификатами и доменами»):
+      бейджи открытых портов (красные — опасные, жёлтые — прочие, серые — «фильтруется»), когда проверено,
+      сколько заняло, какой адрес, предупреждения для Inside/VPN, кнопка «🔓 Проверить сейчас» (до ~30 с,
+      перепривязывается после обновления карточки). Тесты `TestExtTargetClean`, `TestScanExtPorts`,
+      `TestApplyExtScan`, `TestPortScanAPI`, `TestExtPortsAutoCheck`; jsdom-проверка карточки.
 
-План владельца «Делай всё по порядку» (12 пунктов, 2026-12-04), выполняется в этой ветке по порядку:
+План владельца «Делай всё по порядку» (12 пунктов, 2026-12-04) — **выполнен полностью**: пункты 1–6 — в
+релизах 1.0.44–1.0.49, пункты 7–12 — в PR #50 (1.0.50, коммиты 6c12cf9, 5244be9, 622b4f3, d37b3ce, e8a92aa).
+Осталась только проверка владельцем на реальной Windows (см. ниже).
 - [x] 1. **Устаревшие ОС и план модернизации** (`modernize.go`): срок поддержки Windows по сборке и редакции
       (`osLifecycle`, таблицы `win10Vers`, `win11Vers`, `win10LTSC`, `win11LTSC`, `serverVers` — даты Microsoft
       Lifecycle на декабрь 2026; новые версии дописывать туда), совместимость процессора с Windows 11 (`win11CPU`,
@@ -839,9 +944,10 @@ README, `docs/SECURITY-FINDINGS.md`):
     «…»» в Ctrl+K;
   - тесты `TestParseSWScan`, `TestSWMonitorAttachAck`, `TestSoftwareBannedAndActivation`, `TestSoftwareAPI`,
     `TestSWLists`; jsdom: карточка, страница и поиск, экранирование.
-- [x] 4. История входов. - [x] 5. Сообщение пользователям. - [x] 6. Кнопка «Позвать администратора» (см. ниже).
-- [ ] 7. Учёт времени и акт. - [ ] 8. Внешнее сканирование портов. - [ ] 9. Проверки домена.
-- [ ] 10. Сертификаты в хранилищах Windows → «Сроки». - [ ] 11. Автодействия по правилам. - [ ] 12. Лицензия ESXi → «Сроки».
+- [x] 4. История входов. - [x] 5. Сообщение пользователям. - [x] 6. Кнопка «Позвать администратора».
+- [x] 7. Учёт времени и акт (см. ниже). - [x] 8. Внешнее сканирование портов (см. ниже).
+- [x] 9. Проверки домена (см. ниже). - [x] 10. Сертификаты в хранилищах Windows → «Сроки» (см. ниже).
+- [x] 11. Автодействия по правилам (см. ниже). - [x] 12. Лицензия ESXi → «Сроки» (см. ниже).
 
 - [ ] Проверить на реальном главном агенте: ярлыки у администратора (меню «Пуск» и рабочий стол, в том числе
       перенаправленный в OneDrive), их нет у обычного пользователя, общий ярлык 1.0.43 исчез; записи в agent.log.

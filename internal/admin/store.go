@@ -142,6 +142,9 @@ type Settings struct {
 	// settings page or a file; the hashes never go to the interface.
 	ConsoleUsers []ConsoleUser `json:"consoleUsers,omitempty"`
 
+	// OrgName: организация-исполнитель в шапке акта (works.go, 1.0.49).
+	OrgName string `json:"orgName,omitempty"`
+
 	// Telegram bot.
 	TelegramCommands bool   `json:"telegramCommands"`
 	TelegramDaily    string `json:"telegramDaily"` // "09:00" — daily summary, empty = off
@@ -362,8 +365,12 @@ type Client struct {
 	SWAllowed string `json:"swAllowed,omitempty"`
 	// Deadlines: licences, contracts, warranties… with reminders (deadlines.go)
 	Deadlines []Deadline `json:"deadlines,omitempty"`
-	CreatedAt time.Time  `json:"createdAt"`
-	UpdatedAt time.Time  `json:"updatedAt"`
+	// Works: журнал работ для «Учёта времени» и акта (works.go, 1.0.49);
+	// Rate: ставка за час работ — если задана, в акте считается стоимость.
+	Works     []WorkEntry `json:"works,omitempty"`
+	Rate      float64     `json:"rate,omitempty"`
+	CreatedAt time.Time   `json:"createdAt"`
+	UpdatedAt time.Time   `json:"updatedAt"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual
@@ -385,6 +392,11 @@ type dataFile struct {
 	Version  int       `json:"version"`
 	Settings Settings  `json:"settings"`
 	Clients  []*Client `json:"clients"`
+	// ExtPorts: результаты проверки внешних портов клиентов (portscan.go,
+	// 1.0.50) — по ID клиента.
+	ExtPorts map[string]*ExtScanResult `json:"extPorts,omitempty"`
+	// Rules: автодействия по правилам (rules.go, п.11 плана).
+	Rules []*Rule `json:"rules,omitempty"`
 }
 
 const dataVersion = 2
@@ -392,6 +404,7 @@ const dataVersion = 2
 // fixSettings clamps settings to sane values.
 func fixSettings(s *Settings) {
 	fixOnCall(&s.OnCall)
+	s.OrgName = strings.TrimSpace(s.OrgName)
 	s.MailHost = strings.TrimSpace(s.MailHost)
 	s.MailUser = strings.TrimSpace(s.MailUser)
 	s.MailFrom = strings.TrimSpace(s.MailFrom)
@@ -505,6 +518,12 @@ func loadData(dir string) (*dataFile, error) {
 	} else {
 		return nil, err
 	}
+	if d.ExtPorts == nil {
+		d.ExtPorts = map[string]*ExtScanResult{}
+	}
+	if d.Rules == nil {
+		d.Rules = []*Rule{}
+	}
 	s := &d.Settings
 	def := defaultSettings()
 	if s.GUIPort == 0 {
@@ -595,7 +614,7 @@ func migrateHost(h *Host) {
 // saveData writes data.json atomically; secrets are encrypted with DPAPI.
 func saveData(dir string, d *dataFile) error {
 	type hostCopy = Host
-	out := dataFile{Version: d.Version, Settings: d.Settings}
+	out := dataFile{Version: d.Version, Settings: d.Settings, ExtPorts: d.ExtPorts}
 	out.Settings.DataBackupPasswordEnc = protect(d.Settings.DataBackupPassword)
 	out.Settings.DataBackupPassword = ""
 	out.Settings.RemoteTokenEnc = protect(d.Settings.RemoteToken)

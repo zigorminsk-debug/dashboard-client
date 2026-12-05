@@ -105,6 +105,11 @@ type App struct {
 	// screenshots (calls.go, kept until закрытия заявки or 7 days).
 	callSeen  map[string]time.Time
 	callShots map[string][]byte
+	// extScans: результаты проверки внешних портов клиентов (portscan.go,
+	// 1.0.50) — по ID клиента; extTick: когда в последний раз автопроверка
+	// брала клиента (раз в час, раз в неделю по клиенту).
+	extScans map[string]*ExtScanResult
+	extTick  time.Time
 
 	status   map[string]*HostStatus // by host ID
 	alerts   []*Alert
@@ -243,6 +248,7 @@ func newAppStruct(opt Options, dir string, d *dataFile) *App {
 		incSave:    make(chan struct{}, 1),
 		expiry:     map[string]ExpiryStatus{},
 		expiryWake: make(chan struct{}, 1),
+		extScans:   d.ExtPorts,
 		netOK:      true,
 	}
 }

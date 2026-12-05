@@ -16,6 +16,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
 // ExpiryStatus is the state of a TLS certificate or a domain registration.
@@ -223,6 +225,18 @@ func vcardFN(raw json.RawMessage) string {
 	return ""
 }
 
+// certCN extracts the common name of a distinguished name
+// («CN=vpn.office.by, OU=…» → «vpn.office.by»); without CN — the whole DN.
+func certCN(dn string) string {
+	for _, p := range strings.Split(dn, ",") {
+		p = strings.TrimSpace(p)
+		if len(p) > 3 && strings.EqualFold(p[:3], "CN=") {
+			return strings.TrimSpace(p[3:])
+		}
+	}
+	return strings.TrimSpace(dn)
+}
+
 // whois servers for popular zones (avoids an extra query to IANA).
 var whoisServers = map[string]string{
 	"by": "whois.cctld.by", "бел": "whois.cctld.by", "xn--90ais": "whois.cctld.by",
@@ -355,6 +369,9 @@ func (a *App) expiryAlertLocked(c *Client, st ExpiryStatus) {
 	if st.Kind == "domain" {
 		what = "Домен " + st.Target
 	}
+	if st.Kind == "esxi" {
+		what = "Пробная лицензия ESXi " + st.Target
+	}
 	if st.Error != "" {
 		// do not alarm on transient lookup errors; only certs that are
 		// unreachable for a whole day get a warning (handled by the host checks)
@@ -397,6 +414,31 @@ func (a *App) expiryAlertLocked(c *Client, st ExpiryStatus) {
 		msg += ". Издатель: " + st.Issuer
 	}
 	a.raiseLocked(alertSpec{Key: key, ClientID: c.ID, Severity: sev, Title: title, Message: msg})
+}
+
+// esxiLicenseMergeLocked: пробный режим ESXi (п.12 плана) — в a.expiry как
+// expiry kind "esxi"; обновляется при каждом опросе оборудования, дата
+// уходит в «Сроки» и в те же ступени тревог. Вызывается с удержанием a.mu.
+func (a *App) esxiLicenseMergeLocked(c *Client, rec *AgentRec, x *report.Hardware, now time.Time) {
+	eval := (*report.HWLicense)(nil)
+	for i := range x.Licenses {
+		if x.Licenses[i].Eval && !x.Licenses[i].Expires.IsZero() {
+			eval = &x.Licenses[i]
+			break
+		}
+	}
+	if eval == nil {
+		return
+	}
+	st := ExpiryStatus{Kind: "esxi", ClientID: c.ID, Target: rec.Hostname, Expires: eval.Expires,
+		DaysLeft: daysLeft(eval.Expires, now), Source: "esxi", CheckedAt: now}
+	k := "esxi|" + c.ID + "|" + rec.ID
+	prev, existed := a.expiry[k]
+	changed := !existed || !prev.Expires.Equal(st.Expires)
+	a.expiry[k] = st
+	if changed && !c.IsPaused(now) {
+		a.expiryAlertLocked(c, st)
+	}
 }
 
 func pluralDays(n int) string {
@@ -460,6 +502,54 @@ func (a *App) runExpiryChecks(force bool) {
 			keep[k] = true
 			if st, ok := a.expiry[k]; force || !ok || now.Sub(st.CheckedAt) >= 24*time.Hour || (st.Error != "" && now.Sub(st.CheckedAt) > 3*time.Hour) {
 				jobs = append(jobs, job{c, "domain", d})
+			}
+		}
+	}
+	// Сертификаты с закрытым ключом из хранилищ Windows компьютеров клиента
+	// (п.10 плана): их присылают агенты, сетевая проверка не нужна — статус
+	// обновляется из отчёта и участвует в «Сроках» и тревогах как обычный.
+	for _, ag := range a.agents {
+		if ag.ClientID == "" || ag.Report == nil || len(ag.Report.Certs) == 0 {
+			continue
+		}
+		c := a.findClient(ag.ClientID)
+		if c == nil {
+			continue
+		}
+		for _, sc := range ag.Report.Certs {
+			if sc.NotAfter.IsZero() {
+				continue
+			}
+			thumb := strings.ToLower(strings.TrimSpace(sc.Thumb))
+			if thumb == "" {
+				continue
+			}
+			name := certCN(sc.Subject)
+			if name == "" {
+				name = thumb[:8]
+			}
+			name += " (" + ag.Hostname + ")"
+			k := "cert|" + c.ID + "|store:" + thumb
+			keep[k] = true
+			prev, existed := a.expiry[k]
+			st := ExpiryStatus{Kind: "cert", ClientID: c.ID, Target: name, Expires: sc.NotAfter,
+				DaysLeft: daysLeft(sc.NotAfter, now), Issuer: certCN(sc.Issuer), Source: "store", CheckedAt: now}
+			changed := !existed || prev.CheckedAt.IsZero() || !prev.Expires.Equal(st.Expires)
+			a.expiry[k] = st
+			if changed && !c.IsPaused(now) {
+				a.expiryAlertLocked(c, st)
+			}
+		}
+	}
+	// Пробный режим ESXi (п.12): пока монитор оборудования присылает
+	// лицензию с датой, запись живёт; пропал — чистится, как убранные цели.
+	for _, ag := range a.agents {
+		if ag.ClientID == "" || ag.Report == nil || ag.Report.Hardware == nil {
+			continue
+		}
+		for _, l := range ag.Report.Hardware.Licenses {
+			if l.Eval && !l.Expires.IsZero() {
+				keep["esxi|"+ag.ClientID+"|"+ag.ID] = true
 			}
 		}
 	}

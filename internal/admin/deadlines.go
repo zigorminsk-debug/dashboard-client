@@ -177,6 +177,8 @@ func (a *App) calendarLocked(clientID string, now time.Time) []CalendarItem {
 			Date: st.Expires.In(time.Local).Format(dateLayout), DaysLeft: days, State: calState(days, certStages(s)), Auto: true}
 		if st.Kind == "cert" {
 			it.KindName, it.Detail = "SSL-сертификат", st.Issuer
+		} else if st.Kind == "esxi" {
+			it.KindName = "Пробная лицензия ESXi"
 		} else {
 			it.KindName, it.Detail = "Домен", st.Registrar
 		}

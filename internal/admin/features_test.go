@@ -6,6 +6,7 @@ import (
 	"crypto/tls"
 	"encoding/hex"
 	"encoding/json"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -16,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/snmp"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 )
@@ -414,6 +416,146 @@ func TestParseWhoisAndRDAP(t *testing.T) {
 	}
 }
 
+// runExpiryChecks: RDAP-сервер подменяется локальным, проверяется
+// планировщик (первая проверка, тревога по порогу, чистка убранных целей).
+func TestRunExpiryChecks(t *testing.T) {
+	exp := time.Now().AddDate(0, 0, 20).UTC().Format(time.RFC3339)
+	body := `{"events":[{"eventAction":"expiration","eventDate":"` + exp + `"}],
+		"entities":[{"roles":["registrar"],"vcardArray":["vcard",[["version",{},"text","4.0"],["fn",{},"text","Hoster.by"]]]}]}`
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/domain/example.by" {
+			http.NotFound(w, r)
+			return
+		}
+		w.Header().Set("Content-Type", "application/rdap+json")
+		io.WriteString(w, body)
+	}))
+	defer srv.Close()
+	old := rdapBase
+	rdapBase = srv.URL + "/domain/"
+	t.Cleanup(func() { rdapBase = old })
+
+	a := newTestApp(t)
+	c := &Client{ID: "c1", Name: "Альфа", Domains: "EXAMPLE.by"}
+	a.data.Clients = []*Client{c}
+	// устаревший статус убранного сертификата с активной тревогой — должен уйти
+	a.expiry["cert|c1|old.example.by"] = ExpiryStatus{Kind: "cert", ClientID: "c1", Target: "old.example.by",
+		Expires: time.Now().AddDate(0, 0, 5), DaysLeft: 5, CheckedAt: time.Now()}
+	a.alerts = []*Alert{{Key: "cert:c1:old.example.by:30", ClientID: "c1",
+		Severity: "warning", Title: "старая", Active: true, Since: time.Now()}}
+
+	a.runExpiryChecks(true)
+
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	st := a.expiry["domain|c1|example.by"]
+	if st.Source != "rdap" || st.Registrar != "Hoster.by" || st.DaysLeft < 19 || st.DaysLeft > 20 || st.Error != "" {
+		t.Fatalf("domain status: %+v", st)
+	}
+	var al *Alert
+	for _, x := range a.alerts {
+		if x.Key == "domain:c1:example.by:30" {
+			al = x
+		}
+	}
+	if al == nil || !al.Active || al.Severity != "warning" || !strings.Contains(al.Title, "истекает через "+pluralDays(st.DaysLeft)) {
+		t.Fatalf("domain alert: %+v", al)
+	}
+	if _, ok := a.expiry["cert|c1|old.example.by"]; ok {
+		t.Fatal("removed target kept in expiry")
+	}
+	for _, x := range a.alerts {
+		if x.Key == "cert:c1:old.example.by:30" && x.Active {
+			t.Fatal("alert of removed target still active")
+		}
+	}
+}
+
+// Сертификаты из хранилищ Windows (п.10): агент прислал — статус в expiry,
+// тревога по порогу, запись в календаре «Сроки»; агент перестал присылать —
+// статус и тревога ушли.
+func TestStoreCertsToExpiry(t *testing.T) {
+	a := newTestApp(t)
+	na := time.Now().AddDate(0, 0, 20).UTC()
+	c := &Client{ID: "c1", Name: "Альфа"}
+	a.data.Clients = []*Client{c}
+	sc := report.StoreCert{Store: "My", Thumb: "AB12CD34EF56AB12CD34EF56AB12CD34EF56AB12",
+		Subject: "CN=vpn.office.by, OU=IT", Issuer: "CN=Example CA, DC=local", NotAfter: na}
+	a.agents["a1"] = &AgentRec{ID: "a1", Hostname: "SRV-1C", ClientID: "c1", Report: &report.Report{Certs: []report.StoreCert{sc}}}
+
+	a.runExpiryChecks(true)
+
+	a.mu.Lock()
+	st := a.expiry["cert|c1|store:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12"]
+	if st.Source != "store" || st.Target != "vpn.office.by (SRV-1C)" || st.Issuer != "Example CA" || st.DaysLeft < 19 || st.DaysLeft > 20 {
+		a.mu.Unlock()
+		t.Fatalf("store cert status: %+v", st)
+	}
+	var al *Alert
+	for _, x := range a.alerts {
+		if x.Key == "cert:c1:vpn.office.by (srv-1c):30" {
+			al = x
+		}
+	}
+	cal := a.calendarLocked("c1", time.Now())
+	a.mu.Unlock()
+	if al == nil || !al.Active || al.Severity != "warning" || !strings.Contains(al.Title, "vpn.office.by") {
+		t.Fatalf("store cert alert: %+v", al)
+	}
+	var item *CalendarItem
+	for i := range cal {
+		if cal[i].Auto && cal[i].Title == "vpn.office.by (SRV-1C)" {
+			item = &cal[i]
+		}
+	}
+	if item == nil || item.KindName != "SSL-сертификат" {
+		t.Fatalf("calendar item: %+v", item)
+	}
+
+	// агент перестал присылать сертификат — статус и тревога уходят
+	a.agents["a1"].Report.Certs = nil
+	a.runExpiryChecks(true)
+	a.mu.Lock()
+	_, ok := a.expiry["cert|c1|store:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12"]
+	a.mu.Unlock()
+	if ok {
+		t.Fatal("cert of silent agent kept")
+	}
+	for _, x := range a.alerts {
+		if x.Key == "cert:c1:vpn.office.by (srv-1c):30" && x.Active {
+			t.Fatal("alert of silent agent cert still active")
+		}
+	}
+
+	// клиент на обслуживании: статус обновляется, тревога не поднимается
+	a.agents["a1"].Report.Certs = []report.StoreCert{sc}
+	c.Paused = true
+	a.runExpiryChecks(true)
+	a.mu.Lock()
+	_, ok = a.expiry["cert|c1|store:ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12"]
+	a.mu.Unlock()
+	if !ok {
+		t.Fatal("cert of paused client lost")
+	}
+	for _, x := range a.alerts {
+		if x.Key == "cert:c1:vpn.office.by (srv-1c):30" && x.Active {
+			t.Fatal("alert raised for paused client")
+		}
+	}
+}
+
+func TestCertCN(t *testing.T) {
+	if got := certCN("CN=vpn.office.by, OU=IT, DC=local"); got != "vpn.office.by" {
+		t.Fatalf("certCN: %q", got)
+	}
+	if got := certCN("cn=mail.example.by"); got != "mail.example.by" {
+		t.Fatalf("certCN lower: %q", got)
+	}
+	if got := certCN("7a:12:34"); got != "7a:12:34" {
+		t.Fatalf("certCN no CN: %q", got)
+	}
+}
+
 // ---------------------------------------------------------------- SNMP
 
 // fakeSNMP answers GET/GETNEXT from a static MIB (snmp.Fake); change
@@ -703,4 +845,92 @@ func TestCheckThroughNamedAdapter(t *testing.T) {
 	if !res.ok || res.via != "vpn" || !strings.Contains(res.label, ad.Name) {
 		t.Fatalf("check through %s failed: %+v", ad.Name, res)
 	}
+}
+
+// Пробный режим ESXi (п.12): опрос оборудования принёс лицензию с датой —
+// запись в expiry, тревога по порогу, строка в календаре «Сроки»; лицензия
+// продлена (дата сменилась) — тревога пересчитана; опрос перестал присылать —
+// чистка убирает запись и закрывает тревогу.
+func TestEsxiLicenseToExpiry(t *testing.T) {
+	a := newTestApp(t)
+	c := &Client{ID: "c1", Name: "Домина"}
+	a.data.Clients = []*Client{c}
+	x := &report.Hardware{Licenses: []report.HWLicense{
+		{Name: "VMware ESXi 8.0 Standard", Key: "JM4XA-2PK0H"},
+		{Name: "Evaluation Mode", Key: "eval", Eval: true, Expires: time.Now().AddDate(0, 0, 20).UTC()},
+	}}
+	rec := &AgentRec{ID: "hw1", Hostname: "SRV-HV01", ClientID: "c1", Source: "hardware"}
+	a.agents["hw1"] = rec
+	rec.Report = hwReport(x) // как после applyHWLocked
+
+	a.mu.Lock()
+	a.esxiLicenseMergeLocked(c, rec, x, time.Now())
+	st := a.expiry["esxi|c1|hw1"]
+	var al *Alert
+	for _, z := range a.alerts {
+		if z.Key == "esxi:c1:srv-hv01:30" {
+			al = z
+		}
+	}
+	a.mu.Unlock()
+	if st.Kind != "esxi" || st.Target != "SRV-HV01" || st.DaysLeft < 19 || st.DaysLeft > 20 {
+		t.Fatalf("expiry: %+v", st)
+	}
+	if al == nil || !al.Active || al.Severity != "warning" || !strings.Contains(al.Title, "Пробная лицензия ESXi SRV-HV01") {
+		t.Fatalf("alert: %+v", al)
+	}
+	a.mu.Lock()
+	cal := a.calendarLocked("c1", time.Now())
+	a.mu.Unlock()
+	var item *CalendarItem
+	for i := range cal {
+		if cal[i].Title == "SRV-HV01" && cal[i].Kind == "esxi" {
+			item = &cal[i]
+		}
+	}
+	if item == nil || item.KindName != "Пробная лицензия ESXi" {
+		t.Fatalf("calendar: %+v", item)
+	}
+
+	// чистка: лицензия есть в отчёте — runExpiryChecks не выбрасывает запись
+	a.runExpiryChecks(true)
+	a.mu.Lock()
+	_, ok := a.expiry["esxi|c1|hw1"]
+	a.mu.Unlock()
+	if !ok {
+		t.Fatal("esxi license pruned while reported")
+	}
+
+	// опрос перестал присылать пробный режим — запись и тревога ушли
+	rec.Report = hwReport(&report.Hardware{Licenses: []report.HWLicense{{Name: "VMware ESXi 8.0 Standard", Key: "JM4XA-2PK0H"}}})
+	a.runExpiryChecks(true)
+	a.mu.Lock()
+	_, ok = a.expiry["esxi|c1|hw1"]
+	for _, z := range a.alerts {
+		if z.Key == "esxi:c1:srv-hv01:30" && z.Active {
+			a.mu.Unlock()
+			t.Fatal("esxi alert still active after license removal")
+		}
+	}
+	a.mu.Unlock()
+	if ok {
+		t.Fatal("esxi entry kept after removal")
+	}
+
+	// клиент на обслуживании: новая тревога не поднимается
+	a.agents["hw1"].Report = nil
+	x.Licenses[1].Expires = time.Now().AddDate(0, 0, 20).UTC()
+	c.Paused = true
+	a.mu.Lock()
+	a.esxiLicenseMergeLocked(c, rec, x, time.Now())
+	a.mu.Unlock()
+	a.runExpiryChecks(true)
+	a.mu.Lock()
+	for _, z := range a.alerts {
+		if z.Key == "esxi:c1:srv-hv01:14" && z.Active {
+			a.mu.Unlock()
+			t.Fatal("paused client raised esxi alert")
+		}
+	}
+	a.mu.Unlock()
 }

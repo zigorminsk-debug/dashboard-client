@@ -149,3 +149,20 @@ func TestCommandsAllowed(t *testing.T) {
 		t.Fatal("disabled commands")
 	}
 }
+
+// parseStoreCert: the CERT record of the PowerShell collector → report.StoreCert
+func TestParseStoreCert(t *testing.T) {
+	kv := map[string]string{"store": "My", "thumb": "AB12CD34EF56AB12CD34EF56AB12CD34EF56AB12",
+		"subject": "CN=vpn.office.by, OU=IT", "issuer": "CN=Example CA, DC=local",
+		"notafter": "2027-03-01T00:00:00.0Z", "self": "False"}
+	c := parseStoreCert(kv)
+	if c.Store != "My" || c.Thumb != "ab12cd34ef56ab12cd34ef56ab12cd34ef56ab12" || c.Subject != "CN=vpn.office.by, OU=IT" ||
+		c.Issuer != "CN=Example CA, DC=local" || c.Self || c.NotAfter.Year() != 2027 || c.NotAfter.Month() != 3 {
+		t.Fatalf("store cert: %+v", c)
+	}
+	kv["self"] = "True"
+	kv["thumb"] = ""
+	if c := parseStoreCert(kv); !c.Self || c.Thumb != "" {
+		t.Fatalf("self-signed: %+v", c)
+	}
+}

@@ -206,6 +206,10 @@ type Report struct {
 	InstallBatch bool `json:"installBatch,omitempty"`
 	// SecLog: the local security log requested by NetMonitor (1.0.33).
 	SecLog *SecLogData `json:"secLog,omitempty"`
+	// Certs: certificates with a private key from the Windows certificate
+	// stores of this computer (1.0.50) — the server shows their expiry in
+	// «Сроки» (deadlines calendar) next to the checked ones.
+	Certs []StoreCert `json:"certs,omitempty"`
 	// ConsoleAuthOK: this agent understands Reply.ConsoleAuth (1.0.45);
 	// ConsoleAuthRev: the revision of the console accounts it keeps ("" —
 	// none: the console opens with the administrator rights of Windows only).
@@ -1191,4 +1195,16 @@ type AssistCall struct {
 	ShotW int       `json:"shotW,omitempty"`
 	ShotH int       `json:"shotH,omitempty"`
 	Nonce string    `json:"nonce"`
+}
+
+// StoreCert is a certificate with a private key from a Windows certificate
+// store (LocalMachine\My, LocalMachine\WebHosting). Subject/Issuer are the
+// full distinguished names from the store.
+type StoreCert struct {
+	Store    string    `json:"store,omitempty"`
+	Thumb    string    `json:"thumb,omitempty"` // SHA1 thumbprint, the stable ID
+	Subject  string    `json:"subject,omitempty"`
+	Issuer   string    `json:"issuer,omitempty"`
+	NotAfter time.Time `json:"notAfter,omitempty"`
+	Self     bool      `json:"self,omitempty"` // self-signed
 }

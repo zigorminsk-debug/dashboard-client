@@ -173,10 +173,59 @@ func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 		return nil, err
 	}
 	parseESXiObjects(hw, body.kid("RetrievePropertiesResponse").kids("returnval"), apiType)
+	// Лицензии и пробный режим (п.12 плана): LicenseManager с evaluation —
+	// конец пробного режима уходит в «Сроки». Отдельный запрос, ошибки не
+	// мешают основному сбору.
+	if lm := refOf(sc.kid("licenseManager")); lm.val != "" {
+		if lb, err := e.call(ctx, `<RetrieveProperties xmlns="urn:vim25">`+pcol.xml("_this")+
+			`<specSet><propSet><type>LicenseManager</type><all>true</all></propSet><objectSet>`+lm.xml("obj")+
+			`</objectSet></specSet></RetrieveProperties>`); err == nil {
+			parseESXiLicenses(hw, lb.kid("RetrievePropertiesResponse").kids("returnval"))
+		}
+	}
 	if pe := pinErr(pc, t); pe != nil {
 		return nil, pe
 	}
 	return hw, nil
+}
+
+// parseESXiLicenses reads the LicenseManager properties: licenses (assigned
+// keys, the human name is the ProductName label) and evaluation (the trial
+// mode with its 60-day expiry — that one goes to «Сроки»). A trial whose
+// date is already past is skipped: the host is either licensed now or stopped.
+func parseESXiLicenses(hw *report.Hardware, objs []*xnode) {
+	for _, o := range objs {
+		for _, ps := range o.kids("propSet") {
+			switch ps.path("name") {
+			case "licenses":
+				for _, li := range ps.kid("val").kids("LicenseManagerLicenseInfo") {
+					key := li.path("licenseKey")
+					if key == "" {
+						continue
+					}
+					name := li.path("nameKey")
+					labels := li.find("labels")
+					if labels != nil {
+						for _, el := range append(labels.kids("Label"), labels.kids("LicenseKeyLabel")...) {
+							if el.path("key") == "ProductName" && el.path("value") != "" {
+								name = el.path("value")
+							}
+						}
+					}
+					hw.Licenses = append(hw.Licenses, report.HWLicense{Name: name, Key: key})
+				}
+			case "evaluation":
+				ev := ps.kid("val")
+				if ev.path("key") == "" {
+					continue
+				}
+				exp, err := time.Parse(time.RFC3339, ev.path("expirationDate"))
+				if err == nil && exp.After(time.Now()) {
+					hw.Licenses = append(hw.Licenses, report.HWLicense{Name: "Evaluation Mode", Key: ev.path("key"), Eval: true, Expires: exp})
+				}
+			}
+		}
+	}
 }
 
 // pinErr: the certificate check failed silently (vimServiceVersions is

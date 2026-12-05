@@ -311,6 +311,7 @@ func (a *App) applyHWLocked(c *Client, h *Host, x *report.Hardware, errMsg, via 
 	a.resolveLocked("agent:"+id+":offline", fmt.Sprintf("%s / %s: оборудование снова отвечает", c.Name, h.Name), false)
 	a.resolveLocked("agent:"+id+":hwpin", "", true)
 	a.analyzeLocked(rec, a.data.Settings)
+	a.esxiLicenseMergeLocked(c, rec, x, now)
 	info.AgentID, info.Product, info.State = id, x.Product, hwWorst(x)
 	st.HW = info
 	select {
