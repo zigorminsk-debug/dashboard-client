@@ -26,7 +26,7 @@ type Hardware struct {
 	Datastores  []HWDatastore  `json:"datastores,omitempty"`
 	VMs         []HWVM         `json:"vms,omitempty"`
 	// Licenses: лицензии и пробный режим ESXi (vSphere LicenseManager,
-	// 1.0.50): пробный режим с датой окончания уходит в «Сроки».
+	// 1.0.49): пробный режим с датой окончания уходит в «Сроки».
 	Licenses []HWLicense `json:"licenses,omitempty"`
 	// Notes explain missing data («ESXi does not report the RAID: no CIM
 	// provider of the vendor …»).

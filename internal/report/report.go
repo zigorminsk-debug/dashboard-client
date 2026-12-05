@@ -207,7 +207,7 @@ type Report struct {
 	// SecLog: the local security log requested by NetMonitor (1.0.33).
 	SecLog *SecLogData `json:"secLog,omitempty"`
 	// Certs: certificates with a private key from the Windows certificate
-	// stores of this computer (1.0.50) — the server shows their expiry in
+	// stores of this computer (1.0.49) — the server shows their expiry in
 	// «Сроки» (deadlines calendar) next to the checked ones.
 	Certs []StoreCert `json:"certs,omitempty"`
 	// ConsoleAuthOK: this agent understands Reply.ConsoleAuth (1.0.45);
