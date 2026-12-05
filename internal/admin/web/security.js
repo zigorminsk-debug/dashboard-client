@@ -51,7 +51,7 @@ views.security = {
         <select id="bl-client" style="width:auto"><option value="all">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${S.blClient === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         <label class="small" title="Через сколько дней роутер сам удалит адрес (timeout). 0 — не удалять: список обновляется повторным импортом">срок на роутере, дн. <input type="number" id="bl-timeout" min="0" max="3650" value="${S.blTimeout || 0}" style="width:70px"></label></div>
         <div id="bl" class="muted small">Загрузка…</div></div>
-      <div class="card section" id="secs-card"><h2>Настройки безопасности</h2><div id="secs" class="muted small">Загрузка…</div></div>`;
+      <div class="card section" id="secs-card"><h2>Настройки безопасности</h2><div id="secs" class="muted small">Загрузка…</div></div>`);
     $('#sec-bad').onchange = e => { S.secBad = e.target.checked; this.sec(); };
     $('#bl-client').onchange = e => { S.blClient = e.target.value; this.bl(); };
     $('#bl-timeout').onchange = e => { S.blTimeout = Math.max(0, Math.min(3650, +e.target.value || 0)); this.bl(); };

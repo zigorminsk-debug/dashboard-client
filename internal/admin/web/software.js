@@ -46,7 +46,7 @@ views.software = {
       <a class="btn sm" href="#/inventory" title="Серверы, компьютеры, ИБП, принтеры">▥ Оборудование</a><span class="grow"></span>
       <input id="sw-q" placeholder="Найти программу: AnyDesk, 1С, Office…" style="width:260px" value="${esc(this.q)}">
       <select id="sw-cl" style="width:200px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${esc(c.id)}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
-      <a class="btn" id="sw-csv" title="Таблица для Excel (CSV, разделитель «;»): программы всех компьютеров или только найденные">⤓ Excel (CSV)</a></div><div id="live"></div>`;
+      <a class="btn" id="sw-csv" title="Таблица для Excel (CSV, разделитель «;»): программы всех компьютеров или только найденные">⤓ Excel (CSV)</a></div><div id="live"></div>`);
     const csv = () => { $('#sw-csv').href = `/api/software.csv?client=${encodeURIComponent(this.client)}&q=${encodeURIComponent(this.q)}`; };
     csv();
     let tm;

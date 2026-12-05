@@ -67,7 +67,7 @@ views.oncall = {
       </div>
       <div class="card section"><h2>Календарь на 4 недели</h2><div class="small muted" style="margin-bottom:6px">Кто дежурит в полдень каждого дня (после сохранения).</div>
         <div class="oc-cal">${['пн', 'вт', 'ср', 'чт', 'пт', 'сб', 'вс'].map(x => `<div class="h">${x}</div>`).join('')}${(d.days || []).map(x => `<div class="d${x.today ? ' today' : ''}${x.over ? ' over' : ''}"><span>${x.date.slice(8)}.${x.date.slice(5, 7)}</span><b>${esc(x.name || '—')}</b></div>`).join('')}</div>
-      </div>`;
+      </div>`);
     this.bind(ro);
   },
   collect() {
