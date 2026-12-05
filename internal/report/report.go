@@ -980,6 +980,12 @@ type Reply struct {
 	ServicesSet bool     `json:"servicesSet,omitempty"`
 	Services    []string `json:"services,omitempty"`
 
+	// CommandsSet is true when AllowCommands carries the administrator's
+	// master switch «Разрешать удалённые команды на агентах» (Настройки →
+	// «Подключение агентов»); the agent applies it to its own config (1.0.49).
+	CommandsSet   bool `json:"commandsSet,omitempty"`
+	AllowCommands bool `json:"allowCommands,omitempty"`
+
 	// Failover: standby servers in the order of preference (URLs), the
 	// candidates to check, and "go back to the main server" from a standby
 	// that stops working.

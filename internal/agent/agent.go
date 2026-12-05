@@ -107,6 +107,24 @@ func (c *Config) CommandsAllowed() bool {
 	return c.AllowCommands && strings.HasPrefix(NormalizeServer(c.Server), "https://")
 }
 
+// applyCommandsSet: the administrator's master switch «Разрешать удалённые
+// команды на агентах» (Настройки → «Подключение агентов») — like RelayPort,
+// it arrives in every reply and the agent applies it to its own config.
+// Only over TLS: commands work only through a pinned https anyway, and the
+// flag must not be flip-flopped by a man in the middle. Returns true when
+// the config changed and must be saved.
+func (c *Config) applyCommandsSet(reply *report.Reply) bool {
+	if !reply.CommandsSet || reply.AllowCommands == c.AllowCommands {
+		return false
+	}
+	if !strings.HasPrefix(NormalizeServer(c.Server), "https://") {
+		log.Printf("Сервер просит изменить «удалённые команды», но связь с NetMonitor без TLS — не применено")
+		return false
+	}
+	c.AllowCommands = reply.AllowCommands
+	return true
+}
+
 // Send posts a report to the administrator.
 func (c *Config) Send(r *report.Report) (*report.Reply, error) {
 	return c.SendTo(NormalizeServer(c.Server), r)
@@ -353,6 +371,14 @@ func Run(stop <-chan struct{}) error {
 				}
 				rl.apply(cfg.RelayPort)
 				quick = true // report the listener (fingerprint) right away
+			}
+			if cfg.applyCommandsSet(reply) {
+				if err := cfg.Save(); err != nil {
+					log.Printf("Настройка «удалённые команды» не сохранена: %v", err)
+				} else {
+					log.Printf("Удалённые команды %s (настройка NetMonitor «Разрешать удалённые команды на агентах»)", map[bool]string{true: "разрешены", false: "запрещены"}[cfg.AllowCommands])
+				}
+				quick = true // report CommandsEnabled right away
 			}
 			if reply.ConsoleAuth != nil {
 				// accounts of the local console: only from the server authenticated by
