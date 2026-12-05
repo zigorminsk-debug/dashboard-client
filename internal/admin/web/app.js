@@ -2412,13 +2412,23 @@ function fmtTick(t, span) {
   if (span <= 2 * 86400) return pad(d.getHours()) + ':' + pad(d.getMinutes());
   return pad(d.getDate()) + '.' + pad(d.getMonth() + 1);
 }
+const fmtFullTick = t => { const d = new Date(t * 1000); return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 // tsChart renders time series: [{name, color, pts:[{t,v,max}]}]
 function tsChart(series, opt = {}) {
   const W = opt.w || 720, H = opt.h || 170, pl = 46, pr = 10, pt = 10, pb = 22;
   series = series.filter(s => s.pts && s.pts.length);
   const all = series.flatMap(s => s.pts);
   if (!all.length) return `<div class="muted small chart-empty">Нет данных за период. История копится с момента установки версии 1.0.3.</div>`;
-  const t0 = opt.from || Math.min(...all.map(p => p.t)), t1 = opt.to || Math.max(...all.map(p => p.t));
+  const t0req = opt.from || Math.min(...all.map(p => p.t)), t1req = opt.to || Math.max(...all.map(p => p.t));
+  // Пустую часть оси не рисуем: если данные покрывают меньше 80% запрошенного
+  // периода с какой-то стороны, ось подрезается к данным (1.0.51) — когда
+  // история копится меньше выбранного периода («Неделя», а данных полтора
+  // дня), график остаётся крупным и читаемым, без пустого поля слева.
+  let t0 = t0req, t1 = t1req, trimmed = false;
+  const dmin = Math.min(...all.map(p => p.t)), dmax = Math.max(...all.map(p => p.t));
+  const spanReq = Math.max(1, t1req - t0req);
+  if (dmin - t0req > spanReq * 0.2) { t0 = dmin - spanReq * 0.06; trimmed = true; }
+  if (t1req - dmax > spanReq * 0.2) { t1 = dmax + spanReq * 0.06; trimmed = true; }
   const span = Math.max(1, t1 - t0);
   let vmax = opt.max ?? Math.max(...all.map(p => p.v)) * 1.12;
   if (!vmax || vmax <= 0) vmax = 1;
@@ -2453,7 +2463,8 @@ function tsChart(series, opt = {}) {
     });
   });
   const legend = series.length > 1 || opt.legend ? `<div class="legend">${series.map((s, si) => `<span><i style="background:${s.color || COLORS[si % COLORS.length]}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
-  return `<svg class="tschart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">${g}${lines}</svg>${legend}`;
+  const note = trimmed ? `<div class="small muted" style="margin:0 0 4px">ℹ Данные за период есть с ${fmtFullTick(dmin)} по ${fmtFullTick(dmax)} — пустая часть оси не рисуется.</div>` : '';
+  return `<svg class="tschart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">${g}${lines}</svg>${legend}${note}`;
 }
 const toPts = (arr, k = 'v', mul = 1) => (arr || []).map(p => ({ t: p.t, v: p[k] * mul }));
 function periodChips(cur, attr = 'data-days') {
