@@ -40,6 +40,14 @@ type SecState struct {
 	// every few minutes — separate cursors, so that one does not skip the other.
 	CanaryCursor time.Time `json:"canaryCursor,omitempty"`
 	Shadows      int       `json:"shadows"`
+	// ShadowsOld: of them created more than 3 days ago (agents 1.0.48+,
+	// ShadowAges); ShadowDropAt: all copies disappeared; ShadowGone: the
+	// deleted copies included long-lived ones and no copy has appeared
+	// since — the «shadowsgone» check (shadowsGone).
+	ShadowAges   bool      `json:"shadowAges,omitempty"`
+	ShadowsOld   int       `json:"shadowsOld,omitempty"`
+	ShadowDropAt time.Time `json:"shadowDropAt,omitempty"`
+	ShadowGone   bool      `json:"shadowGone,omitempty"`
 	Journal      []SecNote `json:"journal,omitempty"` // the last 30 days
 	// Attackers: public addresses that guessed passwords on this server,
 	// kept Settings.SecBlacklistDays after the last attempt (blacklist.go).
@@ -416,16 +424,49 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 		}
 	}
 
-	// 5. ransomware: shadow copies, ransom notes, encrypted files
+	// 5. ransomware: shadow copies, ransom notes, encrypted files.
+	// Backup programs (Veeam, Acronis, Windows Server Backup, scripts with
+	// diskshadow / vssadmin) create shadow copies for the time of a backup
+	// and delete them, so «all copies disappeared» alone is not a sign of
+	// ransomware (1.0.48): critical only together with other signs (shadowSigns);
+	// long-lived copies (older than 3 days) deleted without signs — warning;
+	// temporary ones — a journal entry. What is checked instead: whether the
+	// protection works (shadowsGone) and the signs themselves — the commands
+	// deleting copies (process audit), bait files, ransom notes, encrypted
+	// documents.
 	if r.Shadows >= 0 {
 		if st.Shadows > 0 && r.Shadows == 0 {
-			msg := fmt.Sprintf("Было теневых копий (предыдущих версий файлов): %d, теперь — ни одной. Шифровальщики удаляют их перед шифрованием (vssadmin delete shadows). Если вы не отключали защиту — немедленно проверьте сервер.", st.Shadows)
-			st.note(now, "critical", "shadows", msg)
-			raise(prefix+"shadows:"+now.Format(time.RFC3339), "critical", "удалены все теневые копии", msg, true)
+			st.ShadowDropAt = now
+			hadOld := st.ShadowAges && st.ShadowsOld > 0
+			switch signs := a.shadowSignsLocked(rec, r, prefix, now); {
+			case signs != "":
+				msg := fmt.Sprintf("Было теневых копий (предыдущих версий файлов): %d, теперь — ни одной, и одновременно: %s. Шифровальщики удаляют копии перед шифрованием. Немедленно проверьте сервер.", st.Shadows, signs)
+				st.note(now, "critical", "shadows", msg)
+				raise(prefix+"shadows:"+now.Format(time.RFC3339), "critical", "удалены все теневые копии и есть признаки шифровальщика", msg, true)
+			case hadOld:
+				msg := fmt.Sprintf("Удалены все теневые копии, в том числе созданные больше 3 дней назад (было %d, давних — %d). Признаков шифровальщика (команд удаления копий, срабатывания файлов-приманок, записок о выкупе, зашифрованных документов) нет. Если копии удалили вы или программа резервного копирования — закройте тревогу; если нет — проверьте, кто входил на сервер.", st.Shadows, st.ShadowsOld)
+				st.note(now, "warning", "shadows", msg)
+				raise(prefix+"shadows:"+now.Format(time.RFC3339), "warning", "удалены давние теневые копии", msg, true)
+				st.ShadowGone = true
+			default:
+				what := "все были созданы меньше 3 дней назад"
+				if !st.ShadowAges {
+					what = "возраст копий агент не сообщает (агент старше 1.0.48)"
+				}
+				st.note(now, "info", "shadows", fmt.Sprintf("Теневые копии удалены: было %d, %s. Так работают программы резервного копирования, которые создают копию на время бэкапа. Признаков шифровальщика нет.", st.Shadows, what))
+			}
 		} else if st.Shadows >= 6 && r.Shadows <= st.Shadows/3 {
 			st.note(now, "warning", "shadows", fmt.Sprintf("Теневых копий стало меньше: было %d, теперь %d", st.Shadows, r.Shadows))
 		}
-		st.Shadows = r.Shadows
+		if r.Shadows > 0 {
+			st.ShadowGone = false
+		}
+		st.Shadows, st.ShadowAges, st.ShadowsOld = r.Shadows, r.ShadowAges, r.ShadowsOld
+	}
+	if st.ShadowGone && now.Sub(st.ShadowDropAt) > shadowGoneAfter {
+		st.ShadowGone = false // once per deletion
+		raise(prefix+"shadowsgone:"+st.ShadowDropAt.Format(time.RFC3339), "warning", "теневые копии больше не создаются",
+			"С "+fmtTime(st.ShadowDropAt)+" на сервере нет ни одной теневой копии, а раньше были давние (предыдущие версии файлов). Восстановить файл после ошибки пользователя или шифровальщика будет не из чего. Проверьте расписание теневых копий (свойства диска → «Теневые копии» → «Параметры») и место под них; если защита отключена намеренно — просто закройте тревогу, она больше не повторится.", true)
 	}
 	if len(r.Ransom) > 0 {
 		var parts []string
@@ -444,6 +485,9 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 				sub = append(sub, fmt.Sprintf("файлов, к имени которых дописано новое расширение .%s: %d", x.NewExt, x.NewExtFiles))
 			}
 			parts = append(parts, x.Folder+": "+strings.Join(sub, "; "))
+		}
+		if !st.ShadowDropAt.IsZero() && now.Sub(st.ShadowDropAt) < 6*time.Hour {
+			parts = append(parts, "до этого, "+fmtTime(st.ShadowDropAt)+", были удалены все теневые копии")
 		}
 		raise(prefix+"ransom", "critical", "ПРИЗНАКИ ШИФРОВАЛЬЩИКА в общих папках", strings.Join(parts, "; ")+
 			". Немедленно отключите сервер от сети, не перезагружайте его, свяжитесь с ответственным за безопасность; восстановление — из резервной копии.", false)
@@ -819,4 +863,54 @@ func isRandomMAC(mac string) bool {
 		return true
 	}
 	return false
+}
+
+// shadowGoneAfter: no shadow copy for this long after long-lived copies
+// were deleted — the protection does not work.
+const shadowGoneAfter = 26 * time.Hour
+
+// shadowSignsLocked: signs of ransomware next to the deletion of the shadow
+// copies — in this report or in the alerts of the agent raised during the
+// last 6 hours ("" — none).
+func (a *App) shadowSignsLocked(rec *AgentRec, r *report.SecReport, prefix string, now time.Time) string {
+	var out []string
+	for _, t := range r.Threats {
+		if t.Kind == "ransomware" {
+			out = append(out, t.Title)
+		}
+	}
+	if len(r.Ransom) > 0 {
+		out = append(out, "записки о выкупе или зашифрованные файлы в общих папках")
+	}
+	for _, e := range r.Events {
+		if e.Kind == "canary" && now.Sub(e.Time) < 6*time.Hour {
+			out = append(out, "изменён файл-приманка")
+			break
+		}
+	}
+	for _, al := range a.alerts {
+		if al.AgentID != rec.ID || now.Sub(al.Since) > 6*time.Hour || al.Severity != "critical" {
+			continue
+		}
+		k := strings.TrimPrefix(al.Key, prefix)
+		if k == "ransom" || strings.HasPrefix(k, "canary:") || strings.HasPrefix(k, "threat:") || strings.HasPrefix(k, "avthreat:") {
+			t := al.Title
+			if i := strings.Index(t, ": "); i >= 0 {
+				t = t[i+2:]
+			}
+			out = append(out, t)
+		}
+	}
+	seen := map[string]bool{}
+	uniq := []string{}
+	for _, x := range out {
+		if !seen[x] {
+			seen[x] = true
+			uniq = append(uniq, x)
+		}
+	}
+	if len(uniq) > 5 {
+		uniq = uniq[:5]
+	}
+	return strings.Join(uniq, "; ")
 }

@@ -61,6 +61,25 @@ func execute(c report.Command, col *Collector) (string, error) {
 		return reboot(true)
 	case "flush-dns":
 		return flushDNS()
+	case "wu-scan", "wu-install", "wu-cancel":
+		m := wuMon
+		if m == nil {
+			return "", fmt.Errorf("Центр обновления Windows недоступен")
+		}
+		switch c.Action {
+		case "wu-scan":
+			return m.requestScan(), nil
+		case "wu-install":
+			return m.schedule(c.ID, c.Arg)
+		}
+		return m.cancel()
+	case "sw-scan":
+		if swMon == nil {
+			return "", fmt.Errorf("опись программ недоступна")
+		}
+		return swMon.requestScan(), nil
+	case "msg": // сообщение пользователям на экран (1.0.48, message.go)
+		return messageToUsers(c.Arg)
 	case "refresh":
 		resetScanCache()
 		if col != nil {

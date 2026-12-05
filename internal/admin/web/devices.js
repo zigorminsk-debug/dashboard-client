@@ -135,17 +135,19 @@ function upsAgentCard(r) {
 
 // ---------------------------------------------------------------- «Инвентаризация»
 views.inventory = {
-  client: '', lan: false, type: '', q: '',
+  client: '', lan: false, type: '', q: '', stale: false,
   mount() {
     const cl = S.st?.clients || [];
-    $('#view').innerHTML = `<div class="toolbar"><h1>Инвентаризация</h1><span class="grow"></span>
+    $('#view').innerHTML = `<div class="toolbar"><h1>Инвентаризация</h1><a class="btn sm" href="#/software" title="Установленные программы всех компьютеров: поиск, запрещённые программы, активация Windows и Office">📦 Программы</a><span class="grow"></span>
       <input id="inv-q" placeholder="Поиск: модель, серийный номер, имя…" style="width:240px" value="${esc(this.q)}">
       <select id="inv-type" style="width:170px"><option value="">Всё оборудование</option>${Object.entries({ server: 'Серверы', pc: 'Компьютеры', esxi: 'ESXi', bmc: 'iDRAC / iLO', ups: 'ИБП', printer: 'Принтеры', lan: 'Прочие устройства' }).map(([k, t]) => `<option value="${k}" ${k === this.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <select id="inv-cl" style="width:200px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${esc(c.id)}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <label class="chk" title="Добавить устройства, найденные сканированием сети агентами (без мониторинга)"><input type="checkbox" id="inv-lan" ${this.lan ? 'checked' : ''}> + найденные в сети</label>
-      <a class="btn" id="inv-csv" title="Таблица для Excel (CSV, разделитель «;»)">⤓ Excel (CSV)</a></div><div id="live"></div>`;
+      <a class="btn" id="inv-csv" title="Таблица для Excel (CSV, разделитель «;»)">⤓ Excel (CSV)</a>
+      <a class="btn" id="inv-rep" title="Печатный отчёт по выбранному клиенту: оборудование, программы и активация, обновления Windows, сроки, активные проблемы. С печатью и отправкой по почте">📄 Отчёт</a></div><div id="live"></div>`;
     const csv = () => { $('#inv-csv').href = `/api/inventory.csv?client=${encodeURIComponent(this.client)}${this.lan ? '&lan=1' : ''}`; };
     csv();
+    $('#inv-rep').onclick = () => window.open(`/api/inventory/report?client=${encodeURIComponent(this.client)}`, '_blank');
     $('#inv-cl').onchange = e => { this.client = e.target.value; csv(); this.refresh(); };
     $('#inv-lan').onchange = e => { this.lan = e.target.checked; csv(); this.refresh(); };
     $('#inv-type').onchange = e => { this.type = e.target.value; this.draw(); };
@@ -163,20 +165,24 @@ views.inventory = {
   draw() {
     const all = this.items || [];
     const q = this.q.trim().toLowerCase();
-    const items = all.filter(it => (!this.type || it.type === this.type) && (!q || [it.name, it.model, it.vendor, it.serial, it.address, it.client, it.software].join(' ').toLowerCase().includes(q)));
+    const stale = all.filter(it => it.stale);
+    if (!stale.length) this.stale = false;
+    const items = all.filter(it => (!this.stale || it.stale) && (!this.type || it.type === this.type) && (!q || [it.name, it.model, it.vendor, it.serial, it.address, it.client, it.software].join(' ').toLowerCase().includes(q)));
     const n = t => all.filter(it => it.type === t).length;
     $('#live').innerHTML = `<div class="tiles">
         <div class="tile"><b>${n('server') + n('esxi') + n('bmc') + n('ssh')}</b><span>серверов</span></div>
         <div class="tile"><b>${n('pc')}</b><span>компьютеров с агентом</span></div>
+        <div class="tile go ${stale.length ? 'warn' : ''}" id="inv-stale" title="Рабочие компьютеры, которые не выходили на связь дольше порога из Настроек («Рабочий компьютер давно не на связи, дней»). Щёлкните, чтобы показать только их."><b>${stale.length}</b><span>${this.stale ? '✓ ' : ''}давно не на связи</span></div>
         <div class="tile ${all.some(it => it.type === 'ups' && it.state !== 'ok') ? 'warn' : ''}"><b>${n('ups')}</b><span>ИБП</span></div>
         <div class="tile ${all.some(it => it.type === 'printer' && it.state !== 'ok') ? 'warn' : ''}"><b>${n('printer')}</b><span>принтеров</span></div></div>
       <div class="card">${items.length ? `<table><thead><tr><th>Устройство</th>${this.client ? '' : '<th>Клиент</th>'}<th>Модель</th><th>Серийный №</th><th>ПО / прошивка</th><th>Характеристики</th><th>Данные на</th></tr></thead><tbody>
-        ${items.map(it => `<tr><td>${INV_ICON[it.type] || '⚙'} ${it.link ? `<a href="${esc(it.link)}">${esc(it.name)}</a>` : esc(it.name)} ${it.state ? `<span class="badge ${INV_STATE[it.state][0]}">${INV_STATE[it.state][1]}</span>` : ''}<div class="small muted">${esc(it.typeName)}${it.address ? ' · ' + esc(it.address) : ''}</div></td>
+        ${items.map(it => `<tr><td>${INV_ICON[it.type] || '⚙'} ${it.link ? `<a href="${esc(it.link)}">${esc(it.name)}</a>` : esc(it.name)} ${it.stale ? `<span class="badge warn" title="Не выходил на связь ${esc(String(it.offDays))} дн.: проверьте, не сломан ли компьютер, не заменён ли и не переустановлена ли Windows без агента">давно не на связи: ${esc(String(it.offDays))} дн.</span>` : it.off ? '<span class="badge" title="Рабочий компьютер выключен или не на связи — это нормально">выключен</span>' : it.state ? `<span class="badge ${INV_STATE[it.state][0]}">${INV_STATE[it.state][1]}</span>` : ''}<div class="small muted">${esc(it.typeName)}${it.address ? ' · ' + esc(it.address) : ''}</div></td>
           ${this.client ? '' : `<td><a href="#/client/${esc(it.clientId)}">${esc(it.client)}</a></td>`}
           <td>${esc(vendorModel(it.vendor, it.model) || '—')}</td><td class="mono small">${esc(it.serial || '—')}</td><td class="small">${esc(it.software || '')}</td>
           <td class="small">${esc(it.details || '')}${it.type === 'ups' && it.clientId ? ' ' + battDeadlineBtn(it.clientId, it.name, { batteryDate: it.batteryDate, model: it.model }).replace('margin-top:8px', 'margin-top:2px') : ''}</td>
-          <td class="small muted">${it.seen ? fmtTime(it.seen) : '—'}</td></tr>`).join('')}</tbody></table>`
+          <td class="small muted" data-sort="${it.seen ? -new Date(it.seen) : ''}">${it.seen ? fmtTime(it.seen) : '—'}</td></tr>`).join('')}</tbody></table>`
         : `<div class="muted">${all.length ? 'Ничего не найдено.' : 'Оборудования пока нет.'}</div><p class="small muted">Сюда автоматически попадает всё, что знает NetMonitor: компьютеры и серверы с агентом (производитель, модель, серийный номер, процессор, память, ОС), серверы ESXi и iDRAC/iLO, ИБП и принтеры с опросом по SNMP, ИБП по USB. Отметьте «+ найденные в сети», чтобы добавить устройства из сканирования сети агентами.</p>`}</div>`;
+    if ($('#inv-stale')) $('#inv-stale').onclick = () => { if (stale.length) { this.stale = !this.stale; this.draw(); } };
     if (typeof fitTables === 'function') fitTables();
   }
 };

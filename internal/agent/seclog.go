@@ -242,8 +242,9 @@ type secLogState struct {
 	Admins       []string          `json:"admins,omitempty"`
 	AdminsBase   bool              `json:"adminsBase,omitempty"`
 	Shadows      int               `json:"shadows"`
-	Ransom       map[string]string `json:"ransom,omitempty"`  // folder -> day of the last entry
-	Threats      map[string]string `json:"threats,omitempty"` // finding key -> day of the last entry
+	ShadowsOld   int               `json:"shadowsOld,omitempty"` // of them older than 3 days (agents 1.0.48+)
+	Ransom       map[string]string `json:"ransom,omitempty"`     // folder -> day of the last entry
+	Threats      map[string]string `json:"threats,omitempty"`    // finding key -> day of the last entry
 	KeepDays     int               `json:"keepDays,omitempty"`
 }
 
@@ -494,11 +495,21 @@ func secNotes(r *report.SecReport, o report.SecSettings, st *secLogState, now ti
 	}
 
 	// 5. shadow copies and signs of ransomware (cannot be hidden)
+	// Backup programs create shadow copies for the time of a backup and
+	// delete them: critical only together with signs of ransomware (as in
+	// NetMonitor, admin/security.go).
 	if r.Shadows >= 0 {
 		if st.Shadows > 0 && r.Shadows == 0 {
-			out = append(out, report.SecLogEntry{Time: now.UTC(), Sev: "critical", Kind: "shadows", Text: fmt.Sprintf("Удалены все теневые копии: было %d, теперь ни одной. Шифровальщики удаляют их перед шифрованием.", st.Shadows)})
+			e := report.SecLogEntry{Time: now.UTC(), Sev: "info", Kind: "shadows", Text: fmt.Sprintf("Теневые копии удалены: было %d, давних (старше 3 дней) среди них не было — так обычно работает программа резервного копирования. Признаков шифровальщика нет.", st.Shadows)}
+			switch {
+			case len(r.Ransom) > 0 || hasRansomThreat(r.Threats):
+				e.Sev, e.Text = "critical", fmt.Sprintf("Удалены все теневые копии (было %d) — одновременно с признаками шифровальщика.", st.Shadows)
+			case st.ShadowsOld > 0:
+				e.Sev, e.Text = "warning", fmt.Sprintf("Удалены все теневые копии, в том числе созданные больше 3 дней назад (было %d, давних %d). Если это не вы — проверьте, кто входил на сервер.", st.Shadows, st.ShadowsOld)
+			}
+			out = append(out, e)
 		}
-		st.Shadows = r.Shadows
+		st.Shadows, st.ShadowsOld = r.Shadows, r.ShadowsOld
 	}
 	if st.Ransom == nil {
 		st.Ransom = map[string]string{}
@@ -632,6 +643,16 @@ func isLocalIP(s string) bool {
 	}
 	if v4 := ip.To4(); v4 != nil && v4[0] == 100 && v4[1]&0xC0 == 64 {
 		return true
+	}
+	return false
+}
+
+// hasRansomThreat: a ransomware finding (commands deleting copies, …).
+func hasRansomThreat(l []report.ThreatFinding) bool {
+	for _, t := range l {
+		if t.Kind == "ransomware" {
+			return true
+		}
 	}
 	return false
 }

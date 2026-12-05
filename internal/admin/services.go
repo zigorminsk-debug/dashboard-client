@@ -251,10 +251,13 @@ var eventRules = []eventRule{
 		Match: func(e report.Event) bool {
 			return evIs(e, "System", []string{"service control manager"}, 7031, 7034)
 		}},
-	{Key: "shadow", Sev: "warning", Title: "теневые копии удалены",
+	// 25 — copies deleted because the storage could not grow in time, 36 —
+	// a copy aborted; 33 (the oldest copy deleted to stay within the limit)
+	// is normal rotation and not an alert (1.0.48).
+	{Key: "shadow", Sev: "warning", Title: "теневые копии удалены из-за нехватки места",
 		Advice: "Не хватает места для теневых копий (предыдущих версий файлов): восстановить файлы после удаления или шифровальщика будет нельзя. Увеличьте лимит или освободите место на томе.",
 		Match: func(e report.Event) bool {
-			return evIs(e, "System", []string{"volsnap"}, 25, 33, 36)
+			return evIs(e, "System", []string{"volsnap"}, 25, 36)
 		}},
 }
 

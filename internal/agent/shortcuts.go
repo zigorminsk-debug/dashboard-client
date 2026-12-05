@@ -38,7 +38,15 @@ import (
 // ConsoleShortcutName: the file name of the shortcuts.
 const ConsoleShortcutName = "NetMonitor Agent — локальная консоль.lnk"
 
-const consoleShortcutDesc = "Связь с NetMonitor, настройки агента, агенты сети за главным агентом"
+// AssistShortcutName: the common shortcut «Позвать администратора»
+// (assist.go, 1.0.49) — on the public desktop and in the common start menu,
+// for every user of the computer.
+const AssistShortcutName = "Позвать администратора.lnk"
+
+const (
+	consoleShortcutDesc = "Связь с NetMonitor, настройки агента, агенты сети за главным агентом"
+	assistShortcutDesc  = "Вызвать администратора: сообщение и снимок экрана уйдут в NetMonitor"
+)
 
 // The kinds of shortcuts (the folders of a user, shortcutOps.folder).
 const (
@@ -46,31 +54,39 @@ const (
 	scDesk = "Desktop"
 )
 
+// The kinds of the common assist shortcut (shortcutOps.commonFolder).
+const (
+	scAssistMenu = "assist-menu"
+	scAssistDesk = "assist-desk"
+)
+
 // shortcutOps: the system calls (replaced in tests).
 type shortcutOps struct {
-	supported bool
-	users     func() []string                      // SIDs of the logged-on users (loaded profiles)
-	folder    func(sid, kind string) string        // the personal folder of a user, "" when unknown
-	isAdmin   func(sid string) (admin, known bool) // a member of the local Administrators group
-	common    func() []string                      // shortcuts for all users left by the 1.0.43 installer
-	exe       func() (string, error)
-	create    func(lnk, target, args, desc string) error
-	exists    func(string) bool
-	remove    func(string) error
-	state     func() string // the file with the created shortcuts
+	supported    bool
+	users        func() []string                      // SIDs of the logged-on users (loaded profiles)
+	folder       func(sid, kind string) string        // the personal folder of a user, "" when unknown
+	isAdmin      func(sid string) (admin, known bool) // a member of the local Administrators group
+	common       func() []string                      // shortcuts for all users left by the 1.0.43 installer
+	commonFolder func(kind string) string             // the common Desktop / Programs of all users
+	exe          func() (string, error)
+	create       func(lnk, target, args, desc string) error
+	exists       func(string) bool
+	remove       func(string) error
+	state        func() string // the file with the created shortcuts
 }
 
 var shortcuts = shortcutOps{
-	supported: shortcutsSupported,
-	users:     shortcutUsers,
-	folder:    shortcutFolder,
-	isAdmin:   winapi.IsLocalAdmin,
-	common:    commonShortcuts,
-	exe:       os.Executable,
-	create:    createShortcut,
-	exists:    func(p string) bool { _, err := os.Stat(p); return err == nil },
-	remove:    os.Remove,
-	state:     func() string { return filepath.Join(Dir(), "shortcuts.json") },
+	supported:    shortcutsSupported,
+	users:        shortcutUsers,
+	folder:       shortcutFolder,
+	isAdmin:      winapi.IsLocalAdmin,
+	common:       commonShortcuts,
+	commonFolder: commonShortcutFolder,
+	exe:          os.Executable,
+	create:       createShortcut,
+	exists:       func(p string) bool { _, err := os.Stat(p); return err == nil },
+	remove:       os.Remove,
+	state:        func() string { return filepath.Join(Dir(), "shortcuts.json") },
 }
 
 var (
@@ -203,13 +219,37 @@ func syncShortcuts(main bool) {
 			}
 		}
 	}
+	// «Позвать администратора» (1.0.49, assist.go): общий ярлык для всех
+	// пользователей — на общем рабочем столе и в общем меню «Пуск».
+	// Создаётся один раз: удалённый ярлык не восстанавливается.
+	for _, kind := range []string{scAssistDesk, scAssistMenu} {
+		key := "common|" + kind
+		if _, done := st[key]; done {
+			continue
+		}
+		dir := o.commonFolder(kind)
+		if dir == "" {
+			continue
+		}
+		lnk := filepath.Join(dir, AssistShortcutName)
+		if !o.exists(lnk) {
+			if err := o.create(lnk, exe, "assist", assistShortcutDesc); err != nil {
+				log.Printf("Ярлык «Позвать администратора» не создан (%s): %v", lnk, err)
+				continue
+			}
+			log.Printf("Создан ярлык «Позвать администратора»: %s", lnk)
+		}
+		st[key] = lnk
+		changed = true
+	}
 	if changed {
 		saveShortcutState(statePath, st)
 	}
 }
 
 // RemoveShortcuts: «NetMonitorAgent.exe uninstall» — every shortcut created
-// for the administrators and the old common ones.
+// for the administrators, the common «Позвать администратора» and the old
+// common ones.
 func RemoveShortcuts() {
 	o := shortcuts
 	if !o.supported {
@@ -229,9 +269,14 @@ func RemoveShortcuts() {
 			}
 		}
 	}
+	for _, kind := range []string{scAssistDesk, scAssistMenu} { // created by hand or earlier
+		if dir := o.commonFolder(kind); dir != "" {
+			paths = append(paths, filepath.Join(dir, AssistShortcutName))
+		}
+	}
 	sort.Strings(paths)
 	for _, p := range paths {
-		if filepath.Base(p) == ConsoleShortcutName && o.exists(p) {
+		if base := filepath.Base(p); (base == ConsoleShortcutName || base == AssistShortcutName) && o.exists(p) {
 			o.remove(p)
 		}
 	}

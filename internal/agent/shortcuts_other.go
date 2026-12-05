@@ -13,3 +13,6 @@ func createShortcut(lnk, target, args, desc string) error {
 func shortcutUsers() []string                { return nil }
 func shortcutFolder(sid, kind string) string { return "" }
 func commonShortcuts() []string              { return nil }
+func commonShortcutFolder(kind string) string {
+	return ""
+}

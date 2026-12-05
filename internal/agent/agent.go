@@ -173,6 +173,15 @@ func Run(stop <-chan struct{}) error {
 	go meter.Loop(stop)
 	sec := newSecMonitor()
 	go sec.Loop(stop)
+	wu := newWUMonitor(Dir()) // Windows Update (winupdate.go)
+	wuMon = wu
+	go wu.Loop(stop)
+	sw := newSWMonitor(Dir()) // installed programs and activation (software.go)
+	swMon = sw
+	go sw.Loop(stop)
+	lg := newLogonMonitor(Dir()) // the logon history: console and RDP (logons.go)
+	lg.collect = collectLogonsOS
+	go lg.Loop(stop)
 	rl := newRelay(id.MachineID) // the main agent of the network (relay.go)
 	rl.setConfig(cfg)
 	rl.apply(cfg.RelayPort)
@@ -182,6 +191,8 @@ func Run(stop <-chan struct{}) error {
 	var shortcutMain atomic.Bool     // shortcuts of the console for the administrators (shortcuts.go)
 	shortcutMain.Store(cfg.RelayPort > 0)
 	go shortcutLoop(stop, &shortcutMain)
+	as := newAssist(Dir()) // «позвать администратора»: приёмник на 127.0.0.1 (assist.go)
+	go as.Loop(stop)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
@@ -220,6 +231,9 @@ func Run(stop <-chan struct{}) error {
 		case <-prober.Wake:
 		case <-scanner.Wake:
 		case <-sec.Wake:
+		case <-wu.Wake:
+		case <-sw.Wake:
+		case <-as.Wake:
 		}
 		if !timer.Stop() {
 			select {
@@ -255,6 +269,10 @@ func Run(stop <-chan struct{}) error {
 		cands.attach(rep)
 		meter.attach(rep, time.Now())
 		sec.attach(rep)
+		wu.attach(rep)
+		sw.attach(rep)
+		lg.attach(rep)
+		as.attach(rep)
 		rep.SecLog = secLogOut
 		rep.Relay = rl.state()
 		inst.attach(rep)
@@ -303,6 +321,8 @@ func Run(stop <-chan struct{}) error {
 			if rep.SecLog != nil && secLogOut == rep.SecLog {
 				secLogOut = nil
 			}
+			lg.sent() // the logon history is in NetMonitor
+			as.sent() // the «позвать администратора» заявки are in NetMonitor
 			if fresh {
 				fresh = false
 				log.Printf("Сервер NetMonitor принял первый отчёт (клиент: %s). Сбор полных данных…", orNone(reply.Client))
@@ -313,6 +333,7 @@ func Run(stop <-chan struct{}) error {
 				return ErrRestart
 			}
 			meter.delivered()
+			sw.ack(reply.SoftwareSum)
 			watch.ok(rep.Hostname, time.Now())
 			if reply.WatchSet {
 				watch.apply(reply.Watch)

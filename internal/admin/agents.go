@@ -41,7 +41,13 @@ type AgentRec struct {
 	NoAutoAssign bool `json:"noAutoAssign,omitempty"`
 	// MachineID: the identity sent by agents 1.0.18+ (agentid.go). DupAt:
 	// the last time two different computers reported under this record.
-	MachineID string    `json:"machineId,omitempty"`
+	MachineID string `json:"machineId,omitempty"`
+	// WUJobSeen: the job of Windows Update (ID:state) already written to the
+	// journal (winupdate.go)
+	WUJobSeen string `json:"wuJobSeen,omitempty"`
+	// Kind: "" — detected automatically, "server" / "pc" — chosen by hand
+	// (pcrole.go): a workstation raises no «не выходит на связь» alert.
+	Kind      string    `json:"kind,omitempty"`
 	DupAt     time.Time `json:"dupAt,omitempty"`
 	DupInfo   string    `json:"dupInfo,omitempty"`
 	peers     []*agentPeer
@@ -56,6 +62,10 @@ type AgentRec struct {
 	// record, remembered on the first poll for HWPinKey (hardware.go).
 	HWPin    string `json:"hwPin,omitempty"`
 	HWPinKey string `json:"hwPinKey,omitempty"`
+	// Logons: the logon history of this computer (1.0.48, report.LogonEvent)
+	// — merged by key, the newest 2000 entries of the last 90 days stay;
+	// «История входов» on the agent page and the Ctrl+K search.
+	Logons []report.LogonEvent `json:"logons,omitempty"`
 	// Sec is the security state: the last data, baselines, journal (security.go).
 	Sec *SecState `json:"sec,omitempty"`
 	// VMExpect: Hyper-V virtual machines that must be running (seen running;
@@ -221,6 +231,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	if r.Partial && rec.Report != nil {
 		keepHeavy(r, rec.Report)
 	}
+	keepSoftware(r, rec.Report)
 	rec.Report = r
 	a.takeSecLogLocked(rec, r, now)
 	if ic := r.InitChecks; ic != nil {
@@ -245,6 +256,11 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 		a.consoleEventsLocked(rec, r.ConsoleEvents, now)
 		r.ConsoleEvents = nil // in the journal; not kept in the stored report
 	}
+	if len(r.Calls) > 0 {
+		a.assistCallsLocked(rec, r.Calls, now)
+		r.Calls = nil // в журнале и тревоге; в сохранённом отчёте не хранится
+	}
+	a.mergeLogonsLocked(rec, r, now)
 	if !r.OfflineSince.IsZero() && r.FailedSends > 0 && a.standby == nil {
 		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",
 			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, отключён VPN).",
@@ -284,6 +300,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	reply.ConsoleAuth = a.consoleAuthReplyLocked(rec, r, relayRec != nil && relayRec != rec)
 	reply.Commands = a.takeCommandsLocked(rec)
 	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
+	reply.SoftwareSum = softwareSum(r)
 	a.failoverForAgentLocked(rec, &reply)
 	if a.standby != nil && a.standby.Returning {
 		reply.GoPrimary = true
@@ -489,6 +506,8 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 		return time.Now()
 	})
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
+	a.analyzeWULocked(rec, s, raise, time.Now())
+	a.analyzeSoftwareLocked(rec, raise)
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.analyzeAnomaliesLocked(rec, s, prefix, title, keep, time.Now())
 	analyzeDataDir(r, raise)
@@ -596,7 +615,13 @@ func (a *App) checkAgentsOfflineLocked() {
 			a.checkHWOfflineLocked(rec, limit)
 			continue
 		}
-		if time.Since(rec.LastSeen) > limit {
+		if agentIsPC(rec) {
+			// a workstation may be switched off: the inventory shows
+			// «давно не на связи» instead (pcrole.go)
+			a.resolveLocked("agent:"+rec.ID+":offline", "", true)
+			continue
+		}
+		if time.Since(rec.LastSeen) > limit && !wuRebooting(rec, time.Now()) {
 			why := "Сервер выключен, завис или пропала связь."
 			if rec.Report != nil && rec.Report.Partial {
 				// only the quick report of `check` / the installer arrived:

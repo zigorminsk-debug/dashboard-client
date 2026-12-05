@@ -90,3 +90,22 @@ func commonShortcuts() []string {
 		filepath.Join(pub, "Desktop", ConsoleShortcutName),
 	}
 }
+
+// commonShortcutFolder: the common Desktop / Programs of all users — where
+// the «Позвать администратора» shortcut lives (assist.go).
+func commonShortcutFolder(kind string) string {
+	pd, pub := os.Getenv("ProgramData"), os.Getenv("PUBLIC")
+	if pd == "" {
+		pd = `C:\ProgramData`
+	}
+	if pub == "" {
+		pub = `C:\Users\Public`
+	}
+	switch kind {
+	case scAssistDesk:
+		return filepath.Join(pub, "Desktop")
+	case scAssistMenu:
+		return filepath.Join(pd, `Microsoft\Windows\Start Menu\Programs`)
+	}
+	return ""
+}

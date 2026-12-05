@@ -281,6 +281,15 @@ var (
 	b64TokenRe = regexp.MustCompile(`(?i)\s-(e|ec|en|enc|enco|encod|encode|encodedcommand)\s+["']?([a-z0-9+/=]{40,})`)
 )
 
+// A backup script deletes the one shadow copy it created — by its ID
+// (vssadmin delete shadows /shadow={…}, wmic shadowcopy where "ID='{…}'"
+// delete, diskshadow delete shadows id {…}, Win32_ShadowCopy with a filter
+// by ID); ransomware deletes all copies (/all, /for=, /oldest, no filter).
+var (
+	shadowOwnRe = regexp.MustCompile(`(?i)(/shadow\s*=\s*["']?\{?[0-9a-f]{8}-[0-9a-f-]{27}|\bid\s*=\s*["']*\{?[0-9a-f]{8}-[0-9a-f-]{27}|\bdelete\s+shadows\s+id\s+\{?[0-9a-f]{8}-[0-9a-f-]{27}|\.id\s+-eq\s+["']\{?[0-9a-f]{8}-[0-9a-f-]{27})`)
+	shadowAllRe = regexp.MustCompile(`(?i)(/all\b|/oldest\b|\bdelete\s+shadows\s+(all|volume|oldest)\b|resize\s+shadowstorage)`)
+)
+
 type cmdRule struct {
 	id, kind, sev, title string
 	re                   *regexp.Regexp
@@ -343,6 +352,9 @@ func matchCmd(cmd string) *cmdRule {
 		}
 		for i := range cmdRules {
 			if cmdRules[i].re.MatchString(text) {
+				if strings.HasPrefix(cmdRules[i].id, "shadow-") && shadowOwnRe.MatchString(text) && !shadowAllRe.MatchString(text) && !strings.Contains(text, "#") {
+					continue // a backup script deletes the copy it made (1.0.48)
+				}
 				return &cmdRules[i]
 			}
 		}

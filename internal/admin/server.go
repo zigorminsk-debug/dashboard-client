@@ -277,6 +277,21 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		readJSON(r, &req)
 		a.Ack(req.ID)
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "calls/close" && m == "POST":
+		// «✅ Выполнено» в заявке «позвать администратора» (calls.go)
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		if req.ID == "" {
+			writeErr(w, 400, "не указана заявка")
+			return
+		}
+		if !a.CloseCall(req.ID) {
+			writeErr(w, 404, "активная заявка не найдена")
+			return
+		}
+		writeJSON(w, map[string]bool{"ok": true})
 	case p == "backupjobs" && m == "GET":
 		a.apiBackupJobs(w, r)
 	case p == "backupjobs/ignore" && m == "POST":
@@ -286,9 +301,9 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	case p == "settings" && m == "GET":
 		s := a.settingsJSON()
 		if role := r.Header.Get("X-NM-Role"); role != "" { // another administrator's workstation
-			s.GUIToken = ""
+			s.GUIToken, s.MailPass = "", ""
 			if role == "view" {
-				s.TelegramToken, s.AgentKey, s.DataBackupPassword, s.HeartbeatURL = "", "", "", ""
+				s.TelegramToken, s.AgentKey, s.DataBackupPassword, s.HeartbeatURL, s.MailPass = "", "", "", "", ""
 			}
 		}
 		writeJSON(w, s)
@@ -308,6 +323,9 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiGetAgent(w, seg[1])
 	case len(seg) == 2 && seg[0] == "agents" && m == "DELETE":
 		a.apiDeleteAgent(w, seg[1])
+	case len(seg) == 5 && seg[0] == "agents" && seg[2] == "calls" && seg[4] == "shot" && m == "GET":
+		// снимок экрана из заявки «позвать администратора» (calls.go)
+		a.apiCallShot(w, seg[1], seg[3])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "vm-off" && m == "POST":
 		a.apiVMOff(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "assign" && m == "POST":
@@ -316,6 +334,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAgentRelay(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "disk-rule" && m == "POST":
 		a.apiAgentDiskRule(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "kind" && m == "POST":
+		a.apiAgentKind(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "checks" && m == "POST":
 		a.apiAgentChecks(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "hw-resetpin" && m == "POST":
@@ -354,6 +374,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "test/mail" && m == "POST":
+		a.apiMailTest(w, r)
 	case p == "incidents" && m == "GET":
 		a.apiIncidents(w, r)
 	case len(seg) == 3 && seg[0] == "incidents" && seg[2] == "comment" && m == "POST":
@@ -388,6 +410,18 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiBlacklistExclude(w, r)
 	case p == "forecasts" && m == "GET":
 		a.apiForecasts(w)
+	case p == "winupdates" && m == "GET":
+		a.apiWinUpdates(w, r)
+	case p == "winupdates/install" && m == "POST":
+		a.apiWinUpdatesInstall(w, r)
+	case p == "software" && m == "GET":
+		a.apiSoftware(w, r)
+	case p == "software.csv" && m == "GET":
+		a.apiSoftwareCSV(w, r)
+	case p == "modernize" && m == "GET":
+		a.apiModernize(w, r)
+	case p == "modernize/report" && m == "GET":
+		a.apiModernizeReport(w, r)
 	case p == "report" && m == "GET":
 		a.apiMonthlyReport(w, r)
 	case len(seg) == 2 && seg[0] == "actiontarget" && m == "GET":
@@ -404,6 +438,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiInventory(w, r)
 	case p == "inventory.csv" && m == "GET":
 		a.apiInventoryCSV(w, r)
+	case p == "inventory/report" && m == "GET":
+		a.apiInventoryReport(w, r)
+	case p == "inventory/email" && m == "POST":
+		a.apiInventoryEmail(w, r)
 	case p == "deadlines.ics" && m == "GET":
 		a.apiDeadlinesICS(w, r)
 	case p == "expiry/check" && m == "POST":
@@ -478,6 +516,9 @@ type agentSummary struct {
 	// Namesake: the address of another computer with the same name attached
 	// to the same client — usually a server of another client attached here
 	Namesake string `json:"namesake,omitempty"`
+	// LogonUsers: the distinct users of the last two weeks from the logon
+	// history (1.0.48) — the Ctrl+K search finds the computer by them too.
+	LogonUsers []string `json:"logonUsers,omitempty"`
 	// HWState: the worst RAID status of a hardware record; RunsOn: the
 	// server a VM with this agent runs on (hardware.go)
 	HWState string  `json:"hwState,omitempty"`
@@ -506,6 +547,13 @@ type agentSummary struct {
 	// agent (consoleusers.go): ok, wait, old, notls; how many accounts it must keep
 	ConsoleSync   string `json:"consoleSync,omitempty"`
 	ConsoleLogins int    `json:"consoleLogins,omitempty"`
+	// PC: a workstation (pcrole.go) — offline is normal, shown grey; Kind:
+	// chosen by hand ("" auto); OffDays / Stale: silent for days, longer
+	// than Settings.PCStaleDays
+	PC      bool   `json:"pc,omitempty"`
+	Kind    string `json:"kind,omitempty"`
+	OffDays int    `json:"offDays,omitempty"`
+	Stale   bool   `json:"stale,omitempty"`
 	// Users: who is logged on to the computer now (agents 1.0.47+): the
 	// active sessions first, a disconnected one marked « (отключён)»
 	Users []string `json:"users,omitempty"`
@@ -639,9 +687,14 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		v.HWState, v.HWText = hwWorst(r.Report.Hardware), hwStateText(r.Report.Hardware)
 	}
 	v.RunsOn = a.vmHostLocked(r)
+	if r.Source == "" {
+		v.LogonUsers = logonUsers(r.Logons, time.Now())
+	}
 	v.RelayPort, v.Relay = r.RelayPort, relayStateOf(r)
 	v.RelayGlobal = r.RelayPort > 0 && r.ViaGlobalKey
 	v.ConsoleSync, v.ConsoleLogins = a.consoleSyncLocked(r)
+	v.PC, v.Kind = agentIsPC(r), r.Kind
+	v.OffDays, v.Stale = pcStale(r, s, time.Now())
 	if v.Relay != nil && r.Report != nil {
 		v.RelayIPs = a.relayAddrsLocked(r) // the client's LAN first
 		v.RelayIP = lanAddr(r.Report.IPs)
@@ -1187,6 +1240,7 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 	c.CertHosts = strings.Join(splitList(c.CertHosts), ", ")
 	c.Domains = strings.Join(splitList(c.Domains), ", ")
 	c.ChecksOff = cleanChecks(c.ChecksOff)
+	c.SWBanned, c.SWAllowed = cleanSWList(c.SWBanned), cleanSWList(c.SWAllowed)
 	for _, h := range c.Hosts {
 		cleanHost(h)
 		if h.ID == "" {
@@ -1413,6 +1467,9 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	if s.AgentKey == "" {
 		s.AgentKey = old.AgentKey
 	}
+	if s.MailPass == "" { // a workstation never sees the mail password (X-NM-Role) — keep the stored one
+		s.MailPass = old.MailPass
+	}
 	if s.GUIPort < 1 || s.GUIPort > 65535 {
 		s.GUIPort = old.GUIPort
 	}
@@ -1433,6 +1490,11 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.AgentOfflineMin < 2 {
 		s.AgentOfflineMin = 2
+	}
+	if s.PCStaleDays < 1 {
+		s.PCStaleDays = pcStaleDefault
+	} else if s.PCStaleDays > 365 {
+		s.PCStaleDays = 365
 	}
 	if s.UpdateHours < 1 {
 		s.UpdateHours = 1
@@ -1478,11 +1540,18 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 			alerts = append(alerts, al)
 		}
 	}
-	writeJSON(w, map[string]interface{}{"agent": r, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
+	rec := *r // a shallow copy: the history is capped for the page (the full one is in the database)
+	if len(rec.Logons) > 500 {
+		rec.Logons = append([]report.LogonEvent{}, rec.Logons[len(rec.Logons)-500:]...)
+	}
+	writeJSON(w, map[string]interface{}{"agent": &rec, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
 		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r),
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
-		"security":  a.secViewLocked(r, a.data.Settings, time.Now()),
-		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings)})
+		"security": a.secViewLocked(r, a.data.Settings, time.Now()),
+		"osLife":   agentOSLife(r, time.Now()),
+		"swBanned": a.swBannedLocked(r), "activation": activationState(softwareOf(r)),
+		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings),
+		"autoPc": autoIsPC(r), "pcStaleDays": a.data.Settings.PCStaleDays})
 }
 
 func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {

@@ -37,6 +37,12 @@ type InvItem struct {
 	// BatteryDate: the UPS battery installation date (for «Сроки»).
 	BatteryDate string `json:"batteryDate,omitempty"`
 	HostID      string `json:"hostId,omitempty"`
+	// OffDays / Stale: a workstation (pcrole.go) silent for days — Stale
+	// when longer than Settings.PCStaleDays («давно не на связи»); Off: it
+	// is not reporting now (switched off — normal for a workstation)
+	Off     bool `json:"off,omitempty"`
+	OffDays int  `json:"offDays,omitempty"`
+	Stale   bool `json:"stale,omitempty"`
 }
 
 var invTypeName = map[string]string{
@@ -119,9 +125,22 @@ func (a *App) inventoryLocked(clientID string, withLan bool, now time.Time) []In
 		if disk > 0 {
 			det = append(det, "диски "+gb(disk))
 		}
-		add(InvItem{ClientID: rec.ClientID, Type: typ, Name: r.Hostname, Address: hostOf(rec.RemoteAddr),
+		it := InvItem{ClientID: rec.ClientID, Type: typ, Name: r.Hostname, Address: hostOf(rec.RemoteAddr),
 			Vendor: r.Manufacturer, Model: r.Model, Serial: r.Serial, Software: strings.TrimSpace(r.OS + " " + r.OSVersion),
-			Details: joinDot(det...), State: state, Seen: &seen, Link: "#/agent/" + rec.ID})
+			Details: joinDot(det...), State: state, Seen: &seen, Link: "#/agent/" + rec.ID}
+		if agentIsPC(rec) {
+			it.Type = "pc" // chosen by hand on a Windows Server
+			if state == "err" {
+				// a workstation may be switched off: grey, «давно не на связи» after PCStaleDays
+				it.Off, it.State = true, ""
+				if it.OffDays, it.Stale = pcStale(rec, a.data.Settings, now); it.Stale {
+					it.State = "warn"
+				}
+			}
+		} else if typ == "pc" {
+			it.Type = "server" // a main agent or chosen by hand
+		}
+		add(it)
 		for _, ip := range r.IPs {
 			known[rec.ClientID+"|"+ip] = true
 		}
@@ -362,26 +381,7 @@ func (a *App) apiInventoryCSV(w http.ResponseWriter, r *http.Request) {
 	a.mu.RLock()
 	items := a.inventoryLocked(q.Get("client"), q.Get("lan") == "1", time.Now())
 	a.mu.RUnlock()
-	var b strings.Builder
-	b.WriteString("\ufeff")
-	row := func(v ...string) {
-		for i, s := range v {
-			if i > 0 {
-				b.WriteByte(';')
-			}
-			b.WriteString(csvCell(s))
-		}
-		b.WriteString("\r\n")
-	}
-	row("Клиент", "Тип", "Имя", "Адрес", "Производитель", "Модель", "Серийный номер", "ПО / прошивка", "Характеристики", "Последние данные")
-	for _, it := range items {
-		seen := ""
-		if it.Seen != nil {
-			seen = it.Seen.Local().Format("02.01.2006 15:04")
-		}
-		row(it.Client, it.TypeName, it.Name, it.Address, it.Vendor, it.Model, it.Serial, it.Software, it.Details, seen)
-	}
-	w.Header().Set("Content-Type", "text/csv; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="netmonitor-inventory-`+time.Now().Format("2006-01-02")+`.csv"`)
-	w.Write([]byte(b.String()))
+	w.Write([]byte(inventoryCSV(items)))
+	// the CSV itself is built by inventoryCSV (inventory_report.go) — the same
+	// table goes to the e-mail attachment
 }

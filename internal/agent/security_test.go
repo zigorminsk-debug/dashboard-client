@@ -21,7 +21,7 @@ func TestParseSecurity(t *testing.T) {
 		"SEV\tt=2026-11-30T08:57:00Z\tkind=group-add\tid=4732\tuser=SRV\\hacker\tgroup=BUILTIN\\Администраторы\tsid=S-1-5-32-544\tby=SRV\\admin",
 		"ADM\tgroup=Администраторы\tname=SRV\\Администратор",
 		"ADMOK\tok=1",
-		"SHADOW\tn=7",
+		"SHADOW\tn=7\told=2\tnewest=1764400000",
 		"RDP\tdeny=0\tport=3390\tnla=1",
 		"SHARE\tname=Общая\tpath=D:\\Общая",
 		"END",
@@ -36,7 +36,7 @@ func TestParseSecurity(t *testing.T) {
 	if len(r.Events) != 1 || r.Events[0].SID != "S-1-5-32-544" || r.Events[0].Time.IsZero() {
 		t.Fatalf("events: %+v", r.Events)
 	}
-	if !r.AdminsOK || len(r.Admins) != 1 || r.Shadows != 7 || r.RDP == nil || !r.RDP.Enabled || r.RDP.Port != 3390 || !r.RDP.NLA {
+	if !r.AdminsOK || len(r.Admins) != 1 || r.Shadows != 7 || !r.ShadowAges || r.ShadowsOld != 2 || r.ShadowNewest != 1764400000 || r.RDP == nil || !r.RDP.Enabled || r.RDP.Port != 3390 || !r.RDP.NLA {
 		t.Fatalf("state: %+v %+v", r, r.RDP)
 	}
 	if r.LogonAudit == nil || !*r.LogonAudit {

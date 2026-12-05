@@ -4,6 +4,7 @@ package report
 import (
 	"crypto/sha256"
 	"encoding/hex"
+	"fmt"
 	"sort"
 	"strings"
 	"time"
@@ -214,8 +215,114 @@ type Report struct {
 	// remote desktops (1.0.47, WTSEnumerateSessions); nil — not reported by
 	// this agent, [] — nobody is logged on.
 	Sessions []UserSession `json:"sessions,omitempty"`
+	// Logons: the logon history of this computer (1.0.48, logons.go) —
+	// console (type 2) and RDP (type 10) events of the Security log, found
+	// since the last read and not yet accepted by NetMonitor.
+	Logons []LogonEvent `json:"logons,omitempty"`
+	// Calls: заявки «позвать администратора» (1.0.49, internal/agent/
+	// assist.go) — the user pressed the common shortcut, typed a text
+	// (optionally with a screenshot from the launcher), not yet accepted
+	// by NetMonitor.
+	Calls []AssistCall `json:"calls,omitempty"`
 	// SessionsOK: this agent reports Sessions (an empty list means nobody).
 	SessionsOK bool `json:"sessionsOk,omitempty"`
+	// WinUpdate: Windows Update — missing updates, the last installation and
+	// the night installation ordered from NetMonitor (1.0.48; nil — not
+	// checked yet or an older agent).
+	WinUpdate *WinUpdate `json:"winUpdate,omitempty"`
+	// Software: the installed programs and the activation of Windows and
+	// Office (1.0.48; every 6 hours). Items travel only when NetMonitor does
+	// not have this list yet (Reply.SoftwareSum differs from Sum).
+	Software *SoftwareInv `json:"software,omitempty"`
+}
+
+// SoftwareInv is the software inventory of a computer.
+type SoftwareInv struct {
+	CheckedAt time.Time `json:"checkedAt"`
+	// Sum identifies the list (SoftwareSum); Full — Items carries the list
+	// (else NetMonitor keeps the list it got with the same Sum).
+	Sum        string       `json:"sum"`
+	Full       bool         `json:"full,omitempty"`
+	Count      int          `json:"count"`
+	Items      []SWItem     `json:"items,omitempty"`
+	Activation []Activation `json:"activation"`
+	ActError   string       `json:"actError,omitempty"` // the activation could not be read
+	// Running: the names of the running programs at CheckedAt (lower case,
+	// without .exe) — portable programs are not in Items.
+	Running []string `json:"running"`
+	Error   string   `json:"error,omitempty"`
+}
+
+// SWItem is an installed program (Programs and Features).
+type SWItem struct {
+	Name      string `json:"name"`
+	Version   string `json:"version,omitempty"`
+	Publisher string `json:"publisher,omitempty"`
+	Installed string `json:"installed,omitempty"` // YYYYMMDD
+	User      string `json:"user,omitempty"`      // installed for one user only (the account)
+}
+
+// Activation is a licensed product of SoftwareLicensingProduct: Windows or
+// Office (2013+). Status: 0 unlicensed, 1 licensed, 2 OOB grace, 3 OOT
+// grace, 4 non-genuine grace, 5 notification, 6 extended grace.
+type Activation struct {
+	Kind     string `json:"kind"` // windows, office
+	Name     string `json:"name"`
+	Channel  string `json:"channel,omitempty"` // Retail, OEM, Volume:MAK, Volume:KMS…
+	Status   int    `json:"status"`
+	GraceMin int    `json:"graceMin,omitempty"` // minutes until the grace period / KMS activation ends
+	Key      string `json:"key,omitempty"`      // the last 5 characters of the key
+}
+
+// SoftwareSum is the identity of a list of programs (the same on both sides).
+func SoftwareSum(items []SWItem) string {
+	h := sha256.New()
+	for _, it := range items {
+		fmt.Fprintf(h, "%s\x00%s\x00%s\x00%s\x00%s\n", it.Name, it.Version, it.Publisher, it.Installed, it.User)
+	}
+	return hex.EncodeToString(h.Sum(nil))[:16]
+}
+
+// WinUpdate is the state of Windows Update found by the agent (every 6 hours
+// and on request; Microsoft.Update.Session).
+type WinUpdate struct {
+	CheckedAt   time.Time `json:"checkedAt,omitempty"`
+	Pending     int       `json:"pending"`         // not installed (drivers and Defender definitions not counted)
+	Security    int       `json:"security"`        // of them security updates
+	Items       []WUItem  `json:"items,omitempty"` // up to 40
+	LastInstall time.Time `json:"lastInstall,omitempty"`
+	LastTitle   string    `json:"lastTitle,omitempty"`
+	WSUS        string    `json:"wsus,omitempty"`  // updates come from this WSUS server
+	Error       string    `json:"error,omitempty"` // the last check failed
+	Scanning    bool      `json:"scanning,omitempty"`
+	Job         *WUJob    `json:"job,omitempty"`
+}
+
+// WUItem is a missing update.
+type WUItem struct {
+	Title      string  `json:"title"`
+	KB         string  `json:"kb,omitempty"`
+	Severity   string  `json:"severity,omitempty"` // MsrcSeverity: Critical, Important …
+	Security   bool    `json:"security,omitempty"`
+	SizeMB     float64 `json:"sizeMB,omitempty"`
+	Downloaded bool    `json:"downloaded,omitempty"`
+	Reboot     bool    `json:"reboot,omitempty"`
+}
+
+// WUJob is the installation of updates ordered from NetMonitor.
+type WUJob struct {
+	ID         string    `json:"id"`
+	At         time.Time `json:"at"`                // when to start
+	Reboot     bool      `json:"reboot"`            // restart if the updates need it
+	WarnMin    int       `json:"warnMin,omitempty"` // users are warned N minutes before the restart
+	State      string    `json:"state"`             // scheduled, running, rebooting, done, failed, missed, cancelled
+	Started    time.Time `json:"started,omitempty"`
+	Finished   time.Time `json:"finished,omitempty"`
+	Installed  int       `json:"installed,omitempty"`
+	Failed     int       `json:"failed,omitempty"`
+	NeedReboot bool      `json:"needReboot,omitempty"`
+	RebootAt   time.Time `json:"rebootAt,omitempty"`
+	Message    string    `json:"message,omitempty"`
 }
 
 // UserSession: a logon session of a user.
@@ -255,8 +362,14 @@ type SecReport struct {
 	Admins   []SecMember `json:"admins,omitempty"`
 	AdminsOK bool        `json:"adminsOk,omitempty"`
 	// Shadow copies (previous versions) on all volumes, -1 = unknown.
-	Shadows int     `json:"shadows"`
-	RDP     *SecRDP `json:"rdp,omitempty"`
+	// ShadowAges (1.0.48): ShadowsOld — of them created more than 3 days
+	// ago (long-lived copies: «Previous Versions», not the temporary copies
+	// of a backup program), ShadowNewest — the creation of the newest (unix).
+	Shadows      int     `json:"shadows"`
+	ShadowAges   bool    `json:"shadowAges,omitempty"`
+	ShadowsOld   int     `json:"shadowsOld,omitempty"`
+	ShadowNewest int64   `json:"shadowNewest,omitempty"`
+	RDP          *SecRDP `json:"rdp,omitempty"`
 	// LogonAudit is false when failed logons are not written to the
 	// Security log (password guessing cannot be detected).
 	LogonAudit *bool `json:"logonAudit,omitempty"`
@@ -888,6 +1001,10 @@ type Reply struct {
 	// (internal/pwhash), never a password, and only over the pinned TLS
 	// channel. An empty list removes the accounts.
 	ConsoleAuth *ConsoleAuth `json:"consoleAuth,omitempty"`
+	// SoftwareSum: the list of programs NetMonitor has for this agent
+	// (SoftwareInv.Sum; 1.0.48) — the agent sends the list when its own
+	// differs.
+	SoftwareSum string `json:"softwareSum,omitempty"`
 }
 
 // ConsoleAuth: Reply.ConsoleAuth.
@@ -1038,6 +1155,18 @@ type RelayPeer struct {
 	Version string `json:"version,omitempty"`
 }
 
+// LogonEvent: one user logon into Windows — console or RDP («История
+// входов», 1.0.48). Key is the identity for the dedup on both sides
+// (time|user|kind|ip); a repeated delivery after a lost reply does not
+// create a duplicate.
+type LogonEvent struct {
+	Key  string    `json:"key"`
+	T    time.Time `json:"t"` // UTC
+	User string    `json:"user"`
+	Kind string    `json:"kind"` // console, rdp
+	IP   string    `json:"ip,omitempty"`
+}
+
 // ConsoleEvent: an action made in the local console of a main agent
 // («NetMonitorAgent.exe console», 1.0.43) — sent with its reports and written
 // to the NetMonitor journal, so that changes made on site are visible.
@@ -1046,4 +1175,20 @@ type ConsoleEvent struct {
 	At   time.Time `json:"at"`
 	User string    `json:"user,omitempty"` // Windows account that ran the console
 	Text string    `json:"text"`
+}
+
+// AssistCall: one заявка «позвать администратора» (1.0.49, internal/agent/
+// assist.go). The user opens the local page of the agent service through the
+// common shortcut, types a text and sends it; the launcher that opened the
+// page may add a screenshot (JPEG, base64, capped by the agent). Nonce is
+// the dedup key: the report can be delivered again after a lost reply, the
+// server shows the заявка once.
+type AssistCall struct {
+	Time  time.Time `json:"time"`
+	User  string    `json:"user,omitempty"` // Windows account of the session
+	Text  string    `json:"text,omitempty"`
+	Shot  string    `json:"shot,omitempty"` // base64 JPEG
+	ShotW int       `json:"shotW,omitempty"`
+	ShotH int       `json:"shotH,omitempty"`
+	Nonce string    `json:"nonce"`
 }

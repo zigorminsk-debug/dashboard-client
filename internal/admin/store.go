@@ -50,9 +50,12 @@ type Settings struct {
 	CPUWarnPct      float64 `json:"cpuWarnPct"`
 	MemWarnPct      float64 `json:"memWarnPct"`
 	AgentOfflineMin int     `json:"agentOfflineMin"`
-	AlertStoppedSvc bool    `json:"alertStoppedSvc"`
-	AlertCritEvents bool    `json:"alertCritEvents"`
-	IgnoredServices string  `json:"ignoredServices"`
+	// PCStaleDays: a workstation silent this long is «давно не на связи» in
+	// the inventory (pcrole.go)
+	PCStaleDays     int    `json:"pcStaleDays"`
+	AlertStoppedSvc bool   `json:"alertStoppedSvc"`
+	AlertCritEvents bool   `json:"alertCritEvents"`
+	IgnoredServices string `json:"ignoredServices"`
 
 	// Quiet hours: no alarm sound at night (except VIP clients if enabled),
 	// Telegram messages are delivered silently.
@@ -84,6 +87,12 @@ type Settings struct {
 	// HVSnapDays: warning about a Hyper-V checkpoint older than N days
 	// (0 = 7 days, 1000+ = off); hyperv.go
 	HVSnapDays int `json:"hvSnapDays"`
+	// WUDays: warning when Windows Update has missing updates and nothing
+	// was installed for N days (0 = 45 days, 1000+ = off); winupdate.go
+	WUDays int `json:"wuDays"`
+	// SWBanned: programs forbidden on the computers of every client (parts
+	// of the names, one per line or comma-separated); software.go
+	SWBanned string `json:"swBanned"`
 	// OnCall: staff, on-call schedule and escalation (oncall.go); changed by
 	// /api/oncall only, the settings page keeps the stored value.
 	OnCall OnCallCfg `json:"onCall"`
@@ -116,6 +125,18 @@ type Settings struct {
 	// /api/security/filters only, the settings page keeps the stored value.
 	SecLogDays int                `json:"secLogDays"`
 	SecFilters []report.SecFilter `json:"secFilters"`
+	// Mail: outgoing mail over SMTP (mail.go, 1.0.48) — the inventory report
+	// button «Отправить по почте» and the settings check. MailPass is kept in
+	// the same file as TelegramToken (the data folder of this Windows
+	// account) and is never sent to a viewer workstation.
+	MailEnabled bool   `json:"mailEnabled,omitempty"`
+	MailHost    string `json:"mailHost,omitempty"`
+	MailPort    int    `json:"mailPort,omitempty"` // 0 = 587; 465 = TLS, 25 = plain
+	MailUser    string `json:"mailUser,omitempty"`
+	MailPass    string `json:"mailPass,omitempty"`
+	MailFrom    string `json:"mailFrom,omitempty"`
+	MailTo      string `json:"mailTo,omitempty"` // recipients by default
+
 	// ConsoleUsers: logins of the local console of the main agents (1.0.45,
 	// consoleusers.go) — changed on /api/console-users only, never from the
 	// settings page or a file; the hashes never go to the interface.
@@ -180,7 +201,7 @@ func defaultSettings() Settings {
 		DefaultInterval: 60, DefaultTimeout: 2000, FailThreshold: 3,
 		SoundEnabled: true, SoundOnWarning: false, SoundOnRecovery: true, SoundRepeatMin: 5,
 		NotifyRecovery: true, NotifyWarnings: true,
-		DiskWarnPct: 15, DiskCritPct: 5, CPUWarnPct: 90, MemWarnPct: 92, AgentOfflineMin: 10,
+		DiskWarnPct: 15, DiskCritPct: 5, CPUWarnPct: 90, MemWarnPct: 92, AgentOfflineMin: 10, PCStaleDays: pcStaleDefault,
 		AlertStoppedSvc: true, AlertCritEvents: true,
 		QuietFrom: "23:00", QuietTo: "08:00", QuietVIPSound: true,
 		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12, PrinterLowPct: 10,
@@ -335,6 +356,10 @@ type Client struct {
 	// any server of the client (comma or new line separated).
 	ChecksOff      []string `json:"checksOff,omitempty"`
 	IgnoreServices string   `json:"ignoreServices,omitempty"`
+	// SWBanned: programs forbidden on this client's computers in addition to
+	// Settings.SWBanned; SWAllowed: exceptions from both lists (software.go).
+	SWBanned  string `json:"swBanned,omitempty"`
+	SWAllowed string `json:"swAllowed,omitempty"`
 	// Deadlines: licences, contracts, warranties… with reminders (deadlines.go)
 	Deadlines []Deadline `json:"deadlines,omitempty"`
 	CreatedAt time.Time  `json:"createdAt"`
@@ -367,6 +392,14 @@ const dataVersion = 2
 // fixSettings clamps settings to sane values.
 func fixSettings(s *Settings) {
 	fixOnCall(&s.OnCall)
+	s.MailHost = strings.TrimSpace(s.MailHost)
+	s.MailUser = strings.TrimSpace(s.MailUser)
+	s.MailFrom = strings.TrimSpace(s.MailFrom)
+	s.MailTo = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s.MailTo, "\n", ", "), "\r", ""))
+	if s.MailPort != 0 && s.MailPort != 465 && s.MailPort != 587 && (s.MailPort < 1 || s.MailPort > 65535) {
+		s.MailPort = 0 // 0 = 587 (STARTTLS)
+	}
+	s.SWBanned = strings.ReplaceAll(cleanSWList(s.SWBanned), "\n", ", ")
 	def := defaultSettings()
 	if s.AnomalyFactor < 0 || s.AnomalyFactor > 50 {
 		s.AnomalyFactor = 0
@@ -503,6 +536,9 @@ func loadData(dir string) (*dataFile, error) {
 	}
 	if s.AgentOfflineMin < 2 {
 		s.AgentOfflineMin = def.AgentOfflineMin
+	}
+	if s.PCStaleDays < 1 {
+		s.PCStaleDays = def.PCStaleDays
 	}
 	if d.Version < 2 {
 		// settings introduced in data version 2

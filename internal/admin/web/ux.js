@@ -109,6 +109,9 @@ function searchIndex() {
   const st = S.st || {}, out = [];
   $$('#nav a').forEach(a => { const t = a.textContent.replace(/\d+(\s*\/\s*\d+)?|new/g, '').trim(); if (t) out.push({ ic: (a.querySelector('i') || {}).textContent || '•', t, sub: 'раздел', href: a.getAttribute('href'), ui: a.dataset.ui }); });
   out.push({ ic: '🔕', t: 'Исключения и отключения', sub: 'раздел', href: '#/exceptions' });
+  out.push({ ic: '📦', t: 'Программы на компьютерах', sub: 'Инвентаризация · где установлена программа, запрещённые программы, активация Windows и Office', href: '#/software' });
+  out.push({ ic: '🔄', t: 'Обновления Windows', sub: 'Отчёты · неустановленные обновления, установка ночью', href: '#/reports' });
+  out.push({ ic: '🧭', t: 'Устаревшие ОС и план модернизации', sub: 'Отчёты · Windows без поддержки, износ дисков, память', href: '#/reports' });
   out.push({ ic: '🔑', t: 'Вход в консоль главных агентов', sub: 'Безопасность · логины и пароли локальной консоли', href: '#/security/console' });
   (st.clients || []).forEach(c => {
     out.push({ ic: '🏢', t: c.name, sub: ['клиент', c.phone, c.address, c.tags].filter(Boolean).join(' · '), href: '#/client/' + c.id });
@@ -116,7 +119,8 @@ function searchIndex() {
   });
   (st.agents || []).forEach(a => {
     const cn = ((st.clients || []).find(c => c.id === a.clientId) || {}).name;
-    out.push({ ic: a.source === 'hardware' ? '🧱' : '⛁', t: a.hostname, sub: [a.source === 'hardware' ? 'оборудование' : a.source === 'zabbix' ? 'Zabbix' : 'сервер с агентом', cn, a.remoteAddr, (a.relayIPs || []).join(' ')].filter(Boolean).join(' · '), href: '#/agent/' + a.id });
+    out.push({ ic: a.source === 'hardware' ? '🧱' : '⛁', t: a.hostname, sub: [a.source === 'hardware' ? 'оборудование' : a.source === 'zabbix' ? 'Zabbix' : 'сервер с агентом', cn, a.remoteAddr, (a.relayIPs || []).join(' '), (a.users || []).length ? '👤 ' + a.users.join(', ') : '',
+      (a.logonUsers || []).length ? '👥 входил: ' + a.logonUsers.join(', ') : ''].filter(Boolean).join(' · '), href: '#/agent/' + a.id });
   });
   (st.alerts || []).filter(a => a.active).forEach(a => { const tg = alertTarget(a); out.push({ ic: alIcon(a), t: a.title, sub: 'тревога · ' + (a.message || ''), href: tg ? tg.href : '#/alerts' }); });
   SETTINGS.forEach(([title, fields]) => fields.forEach(([k, label]) => out.push({ ic: '⚙', t: label, sub: 'настройка · ' + title, href: '#/settings', key: k })));
@@ -126,13 +130,14 @@ function palette() {
   if (typeof Radar !== 'undefined' && Radar.open) return;
   const idx = searchIndex();
   let cur = 0, res = [];
-  modal(`<div class="pal"><input id="pal-q" class="search" placeholder="Клиент, узел, сервер, IP, телефон, настройка…" autocomplete="off"><div id="pal-r" class="pal-r"></div>
+  modal(`<div class="pal"><input id="pal-q" class="search" placeholder="Клиент, узел, сервер, IP, пользователь, телефон, настройка…" autocomplete="off"><div id="pal-r" class="pal-r"></div>
     <div class="small muted" style="margin-top:8px">↑ ↓ — выбор · Enter — открыть · Esc — закрыть · горячие клавиши: <b>?</b></div></div>`);
   const q = $('#pal-q'), box = $('#pal-r');
   const draw = () => {
     const words = q.value.trim().toLowerCase().split(/\s+/).filter(Boolean);
     res = !words.length ? idx.filter(x => x.sub === 'раздел') : idx.filter(x => { const hay = (x.t + ' ' + x.sub).toLowerCase(); return words.every(w => hay.includes(w)); })
       .sort((a, b) => (b.t.toLowerCase().startsWith(words[0]) - a.t.toLowerCase().startsWith(words[0])) || (a.key ? 1 : 0) - (b.key ? 1 : 0)).slice(0, 40);
+    if (words.length) res.push({ ic: '📦', t: `Найти программу «${q.value.trim()}»`, sub: 'на всех компьютерах · Инвентаризация → Программы', href: '#/software/' + encodeURIComponent(q.value.trim()) });
     cur = Math.min(cur, Math.max(0, res.length - 1));
     box.innerHTML = res.map((x, i) => `<div class="pal-it${i === cur ? ' on' : ''}" data-i="${i}"><span class="pal-ic">${esc(x.ic)}</span><span><b>${esc(x.t)}</b><small>${esc(x.sub)}</small></span></div>`).join('') || '<div class="muted small">Ничего не найдено</div>';
     $$('#pal-r .pal-it').forEach(el => el.onclick = () => go(+el.dataset.i));
@@ -156,7 +161,7 @@ function palette() {
 }
 function hotkeysHelp() {
   modal(`<h2>⌨ Горячие клавиши</h2><table class="nosort"><tr><th>Клавиша</th><th>Что делает</th></tr>
-    <tr><td><b>Ctrl+K</b> или <b>/</b></td><td>Поиск по всему: клиенты, узлы, серверы, IP, телефоны, тревоги, настройки</td></tr>
+    <tr><td><b>Ctrl+K</b> или <b>/</b></td><td>Поиск по всему: клиенты, узлы, серверы, IP, вошедшие пользователи, телефоны, тревоги, настройки</td></tr>
     <tr><td><b>A</b></td><td>Тревоги</td></tr><tr><td><b>O</b></td><td>Обзор</td></tr><tr><td><b>R</b></td><td>Радар на весь экран</td></tr>
     <tr><td><b>Esc</b></td><td>Закрыть окно</td></tr><tr><td><b>?</b></td><td>Эта подсказка</td></tr></table>
     <p class="small muted">Клавиши работают, когда курсор не в поле ввода; русская раскладка тоже подходит (Ф, Щ, К).</p>
@@ -295,10 +300,10 @@ views.exceptions = {
     // clients
     const paused = d.clients.filter(c => c.paused);
     if (paused.length) html += sec('⏸ Клиенты на обслуживании', paused.length, `<table><tr><th>Клиент</th><th>До</th><th></th></tr>${paused.map(c => `<tr><td><a href="#/client/${esc(c.id)}">${esc(c.name)}</a></td><td>${c.pausedUntil && !c.pausedUntil.startsWith('0001') ? fmtTime(c.pausedUntil) : 'до отмены'}</td><td>${ed ? `<button class="btn sm" data-resume="${esc(c.id)}">▶ Возобновить</button>` : ''}</td></tr>`).join('')}</table>`);
-    const cl = d.clients.filter(c => c.disabledHosts.length || c.checksOff.length || c.ignoreServices || c.maintenance.length);
-    if (cl.length) html += sec('🏢 Настройки клиентов', cl.length, `<table><tr><th>Клиент</th><th>Отключённые узлы</th><th>Не проверять на серверах</th><th>Свои игнорируемые службы</th><th>Плановые окна</th><th></th></tr>${cl.map(c => `<tr>
+    const cl = d.clients.filter(c => c.disabledHosts.length || c.checksOff.length || c.ignoreServices || c.swAllowed || c.maintenance.length);
+    if (cl.length) html += sec('🏢 Настройки клиентов', cl.length, `<table><tr><th>Клиент</th><th>Отключённые узлы</th><th>Не проверять на серверах</th><th>Свои игнорируемые службы</th><th>Разрешённые программы</th><th>Плановые окна</th><th></th></tr>${cl.map(c => `<tr>
       <td><a href="#/client/${esc(c.id)}"><b>${esc(c.name)}</b></a></td><td>${esc(c.disabledHosts.map(h => h.name).join(', ')) || '—'}</td><td>${esc(catNames(c.checksOff)) || '—'}</td>
-      <td class="small">${esc(c.ignoreServices) || '—'}</td><td class="small">${c.maintenance.map(esc).join('<br>') || '—'}</td><td>${ed ? `<a class="btn sm" href="#/edit/${esc(c.id)}">✎ Изменить</a>` : ''}</td></tr>`).join('')}</table>`);
+      <td class="small">${esc(c.ignoreServices) || '—'}</td><td class="small">${esc(String(c.swAllowed || '').split('\n').join(', ')) || '—'}</td><td class="small">${c.maintenance.map(esc).join('<br>') || '—'}</td><td>${ed ? `<a class="btn sm" href="#/edit/${esc(c.id)}">✎ Изменить</a>` : ''}</td></tr>`).join('')}</table>`);
     // servers
     if (d.agents.length) html += sec('⛁ Серверы: «Что мониторить» и свои пороги дисков', d.agents.length, `<table><tr><th>Сервер</th><th>Клиент</th><th>Не проверяется</th><th>Службы не отслеживаются</th><th>Свои пороги дисков</th><th></th></tr>${d.agents.map(a => `<tr>
       <td><a href="#/agent/${esc(a.id)}"><b>${esc(a.hostname)}</b></a></td><td>${esc(a.client || '—')}</td><td>${esc(catNames(a.checksOff)) || '—'}</td><td class="small">${esc(a.svcOff.join(', ')) || '—'}</td>
@@ -320,6 +325,7 @@ views.exceptions = {
       [!s.diskForecastDays, 'diskForecastDays', 'Прогноз заполнения дисков выключен'],
       [s.ispLossPct >= 100, 'ispLossPct', 'Качество интернета у клиентов не проверяется'],
       [s.hvSnapDays >= 1000, 'hvSnapDays', 'Старые контрольные точки Hyper-V не проверяются'],
+      [s.wuDays >= 1000, 'wuDays', 'Давность установки обновлений Windows не проверяется'],
       [s.diagOff, 'diagOff', 'Автодиагностика при сбое выключена'],
       [!s.soundEnabled, 'soundEnabled', 'Звуковой сигнал при сбое выключен'],
       [s.quietEnabled, 'quietEnabled', `Тихие часы ${s.quietFrom || ''}–${s.quietTo || ''}: ночью без звука`],

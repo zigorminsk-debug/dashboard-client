@@ -111,7 +111,7 @@ const Radar = (() => {
           it.probs.push({ sev: s.dependent ? 1 : 2, where: h.name, text: s.dependent ? 'недоступен (за упавшим «' + s.dependent + '»)' : 'недоступен', msg: s.lastError || '', since: s.since });
       }
       for (const a of [it.ag].concat(it.behind.agents)) {
-        if (a && !a.online && !a.source && !seen.has('a:' + a.id))
+        if (a && !a.online && !a.source && !a.pc && !seen.has('a:' + a.id)) // a switched-off workstation is not a problem (1.0.48)
           it.probs.push({ sev: a === it.ag ? 2 : 1, where: a.hostname, self: a === it.ag, text: 'агент не на связи', msg: '', since: a.lastSeen });
       }
       // an acknowledged accident is ranked as a warning: someone is already on it
@@ -710,7 +710,7 @@ const Radar = (() => {
     let head;
     if (n.ag) {
       head = `<b>⛁ ${esc(n.name)}</b><div class="c">${esc(n.client)} · ${n.ag.relayPort > 0 ? 'главный агент' : 'сервер с агентом'}</div>
-        <div class="m">${n.ag.online ? 'на связи' : '<span style="color:' + C.down + '">нет связи с ' + fmtTime(n.ag.lastSeen) + '</span>'} · ЦП ${Math.round(n.ag.cpu || 0)}% · ОЗУ ${Math.round(n.ag.mem || 0)}%</div>`;
+        <div class="m">${n.ag.online ? 'на связи' : n.ag.pc ? 'выключен, нет связи с ' + fmtTime(n.ag.lastSeen) : '<span style="color:' + C.down + '">нет связи с ' + fmtTime(n.ag.lastSeen) + '</span>'} · ЦП ${Math.round(n.ag.cpu || 0)}% · ОЗУ ${Math.round(n.ag.mem || 0)}%</div>`;
     } else {
       head = `<b>🏢 ${esc(n.name)}</b><div class="c">клиент без агента — узлы проверяет NetMonitor</div>`;
     }

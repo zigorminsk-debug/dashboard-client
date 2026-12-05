@@ -24,7 +24,7 @@ function vpnUp(h) {
   if (h.vpnAdapter) return ads.some(a => a.name.toLowerCase() === h.vpnAdapter.toLowerCase());
   return ads.some(a => a.kind === h.vpn);
 }
-const STATE = { up: 'Доступен', down: 'Недоступен', unknown: 'Проверка…', paused: 'Обслуживание', disabled: 'Отключён' };
+const STATE = { up: 'Доступен', down: 'Недоступен', unknown: 'Проверка…', paused: 'Обслуживание', disabled: 'Отключён', off: 'Выключен (рабочий компьютер — это нормально)' };
 const SEV = { critical: 'СБОЙ', warning: 'ПРЕДУПР.', info: 'ИНФО', ok: 'ОК' };
 // One scheme in all views (1.0.43): 🔴 a new accident (nobody acknowledged it),
 // 🟠 an accident in work (acknowledged, taken or snoozed), 🟡 a warning.
@@ -446,7 +446,13 @@ function hostProblem(h, alertHosts) {
   if (['paused', 'disabled'].includes(st.state)) return false;
   return st.state === 'down' || st.fails > 0 || !!st.lastError || alertHosts.has(h.id);
 }
-const agentProblem = a => !a.online || (a.diskMinPct != null && a.diskMinPct < 20) || a.cpu > 90 || a.mem > 92;
+// A workstation (a.pc, pcrole.go, 1.0.48) may be switched off: grey, not an
+// accident; silent longer than «pcStaleDays» — «давно не на связи».
+const agDot = a => stateDot(a.online ? 'up' : a.pc ? 'off' : 'down');
+const agOffBadge = a => a.online || !a.pc ? '' : a.stale
+  ? ` <span class="badge warn" title="Рабочий компьютер не выходил на связь ${esc(String(a.offDays))} дн. — дольше порога в Настройках («Рабочий компьютер давно не на связи, дней»). Проверьте, не сломан ли он, не заменён ли и не переустановлена ли Windows без агента. Список — «Инвентаризация» → «Давно не на связи».">давно не на связи: ${esc(String(a.offDays))} дн.</span>`
+  : ' <span class="badge" title="Рабочий компьютер выключен или не на связи — это нормально, тревоги нет. Если компьютер — сервер, укажите это: страница агента → «⚙ Что мониторить» → «Тип компьютера».">выключен</span>';
+const agentProblem = a => (!a.online && !a.pc) || (a.diskMinPct != null && a.diskMinPct < 20) || a.cpu > 90 || a.mem > 92;
 
 // Dashboard card: the router (main node) first and only the hosts with problems;
 // everything that works is folded into one line of dots. Click opens the client.
@@ -476,7 +482,7 @@ function clientCard(c, s) {
   const folded = new Set([...behindDown, ...Object.values(noVpn).flat()].map(h => h.id));
   const rest = ordered.filter(h => !shown.has(h.id) && !folded.has(h.id));
   const agents = clientAgents(c.id);
-  const agentRow = a => `<div class="hrow go" data-go="#/agent/${esc(a.id)}" title="Открыть сервер">${stateDot(a.online ? 'up' : 'down')}<span class="ic">⛁</span><span class="nm">${esc(a.hostname)}${a.online ? '' : ' <span class="small" style="color:var(--err)">агент не на связи</span>'}</span>
+  const agentRow = a => `<div class="hrow go" data-go="#/agent/${esc(a.id)}" title="Открыть сервер">${agDot(a)}<span class="ic">⛁</span><span class="nm">${esc(a.hostname)}${a.online ? '' : a.pc ? agOffBadge(a) : ' <span class="small" style="color:var(--err)">агент не на связи</span>'}</span>
       <span class="metric">ЦП<b>${pct(a.cpu)}</b></span><span class="metric">ОЗУ<b>${pct(a.mem)}</b></span><span class="metric">${esc(a.diskMin || 'диск')}<b style="color:${a.diskMinPct < 10 ? 'var(--err)' : a.diskMinPct < 20 ? 'var(--warn)' : 'inherit'}">${pct(a.diskMinPct)}</b></span></div>`;
   const badAgents = agents.filter(agentProblem), okAgents = agents.length - badAgents.length;
   // summary of what is fine
@@ -563,6 +569,7 @@ views.client = {
     $('#view').innerHTML = `
       <div class="toolbar"><a href="#/" class="btn sm">←</a><h1 id="cl-title"></h1><span class="grow"></span>
         <button class="btn" id="cl-check">⟳ Проверить</button>
+        <button class="btn" id="cl-msg" title="Показать окно с текстом на всех компьютерах клиента, где есть агент">💬 Сообщение</button>
         <button class="btn" id="cl-report" title="Ежемесячный отчёт для клиента (печать / PDF)">📄 Отчёт</button>
         <button class="btn" id="cl-pause"></button>
         <a class="btn primary" href="#/edit/${c.id}">✎ Редактировать</a>
@@ -573,6 +580,7 @@ views.client = {
       <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
       <div id="cl-live"></div>`;
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
+    $('#cl-msg').onclick = () => msgModalClient(c);
     $('#cl-del').onclick = async () => { if (await confirmBox(`Удалить клиента «${c.name}» со всеми узлами?`)) { await act(() => api('DELETE', 'clients/' + c.id), 'Клиент удалён'); location.hash = '#/'; } };
     $('#cl-pause').onclick = () => this.pauseMenu();
     $('#cl-report').onclick = () => { const n = new Date(), d = new Date(n.getFullYear(), n.getMonth() - (n.getDate() < 5 ? 1 : 0), 1); window.open(`/api/report?client=${c.id}&month=${d.getFullYear()}-${pad(d.getMonth() + 1)}`, '_blank'); };
@@ -991,7 +999,7 @@ function hostAgentHTML(h) {
   return `<div class="hi-agent" id="hi-agent" data-agent="${esc(a.id)}">
     <div class="row"><h3 class="grow" style="margin:0">⛁ Сервер с агентом: ${esc(a.hostname)}</h3>
       <a class="btn sm primary" href="#/agent/${esc(a.id)}">Открыть сервер →</a></div>
-    <div class="small ${a.online ? 'muted' : 'errc'}">${a.online ? 'на связи' : 'агент не на связи с ' + fmtTime(a.lastSeen)}${a.os ? ' · ' + esc(a.os) : ''}${a.version ? ' · агент ' + esc(a.version) : ''}${a.uptime ? ' · работает ' + dur(a.uptime) : ''}${a.pendingReboot ? ' · <span class="warnc">требуется перезагрузка</span>' : ''}</div>
+    <div class="small ${a.online || a.pc ? 'muted' : 'errc'}">${a.online ? 'на связи' : (a.pc ? 'выключен, не на связи с ' : 'агент не на связи с ') + fmtTime(a.lastSeen)}${a.os ? ' · ' + esc(a.os) : ''}${a.version ? ' · агент ' + esc(a.version) : ''}${a.uptime ? ' · работает ' + dur(a.uptime) : ''}${a.pendingReboot ? ' · <span class="warnc">требуется перезагрузка</span>' : ''}</div>
     <div class="hi-ag-tiles"><div><b>${pct(a.cpu)}</b><span>ЦП</span></div><div><b>${pct(a.mem)}</b><span>ОЗУ</span></div>
       <div><b class="${diskC}">${a.diskMinPct != null ? pct(a.diskMinPct) : '—'}</b><span>свободно ${esc(a.diskMin || 'на диске')}</span></div>
       <div><b class="${a.problems ? 'errc' : ''}">${a.problems || 0}</b><span>проблем</span></div></div>
@@ -1271,10 +1279,26 @@ function sessCard(r, a, sm) {
       <td><span class="badge ${x.state === 'active' ? 'ok' : x.state === 'disconnected' ? 'warn' : ''}">${esc(SESS_ST[x.state] || x.state)}</span></td><td class="small">${fmtTime(x.logonTime)}<div class="muted">${ago(x.logonTime)}</div></td><td class="small">${idle(x.idleSec)}</td></tr>`).join('')}</table>`;
   return `<div class="card"><h2>👤 Кто сейчас вошёл в систему</h2>${body}${sm && !sm.online ? '<div class="small muted" style="margin-top:6px">Агент не на связи: данные последнего отчёта.</div>' : ''}</div>`;
 }
+// logonsCard: the logon history (1.0.48, «История входов») — who, when,
+// console or RDP; search over the list. The data is the Security log 4624
+// collected by the agent every 15 minutes (console and RDP logons only).
+function logonsCard(r, sm) {
+  if (sm && sm.source) return '';
+  const all = r.logons || [];
+  if (!all.length) return '';
+  const q = (logonsCard.q || '').trim().toLowerCase();
+  const rows = all.slice().reverse();
+  const kind = x => x.kind === 'rdp' ? `<span class="badge info" title="Вход по удалённому рабочему столу${x.ip ? ' с ' + esc(x.ip) : ''}">RDP${x.ip ? ' · ' + esc(x.ip) : ''}</span>` : '<span class="badge ok" title="Вход за компьютером (локальная консоль)">консоль</span>';
+  const hit = x => !q || [x.user, x.kind, x.ip].join(' ').toLowerCase().includes(q);
+  const n = rows.filter(hit).length;
+  const body = `<div class="row" style="margin-bottom:8px"><input class="search" id="lg-q" placeholder="Поиск: пользователь, RDP, адрес…" value="${esc(logonsCard.q || '')}" style="width:240px"><span class="small muted" id="lg-n">${n ? n + ' из ' + all.length : 'ничего не найдено'}</span></div>
+    <table><tr><th>Вход</th><th>Пользователь</th><th>Как</th></tr><tbody id="lg-tbody">${rows.slice(0, 300).map(x => `<tr${hit(x) ? '' : ' style="display:none"'} data-hay="${esc([x.user, x.kind, x.ip].join(' ').toLowerCase())}"><td class="small" data-sort="${-new Date(x.t)}">${fmtTime(x.t)}<div class="muted">${ago(x.t)}</div></td><td><b>${esc(x.user)}</b></td><td>${kind(x)}</td></tr>`).join('')}</tbody></table>${rows.length > 300 ? '<div class="small muted">Показаны последние 300 входов (из ' + rows.length + ').</div>' : ''}`;
+  return `<div class="card"><h2>👥 История входов</h2>${body}<div class="small muted" style="margin-top:6px">Журнал Security Windows: вход за компьютером (консоль) и по RDP. Поиск — по последним 500 входам, которые хранит NetMonitor (90 дней). Рабочие компьютеры в выходные обычно выключены — пропусков в истории это не создаёт: агент передаёт пропущенное при выходе на связь.</div></div>`;
+}
 function agentTable(agents, withClient) {
   const ids = new Set(agents.map(a => a.id)), kids = {};
   agents.forEach(a => { if (a.parent && a.parent !== a.id && ids.has(a.parent)) (kids[a.parent] = kids[a.parent] || []).push(a); });
-  const bad = a => !a.online || a.problems > 0 || (a.hwState && HWB[a.hwState] && HWB[a.hwState] !== 'ok');
+  const bad = a => (!a.online && !a.pc) || a.problems > 0 || (a.hwState && HWB[a.hwState] && HWB[a.hwState] !== 'ok');
   const row = (a, kind) => {
     const ks = kids[a.id] || [], open = AG_OPEN.has(a.id), nBad = ks.filter(bad).length;
     const tog = kind === 'main' ? `<span class="ag-tog${open ? ' open' : ''}">▸</span>` : '';
@@ -1282,8 +1306,8 @@ function agentTable(agents, withClient) {
       : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.viaRelay ? ' <span class="small muted">через главного агента</span>' : a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
     const sum = kind === 'main' ? ` <span class="badge ${nBad ? 'err' : 'muted'} ag-cnt" title="Оборудование и Zabbix-узлы этого клиента, которые показываются под этим агентом. Щёлкните строку, чтобы ${open ? 'свернуть' : 'развернуть'}">${open ? '▾' : '▸'} за ним: ${ks.length}${nBad ? ` · с проблемами: ${nBad}` : ''}</span>` : '';
     const cls = kind === 'main' ? 'clickable ag-main' : kind === 'kid' ? `clickable ag-kid${AG_OPEN.has(a.parent) ? '' : ' ag-hid'}` : 'clickable';
-    return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td data-sort="${a.online ? (bad(a) ? 1 : 2) : 0}">${tog}${stateDot(a.online ? 'up' : 'down')}</td>
-      <td>${name}${sum}<div class="small muted">${esc(a.remoteAddr)}</div>${(a.users || []).length ? `<div class="small" title="Сейчас в системе (вход за компьютером или по удалённому рабочему столу)">👤 ${esc(a.users.join(', '))}</div>` : ''}${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.namesake ? ` <span class="badge warn" title="У этого клиента есть ещё один компьютер с таким же именем (адрес ${esc(a.namesake)}). Обычно один из них — одноимённый сервер другого клиента: назначьте ему правильного клиента в колонке «Клиент». Устройства, которые он нашёл, уйдут из списка «Устройства» этого клиента.">⚠ одноимённый</span>` : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
+    return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td data-sort="${a.online ? (bad(a) ? 1 : 2) : a.pc ? (a.stale ? 1 : 3) : 0}">${tog}${agDot(a)}</td>
+      <td>${name}${agOffBadge(a)}${sum}<div class="small muted">${esc(a.remoteAddr)}</div>${(a.users || []).length ? `<div class="small" title="Сейчас в системе (вход за компьютером или по удалённому рабочему столу)">👤 ${esc(a.users.join(', '))}</div>` : ''}${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.namesake ? ` <span class="badge warn" title="У этого клиента есть ещё один компьютер с таким же именем (адрес ${esc(a.namesake)}). Обычно один из них — одноимённый сервер другого клиента: назначьте ему правильного клиента в колонке «Клиент». Устройства, которые он нашёл, уйдут из списка «Устройства» этого клиента.">⚠ одноимённый</span>` : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
       ${withClient ? `<td>${a.source ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
       ${a.source === 'hardware' ? '<td class="muted">—</td><td class="muted">—</td>' : `<td data-sort="${a.cpu ?? ''}"><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
@@ -1346,19 +1370,24 @@ function alertHTML(a, opt) {
       ${cv.phone ? `<span>📞 <a href="tel:${esc(cv.phone.replace(/[^+\d]/g, ''))}">${esc(cv.phone)}</a> <span class="copy" data-copy="${esc(cv.phone)}">копировать</span></span>` : ''}</div>` : '';
   const qa = opt.full && a.active && host ? quickActions(host) : '';
   const rb = a.active && typeof runbookHTML === 'function' ? runbookHTML(a) : '';
-  return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
+  const shotURL = a.callShot && a.agentId && a.callNonce ? '/api/agents/' + encodeURIComponent(a.agentId) + '/calls/' + encodeURIComponent(a.callNonce) + '/shot' : '';
+  const isCall = (a.key || '').startsWith('call:');
+  return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}${isCall ? ' call' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
     <div>${alIcon(a)}</div>
     <div class="grow"><div class="t">${esc(a.title)}</div><div class="small">${esc(a.message)}</div>
       <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${sn ? ' · <span class="badge work">⏰ отложено до ' + fmtTime(a.snoozeUntil) + '</span>' : a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
       ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
       ${help}
+      ${shotURL ? `<a class="call-shot" href="${esc(shotURL)}" target="_blank" rel="noopener" title="Открыть снимок экрана целиком"><img src="${esc(shotURL)}" loading="lazy" alt="Снимок экрана пользователя"></a>` : ''}
       ${a.diag ? diagSummary(a.diag, a.hostId) : ''}
       ${rb}
       ${qa ? `<div class="row al-qa">${qa}</div>` : ''}
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано">💬</button>` : ''}
+    ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
+    ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
     ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
     ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
@@ -1455,6 +1484,8 @@ function bindAlerts(root) {
   $$(root + ' [data-untake]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'untake', { id: b.dataset.untake }), 'Тревога снова новая — её увидят другие администраторы').then(poll); });
   $$(root + ' [data-snooze]').forEach(b => b.onclick = e => { e.stopPropagation(); snoozeMenu([b.dataset.snooze]); });
   $$(root + ' [data-pause1h]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', `clients/${b.dataset.pause1h}/pause`, { paused: true, minutes: 60 }), `«${b.dataset.cname}»: обслуживание на 1 час`).then(poll); });
+  $$(root + ' [data-call-msg]').forEach(b => b.onclick = e => { e.stopPropagation(); msgModalClient({ id: b.dataset.callMsg, name: b.dataset.cname || 'клиент' }); });
+  $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {
@@ -1526,6 +1557,10 @@ views.edit = {
       <div class="card section"><h2>🔒 SSL-сертификаты и домены</h2>
         <p class="small muted">Предупреждение за ${S.st?.settings?.certWarnDays || 30} и 14 дней, сбой — за ${S.st?.settings?.certCritDays || 7} дн. (меняется в настройках). Домены проверяются через RDAP/WHOIS раз в сутки (.by, .ru, .com и др.).</p>
         <div class="grid2">${ta('certHosts', 'Сайты/сервисы с HTTPS (адрес[:порт], через запятую или с новой строки)', 'mail.example.by\nvpn.example.by:4443\n93.84.1.2:8443')}${ta('domains', 'Домены (срок регистрации)', 'example.by\nexample.com')}</div></div>
+      <div class="card section"><h2>📦 Программы</h2>
+        <p class="small muted">Агенты (1.0.48+) раз в 6 часов составляют опись установленных программ и сообщают о запрещённых — установленных или запущенных без установки (переносные версии). Пишите часть названия, по одной в строке. Общий список для всех клиентов — Настройки → «Запрещённые программы»${S.st?.settings?.swBanned ? ': <b>' + esc(S.st.settings.swBanned) + '</b>' : ' (сейчас пуст)'}.</p>
+        <div class="grid2">${ta('swBanned', 'Запрещены у этого клиента (дополнительно к общему списку)', 'AnyDesk\nTeamViewer\nRustDesk')}${ta('swAllowed', 'Разрешены у этого клиента (исключения из общего списка)', 'TeamViewer')}</div>
+        <button class="btn sm" id="sw-preset" type="button" title="Добавить программы удалённого доступа, которыми часто пользуются злоумышленники и «помощники»">＋ AnyDesk, TeamViewer, RustDesk, Ammyy, Aeroadmin, LiteManager</button></div>
       <div class="card section"><h2>⚙ Службы на серверах (проверяет агент)</h2>
         <p class="small muted">Автоматически контролируются: сервер 1С, RAS, хранилище конфигураций, сервер лицензий 1С, HASP, MS SQL, PostgreSQL, Kerio, IIS/Apache (веб-публикация 1С), лицензирование RDS, шлюз RD, AD, DNS, DHCP — если служба с автозапуском остановлена, будет сбой. Здесь можно добавить свои службы: по ним тревога будет, даже если у службы ручной запуск.</p>
         <div class="grid2">${ta('watchServices', 'Дополнительные службы (имя или отображаемое имя, через запятую или с новой строки)', 'Kerio Operator\nVeeamBackupSvc\nMyAppService')}${ta('ignoreServices', 'Не следить за службами на всех серверах клиента (через запятую или с новой строки, можно маску «имя*»)', 'rt_client')}</div>
@@ -1539,6 +1574,11 @@ views.edit = {
     this.renderContacts(); this.renderHosts(); this.renderExtra();
     $('#add-mw').onclick = () => { this.collect(); this.c.maintenance.push({ days: [], from: '02:00', to: '04:00' }); this.renderExtra(); };
     $('#add-br').onclick = () => { this.collect(); this.c.backups.push({ maxAgeHours: 26 }); this.renderExtra(); };
+    $('#sw-preset').onclick = () => {
+      const t = $('[data-k="swBanned"]'), have = t.value.toLowerCase();
+      const add = ['AnyDesk', 'TeamViewer', 'RustDesk', 'Ammyy', 'Aeroadmin', 'LiteManager'].filter(x => !have.includes(x.toLowerCase()));
+      if (add.length) { t.value = (t.value.trim() ? t.value.trim() + '\n' : '') + add.join('\n'); t.dispatchEvent(new Event('input', { bubbles: true })); }
+    };
     $('#add-contact').onclick = () => { this.collect(); this.c.contacts.push({}); this.renderContacts(); };
     $('#add-host').onclick = () => {
       this.collect();
@@ -1743,7 +1783,7 @@ views.edit = {
 
 // ---------------------------------------------------------------- agent detail
 views.agent = {
-  async mount(id) { this.id = id; $('#view').innerHTML = '<div class="muted">Загрузка…</div>'; await this.refresh(); },
+  async mount(id) { this.id = id; logonsCard.q = ''; $('#view').innerHTML = '<div class="muted">Загрузка…</div>'; await this.refresh(); },
   async refresh() {
     let d;
     const g = S.gen;
@@ -1767,7 +1807,7 @@ views.agent = {
     const ck = !a.source && cl ? await clientKey(cl.id) : '';
     if (g !== S.gen) return;
     $('#view').innerHTML = `
-      <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
+      <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${agDot(sm)} ${esc(a.hostname)}</h1>${agOffBadge(sm)}
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
         ${a.source === 'zabbix' ? `<span class="badge info" title="Данные получены от Zabbix-агента сервера${a.via ? ' (опрашивает агент ' + esc(a.via) + ')' : ''}">Zabbix</span>` : ''}
         <span class="grow"></span><span class="muted small">Отчёт: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
@@ -1788,12 +1828,15 @@ views.agent = {
       <div class="detail" style="margin-top:14px">
         <div>
           ${sessCard(r, a, sm)}
-          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
+          ${logonsCard(r, sm)}
+          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
           ${netCard(a)}
           ${secCard(d.security, a)}
+          ${typeof wuCard === 'function' ? wuCard(a, r) : ''}
+          ${typeof swCard === 'function' ? swCard(a, r, d) : ''}
           ${relayCard(a, sm, cl, ck)}
           <div class="card"><h2>Процессы (память)</h2><table>${(r.topProcs || []).map(p => `<tr><td>${esc(p.name)}</td><td style="text-align:right">${p.memMB.toFixed(0)} МБ</td></tr>`).join('') || '<tr><td class="muted">—</td></tr>'}</table></div>
           ${(r.errors || []).length ? `<div class="card"><h2>Ошибки сбора</h2><div class="small pre">${esc(r.errors.join('\n'))}</div></div>` : ''}
@@ -1822,6 +1865,13 @@ views.agent = {
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
     bindDiskRules(a, () => this.refresh());
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; this.refresh(); });
+    if ($('#lg-q')) $('#lg-q').oninput = e => { // the search filters the rows in place: no re-render, focus is kept
+      const q = e.target.value.trim().toLowerCase();
+      let n = 0;
+      $$('#lg-tbody tr').forEach(tr => { const show = !q || (tr.dataset.hay || '').includes(q); tr.style.display = show ? '' : 'none'; if (show) n++; });
+      $('#lg-n').textContent = `${n} из ${(r.logons || []).length}`;
+      logonsCard.q = e.target.value;
+    };
     bindRelay(a, () => this.refresh());
     bindSecLog(a, d.security, () => this.refresh());
     $('#ag-del').onclick = async () => { if (await confirmBox('Удалить агента из списка?')) { await act(() => api('DELETE', 'agents/' + a.id), 'Удалено'); location.hash = '#/agents'; } };
@@ -1983,6 +2033,15 @@ const SETTINGS = [
     ['telegramChat', 'Chat ID (ваш или группы; несколько — через запятую). Команды принимаются только из этих чатов', 'text'],
     ['telegramDaily', 'Ежедневная сводка в (ЧЧ:ММ, пусто — не отправлять)', 'time'],
   ]],
+  ['Почта (SMTP)', [
+    ['mailEnabled', 'Отправка отчётов по почте (кнопка «Отправить по почте» на печатном отчёте «Инвентаризации»)', 'bool'],
+    ['mailHost', 'Сервер исходящей почты (SMTP): smtp.yandex.by, smtp.office365.com, smtp.gmail.com…', 'text'],
+    ['mailPort', 'Порт: 587 — STARTTLS, 465 — TLS, 25 — без шифрования (0 — 587)', 'number'],
+    ['mailUser', 'Имя пользователя (обычно весь адрес)', 'text'],
+    ['mailPass', 'Пароль (или «пароль приложения», если включена двухфакторная защита)', 'password'],
+    ['mailFrom', 'Адрес отправителя «От» (пусто — имя пользователя)', 'text'],
+    ['mailTo', 'Получатели по умолчанию (через запятую). Пусто — адреса из контактов клиента', 'text'],
+  ], 'Кнопка «Отправить по почте» — на печатном отчёте «Инвентаризации» (кнопка «📄 Отчёт»). Сохраните настройки перед проверкой.'],
   ['SSL-сертификаты и домены', [
     ['certWarnDays', 'Предупреждать, когда до окончания осталось дней (плюс напоминание за 14)', 'number'],
     ['certCritDays', 'Сбой, когда осталось дней', 'number'],
@@ -2002,6 +2061,8 @@ const SETTINGS = [
     ['diskForecastDays', 'Предупреждать, если по прогнозу диск заполнится раньше чем через N дней (0 — выкл.)', 'number'],
     ['ispLossPct', 'Интернет у клиента: предупреждать, если за 15 минут не прошло больше N% соединений (агенты 1.0.9+; 0 — 10%, 100 — не проверять)', 'number'],
     ['hvSnapDays', 'Hyper-V: предупреждать о контрольной точке ВМ старше N дней (агенты 1.0.13+; 0 — 7 дней, 1000 — не проверять)', 'number'],
+    ['swBanned', 'Запрещённые программы на компьютерах всех клиентов (части названий через запятую, например: AnyDesk, TeamViewer, RustDesk; агенты 1.0.48+). Исключения и свои запреты — в редактировании клиента → «📦 Программы»', 'text'],
+    ['wuDays', 'Обновления Windows: предупреждать, если обновления ждут установки, а последняя установка была больше N дней назад (агенты 1.0.48+; 0 — 45 дней, 1000 — не проверять)', 'number'],
   ], 'Правила копий для отдельного клиента (папки, срок) — в редактировании клиента → «Резервные копии»; кнопка 🔕 у тревоги добавляет копию в список «Не отслеживать». Всё отключённое — на странице «Исключения».'],
   ['Подключение агентов', [
     ['agentListen', 'Принимать отчёты агентов', 'bool'],
@@ -2009,7 +2070,8 @@ const SETTINGS = [
     ['agentTls', 'Шифрование TLS (рекомендуется)', 'bool'],
     ['publicAddress', 'Адрес этого ПК для агентов (белый IP, DNS или IP этого ПК в VPN). Пусто — определить автоматически', 'text'],
     ['agentInterval', 'Интервал отчётов агентов, с', 'number'],
-    ['agentOfflineMin', 'Тревога, если агент молчит дольше, мин', 'number'],
+    ['agentOfflineMin', 'Тревога, если агент сервера молчит дольше, мин', 'number'],
+    ['pcStaleDays', 'Рабочий компьютер давно не на связи, дней (отметка в «Инвентаризации», без тревоги)', 'number'],
   ], 'Установка агента — страница «Агенты» или карточка клиента → «Агент мониторинга» (там же массовая установка по сети). Логины и пароли локальной консоли главных агентов — меню «🛡 Безопасность» → «🔑 Вход в консоль агентов».'],
   ['Пороги серверов: диски, ЦП, память, службы', [
     ['diskWarnPct', 'Предупреждение: свободно на диске меньше, %', 'number'],
@@ -2073,6 +2135,7 @@ views.settings = {
         : `<label class="f"><span>${label}</span><input data-s="${k}" type="${t === 'number' ? 'number' : t === 'password' ? 'password' : t === 'time' ? 'time' : 'text'}" value="${esc(s[k] ?? '')}" ${t === 'password' ? 'autocomplete="new-password"' : ''}></label>`).join('')}</div>
         ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" id="t-notify">Проверить уведомление</button></div>` : ''}
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
+        ${title === 'Почта (SMTP)' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-mail">Отправить тестовое письмо</button><span class="small muted">Сохраните настройки перед проверкой. Письмо придёт на адрес из «Получателей по умолчанию».</span></div>` : ''}
         ${title === 'Резервная копия базы NetMonitor' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Контроль работы NetMonitor' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Подключение агентов' && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button>${s.agentKey ? `<span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span>` : ''}</div>` : ''}
@@ -2092,6 +2155,7 @@ views.settings = {
     $$('[data-snd]').forEach(b => b.onclick = () => api('POST', 'test/sound', { kind: b.dataset.snd }));
     on('#t-notify', () => act(() => api('POST', 'test/notify'), 'Уведомление отправлено'));
     on('#t-tg', () => act(() => api('POST', 'test/telegram'), 'Сообщение отправлено в Telegram'));
+    on('#t-mail', () => act(() => api('POST', 'test/mail'), 'Письмо отправлено'));
     on('#fw', () => act(() => api('POST', 'firewall'), 'Подтвердите запрос прав администратора'));
     on('#od', () => api('POST', 'opendata'));
     on('#quit', async () => { if (await confirmBox(client ? 'Завершить NetMonitor на этом компьютере? Уведомления сюда приходить не будут, мониторинг на сервере продолжится.' : 'Завершить NetMonitor? Мониторинг будет остановлен до следующего запуска.', 'Завершить')) api('POST', 'quit'); });
@@ -2663,6 +2727,10 @@ views.reports = {
         <label class="chk small"><input type="checkbox" id="isp-bad" ${S.ispBad ? 'checked' : ''}> только проблемы</label></div><div id="isp" class="muted small">Загрузка…</div></div>
       <div class="card section" id="fc-card"><div class="row"><h2 style="margin:0">Прогноз заполнения дисков и рост баз</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="fc-all" ${S.fcAll ? 'checked' : ''}> все диски</label></div><div id="fc" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="wu-card"><div class="row"><h2 style="margin:0">🔄 Обновления Windows</h2><span class="grow"></span>
+        <label class="chk small"><input type="checkbox" id="wu-bad" ${S.wuAll ? '' : 'checked'}> только требующие внимания</label></div><div id="wu" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="mod-card"><div class="row"><h2 style="margin:0">🧭 Устаревшие ОС и план модернизации</h2><span class="grow"></span>
+        <label class="chk small"><input type="checkbox" id="mod-bad" ${S.modAll ? '' : 'checked'}> только требующие внимания</label></div><div id="mod" class="muted small">Загрузка…</div></div>
       <div class="card section"><h2>Ежемесячный отчёт для клиента</h2>
         <p class="small muted">Доступность каждого узла (%), простои, журнал инцидентов с комментариями, диски и прогноз заполнения, резервные копии и базы данных. Отчёт открывается в отдельном окне — его можно распечатать или сохранить в PDF и отправить клиенту.</p>
         <div class="grid3" style="max-width:820px"><label class="f"><span>Клиент</span><select id="r-client"><option value="all">Все клиенты (сводный)</option>${cl.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></label>
@@ -2676,7 +2744,9 @@ views.reports = {
     $$('[data-isp-days]').forEach(b => b.onclick = () => { S.ispDays = +b.dataset.ispDays; $$('[data-isp-days]').forEach(x => x.classList.toggle('active', x === b)); this.isp(); });
     $('#isp-bad').onchange = e => { S.ispBad = e.target.checked; this.isp(); };
     $('#fc-all').onchange = e => { S.fcAll = e.target.checked; this.fc(); };
-    this.jobs(); this.isp(); this.fc();
+    $('#mod-bad').onchange = e => { S.modAll = !e.target.checked; this.mod(); };
+    $('#wu-bad').onchange = e => { S.wuAll = !e.target.checked; if (this.wu) this.wu(); };
+    this.jobs(); this.isp(); this.fc(); this.mod(); if (this.wu) this.wu();
   },
   async isp() {
     let d;
@@ -2727,6 +2797,33 @@ views.reports = {
         ${dbs.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a><div class="small"><a href="#/agent/${x.agentId}">${esc(x.agent)}</a></div></td><td>${esc(x.name)}</td>
           <td>${gbAuto(x.sizeMB * 1048576)}</td><td>+${gbAuto(x.growthMBPerDay * 1048576)}</td><td><b class="${x.growth30MB > 10240 ? 'warnc' : ''}">+${gbAuto(x.growth30MB * 1048576)}</b></td></tr>`).join('')}</table>` : ''}`;
   },
+  async mod() {
+    let d;
+    try { d = await api('GET', 'modernize'); } catch (e) { if ($('#mod')) $('#mod').textContent = e.message; return; }
+    const el = $('#mod'); if (!el) return;
+    const cl = d.items || [];
+    const hosts = cl.flatMap(c => c.hosts.map(h => Object.assign({ clientId: c.clientId, client: c.client }, h)));
+    if (!hosts.length) { el.innerHTML = 'Данных пока нет — план строится по отчётам агентов NetMonitor (версия Windows, диски, память).'; return; }
+    const sum = k => cl.reduce((n, c) => n + c[k], 0);
+    const LV = { crit: ['err', 'срочно'], warn: ['warn', 'в течение года'], info: ['info', 'рекомендация'], ok: ['ok', 'в порядке'] };
+    const RANK = { ok: 0, info: 1, warn: 2, crit: 3 };
+    const list = S.modAll ? hosts : hosts.filter(h => h.level === 'crit' || h.level === 'warn');
+    const osTd = o => `<td data-sort="${o.end || '9999'}">${o.end ? `<span class="${o.state === 'expired' ? 'errc' : o.state === 'soon' ? 'warnc' : ''}">${new Date(o.end + 'T00:00').toLocaleDateString('ru-RU')}</span><div class="small muted">${o.state === 'expired' ? 'поддержка закончилась' : o.state === 'soon' ? 'осталось ' + o.daysLeft + ' дн.' : 'поддерживается'}</div>` : `<span class="muted">${o.state === 'ok' ? 'поддерживается' : 'неизвестно'}</span>`}</td>`;
+    el.classList.remove('muted', 'small');
+    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Компьютеров: ${hosts.length}; Windows без поддержки Microsoft: ${sum('osExpired') ? `<b style="color:var(--err)">${sum('osExpired')}</b>` : '<b style="color:var(--ok)">нет</b>'}; поддержка заканчивается в течение года: <b>${sum('osSoon')}</b>.
+        Срок поддержки — по версии и редакции Windows (данные Microsoft); диски — по S.M.A.R.T. (износ SSD, наработка HDD), память и место — по отчётам агентов. «📄 План» — печатный документ для клиента.</div>
+      <table><tr><th>Клиент</th><th>Компьютеров</th><th>Срочно</th><th>В течение года</th><th>Рекомендации</th><th>Windows без поддержки</th><th></th></tr>
+      ${cl.filter(c => c.computers).map(c => `<tr><td><a href="#/client/${c.clientId}"><b>${esc(c.client)}</b></a></td><td>${c.computers}</td>
+        <td>${c.crit ? `<b class="errc">${c.crit}</b>` : '—'}</td><td>${c.warn ? `<b class="warnc">${c.warn}</b>` : '—'}</td><td>${c.info || '—'}</td>
+        <td>${c.osExpired ? `<b class="errc">${c.osExpired}</b>` : '<span class="okc">нет</span>'}${c.osSoon ? `<div class="small muted">ещё ${c.osSoon} в течение года</div>` : ''}</td>
+        <td><button class="btn sm" data-mod-rep="${c.clientId}" title="Печатный план модернизации для клиента">📄 План</button></td></tr>`).join('')}</table>
+      ${list.length ? `<h3>Компьютеры${S.modAll ? '' : ', требующие внимания'}</h3><table><tr><th>Клиент · компьютер</th><th>Операционная система</th><th>Поддержка до</th><th>ОЗУ</th><th>Что не так → что сделать</th><th>Срочность</th></tr>
+      ${list.map(h => `<tr><td><a href="#/client/${h.clientId}"><b>${esc(h.client)}</b></a><div class="small"><a href="#/agent/${h.agentId}">${esc(h.name)}</a>${h.type === 'server' ? ' · сервер' : ''}${h.virtual ? ' · ВМ' : ''}${h.online ? '' : ' <span class="badge warn">не на связи</span>'}</div></td>
+        <td>${esc(h.os.product || '—')}</td>${osTd(h.os)}<td data-sort="${h.ramGB}">${h.ramGB ? h.ramGB + ' ГБ' : '—'}</td>
+        <td class="small">${h.findings.map(f => `<div><span class="badge ${LV[f.level][0]}">${esc(LV[f.level][1])}</span> ${esc(f.problem)}<div class="muted">→ ${esc(f.action)}</div></div>`).join('') || '<span class="muted">—</span>'}</td>
+        <td data-sort="${RANK[h.level]}"><span class="badge ${LV[h.level][0]}">${esc(LV[h.level][1])}</span></td></tr>`).join('')}</table>` : '<div class="muted">Компьютеров, требующих внимания, нет.</div>'}`;
+    $$('[data-mod-rep]').forEach(b => b.onclick = () => window.open(`/api/modernize/report?client=${encodeURIComponent(b.dataset.modRep)}`, '_blank'));
+  },
   async jobs() {
     let d;
     try { d = await api('GET', 'backupjobs'); } catch (e) { if ($('#bj')) $('#bj').textContent = e.message; return; }
@@ -2742,8 +2839,40 @@ views.reports = {
   }
 };
 
+// support of the agent's Windows (modernize.go) — a row of «Система»
+function osLifeKv(o) {
+  if (!o) return '';
+  const d = o.end ? new Date(o.end + 'T00:00').toLocaleDateString('ru-RU') : '';
+  const t = o.state === 'expired' ? `<b class="errc">закончилась${d ? ' ' + d : ''}</b>` : o.state === 'soon' ? `<b class="warnc">до ${d} (осталось ${o.daysLeft} дн.)</b>` : d ? `до ${d}` : 'поддерживается';
+  return `<div>Поддержка ОС</div><div>${t}${o.action ? `<div class="small muted">${esc(o.action)}</div>` : ''}</div>`;
+}
 // ---------------------------------------------------------------- agent extras
-const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента' };
+const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям' };
+// msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
+const msgArg = (sec, text) => sec + '|' + text;
+// msgModal: the on-screen message for the users of one agent (💬 on the agent
+// page) — the text, the auto-close time; the result comes with the command.
+function msgModal(agent, onDone) {
+  modal(`<h2>💬 Сообщение пользователям «${esc(agent.hostname || '')}»</h2>
+    <p class="small muted">Появится окно с текстом в каждом сеансе вошедшего пользователя — за компьютером и в RDP. Выполняет только показ текста, ничего не запускает.</p>
+    <label class="f"><span>Текст сообщения (до 1000 знаков)</span><textarea id="mm-text" rows="4" maxlength="1000" placeholder="Например: В 18:00 сервер будет перезагружен. Сохраните документы."></textarea></label>
+    <label class="f"><span>Закрыть само</span><select id="mm-time"><option value="300">через 5 минут</option><option value="60">через 1 минуту</option><option value="1800">через 30 минут</option><option value="0">только кнопкой «ОК»</option></select></label>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="mm-no">Отмена</button><button class="btn primary" id="mm-ok">Показать</button></div>`);
+  $('#mm-text').focus();
+  $('#mm-no').onclick = closeModal;
+  $('#mm-ok').onclick = async () => {
+    const text = $('#mm-text').value.trim();
+    if (!text) { $('#mm-text').focus(); return; }
+    $('#mm-ok').disabled = true;
+    try {
+      await api('POST', `agents/${agent.id}/command`, { action: 'msg', arg: msgArg(+$('#mm-time').value, text) });
+      closeModal();
+      toast(`Сообщение поставлено в очередь — пользователь${agent.hostname ? 'ы компьютера «' + agent.hostname + '»' : 'и'} увидят его со следующим отчётом агента (до минуты)`, 'ok');
+      if (onDone) onDone();
+    } catch (e) { $('#mm-ok').disabled = false; toast(e.message, 'err'); }
+  };
+}
 // agents run "update-agent" since 1.0.12; verLess is defined above
 const devBuild = () => String(S.st?.version || '').startsWith('0.0.0');
 const agentOld = v => !!v && !devBuild() && verLess(String(v), String(S.st?.version || ''));
@@ -2765,7 +2894,30 @@ async function updateAllAgents() {
   $('#au-ok').onclick = closeModal;
   views.agents.refresh();
 }
+// msgModalClient: the message to all computers of the client (💬 on the
+// client card): one text — the server queues the command for every agent.
+function msgModalClient(c) {
+  modal(`<h2>💬 Сообщение пользователям «${esc(c.name)}»</h2>
+    <p class="small muted">Появится окно с текстом на всех компьютерах клиента, где установлен агент, — в каждом сеансе вошедшего пользователя. Показывается только текст, ничего не запускается.</p>
+    <label class="f"><span>Текст сообщения (до 1000 знаков)</span><textarea id="mm-text" rows="4" maxlength="1000" placeholder="Например: Сегодня в 19:00 будет отключён интернет на 10 минут."></textarea></label>
+    <label class="f"><span>Закрыть само</span><select id="mm-time"><option value="300">через 5 минут</option><option value="60">через 1 минуту</option><option value="1800">через 30 минут</option><option value="0">только кнопкой «ОК»</option></select></label>
+    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="mm-no">Отмена</button><button class="btn primary" id="mm-ok">Показать</button></div>`);
+  $('#mm-text').focus();
+  $('#mm-no').onclick = closeModal;
+  $('#mm-ok').onclick = async () => {
+    const text = $('#mm-text').value.trim();
+    if (!text) { $('#mm-text').focus(); return; }
+    $('#mm-ok').disabled = true;
+    try {
+      const r = await api('POST', `clients/${c.id}/msg`, { text, timeout: +$('#mm-time').value });
+      closeModal();
+      const n = (r.queued || []).length;
+      toast(n ? `Сообщение отправлено на ${n} комп.: ${r.queued.join(', ')}` : 'Компьютеров с агентом не нашлось', n ? 'ok' : 'warn');
+    } catch (e) { $('#mm-ok').disabled = false; toast(e.message, 'err'); }
+  };
+}
 async function agentCommand(agent, action, arg) {
+  if (action === 'msg') return msgModal(agent, () => views.agent.refresh());
   const host = agent.hostname;
   const title = CMD_TITLES[action] + (arg ? ' «' + arg + '»' : '');
   if (action === 'reboot') {
@@ -2837,7 +2989,7 @@ function agentExtras(a, r, verdicts) {
     <td><span class="badge ${!db.state || /online/i.test(db.state) ? 'ok' : 'err'}">${esc(db.state || '')}</span></td>
     <td>${(db.dataMB / 1024).toFixed(2)} ГБ</td><td class="${db.logMB > 1024 && db.logMB > db.dataMB ? 'warnc' : ''}">${(db.logMB / 1024).toFixed(2)} ГБ</td>
     <td class="small">${db.backupKnown ? fmtTime(db.lastFull) : '<span class="muted">нет доступа к msdb</span>'}${db.recovery === 'FULL' && db.backupKnown ? `<div class="muted">журнал: ${fmtTime(db.lastLog)}</div>` : ''}</td></tr>`).join('');
-  const cmds = (a.commands || []).slice().reverse().slice(0, 12).map(c => `<tr><td class="small">${fmtTime(c.created, true)}</td><td><b>${esc(CMD_TITLES[c.action] || c.action)}</b>${c.arg ? ' <span class="mono small">' + esc(c.arg) + '</span>' : ''}</td>
+  const cmds = (a.commands || []).slice().reverse().slice(0, 12).map(c => `<tr><td class="small">${fmtTime(c.created, true)}</td><td><b>${esc(CMD_TITLES[c.action] || c.action)}</b>${c.arg ? ' <span class="mono small">' + esc(c.action === 'msg' ? c.arg.replace(/^\d+\|/, '') : c.arg) + '</span>' : ''}</td>
     <td><span class="badge ${c.status === 'done' ? (c.ok ? 'ok' : 'err') : c.status === 'expired' ? 'err' : 'warn'}">${{ pending: 'в очереди', sent: 'выполняется', done: c.ok ? 'выполнено' : 'ошибка', expired: 'агент не забрал' }[c.status] || c.status}</span></td>
     <td class="small pre">${esc(c.output || '')}</td></tr>`).join('');
   const stoppedBtns = r.commandsEnabled ? (r.stoppedServices || []).slice(0, 8).map(sv => `<button class="btn sm" data-cmd="service-start" data-arg="${esc(sv.name)}" title="Запустить службу «${esc(sv.display)}» (имя службы: ${esc(sv.name)})">▶ ${esc(sv.display)}</button>`).join(' ') : '';
@@ -2853,6 +3005,7 @@ function agentExtras(a, r, verdicts) {
         <button class="btn sm" data-cmd="refresh" title="Агент сразу соберёт полные данные (диски, службы, бэкапы, обновления) и пришлёт их со следующим отчётом">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns" title="Очистить кэш DNS на сервере (ipconfig /flushdns) — если сервер «не видит» сайт или компьютер после смены адреса">Сброс DNS</button>
         ${verLess(r.agentVersion || '', '1.0.12') ? '' : `<button class="btn sm${agentOld(r.agentVersion) ? ' primary' : ''}" data-cmd="update-agent" title="Агент сразу проверит GitHub и, если есть новая версия, обновится и перезапустится">⬆ Обновить агент${agentOld(r.agentVersion) ? ' до ' + esc(S.st.version) : ''}</button>`}
         <button class="btn sm" data-cmd="clean-temp" title="Удалить временные файлы старше суток из папок TEMP Windows и пользователей — освобождает место на диске C:">🧹 Очистить TEMP (старше суток)</button>
+        ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
@@ -2908,6 +3061,12 @@ function watchModal(a, d, done) {
   };
   modal(`<h2>Что мониторить на «${esc(a.hostname)}»</h2>
     <p class="small muted">Снимите галочки с того, о чём не нужно сообщать. Данные по-прежнему собираются и видны на странице сервера — отключаются только тревоги и уведомления.${a.checksSet ? '' : cl && (cl.checksOff || []).length ? ' Сейчас отмечено по умолчанию из карточки клиента.' : ''}</p>
+    ${a.source ? '' : `<h3>Тип компьютера</h3>
+    <select id="wm-kind" style="max-width:100%">
+      <option value="" ${a.kind ? '' : 'selected'}>Определить автоматически (сейчас — ${d.autoPc ? 'рабочий компьютер' : 'сервер'})</option>
+      <option value="server" ${a.kind === 'server' ? 'selected' : ''}>Сервер — тревога, если агент не на связи</option>
+      <option value="pc" ${a.kind === 'pc' ? 'selected' : ''}>Рабочий компьютер — может быть выключен, тревоги нет</option></select>
+    <p class="small muted" style="margin-top:4px">Рабочий компьютер выключают на ночь и в выходные, поэтому «агент не выходит на связь» для него не тревога: в списках он серый, «выключен». Если он молчит дольше ${esc(String(d.pcStaleDays || 30))} дн. (Настройки → «Подключение агентов»), в «Инвентаризации» появится отметка «давно не на связи». Автоматически сервером считаются Windows Server и главный агент, через которого работают другие.</p>`}
     <h3>Проверки</h3>
     <div class="wm-cats">${cats.map(c => `<label class="chk"><input type="checkbox" data-cat="${c.id}" ${off.has(c.id) ? '' : 'checked'}><span><b>${esc(c.title)}</b><div class="small muted">${esc(c.hint)}</div></span></label>`).join('')}</div>
     <h3 style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">Службы <span class="muted small">(${svcs.length})</span><span class="grow"></span>
@@ -2931,6 +3090,10 @@ function watchModal(a, d, done) {
       sameClient: !!$('#wm-same')?.checked,
     };
     let r;
+    const kind = $('#wm-kind') ? $('#wm-kind').value : null;
+    if (kind !== null && kind !== (a.kind || '')) {
+      try { await api('POST', 'agents/' + a.id + '/kind', { kind }); } catch (e) { toast(e.message, 'err'); return; }
+    }
     try { r = await act(() => api('POST', 'agents/' + a.id + '/checks', body), 'Сохранено'); } catch (e) { return; }
     if (r) { closeModal(); if (r.others) toast('Применено ещё к серверам клиента: ' + r.others); done && done(); }
   };
@@ -3396,7 +3559,7 @@ function route() {
   S.view = v;
   S.gen++;
   $('#view').classList.toggle('wide', v === 'dash' || v === 'agents');
-  const navKey = { client: 'dash', edit: 'dash', agent: 'agents' }[v] || v;
+  const navKey = { client: 'dash', edit: 'dash', agent: 'agents', software: 'inventory' }[v] || v;
   closeModal();
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === navKey));
   $('main').scrollTop = 0;
