@@ -1895,7 +1895,7 @@ views.agent = {
         <div class="tile"><b>${r.uptimeSec ? dur(r.uptimeSec) : '—'}</b><span>работает с ${fmtTime(r.bootTime)}</span>${r.pendingReboot ? '<div><span class="badge warn">требуется перезагрузка</span></div>' : ''}</div>
         <div class="tile"><b>${(r.events || []).filter(e => e.level === 1).length}<small class="muted" style="font-size:15px"> / ${(r.events || []).length}</small></b><span>критических / ошибок за 24 ч</span></div>
       </div>
-      ${agentCharts(a)}
+      ${agentCharts(a, d.summary)}
       ${hvCard(a, r)}
       ${upsAgentCard(r)}
       <div class="detail" style="margin-top:14px">
@@ -3680,7 +3680,8 @@ const agentHist = { id: '', days: 7, at: 0, data: null, loading: false };
 // Графики скрыты по умолчанию (1.0.51): вместо пяти диаграмм на весь экран —
 // одна строка-сводка; графики открываются кнопкой, выбор запоминается.
 function agentChartsOpen() { return localStorage.getItem('agChartsOpen') === '1'; }
-function agentCharts(a) {
+function agentCharts(a, s) {
+  s = s || a; // сводка — из agentSummary страницы агента (d.summary), не из записи
   const H = agentHist, open = agentChartsOpen();
   if (H.id !== a.id) { H.id = a.id; H.data = null; H.at = 0; }
   if (open && !H.loading && Date.now() - H.at > 60000) {
@@ -3690,7 +3691,7 @@ function agentCharts(a) {
       const el = $('#ag-charts'); if (el && S.view === 'agent' && agentChartsOpen()) el.innerHTML = agentChartsBody(a);
     });
   }
-  const summary = `<div class="small muted" style="margin-top:4px">Сейчас: ЦП ${pct(a.cpu)} · ОЗУ ${pct(a.mem)}${a.diskMinPct != null ? ` · свободно на ${esc(a.diskMin || 'диске')} ${pct(a.diskMinPct)}` : ''}</div>`;
+  const summary = `<div class="small muted" style="margin-top:4px">Сейчас: ЦП ${pct(s.cpu)} · ОЗУ ${pct(s.mem)}${s.diskMinPct != null && isFinite(s.diskMinPct) ? ` · свободно на ${esc(s.diskMin || 'диске')} ${pct(s.diskMinPct)}` : ''}</div>`;
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">История нагрузки и дисков</h2>${open ? `<span id="ag-period">${periodChips(H.days)}</span>` : ''}<button class="btn sm" id="ag-charts-toggle" title="${open ? 'Скрыть графики — останется строка-сводка' : 'Показать графики ЦП, памяти, дисков и интернета за выбранный период'}">${open ? '▾ Скрыть графики' : '📈 Показать графики'}</button></div>${open ? `<div id="ag-charts">${agentChartsBody(a)}</div>` : summary}</div>`;
 }
 function agentChartsBody(a) {
