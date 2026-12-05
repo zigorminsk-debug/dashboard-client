@@ -446,6 +446,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiWorks(w, r, seg)
 	case p == "portscan" && (m == "GET" || m == "POST"):
 		a.apiPortScan(w, r)
+	case seg[0] == "rules":
+		a.apiRules(w, r, seg)
 	case p == "deadlines.ics" && m == "GET":
 		a.apiDeadlinesICS(w, r)
 	case p == "expiry/check" && m == "POST":

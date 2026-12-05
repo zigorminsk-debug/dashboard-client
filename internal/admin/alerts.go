@@ -108,6 +108,7 @@ func (a *App) raiseLocked(sp alertSpec) {
 			if escalate {
 				al.Severity, al.Acked = "critical", false
 				a.notifyLocked(al, false)
+				a.rulesAlertFiredLocked(al)
 			}
 			return
 		}
@@ -123,6 +124,7 @@ func (a *App) raiseLocked(sp alertSpec) {
 	}
 	a.logLocked(sp.Severity, sp.ClientID, sp.Title, sp.Message)
 	a.notifyLocked(al, false)
+	a.rulesAlertFiredLocked(al)
 	a.trimAlertsLocked()
 }
 

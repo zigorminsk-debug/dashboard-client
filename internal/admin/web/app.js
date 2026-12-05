@@ -2022,6 +2022,83 @@ views.events = {
   }
 };
 
+// ---------------------------------------------------------------- rules (автодействия по правилам, 1.0.50)
+// same list as ruleCommands in admin/rules.go (перезагрузка, обновление агента,
+// установка агента и установка обновлений правилами запрещены — слишком серьёзно)
+const RULE_ACTIONS = [
+  ['service-restart', 'Перезапуск службы'],
+  ['service-start', 'Запуск службы'],
+  ['service-stop', 'Остановка службы'],
+  ['clean-temp', 'Очистка временных файлов'],
+  ['flush-dns', 'Сброс кэша DNS'],
+  ['refresh', 'Обновление данных'],
+  ['sw-scan', 'Опись установленных программ'],
+  ['wu-scan', 'Проверка обновлений Windows'],
+  ['msg', 'Сообщение пользователям на экран'],
+];
+const RULE_SEVS = [['', 'Любая'], ['warning', 'Предупреждение или сбой'], ['critical', 'Только сбои']];
+function ruleActionText(r) {
+  const t = (RULE_ACTIONS.find(a => a[0] === r.action) || ['', r.action])[1];
+  return t + (r.arg && r.action !== 'msg' ? ': ' + r.arg : r.action === 'msg' ? ' «' + r.arg + '»' : '');
+}
+function ruleRow(r) {
+  const cl = (S.st?.clients || []).find(c => c.id === r.clientId);
+  const cond = r.minSeverity === 'critical' ? 'только сбои, ' : r.minSeverity === 'warning' ? 'предупреждения и сбои, ' : '';
+  const last = r.lastAt && !r.lastAt.startsWith('0001') ? `${fmtTime(r.lastAt, true)} (${ago(r.lastAt)})` : 'не срабатывало';
+  return `<tr><td><b>${esc(r.name)}</b>${r.enabled ? '' : ' <span class="badge">выключено</span>'}</td>
+    <td class="small">тревога содержит <span class="mono">«${esc(r.match)}»</span>, ${cond}${cl ? 'клиент «' + esc(cl.name) + '»' : 'все клиенты'}</td>
+    <td class="small">${esc(ruleActionText(r))}</td>
+    <td class="small muted">${r.cooldownMin || 30} мин · ${esc(last)} · раз: ${r.fireCount || 0}${r.lastResult ? '<br>' + esc(r.lastResult) : ''}</td>
+    <td style="white-space:nowrap"><button class="btn sm" data-rules-on="${esc(r.id)}" title="${r.enabled ? 'Выключить' : 'Включить'}">${r.enabled ? '⏸' : '▶'}</button> <button class="btn sm" data-rules-edit="${esc(r.id)}">✏️</button> <button class="btn sm danger" data-rules-del="${esc(r.id)}">🗑</button></td></tr>`;
+}
+async function rulesBlock() {
+  const el = $('#rules-block');
+  if (!el) return;
+  let list = null;
+  try { list = await api('GET', 'rules'); } catch (e) { /* нет соединения — блок останется «Загрузка…» */ }
+  if (!$('#rules-block')) return;
+  el.innerHTML = `${list && list.length ? `<table class="nosort"><tr><th>Правило</th><th>Условие</th><th>Действие</th><th>Перезарядка · последнее срабатывание</th><th></th></tr>${list.map(ruleRow).join('')}</table>` : '<div class="muted small">Правил нет. Пример: служба SQL остановилась — перезапустить её автоматически.</div>'}
+    <div class="row" style="margin-top:10px"><button class="btn primary" id="rules-add">＋ Добавить правило</button></div>`;
+  $('#rules-add').onclick = () => ruleEdit(null, rulesBlock);
+  $$('[data-rules-on]').forEach(b => b.onclick = () => act(() => api('POST', `rules/${b.dataset.rulesOn}/toggle`), 'Готово').then(rulesBlock));
+  $$('[data-rules-edit]').forEach(b => b.onclick = async () => { const l = await api('GET', 'rules'); ruleEdit((l || []).find(x => x.id === b.dataset.rulesEdit), rulesBlock); });
+  $$('[data-rules-del]').forEach(b => b.onclick = async () => {
+    if (await confirmBox('Удалить правило? Автодействие больше выполняться не будет.', 'Удалить')) { await act(() => api('DELETE', `rules/${b.dataset.rulesDel}`), 'Удалено'); rulesBlock(); }
+  });
+}
+function ruleEdit(r, done) {
+  const d = r || { name: '', enabled: true, clientId: '', match: '', minSeverity: '', action: 'service-restart', arg: '', cooldownMin: 30 };
+  modal(`<h2>${r ? 'Изменить правило' : 'Новое автодействие'}</h2>
+    <label class="f"><span>Название</span><input id="ru-name" value="${esc(d.name)}" placeholder="Перезапуск SQL при падении"></label>
+    <div class="grid2">
+      <label class="f"><span>Клиент</span><select id="ru-client"><option value="">Все клиенты</option>${(S.st?.clients || []).map(c => `<option value="${esc(c.id)}" ${c.id === d.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+      <label class="f"><span>Минимальная важность тревоги</span><select id="ru-sev">${RULE_SEVS.map(([v, t]) => `<option value="${v}" ${v === d.minSeverity ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+    </div>
+    <label class="f"><span>Условие: что искать в тревоге (часть ключа или названия, без учёта регистра)</span><input id="ru-match" value="${esc(d.match)}" placeholder="stoppedServices" title="Например: «Служба MSSQLSERVER остановлена», «svc:», «диск заполнится». Тревоги видны в журнале — наведите на тревогу и посмотрите ключ в деталях."></label>
+    <div class="grid2">
+      <label class="f"><span>Действие</span><select id="ru-action">${RULE_ACTIONS.map(([v, t]) => `<option value="${v}" ${v === d.action ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
+      <label class="f" id="ru-arg-wrap"><span>Имя службы</span><input id="ru-arg" value="${esc(d.arg || '')}"></label>
+    </div>
+    <label class="f"><span>Перезарядка, минут (0 — стандартные 30; не чаще раза за это время)</span><input type="number" id="ru-cd" min="0" max="1440" value="${d.cooldownMin || 30}"></label>
+    <p class="small muted">Действие — та же команда, что и кнопки на странице сервера: работает только там, где разрешены удалённые команды; перезагрузка, обновление агента и установка обновлений правилами не выполняются. Клиент в режиме обслуживания тревог не поднимает — правило не сработает.</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn" id="ru-cancel">Отмена</button><button class="btn primary" id="ru-save">💾 Сохранить</button></div>`);
+  const argWrap = () => {
+    const a = $('#ru-action').value;
+    const w = $('#ru-arg-wrap');
+    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan'].includes(a) ? 'none' : '';
+    w.querySelector('span').textContent = a === 'msg' ? 'Текст сообщения пользователям (до 400 знаков)' : 'Имя службы';
+  };
+  argWrap();
+  $('#ru-action').onchange = argWrap;
+  $('#ru-cancel').onclick = closeModal;
+  $('#ru-save').onclick = () => act(() => api('POST', 'rules', {
+    id: r ? r.id : '', name: $('#ru-name').value, enabled: r ? r.enabled : true, clientId: $('#ru-client').value,
+    match: $('#ru-match').value, minSeverity: $('#ru-sev').value, action: $('#ru-action').value,
+    arg: $('#ru-arg').value, cooldownMin: +$('#ru-cd').value || 0
+  }), 'Сохранено').then(() => { closeModal(); done(); });
+  $('#ru-name').focus();
+}
+
 // ---------------------------------------------------------------- settings
 const SETTINGS = [
   ['Мониторинг', [
@@ -2160,6 +2237,7 @@ views.settings = {
         ${title === 'Контроль работы NetMonitor' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Подключение агентов' && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button>${s.agentKey ? `<span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span>` : ''}</div>` : ''}
       </div>`).join('')}
+      ${!client ? `<div class="card section"><h2>🤖 Автодействия по правилам</h2><p class="small muted set-hint">ℹ Тревога совпала с правилом — NetMonitor сам выполнит разрешённую команду агенту (перезапустить службу, написать пользователям…). Каждое срабатывание — в журнале и в Telegram; у правила есть «перезарядка», чтобы при флапе команда не уходила каждую минуту. Перечислено в журнале, как обычная команда агенту.</p><div id="rules-block"><div class="muted small">Загрузка…</div></div></div>` : ''}
       <div class="card section"><h2>Данные: перенос и выгрузка</h2><div id="tr-block"></div><div class="row">
         ${isBrowserRemote() ? '' : '<button class="btn" id="od">📁 Открыть папку данных</button>'}
         <span class="grow"></span>${isBrowserRemote() ? '' : `<button class="btn danger" id="quit">Завершить программу${client ? ' на этом компьютере' : ''}</button>`}</div></div>`;
@@ -2171,6 +2249,7 @@ views.settings = {
     remoteBlock();
     if (typeof failoverBlock === 'function') failoverBlock();
     transferBlock();
+    rulesBlock();
     const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
     $$('[data-snd]').forEach(b => b.onclick = () => api('POST', 'test/sound', { kind: b.dataset.snd }));
     on('#t-notify', () => act(() => api('POST', 'test/notify'), 'Уведомление отправлено'));
