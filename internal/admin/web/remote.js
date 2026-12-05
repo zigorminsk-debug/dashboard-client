@@ -50,9 +50,9 @@ function renderRemoteBadge() {
 const LOCAL_EP = { quit: 'local/quit', opendata: 'local/opendata', 'test/sound': 'local/test/sound', 'test/notify': 'local/test/sound' };
 const apiOrig = api;
 // eslint-disable-next-line no-func-assign
-api = function (method, url, body) {
+api = function (method, url, body, timeoutMs) {
   if (isClientMode() && LOCAL_EP[url]) url = LOCAL_EP[url];
-  return apiOrig(method, url, body);
+  return apiOrig(method, url, body, timeoutMs);
 };
 setInterval(() => { if (isClientMode() || !S.local) loadLocal(); }, 10000);
 

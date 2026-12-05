@@ -35,10 +35,21 @@ const alIcon = a => !a.active ? '✅' : a.severity === 'critical' ? (a.acked ? '
 const stDot = s => ({ down: 'down', work: 'work', warn: 'warn', ok: 'up' }[s] || '');
 
 // ---------------------------------------------------------------- helpers
-async function api(method, url, body) {
+async function api(method, url, body, timeoutMs) {
   const opt = { method, headers: { 'X-NetMonitor': '1' } };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
-  const r = await fetch('/api/' + url, opt);
+  // таймаут: без него зависший запрос (пропала связь с сервером) оставлял
+  // страницу на «Загрузка...» навсегда (1.0.58)
+  const ctl = new AbortController();
+  opt.signal = ctl.signal;
+  const tmo = timeoutMs || 20000;
+  const tm = setTimeout(() => ctl.abort(), tmo);
+  let r;
+  try { r = await fetch('/api/' + url, opt); }
+  catch (e) {
+    throw new Error(e && e.name === 'AbortError' ? 'сервер не отвечает (таймаут ' + Math.round(tmo / 1000) + ' с)' : ((e && e.message) || 'сеть недоступна'));
+  }
+  finally { clearTimeout(tm); }
   let data = null;
   try { data = await r.json(); } catch (e) { }
   if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
@@ -308,11 +319,16 @@ function renderShell() {
   if (staleUI) b.innerHTML = `<div class="banner"><span>⏳ Интерфейс этой вкладки (${esc(decodeURIComponent(uiTag[1]))}) устарел: сервер уже ${esc(st.version)}. Нажмите Ctrl+F5 (или F5), чтобы загрузить новый — часть страниц может не работать.</span></div>` + b.innerHTML;
   document.title = (active.length ? `(${active.length}) ` : '') + 'NetMonitor';
 }
-function setConn(ok) {
+function setConn(ok, err) {
   S.online = ok;
+  if (ok) { S.failN = 0; S.connDownAt = 0; S.lastConnErr = ''; }
+  else { S.lastConnErr = err || S.lastConnErr || 'нет ответа'; }
   const c = $('#conn');
+  if (!c) return;
   c.className = 'pill ' + (ok ? 'ok' : 'err');
   c.textContent = ok ? '● Служба работает' : '● Нет связи с программой';
+  const down = S.connDownAt ? ', ~' + Math.max(1, Math.round((Date.now() - S.connDownAt) / 1000)) + ' с' : '';
+  c.title = ok ? 'Опрос состояния каждые 3 с' : 'Последняя ошибка: ' + S.lastConnErr + '. Неудачных опросов подряд: ' + (S.failN || 0) + down;
 }
 
 // ---------------------------------------------------------------- unsaved changes
@@ -546,7 +562,7 @@ views.client = {
   async refresh(full) {
     let d;
     const g = S.gen;
-    try { d = await api('GET', 'clients/' + this.id); } catch (e) { if (g !== S.gen) return; setView(`<div class="empty">${esc(e.message)}<br><br><a href="#/">← К обзору</a></div>`); return; }
+    try { d = await api('GET', 'clients/' + this.id); } catch (e) { if (g !== S.gen) return; setView(`<div class="empty">${esc(e.message)}<br><br><button class="btn" id="retry-view">⟳ Повторить</button> &nbsp; <a href="#/">← К обзору</a></div>`); const rb = $('#retry-view'); if (rb) rb.onclick = () => this.refresh(true); return; }
     if (g !== S.gen) return;
     this.d = d;
     if (full || !$('#cl-live')) this.renderFull();
@@ -1867,7 +1883,7 @@ views.agent = {
   async refresh() {
     let d;
     const g = S.gen;
-    try { d = await api('GET', 'agents/' + this.id); } catch (e) { if (g !== S.gen) return; setView(`<div class="empty">${esc(e.message)}<br><br><a href="#/agents">← К агентам</a></div>`); return; }
+    try { d = await api('GET', 'agents/' + this.id); } catch (e) { if (g !== S.gen) return; setView(`<div class="empty">${esc(e.message)}<br><br><button class="btn" id="retry-view">⟳ Повторить</button> &nbsp; <a href="#/agents">← К агентам</a></div>`); const rb = $('#retry-view'); if (rb) rb.onclick = () => this.refresh(true); return; }
     if (g !== S.gen) return;
     const a = d.agent, r = a.report || {}, sm = d.summary;
     const cl = (S.st?.clients || []).find(c => c.id === a.clientId);
@@ -3819,7 +3835,15 @@ function route() {
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === navKey));
   $('main').scrollTop = 0;
   S.scrollAnchor = null;
-  views[v].mount(arg);
+  // ошибка открытия страницы не должна оставлять «Загрузка...» навсегда (1.0.58)
+  // (Promise.resolve().then — чтобы поймать и синхронный бросок mount)
+  const g = S.gen;
+  Promise.resolve().then(() => views[v].mount(arg)).catch(e => {
+    if (g !== S.gen) return;
+    setView(`<div class="empty">Не удалось открыть страницу: ${esc(e && e.message || String(e))}<br><br><button class="btn" id="retry-view">⟳ Повторить</button></div>`);
+    const rb = $('#retry-view');
+    if (rb) rb.onclick = () => { if (!S.dirty) route(); };
+  });
 }
 window.addEventListener('hashchange', route);
 
@@ -3925,9 +3949,10 @@ async function poll() {
   if (polling) return;
   polling = true;
   try {
-    const st = await api('GET', 'state');
+    const st = await api('GET', 'state', undefined, 10000);
     st.settings = st.settings || S.st?.settings;
     S.st = st;
+    if (S.offlineToast) { S.offlineToast = false; toast('Связь с сервером восстановлена'); }
     setConn(true);
     renderShell();
     if (!S.editing && S.view && views[S.view].refresh && S.view !== 'events' && S.view !== 'incidents' && $('#modal').classList.contains('hidden')) {
@@ -3936,7 +3961,12 @@ async function poll() {
       if (g !== S.gen) return;
     }
   } catch (e) {
-    setConn(false);
+    S.failN = (S.failN || 0) + 1;
+    if (S.failN === 1) S.connDownAt = Date.now();
+    if (S.failN >= 2) { // один потерянный пакет не превращает пилюлю в красную (1.0.58)
+      if (!S.offlineToast) { S.offlineToast = true; toast('Нет связи с сервером: ' + (e.message || e)); }
+      setConn(false, e.message);
+    }
   } finally { polling = false; }
 }
 
