@@ -213,6 +213,11 @@ var (
 	storageProvRe = regexp.MustCompile(`(?i)disk|ntfs|stor|sas|nvme|ahci|raid|megasas|perc|iastor|arcsas|hpsa|smartpqi`)
 	crashExeRe    = regexp.MustCompile(`(?i)\b(rphost|ragent|rmngr|ras|crserver|1cv8c?|1cv8s|sqlservr|postgres|kerio\w*|w3wp|httpd)\.exe`)
 	quotedRe      = regexp.MustCompile(`["«“]([^"»”]{2,80})["»”]`)
+	// Часть русских Windows печатает сообщение SCM без кавычек: «Служба X
+	// неожиданно завершилась/прервана…»; английский текст: «The X service
+	// terminated unexpectedly» (1.0.50).
+	svcNameRe   = regexp.MustCompile(`(?i)служба\s+(.+?)\s+неожиданно\s+(?:завершилась|завершена|прервана|прекратилась|прекращена)`)
+	svcNameEnRe = regexp.MustCompile(`(?i)the\s+(.+?)\s+service\s+terminated\s+unexpectedly`)
 )
 
 var eventRules = []eventRule{
@@ -259,6 +264,44 @@ var eventRules = []eventRule{
 		Match: func(e report.Event) bool {
 			return evIs(e, "System", []string{"volsnap"}, 25, 36)
 		}},
+}
+
+// svcNameFromMessage: имя упавшей службы из сообщения SCM 7031/7034 —
+// в кавычках или без них (1.0.50).
+func svcNameFromMessage(msg string) string {
+	if m := quotedRe.FindStringSubmatch(msg); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	if m := svcNameRe.FindStringSubmatch(msg); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	if m := svcNameEnRe.FindStringSubmatch(msg); m != nil {
+		return strings.TrimSpace(m[1])
+	}
+	return ""
+}
+
+// retitleSvcCrashLocked: алерты svc-crash, поднятые до 1.0.50 (имя службы не
+// извлеклось из сообщения без кавычек), получают имя в названии — из текста
+// последнего события, сохранённого в алерте. Идемпотентно: у алертов с именем
+// суффикс не совпадает с голым названием правила.
+func retitleSvcCrashLocked(a *App) {
+	for _, al := range a.alerts {
+		if !al.Active || !strings.Contains(al.Key, "evt:svc-crash:") {
+			continue
+		}
+		if !strings.HasSuffix(strings.ToLower(al.Title), "служба неожиданно завершилась") {
+			continue // имя уже в названии
+		}
+		n := svcNameFromMessage(al.Message)
+		if n == "" {
+			continue
+		}
+		al.Title += ": " + n
+		if in := a.findIncident(al.IncidentID); in != nil {
+			in.Title = al.Title
+		}
+	}
 }
 
 // matchEventRule returns the rule an event belongs to.
@@ -308,8 +351,8 @@ func eventTitle(ru *eventRule, evs []report.Event) string {
 	for _, e := range evs {
 		switch ru.Key {
 		case "svc-crash":
-			if m := quotedRe.FindStringSubmatch(e.Message); m != nil {
-				add(m[1])
+			if n := svcNameFromMessage(e.Message); n != "" {
+				add(n)
 			}
 		case "app-crash":
 			add(strings.ToLower(crashExeRe.FindString(e.Message)))
@@ -327,6 +370,7 @@ func eventTitle(ru *eventRule, evs []report.Event) string {
 // analyzeEventRulesLocked raises one-shot alerts for new important events,
 // one per rule. Events older than the cursor were handled before.
 func (a *App) analyzeEventRulesLocked(rec *AgentRec, s Settings, prefix, title string, now time.Time) {
+	retitleSvcCrashLocked(a) // старым алертам без имени службы добавить имя (1.0.50)
 	r := rec.Report
 	since := rec.RuleEventTime
 	if since.IsZero() { // first report or upgrade: do not dig up old history
@@ -349,7 +393,7 @@ func (a *App) analyzeEventRulesLocked(rec *AgentRec, s Settings, prefix, title s
 			continue
 		}
 		if ru.Key == "svc-crash" {
-			if m := quotedRe.FindStringSubmatch(e.Message); m != nil && matchIgnored(m[1], s.IgnoredServices) {
+			if n := svcNameFromMessage(e.Message); n != "" && matchIgnored(n, s.IgnoredServices) {
 				continue
 			}
 		}
