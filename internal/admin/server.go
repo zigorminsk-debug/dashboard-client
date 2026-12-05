@@ -203,6 +203,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiPause(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "regenkey" && m == "POST":
 		a.apiRegenKey(w, seg[1])
+	case len(seg) == 3 && seg[0] == "hosts" && seg[2] == "agent" && m == "POST":
+		a.apiHostAgent(w, r, seg[1])
 	case p == "check" && m == "POST":
 		var req struct {
 			ID string `json:"id"`
@@ -507,6 +509,9 @@ type agentSummary struct {
 	Problems   int       `json:"problems"`
 	Reboot     bool      `json:"pendingReboot"`
 	Source     string    `json:"source,omitempty"` // "zabbix" = data of a Zabbix agent
+	// CommandsEnabled: remote commands allowed (TLS agent, enabled in
+	// settings) — the fix buttons in alerts («🔑 Включить NLA») depend on it.
+	CommandsEnabled bool `json:"commandsEnabled,omitempty"`
 	// HostID is the monitored host of the client that is this same computer
 	// (agentHostLocked): the radar draws them as one node.
 	HostID string `json:"hostId,omitempty"`
@@ -696,6 +701,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	if r.Source == "" {
 		v.LogonUsers = logonUsers(r.Logons, time.Now())
 	}
+	v.CommandsEnabled = r.Report != nil && r.Report.CommandsEnabled
 	v.RelayPort, v.Relay = r.RelayPort, relayStateOf(r)
 	v.RelayGlobal = r.RelayPort > 0 && r.ViaGlobalKey
 	v.ConsoleSync, v.ConsoleLogins = a.consoleSyncLocked(r)

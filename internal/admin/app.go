@@ -57,6 +57,7 @@ type HostStatus struct {
 	Diag      string      `json:"diag,omitempty"`     // verdict of the diagnostics of the current outage
 	Zabbix    *ZabbixInfo `json:"zabbix,omitempty"`   // Zabbix agent polling (zabbix.go)
 	AgentFix  *AgentFix   `json:"agentFix,omitempty"` // «через агента»: agent to attach (agentfix.go)
+	AgentAlt  *AgentAlt   `json:"agentAlt,omitempty"` // «через агента»: закреплённый агент не на связи, а другой агент этого клиента на связи (agentfix.go)
 	HW        *HWInfo     `json:"hw,omitempty"`       // hardware polling (hardware.go)
 	Dev       *DevInfo    `json:"dev,omitempty"`      // UPS / printer over SNMP (devices.go)
 	zbxNext   time.Time

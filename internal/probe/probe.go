@@ -159,7 +159,11 @@ type Target struct {
 // the first successful probe), errs the failures as "name: error".
 func Run(ctx context.Context, t Target) (checks []Result, ok bool, ms float64, errs []string) {
 	ip := net.ParseIP(t.Address)
-	usePing := t.Ping || (len(t.Ports) == 0 && strings.TrimSpace(t.HTTPURL) == "")
+	// «Ping» выключен — значит, не пинговать, даже если других проверок нет
+	// (раньше пинг подменялся принудительно: узлы, где ICMP закрыт, падали с
+	// «превышен интервал ожидания», хотя пинг был выключен; узел без единой
+	// проверки считается доступным — подсказка в редакторе узла).
+	usePing := t.Ping
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	add := func(c Result) { mu.Lock(); checks = append(checks, c); mu.Unlock() }
