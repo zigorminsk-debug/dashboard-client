@@ -3095,6 +3095,7 @@ views.reports = {
 // rdpKv: статус удалённого рабочего стола из отчёта агента (1.0.51)
 function rdpKv(rdp) {
   if (!rdp) return '';
+  const kv = (k, v) => v ? `<div>${k}</div><div>${v}</div>` : ''; // как в соседних функциях: значение содержит разметку, esc не нужен (1.0.59)
   const port = rdp.port && rdp.port !== 3389 ? ':' + rdp.port : '';
   return kv('RDP', rdp.enabled ? `включён${port} · ${rdp.nla ? 'NLA ✓' : '<span style="color:var(--warn)">NLA выключен ⚠</span>'}` : `выключен${port}`);
 }
