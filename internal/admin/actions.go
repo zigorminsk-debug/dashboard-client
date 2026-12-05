@@ -342,6 +342,7 @@ var allowedCommands = map[string]string{
 	"av-on":           "Включить защиту антивируса (Defender)",
 	"av-update":       "Обновить базы антивируса (Defender)",
 	"av-scan":         "Быстрая проверка антивируса (Defender, фоном)",
+	"wol":             "Включить компьютер по сети (WOL)",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)

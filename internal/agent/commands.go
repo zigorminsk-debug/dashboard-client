@@ -2,9 +2,11 @@ package agent
 
 import (
 	"fmt"
+	"net"
 	"os"
 	"path/filepath"
 	"regexp"
+	"strconv"
 	"strings"
 	"time"
 
@@ -96,8 +98,96 @@ func execute(c report.Command, col *Collector) (string, error) {
 			col.ForceHeavy()
 		}
 		return "Данные будут обновлены в следующем отчёте", nil
+	case "wol": // «⏻ Включить (WOL)» из вкладки «Устройства» (1.0.51)
+		return wolSend(c.Arg)
 	}
 	return "", fmt.Errorf("неизвестная команда %q", c.Action)
+}
+
+// wolMACRe validates the MAC argument of the «wol» command: AA:BB:CC:DD:EE:FF,
+// AA-BB-CC-DD-EE-FF or AABBCCDDEEFF.
+var wolMACRe = regexp.MustCompile(`^(?:[0-9A-Fa-f]{2}[:-]){5}[0-9A-Fa-f]{2}$|^[0-9A-Fa-f]{12}$`)
+
+// normalizeMAC brings the MAC to the form AA:BB:CC:DD:EE:FF.
+func normalizeMAC(s string) (string, error) {
+	s = strings.TrimSpace(strings.ToUpper(s))
+	if !wolMACRe.MatchString(s) {
+		return "", fmt.Errorf("неверный MAC «%s»: нужен формат AA:BB:CC:DD:EE:FF", s)
+	}
+	s = strings.ReplaceAll(s, "-", "")
+	if len(s) == 12 {
+		var parts [6]string
+		for i := range parts {
+			parts[i] = s[i*2 : i*2+2]
+		}
+		s = strings.Join(parts[:], ":")
+	}
+	return s, nil
+}
+
+// wolSend sends the magic packet (Wake-on-LAN) to every local network of the
+// computer: a directed broadcast of each subnet plus 255.255.255.255, ports
+// 9 and 7 (1.0.51). Whether the computer woke up shows in the network scan
+// and in the monitoring.
+func wolSend(arg string) (string, error) {
+	mac, err := normalizeMAC(arg)
+	if err != nil {
+		return "", err
+	}
+	var b [102]byte
+	for i := 0; i < 6; i++ {
+		b[i] = 0xFF
+	}
+	var m [6]byte
+	for i, p := range strings.Split(mac, ":") {
+		v, _ := strconv.ParseUint(p, 16, 8)
+		m[i] = byte(v)
+	}
+	for i := 6; i < len(b); i += 6 {
+		copy(b[i:], m[:])
+	}
+	targets := []string{"255.255.255.255"}
+	if ifaces, err := net.Interfaces(); err == nil {
+		for _, ifc := range ifaces {
+			if ifc.Flags&net.FlagUp == 0 || ifc.Flags&net.FlagLoopback != 0 {
+				continue
+			}
+			addrs, _ := ifc.Addrs()
+			for _, ad := range addrs {
+				ipn, ok := ad.(*net.IPNet)
+				if !ok || ipn.IP.To4() == nil {
+					continue
+				}
+				ones, bits := ipn.Mask.Size()
+				if bits != 32 || ones < 1 || ones >= 31 {
+					continue
+				}
+				ip4 := ipn.IP.To4()
+				msk := net.CIDRMask(ones, 32)
+				bc := make(net.IP, 4)
+				for i := range ip4 {
+					bc[i] = ip4[i] | ^msk[i]
+				}
+				targets = append(targets, bc.String())
+			}
+		}
+	}
+	sent := 0
+	for _, t := range targets {
+		for _, port := range []string{"9", "7"} {
+			if c, err := net.DialTimeout("udp", t+":"+port, time.Second); err == nil {
+				c.SetWriteDeadline(time.Now().Add(time.Second))
+				if _, err := c.Write(b[:]); err == nil {
+					sent++
+				}
+				c.Close()
+			}
+		}
+	}
+	if sent == 0 {
+		return "", fmt.Errorf("пакет не отправлен ни в одну сеть. Проверьте, что на компьютере включён Wake-on-LAN (BIOS/UEFI и свойства сетевой карты)")
+	}
+	return fmt.Sprintf("Magic-пакет для %s отправлен (%d адресов: подсети и широковещательные порты 9/7). Компьютер просыпается обычно 5–20 секунд.", mac, sent), nil
 }
 
 // CleanDir removes files older than age inside dir (recursively) and empty

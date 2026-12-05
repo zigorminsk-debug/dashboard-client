@@ -1135,3 +1135,58 @@ func TestAvSigAlert(t *testing.T) {
 		t.Fatal("ruleCommands: av-update missing")
 	}
 }
+
+// WOL на вкладке «Устройства»: команда уходит агенту сети, который видел
+// устройство; без MAC и без агента на связи — отказ с объяснением (1.0.51).
+func TestLanWol(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	c := &Client{ID: "c1", Name: "Ромашка", AgentKey: "key1",
+		Hosts: []*Host{{ID: "r", Name: "Роутер", Kind: "router", Conn: "direct", Address: "93.84.1.2", Enabled: true}}}
+	a.data.Clients = append(a.data.Clients, c)
+	now := time.Now()
+	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "SRV-1C", ClientID: "c1", LastSeen: now, Report: &report.Report{CommandsEnabled: true}}
+	a.lan["c1"] = &LanState{Devices: []*LanDevice{
+		{Key: "00:11:22:33:44:55", IP: "192.168.1.50", MAC: "00:11:22:33:44:55", SeenBy: []string{"ag1"}},
+		{Key: "ip:192.168.1.60", IP: "192.168.1.60", SeenBy: []string{"ag1"}},
+	}}
+	a.mu.Unlock()
+	post := func(key string) string {
+		rec := httptest.NewRecorder()
+		a.apiLan(rec, httptest.NewRequest("POST", "/api/lan/c1/wol", strings.NewReader(`{"key":"`+key+`"}`)), []string{"lan", "c1", "wol"})
+		return rec.Body.String()
+	}
+	// без MAC
+	if out := post("ip:192.168.1.60"); !strings.Contains(out, "неизвестен MAC") {
+		t.Fatalf("no mac: %s", out)
+	}
+	// устройство не найдено
+	if out := post("unknown"); !strings.Contains(out, "не найдено") {
+		t.Fatalf("unknown: %s", out)
+	}
+	// успех: команда wol с MAC уходит агенту из SeenBy
+	if out := post("00:11:22:33:44:55"); !strings.Contains(out, `"via":"SRV-1C"`) || !strings.Contains(out, "00:11:22:33:44:55") {
+		t.Fatalf("ok: %s", out)
+	}
+	a.mu.Lock()
+	cmd := a.agents["ag1"].Commands[len(a.agents["ag1"].Commands)-1]
+	a.mu.Unlock()
+	if cmd.Action != "wol" || cmd.Arg != "00:11:22:33:44:55" {
+		t.Fatalf("queued: %s %s", cmd.Action, cmd.Arg)
+	}
+	// агент не на связи
+	a.mu.Lock()
+	a.agents["ag1"].LastSeen = now.Add(-2 * time.Hour)
+	a.mu.Unlock()
+	if out := post("00:11:22:33:44:55"); !strings.Contains(out, "нет агента") {
+		t.Fatalf("stale agent: %s", out)
+	}
+	// команды запрещены на агенте
+	a.mu.Lock()
+	a.agents["ag1"].LastSeen = now
+	a.agents["ag1"].Report.CommandsEnabled = false
+	a.mu.Unlock()
+	if out := post("00:11:22:33:44:55"); !strings.Contains(out, "нет агента") {
+		t.Fatalf("commands off: %s", out)
+	}
+}
