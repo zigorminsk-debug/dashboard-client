@@ -295,10 +295,17 @@ function renderShell() {
     hb.title = st.heartbeat?.error || 'Внешний контроль работы NetMonitor';
   }
   const b = $('#banner');
+  // код вкладки может остаться старым (SPA не перезагружается сама, а «О
+  // программе» показывает версию сервера и потому не доказывает обновление):
+  // сервер отдаёт index.html с версией в query у /app.js — сверяем при каждой
+  // отрисовке и просим Ctrl+F5, пока вкладка не обновится (1.0.57)
+  const uiTag = (document.querySelector('script[src^="/app.js"]')?.src || '').match(/v=([^&"']+)/);
+  const staleUI = !!uiTag && !!st.version && decodeURIComponent(uiTag[1]) !== String(st.version);
   if (crit.length) {
     b.innerHTML = `<div class="banner"><span>🔴 ${crit.length === 1 && alertTarget(crit[0]) ? `<a href="${esc(alertTarget(crit[0]).href)}" style="color:inherit;text-decoration:underline">${esc(crit[0].title)}</a>` : crit.length === 1 ? esc(crit[0].title) : 'Неподтверждённых сбоев: ' + crit.length}</span><span class="grow"></span>${st.soundOff ? '<span class="small">звук выключен в трее</span>' : ''}<a class="btn sm" href="#/alerts">Подробнее</a><button class="btn sm" id="ack-all">Подтвердить все</button></div>`;
     $('#ack-all').onclick = async () => { if (await confirmBox(`Подтвердить все тревоги (${active.filter(a => !a.acked).length})? Сирена и эскалация по ним остановятся.`, 'Подтвердить все')) act(() => api('POST', 'ack', { id: '' }), 'Тревоги подтверждены').then(poll); };
   } else b.innerHTML = '';
+  if (staleUI) b.innerHTML = `<div class="banner"><span>⏳ Интерфейс этой вкладки (${esc(decodeURIComponent(uiTag[1]))}) устарел: сервер уже ${esc(st.version)}. Нажмите Ctrl+F5 (или F5), чтобы загрузить новый — часть страниц может не работать.</span></div>` + b.innerHTML;
   document.title = (active.length ? `(${active.length}) ` : '') + 'NetMonitor';
 }
 function setConn(ok) {
@@ -3938,6 +3945,7 @@ async function init() {
   if (localStorage.getItem('nm-theme') === 'light') document.body.classList.add('light');
   $('#theme-btn').onclick = () => { document.body.classList.toggle('light'); localStorage.setItem('nm-theme', document.body.classList.contains('light') ? 'light' : 'dark'); };
   try { S.st = await api('GET', 'state'); S.st.settings = await api('GET', 'settings').catch(() => ({})); setConn(true); renderShell(); } catch (e) { setConn(false); }
+
   try { S.dsort = localStorage.getItem('nm-dsort') || 'state'; } catch (e) { }
   route();
   watchScroll();

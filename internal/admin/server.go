@@ -88,7 +88,24 @@ func (a *App) guiHandler() http.Handler {
 		w.Header().Set("Content-Type", "image/png")
 		w.Write(favicon)
 	})
-	mux.Handle("/", files)
+	mux.HandleFunc("/", func(w http.ResponseWriter, r *http.Request) {
+		// index.html отдаётся с версией в query у /app.js: вкладка панели может
+		// остаться со старым кодом (SPA не перезагружается сама) — app.js
+		// сравнивает эту версию с версией сервера и просит Ctrl+F5 (1.0.57).
+		if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+			files.ServeHTTP(w, r)
+			return
+		}
+		b, err := fs.ReadFile(webFS, "web/index.html")
+		if err != nil {
+			http.Error(w, "нет интерфейса", 500)
+			return
+		}
+		html := strings.Replace(string(b), `<script src="/app.js"></script>`,
+			`<script src="/app.js?v=`+version.Version+`"></script>`, 1)
+		w.Header().Set("Content-Type", "text/html; charset=utf-8")
+		w.Write([]byte(html))
+	})
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		securityHeaders(w, "'self'")
