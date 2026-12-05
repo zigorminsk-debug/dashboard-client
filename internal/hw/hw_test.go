@@ -82,7 +82,7 @@ func soap(body string) string {
 	return `<?xml version="1.0"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/"><soapenv:Body>` + body + `</soapenv:Body></soapenv:Envelope>`
 }
 
-func fakeESXi(t *testing.T, props string, calls *[]string) *httptest.Server {
+func fakeESXi(t *testing.T, props string, calls *[]string, lm ...string) *httptest.Server {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/sdk/vimServiceVersions.xml" {
 			io.WriteString(w, `<namespaces version="1.0"><namespace><name>urn:vim25</name><version>7.0.3.0</version><priorVersions><version>6.7</version></priorVersions></namespace></namespaces>`)
@@ -107,7 +107,7 @@ func fakeESXi(t *testing.T, props string, calls *[]string) *httptest.Server {
 		}
 		switch op {
 		case "RetrieveServiceContent":
-			io.WriteString(w, soap(`<RetrieveServiceContentResponse xmlns="urn:vim25"><returnval><rootFolder type="Folder">ha-folder-root</rootFolder><propertyCollector type="PropertyCollector">ha-property-collector</propertyCollector><viewManager type="ViewManager">ViewManager</viewManager><about><fullName>VMware ESXi 7.0.3 build-21930508</fullName><apiType>HostAgent</apiType></about><sessionManager type="SessionManager">ha-sessionmgr</sessionManager></returnval></RetrieveServiceContentResponse>`))
+			io.WriteString(w, soap(`<RetrieveServiceContentResponse xmlns="urn:vim25"><returnval><rootFolder type="Folder">ha-folder-root</rootFolder><propertyCollector type="PropertyCollector">ha-property-collector</propertyCollector><viewManager type="ViewManager">ViewManager</viewManager><about><fullName>VMware ESXi 7.0.3 build-21930508</fullName><apiType>HostAgent</apiType></about><sessionManager type="SessionManager">ha-sessionmgr</sessionManager><licenseManager type="LicenseManager">ha-lm</licenseManager></returnval></RetrieveServiceContentResponse>`))
 		case "Login":
 			if !strings.Contains(body, "<userName>monitor</userName>") || !strings.Contains(body, "<password>p&amp;ss</password>") {
 				w.WriteHeader(500)
@@ -122,6 +122,14 @@ func fakeESXi(t *testing.T, props string, calls *[]string) *httptest.Server {
 			}
 			io.WriteString(w, soap(`<CreateContainerViewResponse xmlns="urn:vim25"><returnval type="ContainerView">session[52]view</returnval></CreateContainerViewResponse>`))
 		case "RetrieveProperties":
+			if strings.Contains(body, "<type>LicenseManager</type>") {
+				if len(lm) > 0 && lm[0] != "" {
+					io.WriteString(w, lm[0])
+				} else {
+					io.WriteString(w, soap(`<RetrievePropertiesResponse xmlns="urn:vim25"/>`))
+				}
+				return
+			}
 			if !strings.Contains(body, `<obj type="ContainerView">session[52]view</obj>`) || !strings.Contains(body, "<pathSet>runtime.healthSystemRuntime</pathSet>") {
 				t.Errorf("RetrieveProperties body: %s", body)
 			}
@@ -569,5 +577,42 @@ func TestDiscover(t *testing.T) {
 	n, _ := strconv.Atoi(ps)
 	if f := discover(ctx, "127.0.0.1", n); f != nil {
 		t.Fatalf("closed port: %+v", f)
+	}
+}
+
+// parseESXiLicenses: постоянный ключ (имя из labels ProductName) и пробный
+// режим с датой окончания; прошедшая дата пропускается.
+func TestESXiLicense(t *testing.T) {
+	lm := soap(`<RetrievePropertiesResponse xmlns="urn:vim25"><returnval><obj type="LicenseManager">ha-lm</obj>
+ <propSet><name>licenses</name><val xsi:type="ArrayOfLicenseManagerLicenseInfo"><LicenseManagerLicenseInfo><licenseKey>JM4XA-0XK2L-08J3U-1Y2AH-2PK0H</licenseKey><nameKey>prod_esxi</nameKey><labels><Label><key>ProductName</key><value>VMware ESXi 8.0 Standard</value></Label></labels></LicenseManagerLicenseInfo></val></propSet>
+ <propSet><name>evaluation</name><val xsi:type="LicenseEvaluationInfo"><expirationDate>2027-01-15T00:00:00.000000Z</expirationDate><key>eval</key><licenseState>licensingOk</licenseState></val></propSet>
+</returnval><returnval><obj type="LicenseManager">ha-lm</obj>
+ <propSet><name>evaluation</name><val xsi:type="LicenseEvaluationInfo"><expirationDate>2020-01-01T00:00:00Z</expirationDate><key>eval</key></val></propSet>
+</returnval></RetrievePropertiesResponse>`)
+	var calls []string
+	srv := fakeESXi(t, esxiProps, &calls, lm)
+	hw, err := Collect(ctxT(t), Target{Kind: KindESXi, Address: addrOf(srv), User: "monitor", Password: "p&ss"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hw.Licenses) != 2 {
+		t.Fatalf("licenses: %+v", hw.Licenses)
+	}
+	lic, ev := hw.Licenses[0], hw.Licenses[1]
+	if lic.Eval || lic.Name != "VMware ESXi 8.0 Standard" || lic.Key != "JM4XA-0XK2L-08J3U-1Y2AH-2PK0H" {
+		t.Fatalf("license: %+v", lic)
+	}
+	if !ev.Eval || ev.Expires.Year() != 2027 || ev.Expires.Month() != 1 || ev.Expires.Day() != 15 {
+		t.Fatalf("evaluation: %+v", ev)
+	}
+	// без LicenseManager в ответе — сбор продолжается, лицензий нет
+	var calls2 []string
+	srv2 := fakeESXi(t, esxiProps, &calls2)
+	hw2, err := Collect(ctxT(t), Target{Kind: KindESXi, Address: addrOf(srv2), User: "monitor", Password: "p&ss"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(hw2.Licenses) != 0 {
+		t.Fatalf("no-lm licenses: %+v", hw2.Licenses)
 	}
 }

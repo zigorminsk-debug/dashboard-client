@@ -846,3 +846,91 @@ func TestCheckThroughNamedAdapter(t *testing.T) {
 		t.Fatalf("check through %s failed: %+v", ad.Name, res)
 	}
 }
+
+// Пробный режим ESXi (п.12): опрос оборудования принёс лицензию с датой —
+// запись в expiry, тревога по порогу, строка в календаре «Сроки»; лицензия
+// продлена (дата сменилась) — тревога пересчитана; опрос перестал присылать —
+// чистка убирает запись и закрывает тревогу.
+func TestEsxiLicenseToExpiry(t *testing.T) {
+	a := newTestApp(t)
+	c := &Client{ID: "c1", Name: "Домина"}
+	a.data.Clients = []*Client{c}
+	x := &report.Hardware{Licenses: []report.HWLicense{
+		{Name: "VMware ESXi 8.0 Standard", Key: "JM4XA-2PK0H"},
+		{Name: "Evaluation Mode", Key: "eval", Eval: true, Expires: time.Now().AddDate(0, 0, 20).UTC()},
+	}}
+	rec := &AgentRec{ID: "hw1", Hostname: "SRV-HV01", ClientID: "c1", Source: "hardware"}
+	a.agents["hw1"] = rec
+	rec.Report = hwReport(x) // как после applyHWLocked
+
+	a.mu.Lock()
+	a.esxiLicenseMergeLocked(c, rec, x, time.Now())
+	st := a.expiry["esxi|c1|hw1"]
+	var al *Alert
+	for _, z := range a.alerts {
+		if z.Key == "esxi:c1:srv-hv01:30" {
+			al = z
+		}
+	}
+	a.mu.Unlock()
+	if st.Kind != "esxi" || st.Target != "SRV-HV01" || st.DaysLeft < 19 || st.DaysLeft > 20 {
+		t.Fatalf("expiry: %+v", st)
+	}
+	if al == nil || !al.Active || al.Severity != "warning" || !strings.Contains(al.Title, "Пробная лицензия ESXi SRV-HV01") {
+		t.Fatalf("alert: %+v", al)
+	}
+	a.mu.Lock()
+	cal := a.calendarLocked("c1", time.Now())
+	a.mu.Unlock()
+	var item *CalendarItem
+	for i := range cal {
+		if cal[i].Title == "SRV-HV01" && cal[i].Kind == "esxi" {
+			item = &cal[i]
+		}
+	}
+	if item == nil || item.KindName != "Пробная лицензия ESXi" {
+		t.Fatalf("calendar: %+v", item)
+	}
+
+	// чистка: лицензия есть в отчёте — runExpiryChecks не выбрасывает запись
+	a.runExpiryChecks(true)
+	a.mu.Lock()
+	_, ok := a.expiry["esxi|c1|hw1"]
+	a.mu.Unlock()
+	if !ok {
+		t.Fatal("esxi license pruned while reported")
+	}
+
+	// опрос перестал присылать пробный режим — запись и тревога ушли
+	rec.Report = hwReport(&report.Hardware{Licenses: []report.HWLicense{{Name: "VMware ESXi 8.0 Standard", Key: "JM4XA-2PK0H"}}})
+	a.runExpiryChecks(true)
+	a.mu.Lock()
+	_, ok = a.expiry["esxi|c1|hw1"]
+	for _, z := range a.alerts {
+		if z.Key == "esxi:c1:srv-hv01:30" && z.Active {
+			a.mu.Unlock()
+			t.Fatal("esxi alert still active after license removal")
+		}
+	}
+	a.mu.Unlock()
+	if ok {
+		t.Fatal("esxi entry kept after removal")
+	}
+
+	// клиент на обслуживании: новая тревога не поднимается
+	a.agents["hw1"].Report = nil
+	x.Licenses[1].Expires = time.Now().AddDate(0, 0, 20).UTC()
+	c.Paused = true
+	a.mu.Lock()
+	a.esxiLicenseMergeLocked(c, rec, x, time.Now())
+	a.mu.Unlock()
+	a.runExpiryChecks(true)
+	a.mu.Lock()
+	for _, z := range a.alerts {
+		if z.Key == "esxi:c1:srv-hv01:14" && z.Active {
+			a.mu.Unlock()
+			t.Fatal("paused client raised esxi alert")
+		}
+	}
+	a.mu.Unlock()
+}

@@ -25,6 +25,9 @@ type Hardware struct {
 	Sensors     []HWSensor     `json:"sensors,omitempty"`
 	Datastores  []HWDatastore  `json:"datastores,omitempty"`
 	VMs         []HWVM         `json:"vms,omitempty"`
+	// Licenses: лицензии и пробный режим ESXi (vSphere LicenseManager,
+	// 1.0.50): пробный режим с датой окончания уходит в «Сроки».
+	Licenses []HWLicense `json:"licenses,omitempty"`
 	// Notes explain missing data («ESXi does not report the RAID: no CIM
 	// provider of the vendor …»).
 	Notes []string `json:"notes,omitempty"`
@@ -119,4 +122,14 @@ type HWProbe struct {
 	Password string `json:"password"`
 	Pin      string `json:"pin,omitempty"`
 	Every    int    `json:"every,omitempty"` // seconds between polls
+}
+
+// HWLicense — лицензия ESXi/vCenter из vSphere LicenseManager: постоянный ключ
+// (Eval=false, срока нет) или пробный режим с датой окончания (Eval=true,
+// обычно 60 дней с установки).
+type HWLicense struct {
+	Name    string    `json:"name,omitempty"`
+	Key     string    `json:"key,omitempty"`
+	Eval    bool      `json:"eval,omitempty"`
+	Expires time.Time `json:"expires,omitempty"`
 }

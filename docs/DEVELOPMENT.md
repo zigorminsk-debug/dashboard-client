@@ -883,6 +883,22 @@ README, `docs/SECURITY-FINDINGS.md`):
       (`rulesBlock`/`ruleEdit`/`ruleRow`, каталог RULE_ACTIONS в app.js). Тесты `TestRuleFires` (срабатывание,
       перезарядка, эскалация, несовпадение, выключенное), `TestRuleNoAgent` (нет команд, paused),
       `TestRuleValidateAndAPI` (валидация, CRUD, view 403).
+- [x] Лицензия ESXi → «Сроки» (пункт 12 плана; `hw/esxi.go`, `admin/hardware.go`, `admin/certs.go`):
+      `collectESXi` делает отдельный запрос RetrieveProperties к LicenseManager (`<all>true</all>` —
+      лицензии и evaluation; ошибки не мешают основному сбору), `parseESXiLicenses` разбирает
+      `LicenseManagerLicenseInfo` (имя из labels ProductName, иначе nameKey) и `LicenseEvaluationInfo`
+      (пробный режим; дата в прошлом пропускается — сервер уже лицензирован или остановлен) →
+      `report.Hardware.Licenses []HWLicense` (Name, Key, Eval, Expires). `applyHWLocked` зовёт
+      `esxiLicenseMergeLocked`: пробный режим → `a.expiry` kind "esxi" (`esxi|<client>|<agent>`,
+      Target — имя узла, Source "esxi"), попадает в карточку «Сертификаты и домены» (🔑 ESXi в
+      expiryCard) и календарь «Сроки» (`KindName` «Пробная лицензия ESXi»), ступени тревог — те же
+      (`expiryAlertLocked`, what «Пробная лицензия ESXi <узел>»); дата сменилась — тревога
+      пересчитана, запись исчезла из отчёта — чистка в `runExpiryChecks` (keep по Hardware.Licenses
+      hardware-агентов) убирает её и закрывает тревогу; в режиме обслуживания тревоги не поднимаются.
+      Постоянные лицензии — без срока, только в карточке оборудования (hwAgentPage «Лицензии: …»).
+      Тесты `TestESXiLicense` (подменный LicenseManager: ключ с ProductName, evaluation, прошедшая
+      дата; без licenseManager сбор продолжается), `TestEsxiLicenseToExpiry` (merge, тревога,
+      календарь, чистка, paused).
 - [x] Внешнее сканирование портов (пункт 8 плана; `admin/portscan.go`): NetMonitor сам проверяет, какие
       клиента с самым старым результатом (старше 7 дней, `extScanEvery`; paused и клиенты без внешнего IP
       пропускаются). Карточка «🔓 Внешние порты» (`extPortsCard` в app.js, под «Сертификатами и доменами»):
@@ -928,7 +944,7 @@ README, `docs/SECURITY-FINDINGS.md`):
 - [x] 4. История входов. - [x] 5. Сообщение пользователям. - [x] 6. Кнопка «Позвать администратора».
 - [x] 7. Учёт времени и акт (см. ниже). - [x] 8. Внешнее сканирование портов (см. ниже).
 - [x] 9. Проверки домена (см. ниже). - [x] 10. Сертификаты в хранилищах Windows → «Сроки» (см. ниже).
-- [x] 11. Автодействия по правилам (см. ниже). - [ ] 12. Лицензия ESXi → «Сроки».
+- [x] 11. Автодействия по правилам (см. ниже). - [x] 12. Лицензия ESXi → «Сроки» (см. ниже).
 
 - [ ] Проверить на реальном главном агенте: ярлыки у администратора (меню «Пуск» и рабочий стол, в том числе
       перенаправленный в OneDrive), их нет у обычного пользователя, общий ярлык 1.0.43 исчез; записи в agent.log.
