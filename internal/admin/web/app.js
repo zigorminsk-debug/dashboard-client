@@ -1849,7 +1849,7 @@ views.agent = {
         <div>
           ${sessCard(r, a, sm)}
           ${logonsCard(r, sm)}
-          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
+          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${rdpKv(r.rdp)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
@@ -2984,6 +2984,12 @@ views.reports = {
 };
 
 // support of the agent's Windows (modernize.go) — a row of «Система»
+// rdpKv: статус удалённого рабочего стола из отчёта агента (1.0.51)
+function rdpKv(rdp) {
+  if (!rdp) return '';
+  const port = rdp.port && rdp.port !== 3389 ? ':' + rdp.port : '';
+  return kv('RDP', rdp.enabled ? `включён${port} · ${rdp.nla ? 'NLA ✓' : '<span style="color:var(--warn)">NLA выключен ⚠</span>'}` : `выключен${port}`);
+}
 function osLifeKv(o) {
   if (!o) return '';
   const d = o.end ? new Date(o.end + 'T00:00').toLocaleDateString('ru-RU') : '';
@@ -2992,7 +2998,7 @@ function osLifeKv(o) {
 }
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям' };
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;
 // msgModal: the on-screen message for the users of one agent (💬 on the agent
@@ -3149,6 +3155,8 @@ function agentExtras(a, r, verdicts) {
         <button class="btn sm" data-cmd="refresh" title="Агент сразу соберёт полные данные (диски, службы, бэкапы, обновления) и пришлёт их со следующим отчётом">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns" title="Очистить кэш DNS на сервере (ipconfig /flushdns) — если сервер «не видит» сайт или компьютер после смены адреса">Сброс DNS</button>
         ${verLess(r.agentVersion || '', '1.0.12') ? '' : `<button class="btn sm${agentOld(r.agentVersion) ? ' primary' : ''}" data-cmd="update-agent" title="Агент сразу проверит GitHub и, если есть новая версия, обновится и перезапустится">⬆ Обновить агент${agentOld(r.agentVersion) ? ' до ' + esc(S.st.version) : ''}</button>`}
         <button class="btn sm" data-cmd="clean-temp" title="Удалить временные файлы старше суток из папок TEMP Windows и пользователей — освобождает место на диске C:">🧹 Очистить TEMP (старше суток)</button>
+        ${r.rdp && !r.rdp.enabled ? `<button class="btn sm" data-cmd="rdp-on" title="Включить удалённый рабочий стол (fDenyTSConnections=0) и правила брандмауэра «Удалённый рабочий стол»">🖥 Включить RDP</button>` : ''}
+        ${r.rdp && !r.rdp.nla ? `<button class="btn sm" data-cmd="rdp-nla-on" title="Включить проверку учётных данных на уровне сети (NLA) в RDP: подбор пароля станет невозможен до входа. Старые клиенты (Windows XP/7 без обновлений) подключаться не смогут">🔑 Включить NLA в RDP</button>` : ''}
         ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>

@@ -29,6 +29,30 @@ func serviceAction(action, name string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// rdpOn включает удалённый рабочий стол и правила брандмауэра
+// «Удалённый рабочий стол» (внутренние имена правил одинаковы в Windows
+// любого языка) (1.0.51).
+func rdpOn() (string, error) {
+	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 0 -Type DWord
+$fw = 'правила брандмауэра уже настроены'
+try { Enable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMode-In-UDP -ErrorAction Stop; $fw = 'правила брандмауэра включены' } catch {}
+Write-Output ('Удалённый рабочий стол включён (' + $fw + '). Проверьте подключение с этого компьютера.')`
+	out, err := runPowerShell(script, 3*time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
+// rdpNLAOn включает проверку учётных данных на уровне сети (NLA) в RDP —
+// подбор паролей становится невозможен до входа (1.0.51).
+func rdpNLAOn() (string, error) {
+	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication -Value 1 -Type DWord
+$v = (Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp').UserAuthentication
+Write-Output ('NLA включён (UserAuthentication=' + $v + '). Открытые RDP-сеансы продолжают работать; старые клиенты (Windows XP/7 без обновлений) подключаться не смогут.')`
+	out, err := runPowerShell(script, 3*time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
 func sysExe(name string) string {
 	p := filepath.Join(os.Getenv("SystemRoot"), "System32", name)
 	if _, err := os.Stat(p); err == nil {
@@ -47,7 +71,6 @@ func runHidden(timeout time.Duration, exe string, args ...string) (string, error
 	out, err := cmd.CombinedOutput()
 	return string(fixEncoding(out)), err // console tools print in the OEM code page
 }
-
 
 func reboot(cancel bool) (string, error) {
 	if cancel {

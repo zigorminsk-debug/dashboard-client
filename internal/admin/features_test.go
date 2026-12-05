@@ -1013,3 +1013,59 @@ func TestCertLocalOff(t *testing.T) {
 		t.Fatal("alert of the skipped local target still active")
 	}
 }
+
+// Тревога «RDP без NLA»: поднимается при включённом RDP и выключенном NLA,
+// снимается, когда NLA включён; при выключенном RDP тревоги нет (1.0.51).
+func TestRdpNlaAlert(t *testing.T) {
+	a := newTestApp(t)
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1C", ClientID: "c1",
+		Report: &report.Report{Hostname: "SRV-1C", RDP: &report.RdpStatus{Enabled: true, NLA: false, Port: 3389}}}
+	a.agents["ag1"] = rec
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	var al *Alert
+	for _, x := range a.alerts {
+		if strings.HasSuffix(x.Key, "rdp-nla") && x.Active {
+			al = x
+		}
+	}
+	a.mu.Unlock()
+	if al == nil || !strings.Contains(al.Title, "RDP без NLA") || !strings.Contains(al.Message, "Включить NLA") {
+		t.Fatalf("rdp-nla alert: %+v", al)
+	}
+	// NLA включён — тревога уходит
+	rec.Report.RDP.NLA = true
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	active := false
+	for _, x := range a.alerts {
+		if strings.HasSuffix(x.Key, "rdp-nla") && x.Active {
+			active = true
+		}
+	}
+	a.mu.Unlock()
+	if active {
+		t.Fatal("alert must be resolved after NLA on")
+	}
+	// RDP выключен — тревоги нет
+	rec.Report.RDP.NLA = false
+	rec.Report.RDP.Enabled = false
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	n := 0
+	for _, x := range a.alerts {
+		if strings.HasSuffix(x.Key, "rdp-nla") && x.Active {
+			n++
+		}
+	}
+	a.mu.Unlock()
+	if n != 0 {
+		t.Fatal("no alert when RDP is disabled")
+	}
+	// команды доступны и на странице, и очереди (allowedCommands)
+	for _, act := range []string{"rdp-on", "rdp-nla-on"} {
+		if _, ok := allowedCommands[act]; !ok {
+			t.Fatalf("allowedCommands: %s missing", act)
+		}
+	}
+}

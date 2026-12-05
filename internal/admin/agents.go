@@ -497,6 +497,10 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	if r.Antivirus != nil && r.Antivirus.Name != "" && (!r.Antivirus.Enabled || !r.Antivirus.RealTime) {
 		raise("av", "warning", "антивирус выключен", r.Antivirus.Name+": защита в реальном времени отключена")
 	}
+	if r.RDP != nil && r.RDP.Enabled && !r.RDP.NLA {
+		raise("rdp-nla", "warning", "RDP без NLA",
+			"На компьютере включён удалённый рабочий стол, но NLA выключен: к окну входа можно обратиться подбором пароля ещё до сеанса. Включить: страница агента → «Удалённые действия» → «🔑 Включить NLA в RDP».")
+	}
 	analyzeHardwareLocked(r, s, raise)
 	analyzeAgentUPS(r, raise, func(kind string) time.Time {
 		for _, al := range a.alerts {

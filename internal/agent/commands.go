@@ -61,6 +61,10 @@ func execute(c report.Command, col *Collector) (string, error) {
 		return reboot(true)
 	case "flush-dns":
 		return flushDNS()
+	case "rdp-on":
+		return rdpOn()
+	case "rdp-nla-on":
+		return rdpNLAOn()
 	case "wu-scan", "wu-install", "wu-cancel":
 		m := wuMon
 		if m == nil {

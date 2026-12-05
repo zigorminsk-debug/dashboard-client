@@ -79,6 +79,13 @@ type Antivirus struct {
 	SigAgeDay int    `json:"sigAgeDays"`
 }
 
+// RdpStatus describes the remote desktop of the machine (1.0.51).
+type RdpStatus struct {
+	Enabled bool `json:"enabled"`
+	NLA     bool `json:"nla"`
+	Port    int  `json:"port,omitempty"` // 0 — стандартный 3389
+}
+
 // Report is the full snapshot sent by the agent.
 type Report struct {
 	AgentVersion string `json:"agentVersion"`
@@ -111,6 +118,7 @@ type Report struct {
 	RadminIP      string     `json:"radminIp,omitempty"`
 	VPNs          []VPNAddr  `json:"vpns,omitempty"` // VPN adapters of the server
 	Antivirus     *Antivirus `json:"antivirus,omitempty"`
+	RDP           *RdpStatus `json:"rdp,omitempty"`
 	TopProcs      []Process  `json:"topProcs"`
 	Temps         []float64  `json:"temps,omitempty"`
 	CollectedAt   time.Time  `json:"collectedAt"`

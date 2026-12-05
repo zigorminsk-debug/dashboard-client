@@ -954,6 +954,18 @@ README, `docs/SECURITY-FINDINGS.md`):
       события; идемпотентно (по суффиксу голого названия правила «служба неожиданно завершилась»),
       обновляет и связанный инцидент. Тесты `TestSvcNameFromMessage` (6 вариантов сообщений + eventTitle),
       `TestRetitleSvcCrash` (ретайтл, идемпотентность, алерт с именем не трогается).
+- [x] RDP-пакет (1.0.51): агент в полном отчёте присылает статус удалённого рабочего стола
+      (`Report.RDP {Enabled, NLA, Port}`; collect_windows.go: реестр `Terminal Server`
+      `fDenyTSConnections` + `RDP-Tcp` `UserAuthentication`/`PortNumber`, через heavyData в collect.go).
+      Тревога «RDP без NLA» (agents.go, raise `rdp-nla`, предупреждение) — когда RDP включён, а NLA
+      выключен; снимается сама при включении NLA; RDP выключен — тревоги нет. Команды `rdp-on`
+      (fDenyTSConnections=0 + `Enable-NetFirewallRule RemoteDesktop-UserMode-In-TCP/-UDP`, имя правила
+      не зависит от языка) и `rdp-nla-on` (UserAuthentication=1) — allowedCommands, выполняются в
+      commands_windows.go через runPowerShell; в ruleCommands (автодействия) сознательно не добавлены.
+      UI: строка «RDP» в «Системе» страницы агента (`rdpKv` в app.js), кнопки «🖥 Включить RDP» /
+      «🔑 Включить NLA в RDP» в «Удалённых действиях» — только когда из отчёта видно проблему; заголовки
+      в CMD_TITLES. Тест `TestRdpNlaAlert` (тревога, снятие, нет при выключенном RDP, allowedCommands);
+      jsdom-проверка rdpKv и кнопок.
 
 План владельца «Делай всё по порядку» (12 пунктов, 2026-12-04) — **выполнен полностью**: пункты 1–6 — в
 релизах 1.0.44–1.0.49, пункты 7–12 — в PR #50 (1.0.50, коммиты 6c12cf9, 5244be9, 622b4f3, d37b3ce, e8a92aa).

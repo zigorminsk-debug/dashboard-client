@@ -337,6 +337,8 @@ var allowedCommands = map[string]string{
 	"wu-cancel":       "Отмена установки обновлений Windows",
 	"sw-scan":         "Опись установленных программ",
 	"msg":             "Сообщение пользователям на экран",
+	"rdp-on":          "Включить удалённый рабочий стол (RDP)",
+	"rdp-nla-on":      "Включить проверку NLA в RDP",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
