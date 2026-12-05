@@ -1013,3 +1013,180 @@ func TestCertLocalOff(t *testing.T) {
 		t.Fatal("alert of the skipped local target still active")
 	}
 }
+
+// Тревога «RDP без NLA»: поднимается при включённом RDP и выключенном NLA,
+// снимается, когда NLA включён; при выключенном RDP тревоги нет (1.0.51).
+func TestRdpNlaAlert(t *testing.T) {
+	a := newTestApp(t)
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1C", ClientID: "c1",
+		Report: &report.Report{Hostname: "SRV-1C", RDP: &report.RdpStatus{Enabled: true, NLA: false, Port: 3389}}}
+	a.agents["ag1"] = rec
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	var al *Alert
+	for _, x := range a.alerts {
+		if strings.HasSuffix(x.Key, "rdp-nla") && x.Active {
+			al = x
+		}
+	}
+	a.mu.Unlock()
+	if al == nil || !strings.Contains(al.Title, "RDP без NLA") || !strings.Contains(al.Message, "Включить NLA") {
+		t.Fatalf("rdp-nla alert: %+v", al)
+	}
+	// NLA включён — тревога уходит
+	rec.Report.RDP.NLA = true
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	active := false
+	for _, x := range a.alerts {
+		if strings.HasSuffix(x.Key, "rdp-nla") && x.Active {
+			active = true
+		}
+	}
+	a.mu.Unlock()
+	if active {
+		t.Fatal("alert must be resolved after NLA on")
+	}
+	// RDP выключен — тревоги нет
+	rec.Report.RDP.NLA = false
+	rec.Report.RDP.Enabled = false
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	n := 0
+	for _, x := range a.alerts {
+		if strings.HasSuffix(x.Key, "rdp-nla") && x.Active {
+			n++
+		}
+	}
+	a.mu.Unlock()
+	if n != 0 {
+		t.Fatal("no alert when RDP is disabled")
+	}
+	// команды доступны и на странице, и очереди (allowedCommands)
+	for _, act := range []string{"rdp-on", "rdp-nla-on"} {
+		if _, ok := allowedCommands[act]; !ok {
+			t.Fatalf("allowedCommands: %s missing", act)
+		}
+	}
+}
+
+// Тревога «базы антивируса устарели»: работающая защита + возраст баз больше
+// порога; 0 — проверка выключена; при выключенной защите остаётся только
+// тревога «антивирус выключен» (1.0.51).
+func TestAvSigAlert(t *testing.T) {
+	a := newTestApp(t)
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1C", ClientID: "c1",
+		Report: &report.Report{Hostname: "SRV-1C", Antivirus: &report.Antivirus{Name: "Microsoft Defender", Enabled: true, RealTime: true, SigAgeDay: 20}}}
+	a.agents["ag1"] = rec
+	find := func() (sig, av bool) {
+		for _, x := range a.alerts {
+			if !x.Active {
+				continue
+			}
+			if strings.HasSuffix(x.Key, "av-sig") {
+				sig = true
+			}
+			if strings.HasSuffix(x.Key, "av") && !strings.HasSuffix(x.Key, "av-sig") {
+				av = true
+			}
+		}
+		return
+	}
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	sig, av := find()
+	a.mu.Unlock()
+	if !sig || av {
+		t.Fatalf("sig age 20: av-sig=%v av=%v", sig, av)
+	}
+	rec.Report.Antivirus.SigAgeDay = 3
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	sig, _ = find()
+	a.mu.Unlock()
+	if sig {
+		t.Fatal("sig age 3: alert must be resolved")
+	}
+	a.data.Settings.AVSigAgeDays = 0
+	rec.Report.Antivirus.SigAgeDay = 40
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	sig, _ = find()
+	// защита выключена + базы старые: только «антивирус выключен»
+	a.data.Settings.AVSigAgeDays = 14
+	rec.Report.Antivirus.SigAgeDay = 20
+	rec.Report.Antivirus.Enabled = false
+	rec.Report.Antivirus.RealTime = false
+	a.analyzeLocked(rec, a.data.Settings)
+	sig2, av2 := find()
+	a.mu.Unlock()
+	if sig {
+		t.Fatal("threshold 0: no alert")
+	}
+	if sig2 || !av2 {
+		t.Fatalf("av off: av-sig=%v av=%v", sig2, av2)
+	}
+	for _, act := range []string{"av-on", "av-update", "av-scan"} {
+		if _, ok := allowedCommands[act]; !ok {
+			t.Fatalf("allowedCommands: %s missing", act)
+		}
+	}
+	if _, ok := ruleCommands["av-update"]; !ok {
+		t.Fatal("ruleCommands: av-update missing")
+	}
+}
+
+// WOL на вкладке «Устройства»: команда уходит агенту сети, который видел
+// устройство; без MAC и без агента на связи — отказ с объяснением (1.0.51).
+func TestLanWol(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	c := &Client{ID: "c1", Name: "Ромашка", AgentKey: "key1",
+		Hosts: []*Host{{ID: "r", Name: "Роутер", Kind: "router", Conn: "direct", Address: "93.84.1.2", Enabled: true}}}
+	a.data.Clients = append(a.data.Clients, c)
+	now := time.Now()
+	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "SRV-1C", ClientID: "c1", LastSeen: now, Report: &report.Report{CommandsEnabled: true}}
+	a.lan["c1"] = &LanState{Devices: []*LanDevice{
+		{Key: "00:11:22:33:44:55", IP: "192.168.1.50", MAC: "00:11:22:33:44:55", SeenBy: []string{"ag1"}},
+		{Key: "ip:192.168.1.60", IP: "192.168.1.60", SeenBy: []string{"ag1"}},
+	}}
+	a.mu.Unlock()
+	post := func(key string) string {
+		rec := httptest.NewRecorder()
+		a.apiLan(rec, httptest.NewRequest("POST", "/api/lan/c1/wol", strings.NewReader(`{"key":"`+key+`"}`)), []string{"lan", "c1", "wol"})
+		return rec.Body.String()
+	}
+	// без MAC
+	if out := post("ip:192.168.1.60"); !strings.Contains(out, "неизвестен MAC") {
+		t.Fatalf("no mac: %s", out)
+	}
+	// устройство не найдено
+	if out := post("unknown"); !strings.Contains(out, "не найдено") {
+		t.Fatalf("unknown: %s", out)
+	}
+	// успех: команда wol с MAC уходит агенту из SeenBy
+	if out := post("00:11:22:33:44:55"); !strings.Contains(out, `"via":"SRV-1C"`) || !strings.Contains(out, "00:11:22:33:44:55") {
+		t.Fatalf("ok: %s", out)
+	}
+	a.mu.Lock()
+	cmd := a.agents["ag1"].Commands[len(a.agents["ag1"].Commands)-1]
+	a.mu.Unlock()
+	if cmd.Action != "wol" || cmd.Arg != "00:11:22:33:44:55" {
+		t.Fatalf("queued: %s %s", cmd.Action, cmd.Arg)
+	}
+	// агент не на связи
+	a.mu.Lock()
+	a.agents["ag1"].LastSeen = now.Add(-2 * time.Hour)
+	a.mu.Unlock()
+	if out := post("00:11:22:33:44:55"); !strings.Contains(out, "нет агента") {
+		t.Fatalf("stale agent: %s", out)
+	}
+	// команды запрещены на агенте
+	a.mu.Lock()
+	a.agents["ag1"].LastSeen = now
+	a.agents["ag1"].Report.CommandsEnabled = false
+	a.mu.Unlock()
+	if out := post("00:11:22:33:44:55"); !strings.Contains(out, "нет агента") {
+		t.Fatalf("commands off: %s", out)
+	}
+}

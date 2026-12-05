@@ -166,3 +166,29 @@ func TestParseStoreCert(t *testing.T) {
 		t.Fatalf("self-signed: %+v", c)
 	}
 }
+
+// normalizeMAC: форматы MAC для команды wol.
+func TestNormalizeMAC(t *testing.T) {
+	ok := map[string]string{
+		"00:11:22:33:44:55":   "00:11:22:33:44:55",
+		"00-11-22-33-44-55":   "00:11:22:33:44:55",
+		"001122334455":        "00:11:22:33:44:55",
+		" 00:11:22:33:44:55 ": "00:11:22:33:44:55",
+		"AA-BB-CC-DD-EE-FF":   "AA:BB:CC:DD:EE:FF",
+	}
+	for in, want := range ok {
+		got, err := normalizeMAC(in)
+		if err != nil || got != want {
+			t.Errorf("%q: got %q, %v", in, got, err)
+		}
+	}
+	for _, bad := range []string{"", "00:11:22:33:44", "zz:11:22:33:44:55", "00:11:22:33:44:55:66", "магический"} {
+		if _, err := normalizeMAC(bad); err == nil {
+			t.Errorf("%q: must fail", bad)
+		}
+	}
+	// неверный MAC — осмысленная ошибка без попытки отправки
+	if _, err := wolSend("00:11:22:33:44"); err == nil || !strings.Contains(err.Error(), "неверный MAC") {
+		t.Errorf("wolSend bad mac: %v", err)
+	}
+}

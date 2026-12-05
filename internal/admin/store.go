@@ -80,6 +80,8 @@ type Settings struct {
 
 	// Printers: alert when a supply has ≤ PrinterLowPct percent left (0 = 10).
 	PrinterLowPct int `json:"printerLowPct"`
+	// AVSigAgeDays: базы антивируса старше этого возраста — тревога (0 = не проверять).
+	AVSigAgeDays int `json:"avSigAgeDays"`
 
 	// Backups, SQL, disk forecast (agent data).
 	BackupMaxAgeHours int    `json:"backupMaxAgeHours"` // Windows Server Backup / Veeam
@@ -217,7 +219,7 @@ func defaultSettings() Settings {
 		DiskWarnPct: 15, DiskCritPct: 5, CPUWarnPct: 90, MemWarnPct: 92, AgentOfflineMin: 10, PCStaleDays: pcStaleDefault,
 		AlertStoppedSvc: true, AlertCritEvents: true,
 		QuietFrom: "23:00", QuietTo: "08:00", QuietVIPSound: true,
-		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12, PrinterLowPct: 10,
+		CertWarnDays: 30, CertCritDays: 7, CertCheckHours: 12, PrinterLowPct: 10, AVSigAgeDays: 14,
 		BackupMaxAgeHours: 30, SQLBackupDays: 7, DiskForecastDays: 14, SecFailsPerHour: defaultSecFails, SecBlacklistDays: defaultBlacklistDays, SecLogDays: report.DefaultSecLogDays,
 		TelegramCommands:  true,
 		DataBackupEnabled: true, DataBackupHours: 24, DataBackupKeep: 30,
@@ -443,6 +445,9 @@ func fixSettings(s *Settings) {
 	}
 	if s.PrinterLowPct <= 0 || s.PrinterLowPct > 50 {
 		s.PrinterLowPct = def.PrinterLowPct
+	}
+	if s.AVSigAgeDays < 0 || s.AVSigAgeDays > 365 {
+		s.AVSigAgeDays = def.AVSigAgeDays
 	}
 	if s.CertCheckHours < 1 {
 		s.CertCheckHours = def.CertCheckHours

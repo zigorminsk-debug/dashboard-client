@@ -83,6 +83,9 @@ if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) {
   if ($mp -and $mp.AMServiceEnabled) { O 'AV' @{name='Microsoft Defender'; enabled=$mp.AntivirusEnabled; rt=$mp.RealTimeProtectionEnabled; age=$mp.AntivirusSignatureAge} }
 }
 
+# RDP: включён ли удалённый рабочий стол и NLA (1.0.51)
+try { $rd = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction Stop; $rt = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication,PortNumber -ErrorAction Stop; O 'RDP' @{deny=$rd.fDenyTSConnections; nla=$rt.UserAuthentication; port=$rt.PortNumber} } catch {}
+
 foreach ($t in @(Get-WmiObject -Namespace root\wmi -Class MSAcpi_ThermalZoneTemperature)) { if ($t) { O 'TEMP' @{c=[math]::Round($t.CurrentTemperature / 10 - 273.15, 1)} } }
 
 Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 8 | ForEach-Object { O 'PROC' @{name=$_.ProcessName; mem=[math]::Round($_.WorkingSet64 / 1MB, 1)} }
@@ -284,6 +287,8 @@ func collectHeavy() *heavyData {
 			h.LastUpdate = kv["last"] + " " + kv["kb"]
 		case "AV":
 			h.Antivirus = &report.Antivirus{Name: kv["name"], Enabled: strings.EqualFold(kv["enabled"], "True"), RealTime: strings.EqualFold(kv["rt"], "True"), SigAgeDay: int(inum(kv["age"]))}
+		case "RDP":
+			h.RDP = &report.RdpStatus{Enabled: kv["deny"] == "0", NLA: kv["nla"] == "1", Port: int(inum(kv["port"]))}
 		case "TEMP":
 			if v := num(kv["c"]); v > 0 && v < 150 {
 				h.Temps = append(h.Temps, v)

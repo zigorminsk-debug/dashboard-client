@@ -11,5 +11,10 @@ var errNotWindows = errors.New("команда поддерживается то
 func serviceAction(action, name string) (string, error) { return "", errNotWindows }
 func reboot(cancel bool) (string, error)                { return "", errNotWindows }
 func flushDNS() (string, error)                         { return "", errNotWindows }
+func rdpOn() (string, error)                            { return "", errNotWindows }
+func rdpNLAOn() (string, error)                         { return "", errNotWindows }
+func avOn() (string, error)                             { return "", errNotWindows }
+func avUpdate() (string, error)                         { return "", errNotWindows }
+func avScan() (string, error)                           { return "", errNotWindows }
 
 func tempDirs() []string { return nil }

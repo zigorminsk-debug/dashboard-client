@@ -823,11 +823,11 @@ function lanHTML(v, c) {
     return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td>${canInst ? `<input type="checkbox" data-lan-sel="${esc(d.key)}" ${sel.has(d.key) ? 'checked' : ''} title="Отметить для установки агента">` : ''}</td><td class="mono">${esc(d.ip)}${d.smb ? ' <span class="badge" title="Открыт общий доступ к файлам Windows (порт 445): обычно компьютер или сервер Windows, иногда сетевое хранилище">SMB</span>' : ''}</td><td>${esc(d.name || '')}${agIP.has(d.ip) ? ' <span class="badge ok" title="На этом компьютере работает агент NetMonitor">агент</span>' : ''}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}${ins ? instLine(ins) : ''}</td><td>${esc(d.vendor || '')}</td>
       <td class="mono small">${esc(d.mac || '')}</td><td class="small">${d.ms ? Math.round(d.ms) + ' мс' : '<span class="muted" title="Не отвечает на ping, найдено по ARP">ARP</span>'}</td>
       <td class="small">${fmtTime(d.firstSeen)}</td><td class="small">${fmtTime(d.lastSeen)}</td><td>${st}</td>
-      <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? 'Главный агент ' + v.installVia + ' установит на этот компьютер агента NetMonitor (нужен логин администратора компьютера)' : 'Установить агента NetMonitor на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
-  }).join('');
+      <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''}${d.mac ? ` <button class="btn sm" data-lan-wol="${esc(d.key)}" title="Включить компьютер по сети (Wake-on-LAN): агент клиента отправит magic-пакет на MAC. Нужно, чтобы Wake-on-LAN был включён в BIOS/UEFI и в свойствах сетевой карты, а какой-нибудь агент этого клиента был на связи">⏻ WOL</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? 'Главный агент ' + v.installVia + ' установит на этот компьютер агента NetMonitor (нужен логин администратора компьютера)' : 'Установить агента NetMonitor на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
+  });
   return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
       <span class="small muted">${v.nets?.length ? 'Сеть: ' + esc(v.nets.join(', ')) + ' · ' : ''}${v.lastScan && !String(v.lastScan).startsWith('0001') ? 'сканирование: ' + fmtTime(v.lastScan) : ''}${devs.length ? ' · найдено: ' + devs.length : ''}${newN ? ` · <b style="color:var(--err)">новых: ${newN}</b>` : ''}</span></div>
-    ${bulk}${devs.length ? `<table style="margin-top:10px"><tr><th></th><th>IP</th><th>Имя</th><th>Производитель</th><th>MAC</th><th>Ping</th><th>Впервые</th><th>Последний раз</th><th></th><th></th></tr>${rows}</table>` : '<div class="muted" style="margin-top:10px">Устройства ещё не найдены.</div>'}
+    ${bulk}${devs.length ? `<table style="margin-top:10px"><tr><th></th><th>IP</th><th>Имя</th><th>Производитель</th><th>MAC</th><th>Ping</th><th>Впервые</th><th>Последний раз</th><th></th><th></th></tr>${moreBlock(rows, 'устройства', 12)}</table>` : '<div class="muted" style="margin-top:10px">Устройства ещё не найдены.</div>'}
     <p class="small muted" style="margin-top:10px">Устройства, добавленные в мониторинг, проверяет агент клиента изнутри сети: белый IP и VPN для них не нужны. «Новое» — устройство появилось после первого сканирования.</p></div>`;
 }
 function bindLan(c, v, reload) {
@@ -899,6 +899,7 @@ function bindLan(c, v, reload) {
     };
   });
   $$('[data-lan-known]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/known`, { key: b.dataset.lanKnown }), 'Отмечено как известное').then(reload));
+  $$('[data-lan-wol]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/wol`, { key: b.dataset.lanWol }), 'Magic-пакет отправлен — компьютер просыпается обычно 5–20 секунд').then(reload));
   $$('[data-lan-forget]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/forget`, { key: b.dataset.lanForget }), 'Убрано из списка').then(reload));
   $$('[data-lan-zbx]').forEach(b => b.onclick = async () => {
     const d = dev(b.dataset.lanZbx); if (!d) return;
@@ -1523,8 +1524,9 @@ function goTo(href) {
 }
 function eventsTable(ev) {
   if (!ev.length) return '<div class="muted">Событий нет</div>';
-  return `<table><tr><th style="width:120px">Время</th><th style="width:80px"></th><th>Событие</th></tr>${ev.map(e => `<tr><td class="small">${fmtTime(e.time, true)}</td><td><span class="sev ${e.severity}">${SEV[e.severity] || e.severity}</span></td>
-    <td>${e.clientId ? `<a href="#/client/${esc(e.clientId)}" class="ev-go" title="Открыть клиента"><b>${esc(e.title)}</b></a>` : `<b>${esc(e.title)}</b>`}${e.client && !e.title.includes(e.client) ? ` <span class="muted small">· ${esc(e.client)}</span>` : ''}${e.message ? `<div class="small muted">${esc(e.message)}</div>` : ''}</td></tr>`).join('')}</table>`;
+  const rows = ev.map(e => `<tr><td class="small">${fmtTime(e.time, true)}</td><td><span class="sev ${e.severity}">${SEV[e.severity] || e.severity}</span></td>
+    <td>${e.clientId ? `<a href="#/client/${esc(e.clientId)}" class="ev-go" title="Открыть клиента"><b>${esc(e.title)}</b></a>` : `<b>${esc(e.title)}</b>`}${e.client && !e.title.includes(e.client) ? ` <span class="muted small">· ${esc(e.client)}</span>` : ''}${e.message ? `<div class="small muted">${esc(e.message)}</div>` : ''}</td></tr>`);
+  return `<table><tr><th style="width:120px">Время</th><th style="width:80px"></th><th>Событие</th></tr>${moreBlock(rows, 'события', 50)}</table>`;
 }
 
 // ---------------------------------------------------------------- client edit
@@ -1849,7 +1851,7 @@ views.agent = {
         <div>
           ${sessCard(r, a, sm)}
           ${logonsCard(r, sm)}
-          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
+          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${rdpKv(r.rdp)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
@@ -2038,6 +2040,7 @@ const RULE_ACTIONS = [
   ['sw-scan', 'Опись установленных программ'],
   ['wu-scan', 'Проверка обновлений Windows'],
   ['msg', 'Сообщение пользователям на экран'],
+  ['av-update', 'Обновление баз антивируса'],
 ];
 const RULE_SEVS = [['', 'Любая'], ['warning', 'Предупреждение или сбой'], ['critical', 'Только сбои']];
 function ruleActionText(r) {
@@ -2090,7 +2093,7 @@ function ruleEdit(r, done) {
   const argWrap = () => {
     const a = $('#ru-action').value;
     const w = $('#ru-arg-wrap');
-    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan'].includes(a) ? 'none' : '';
+    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan', 'av-update'].includes(a) ? 'none' : '';
     w.querySelector('span').textContent = a === 'msg' ? 'Текст сообщения пользователям (до 400 знаков)' : 'Имя службы';
   };
   argWrap();
@@ -2185,6 +2188,7 @@ const SETTINGS = [
     ['alertStoppedSvc', 'Предупреждать об остановленных службах с автозапуском', 'bool'],
     ['ignoredServices', 'Игнорируемые службы (через запятую, * — шаблон)', 'text'],
     ['alertCritEvents', 'Предупреждать о новых критических событиях в журнале', 'bool'],
+    ['avSigAgeDays', 'Базы антивируса устарели, если не обновлялись N дней (0 — не проверять)', 'number'],
   ], 'Это общие значения для всех серверов. Свои пороги отдельного диска — на странице сервера (⚙ у диска); что проверять на конкретном сервере — там же, «⚙ Что мониторить»; службы клиента — в редактировании клиента. Всё отключённое собрано на странице «Исключения».'],
   ['Резервная копия базы NetMonitor', [
     ['dataBackupEnabled', 'Автоматически сохранять копию клиентов, настроек и журнала инцидентов', 'bool'],
@@ -2410,13 +2414,23 @@ function fmtTick(t, span) {
   if (span <= 2 * 86400) return pad(d.getHours()) + ':' + pad(d.getMinutes());
   return pad(d.getDate()) + '.' + pad(d.getMonth() + 1);
 }
+const fmtFullTick = t => { const d = new Date(t * 1000); return pad(d.getDate()) + '.' + pad(d.getMonth() + 1) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes()); };
 // tsChart renders time series: [{name, color, pts:[{t,v,max}]}]
 function tsChart(series, opt = {}) {
   const W = opt.w || 720, H = opt.h || 170, pl = 46, pr = 10, pt = 10, pb = 22;
   series = series.filter(s => s.pts && s.pts.length);
   const all = series.flatMap(s => s.pts);
   if (!all.length) return `<div class="muted small chart-empty">Нет данных за период. История копится с момента установки версии 1.0.3.</div>`;
-  const t0 = opt.from || Math.min(...all.map(p => p.t)), t1 = opt.to || Math.max(...all.map(p => p.t));
+  const t0req = opt.from || Math.min(...all.map(p => p.t)), t1req = opt.to || Math.max(...all.map(p => p.t));
+  // Пустую часть оси не рисуем: если данные покрывают меньше 80% запрошенного
+  // периода с какой-то стороны, ось подрезается к данным (1.0.51) — когда
+  // история копится меньше выбранного периода («Неделя», а данных полтора
+  // дня), график остаётся крупным и читаемым, без пустого поля слева.
+  let t0 = t0req, t1 = t1req, trimmed = false;
+  const dmin = Math.min(...all.map(p => p.t)), dmax = Math.max(...all.map(p => p.t));
+  const spanReq = Math.max(1, t1req - t0req);
+  if (dmin - t0req > spanReq * 0.2) { t0 = dmin - spanReq * 0.06; trimmed = true; }
+  if (t1req - dmax > spanReq * 0.2) { t1 = dmax + spanReq * 0.06; trimmed = true; }
   const span = Math.max(1, t1 - t0);
   let vmax = opt.max ?? Math.max(...all.map(p => p.v)) * 1.12;
   if (!vmax || vmax <= 0) vmax = 1;
@@ -2451,11 +2465,20 @@ function tsChart(series, opt = {}) {
     });
   });
   const legend = series.length > 1 || opt.legend ? `<div class="legend">${series.map((s, si) => `<span><i style="background:${s.color || COLORS[si % COLORS.length]}"></i>${esc(s.name)}</span>`).join('')}</div>` : '';
-  return `<svg class="tschart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">${g}${lines}</svg>${legend}`;
+  const note = trimmed ? `<div class="small muted" style="margin:0 0 4px">ℹ Данные за период есть с ${fmtFullTick(dmin)} по ${fmtFullTick(dmax)} — пустая часть оси не рисуется.</div>` : '';
+  return `<svg class="tschart" viewBox="0 0 ${W} ${H}" preserveAspectRatio="none" style="height:${H}px">${g}${lines}</svg>${legend}${note}`;
 }
 const toPts = (arr, k = 'v', mul = 1) => (arr || []).map(p => ({ t: p.t, v: p[k] * mul }));
 function periodChips(cur, attr = 'data-days') {
   return `<div class="chips">${[[1, '24 ч'], [7, 'Неделя'], [30, 'Месяц'], [365, 'Год']].map(([d, t]) => `<span class="chip ${cur === d ? 'active' : ''}" ${attr}="${d}">${t}</span>`).join('')}</div>`;
+}
+
+// moreBlock: длинные списки свёрнуты по умолчанию («портянки», 1.0.51):
+// первые limit строк на виду, остальные — в раскрывающемся блоке.
+function moreBlock(rows, what, limit = 8) {
+  if (rows.length <= limit + 2) return rows.join('');
+  return rows.slice(0, limit).join('') +
+    `<details class="more-rows"><summary>${esc(what)}: ещё ${rows.length - limit} (всего ${rows.length})</summary>${rows.slice(limit).join('')}</details>`;
 }
 
 // incidents & comments
@@ -2850,7 +2873,7 @@ views.incidents = {
       <div class="tile ${list.some(i => i.active) ? 'err' : 'ok'}"><b>${list.filter(i => i.active).length}</b><span>открыто сейчас</span></div>
       <div class="tile"><b>${dur(total)}</b><span>суммарная длительность сбоев</span></div>
       <div class="tile"><b>${list.filter(i => (i.comments || []).length).length}</b><span>с комментариями</span></div></div>
-      <div class="card">${list.map(i => incidentRow(i, true)).join('') || '<div class="muted">Инцидентов нет 🎉</div>'}</div>`;
+      <div class="card">${list.length ? moreBlock(list.map(i => incidentRow(i, true)), 'инциденты', 15) : '<div class="muted">Инцидентов нет 🎉</div>'}</div>`;
     bindComments('#live', () => this.refresh());
   }
 };
@@ -2984,6 +3007,12 @@ views.reports = {
 };
 
 // support of the agent's Windows (modernize.go) — a row of «Система»
+// rdpKv: статус удалённого рабочего стола из отчёта агента (1.0.51)
+function rdpKv(rdp) {
+  if (!rdp) return '';
+  const port = rdp.port && rdp.port !== 3389 ? ':' + rdp.port : '';
+  return kv('RDP', rdp.enabled ? `включён${port} · ${rdp.nla ? 'NLA ✓' : '<span style="color:var(--warn)">NLA выключен ⚠</span>'}` : `выключен${port}`);
+}
 function osLifeKv(o) {
   if (!o) return '';
   const d = o.end ? new Date(o.end + 'T00:00').toLocaleDateString('ru-RU') : '';
@@ -2992,7 +3021,7 @@ function osLifeKv(o) {
 }
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям' };
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;
 // msgModal: the on-screen message for the users of one agent (💬 on the agent
@@ -3128,27 +3157,31 @@ function agentExtras(a, r, verdicts) {
     <td class="small">${ap.version ? esc(ap.version) : ''}</td>
     <td class="small">${mem}${share ? ` <span class="${share >= (S.st?.settings?.rphostWarnPct || 75) ? 'warnc' : 'muted'}">(${share}% ОЗУ)</span>` : ''}${ap.maxMB ? `<div class="muted">самый большой: ${(ap.maxMB / 1024).toFixed(1)} ГБ</div>` : ''}</td>
     <td>${ap.kind !== '1c-rphost' && ap.state !== 'NotFound' && r.commandsEnabled ? `<button class="btn sm" data-cmd="${run ? 'service-restart' : 'service-start'}" data-arg="${esc(ap.name)}" title="${run ? 'Перезапустить' : 'Запустить'} службу «${esc(ap.display || ap.name)}» (имя службы: ${esc(ap.name)})">${run ? '⟳ Перезапустить' : '▶ Запустить'}</button>` : ''}</td></tr>`;
-  }).join('');
+  });
   const dbs = (r.databases || []).map(db => `<tr><td><b>${esc(db.name)}</b><div class="small muted">${esc(db.instance === '.' ? 'MSSQLSERVER' : db.instance)} · ${esc(db.recovery || '')}</div></td>
     <td><span class="badge ${!db.state || /online/i.test(db.state) ? 'ok' : 'err'}">${esc(db.state || '')}</span></td>
     <td>${(db.dataMB / 1024).toFixed(2)} ГБ</td><td class="${db.logMB > 1024 && db.logMB > db.dataMB ? 'warnc' : ''}">${(db.logMB / 1024).toFixed(2)} ГБ</td>
-    <td class="small">${db.backupKnown ? fmtTime(db.lastFull) : '<span class="muted">нет доступа к msdb</span>'}${db.recovery === 'FULL' && db.backupKnown ? `<div class="muted">журнал: ${fmtTime(db.lastLog)}</div>` : ''}</td></tr>`).join('');
+    <td class="small">${db.backupKnown ? fmtTime(db.lastFull) : '<span class="muted">нет доступа к msdb</span>'}${db.recovery === 'FULL' && db.backupKnown ? `<div class="muted">журнал: ${fmtTime(db.lastLog)}</div>` : ''}</td></tr>`);
   const cmds = (a.commands || []).slice().reverse().slice(0, 12).map(c => `<tr><td class="small">${fmtTime(c.created, true)}</td><td><b>${esc(CMD_TITLES[c.action] || c.action)}</b>${c.arg ? ' <span class="mono small">' + esc(c.action === 'msg' ? c.arg.replace(/^\d+\|/, '') : c.arg) + '</span>' : ''}</td>
     <td><span class="badge ${c.status === 'done' ? (c.ok ? 'ok' : 'err') : c.status === 'expired' ? 'err' : 'warn'}">${{ pending: 'в очереди', sent: 'выполняется', done: c.ok ? 'выполнено' : 'ошибка', expired: 'агент не забрал' }[c.status] || c.status}</span></td>
-    <td class="small pre">${esc(c.output || '')}</td></tr>`).join('');
+    <td class="small pre">${esc(c.output || '')}</td></tr>`);
   const stoppedBtns = r.commandsEnabled ? (r.stoppedServices || []).slice(0, 8).map(sv => `<button class="btn sm" data-cmd="service-start" data-arg="${esc(sv.name)}" title="Запустить службу «${esc(sv.display)}» (имя службы: ${esc(sv.name)})">▶ ${esc(sv.display)}</button>`).join(' ') : '';
   return {
     fc,
     html: `
     ${backups || r.backupsChecked ? `<div class="card"><h2>Резервные копии</h2>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : '<div class="muted">Заданий нет. Папки с бэкапами задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>'}</div>` : ''}
-    ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${apps}</table>` : ''}
-      ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${dbs}</table>` : ''}
+    ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${moreBlock(apps, 'службы', 8)}</table>` : ''}
+      ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${moreBlock(dbs, 'базы', 8)}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
     ${a.source ? '' : `<div class="card"><h2>Удалённые действия</h2>
       ${r.commandsEnabled ? `<div class="row">
         <button class="btn sm" data-cmd="refresh" title="Агент сразу соберёт полные данные (диски, службы, бэкапы, обновления) и пришлёт их со следующим отчётом">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns" title="Очистить кэш DNS на сервере (ipconfig /flushdns) — если сервер «не видит» сайт или компьютер после смены адреса">Сброс DNS</button>
         ${verLess(r.agentVersion || '', '1.0.12') ? '' : `<button class="btn sm${agentOld(r.agentVersion) ? ' primary' : ''}" data-cmd="update-agent" title="Агент сразу проверит GitHub и, если есть новая версия, обновится и перезапустится">⬆ Обновить агент${agentOld(r.agentVersion) ? ' до ' + esc(S.st.version) : ''}</button>`}
         <button class="btn sm" data-cmd="clean-temp" title="Удалить временные файлы старше суток из папок TEMP Windows и пользователей — освобождает место на диске C:">🧹 Очистить TEMP (старше суток)</button>
+        ${r.rdp && !r.rdp.enabled ? `<button class="btn sm" data-cmd="rdp-on" title="Включить удалённый рабочий стол (fDenyTSConnections=0) и правила брандмауэра «Удалённый рабочий стол»">🖥 Включить RDP</button>` : ''}
+        ${r.rdp && !r.rdp.nla ? `<button class="btn sm" data-cmd="rdp-nla-on" title="Включить проверку учётных данных на уровне сети (NLA) в RDP: подбор пароля станет невозможен до входа. Старые клиенты (Windows XP/7 без обновлений) подключаться не смогут">🔑 Включить NLA в RDP</button>` : ''}
+        ${r.antivirus && r.antivirus.name && (!r.antivirus.enabled || !r.antivirus.realTime) ? `<button class="btn sm" data-cmd="av-on" title="Включить защиту Microsoft Defender в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $false); если служба остановлена — запустить. Откажет, если защитой управляет политика или другой антивирус">🛡 Включить защиту</button>` : ''}
+        ${r.antivirus && r.antivirus.name ? `<button class="btn sm" data-cmd="av-update" title="Обновить базы Microsoft Defender (Update-MpSignature), обычно 1–2 минуты">⬇ Обновить базы</button><button class="btn sm" data-cmd="av-scan" title="Запустить быструю проверку Microsoft Defender — в фоне, отчёт агента не задерживается">🔍 Быстрая проверка</button>` : ''}
         ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
@@ -3156,7 +3189,7 @@ function agentExtras(a, r, verdicts) {
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
         <p class="small muted">Только фиксированный набор безопасных действий; произвольные команды агент не выполняет. Команда выполняется при следующем отчёте агента.</p>`
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
-      ${cmds ? `<h3>Последние команды</h3><table>${cmds}</table>` : ''}</div>`}`
+      ${cmds ? `<h3>Последние команды</h3><table>${moreBlock(cmds, 'команды', 4)}</table>` : ''}</div>`}`
   };
 }
 // ---------------------------------------------------------------- Hyper-V
@@ -3519,7 +3552,7 @@ function secLogTable(a) {
   const d = secLogUI.data, rows = secLogRows();
   const sevC = { critical: 'critical', warning: 'warning', info: 'info' };
   return `<div class="small muted">Получено ${fmtTime(secLogUI.at, true)}: за ${d.days} дн. записей ${d.total}${d.hidden ? `, скрытых фильтрами ${d.hidden}` : ''}${d.truncated ? ' (показаны последние ' + d.entries.length + ')' : ''} · на сервере хранится ${d.keepDays} дн.${d.error ? ' · ошибка: ' + esc(d.error) : ''}</div>
-    ${rows.length ? `<table class="small">${rows.slice(0, 1500).map((e, i) => `<tr${e.hidden ? ' style="opacity:.6"' : ''}><td style="width:118px">${fmtTime(e.time, true)}</td><td><span class="sev ${sevC[e.sev] || ''}">${e.sev === 'critical' ? 'КРИТ.' : e.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(e.text)}${e.hidden ? `<div class="muted">🔇 скрыто: ${esc(e.hidden)}</div>` : ''}</td><td>${SEC_KINDS[e.kind] && !e.hidden && e.subj ? `<button class="btn sm" data-slhide="${i}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="muted small" style="margin-top:6px">Записей нет.</div>'}`;
+    ${rows.length ? `<table class="small">${moreBlock(rows.slice(0, 1500).map((e, i) => `<tr${e.hidden ? ' style="opacity:.6"' : ''}><td style="width:118px">${fmtTime(e.time, true)}</td><td><span class="sev ${sevC[e.sev] || ''}">${e.sev === 'critical' ? 'КРИТ.' : e.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(e.text)}${e.hidden ? `<div class="muted">🔇 скрыто: ${esc(e.hidden)}</div>` : ''}</td><td>${SEC_KINDS[e.kind] && !e.hidden && e.subj ? `<button class="btn sm" data-slhide="${i}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}</td></tr>`), 'записи', 50)}</table>` : '<div class="muted small" style="margin-top:6px">Записей нет.</div>'}`;
 }
 function secLogRender(a) {
   const box = $('#sl-body'); if (!box) return;
@@ -3801,6 +3834,6 @@ function keyEventsCard(list) {
     return `<div class="kev ${e.sev}"><div class="row" style="gap:8px"><span class="sev ${e.sev}">${e.sev === 'critical' ? 'СБОЙ' : 'ВНИМАНИЕ'}</span><b>${esc(e.title)}</b>
       <span class="grow"></span><span class="small muted">${g.length > 1 ? g.length + (g.length % 10 >= 2 && g.length % 10 <= 4 && (g.length % 100 < 12 || g.length % 100 > 14) ? ' раза' : ' раз') + ', последнее ' : ''}${fmtTime(e.time)}</span></div>
       <div class="small">${esc(e.advice)}</div>
-      <details class="small"><summary class="muted">События (${g.length})</summary>${g.slice(0, 10).map(x => `<div class="kev-ev"><span class="muted">${fmtTime(x.time)} · ${esc(x.source)} ${x.id}</span> ${esc(x.message)}</div>`).join('')}</details></div>`;
+      <details class="small"><summary class="muted">События (${g.length})</summary>${g.slice(0, 10).map(x => `<div class="kev-ev"><span class="muted">${fmtTime(x.time)} · ${esc(x.source)} ${x.id}</span> ${esc(x.message)}</div>`).join('')}${g.length > 10 ? `<div class="muted small">… и ещё ${g.length - 10} за сутки — см. журнал событий</div>` : ''}</details></div>`;
   }).join('')}</div>`;
 }

@@ -54,6 +54,7 @@ button.link { background: none; border: 0; color: var(--muted); cursor: pointer;
 button.link:hover { color: var(--text); }
 input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; font: inherit; width: 100%; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+button:focus-visible, .btn:focus-visible, summary:focus-visible, a:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
 input[type=checkbox] { width: auto; }
 textarea { min-height: 70px; resize: vertical; }
 label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
@@ -579,6 +580,21 @@ th.sort-desc::after { content: ' ▼'; font-size: 10px; color: var(--accent); }
 .card.away { border-left: 4px solid var(--info); margin-bottom: 14px; }
 .away-it { padding: 3px 0; }
 .pat-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* свёрнутые списки («портянки»): «ещё N» */
+details.more-rows { margin: 0; }
+details.more-rows > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 5px 0 3px; user-select: none; list-style: none; }
+details.more-rows > summary::-webkit-details-marker { display: none; }
+details.more-rows > summary::before { content: '▸ '; color: var(--accent); }
+details.more-rows[open] > summary::before { content: '▾ '; }
+details.more-rows > summary:hover { color: var(--text); }
+/* Профессиональные таблицы (1.0.51): закреплённая шапка при прокрутке,
+   подсветка строки под курсором, цифры по разрядам (колонки чисел и дат
+   выровнены вертикально — показания читаются сверху вниз). */
+table th { position: sticky; top: 0; z-index: 2; background: var(--card); box-shadow: 0 1px 0 var(--line); }
+.tw.stack table th { position: static; box-shadow: none; } /* мобильная раскладка столбцом */
+table tr:hover:not(.lan-new) > td { background: rgba(127,127,127,.07); }
+table td, table th, .metric b, .tile b, .hi-ag-tiles b, .num { font-variant-numeric: tabular-nums; }
+@media print { table th { position: static; box-shadow: none; } table tr:hover > td { background: transparent; } }
 /* phone: the menu button */
 .menu-btn { display: none; }
 .menu-shade { display: none; }

@@ -32,6 +32,7 @@ type heavyData struct {
 	PendingReboot bool
 	LastUpdate    string
 	Antivirus     *report.Antivirus
+	RDP           *report.RdpStatus
 	TopProcs      []report.Process
 	Temps         []float64
 	Errors        []string
@@ -221,7 +222,7 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 		r.OS, r.OSVersion, r.Manufacturer, r.Model, r.Serial, r.CPUName, r.Domain =
 			h.OS, h.OSVersion, h.Manufacturer, h.Model, h.Serial, h.CPUName, h.Domain
 		r.PhysDisks, r.Events, r.StoppedSvcs, r.AutoSvcs = h.PhysDisks, h.Events, h.StoppedSvcs, h.AutoSvcs
-		r.PendingReboot, r.LastUpdate, r.Antivirus, r.TopProcs, r.Temps = h.PendingReboot, h.LastUpdate, h.Antivirus, h.TopProcs, h.Temps
+		r.PendingReboot, r.LastUpdate, r.Antivirus, r.RDP, r.TopProcs, r.Temps = h.PendingReboot, h.LastUpdate, h.Antivirus, h.RDP, h.TopProcs, h.Temps
 		r.Errors = h.Errors
 		r.Backups = append(append([]report.Backup(nil), h.folderBackups...), h.Backups...)
 		r.BackupsChecked = h.backupsOK

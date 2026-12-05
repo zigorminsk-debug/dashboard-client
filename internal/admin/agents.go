@@ -495,7 +495,16 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 		}
 	}
 	if r.Antivirus != nil && r.Antivirus.Name != "" && (!r.Antivirus.Enabled || !r.Antivirus.RealTime) {
-		raise("av", "warning", "антивирус выключен", r.Antivirus.Name+": защита в реальном времени отключена")
+		raise("av", "warning", "антивирус выключен", r.Antivirus.Name+": защита в реальном времени отключена. Включить: страница агента → «Удалённые действия» → «🛡 Включить защиту».")
+	}
+	if r.Antivirus != nil && r.Antivirus.Name != "" && r.Antivirus.Enabled && r.Antivirus.RealTime &&
+		s.AVSigAgeDays > 0 && r.Antivirus.SigAgeDay > s.AVSigAgeDays {
+		raise("av-sig", "warning", "базы антивируса устарели",
+			fmt.Sprintf("%s: базы не обновлялись %d дн. (порог %d). Обновить: страница агента → «Удалённые действия» → «⬇ Обновить базы».", r.Antivirus.Name, r.Antivirus.SigAgeDay, s.AVSigAgeDays))
+	}
+	if r.RDP != nil && r.RDP.Enabled && !r.RDP.NLA {
+		raise("rdp-nla", "warning", "RDP без NLA",
+			"На компьютере включён удалённый рабочий стол, но NLA выключен: к окну входа можно обратиться подбором пароля ещё до сеанса. Включить: страница агента → «Удалённые действия» → «🔑 Включить NLA в RDP».")
 	}
 	analyzeHardwareLocked(r, s, raise)
 	analyzeAgentUPS(r, raise, func(kind string) time.Time {

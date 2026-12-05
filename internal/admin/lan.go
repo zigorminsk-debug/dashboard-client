@@ -538,10 +538,10 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 	var req struct {
 		Key    string   `json:"key"`
 		Keys   []string `json:"keys"` // install-batch
-		Name   string `json:"name"`
-		Kind   string `json:"kind"`
-		Note   string `json:"note"`
-		Zabbix bool   `json:"zabbix"`
+		Name   string   `json:"name"`
+		Kind   string   `json:"kind"`
+		Note   string   `json:"note"`
+		Zabbix bool     `json:"zabbix"`
 		// "hw": the login of the ESXi / iDRAC found (read-only user)
 		Login    string `json:"login"`
 		Password string `json:"password"`
@@ -592,6 +592,34 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 			}
 		}
 		a.resolveLocked("lan:"+c.ID+":"+d.Key, "", true)
+	case len(seg) == 3 && seg[2] == "wol" && r.Method == "POST":
+		// «⏻ Включить (WOL)»: magic-пакет отправляет агент сети, который
+		// видел устройство (SeenBy), с разрешёнными командами (1.0.51)
+		if d.MAC == "" {
+			writeErr(w, 400, "у устройства неизвестен MAC (найдено только по имени/IP) — включить по сети нельзя")
+			return
+		}
+		aid, via := "", ""
+		for _, id := range d.SeenBy {
+			rec := a.agents[id]
+			if rec == nil || rec.ClientID != c.ID || rec.Source != "" || rec.isVirtual() || rec.Report == nil || !rec.Report.CommandsEnabled {
+				continue
+			}
+			if time.Since(rec.LastSeen) >= agentStale(a.data.Settings) {
+				continue
+			}
+			aid, via = id, rec.Hostname
+			break
+		}
+		if aid == "" {
+			writeErr(w, 400, "нет агента этого клиента на связи с разрешёнными командами — некому отправить magic-пакет")
+			return
+		}
+		if _, err := a.queueCommandLocked(aid, "wol", d.MAC); err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, map[string]string{"via": via, "mac": d.MAC})
 	case len(seg) == 3 && seg[2] == "install" && r.Method == "POST":
 		// «Установить агента»: the login goes to the main agent once (install.go)
 		v, err := a.startInstallLocked(c, d, req.Login, req.Password)
