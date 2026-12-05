@@ -73,6 +73,10 @@ type Settings struct {
 	CertWarnDays   int `json:"certWarnDays"`
 	CertCritDays   int `json:"certCritDays"`
 	CertCheckHours int `json:"certCheckHours"`
+	// CertLocalOff: не отслеживать SSL-сертификаты локальных серверов —
+	// внутренние имена (*.local, одиночное имя), приватные IP (certs.go
+	// certIsLocal) и сертификаты хранилищ Windows с такими именами (1.0.49).
+	CertLocalOff bool `json:"certLocalOff"`
 
 	// Printers: alert when a supply has ≤ PrinterLowPct percent left (0 = 10).
 	PrinterLowPct int `json:"printerLowPct"`

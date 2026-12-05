@@ -500,7 +500,10 @@ function clientCard(c, s) {
   const hostAl = al.filter(a => !a.hostId || !shown.has(a.hostId) || h0(a));
   function h0(a) { const h = all.find(x => x.id === a.hostId); return h && h.status.state === 'up'; } // e.g. certificate warnings on a working host
   const alTg = hostAl.length ? alertTarget(hostAl[0]) : null;
-  const alertLine = hostAl.length ? `<div class="small${alTg ? ' go' : ''}"${alTg ? ` data-go="${esc(alTg.href)}" title="Открыть: ${esc(alTg.label)}"` : ''} style="color:${hostAl.some(a => a.severity === 'critical') ? 'var(--err)' : 'var(--warn)'};margin-top:6px">⚠ ${esc(hostAl[0].title.replace(c.name + ': ', '').replace(c.name + ' / ', ''))}${hostAl.length > 1 ? ' (+' + (hostAl.length - 1) + ')' : ''}</div>` : '';
+  const alTg2 = alTg;
+  const alTitles = [...new Set(hostAl.map(a => a.title.replace(c.name + ': ', '').replace(c.name + ' / ', '')))];
+  const alTip = (alTg2 ? 'Открыть: ' + alTg2.label + '\n' : '') + alTitles.join('\n');
+  const alertLine = hostAl.length ? `<div class="small${alTg2 ? ' go' : ''}"${alTg2 ? ` data-go="${esc(alTg2.href)}"` : ''} title="${esc(alTip)}" style="color:${hostAl.some(a => a.severity === 'critical') ? 'var(--err)' : 'var(--warn)'};margin-top:6px">⚠ ${esc(hostAl[0].title.replace(c.name + ': ', '').replace(c.name + ' / ', ''))}${hostAl.length > 1 ? ' (+' + (hostAl.length - 1) + ')' : ''}</div>` : '';
   const body = main.map(hostRow).join('') + probs.map(hostRow).join('') + badAgents.map(agentRow).join('');
   return `<div class="ccard ${s}" data-id="${c.id}" title="Открыть: все узлы и сведения клиента">
     <div class="head"><span class="dot ${stDot(s)}"></span><b>${esc(c.name)}</b>${pr}${paused}<span class="grow"></span>
@@ -2142,6 +2145,7 @@ const SETTINGS = [
     ['certWarnDays', 'Предупреждать, когда до окончания осталось дней (плюс напоминание за 14)', 'number'],
     ['certCritDays', 'Сбой, когда осталось дней', 'number'],
     ['certCheckHours', 'Проверять сертификаты каждые N часов', 'number'],
+    ['certLocalOff', 'Не отслеживать SSL-сертификаты локальных серверов: внутренние имена (*.local, *.lan, *.intra, *.internal, *.corp, одиночное имя без точки), приватные IP и сертификаты из хранилищ Windows с такими именами. Существующие тревоги по ним снимутся сами', 'bool'],
   ], 'Какие сайты и домены проверять — в редактировании клиента → «SSL-сертификаты и домены».'],
   ['Учёт времени и акт', [
     ['orgName', 'Организация-исполнитель в шапке акта: ООО «Ромашка-Сервис», CSL.BY…', 'text'],
