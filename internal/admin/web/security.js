@@ -41,7 +41,7 @@ function secProcState(x) {
 views.security = {
   mount(arg) {
     const cl = S.st?.clients || [];
-    $('#view').innerHTML = `<div class="toolbar"><h1>🛡 Безопасность</h1><span class="grow"></span><button class="btn" data-ui="cucard" title="Логины и пароли локальной консоли главных агентов">🔑 Вход в консоль агентов</button><a class="btn" href="#/guide/security">? Как это работает</a></div>
+    setView(`<div class="toolbar"><h1>🛡 Безопасность</h1><span class="grow"></span><button class="btn" data-ui="cucard" title="Логины и пароли локальной консоли главных агентов">🔑 Вход в консоль агентов</button><a class="btn" href="#/guide/security">? Как это работает</a></div>
       <div id="sec-alerts"></div>
       <div class="card section sec-main" id="secm-card"><h2>Главные настройки</h2><div id="secm" class="muted small">Загрузка…</div></div>
       <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">🔑 Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>

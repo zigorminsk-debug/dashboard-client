@@ -42,7 +42,7 @@ views.software = {
   mount(arg) {
     if (arg !== undefined) { try { this.q = decodeURIComponent(arg); } catch (e) { this.q = arg; } }
     const cl = S.st?.clients || [];
-    $('#view').innerHTML = `<div class="toolbar"><h1>Программы на компьютерах</h1>
+    setView(`<div class="toolbar"><h1>Программы на компьютерах</h1>
       <a class="btn sm" href="#/inventory" title="Серверы, компьютеры, ИБП, принтеры">▥ Оборудование</a><span class="grow"></span>
       <input id="sw-q" placeholder="Найти программу: AnyDesk, 1С, Office…" style="width:260px" value="${esc(this.q)}">
       <select id="sw-cl" style="width:200px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${esc(c.id)}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
