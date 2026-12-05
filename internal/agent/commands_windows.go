@@ -53,6 +53,46 @@ Write-Output ('NLA включён (UserAuthentication=' + $v + '). Открыт�
 	return strings.TrimSpace(string(out)), err
 }
 
+// avOn включает защиту Microsoft Defender в реальном времени; если служба
+// остановлена — запускает её. Может отказать, когда защитой управляет
+// политика или включена защита от подделки — это видно в выводе (1.0.51).
+func avOn() (string, error) {
+	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+try { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop } catch {
+  Write-Output ('Не удалось изменить настройки Defender: ' + $_.Exception.Message)
+  Write-Output 'Возможно, защитой управляет политика или другой антивирус, либо включена защита от подделки (Tamper Protection).'
+  exit 1
+}
+$s = Get-Service WinDefend -ErrorAction SilentlyContinue
+if ($s -and $s.Status -ne 'Running') { try { Start-Service WinDefend -ErrorAction Stop } catch {} }
+$st = Get-MpComputerStatus
+Write-Output ('Служба: ' + (Get-Service WinDefend).Status + '; защита в реальном времени: ' + $(if ($st.RealTimeProtectionEnabled) {'включена'} else {'ВЫКЛЮЧЕНА — проверьте политику и защиту от подделки'}))`
+	out, err := runPowerShell(script, 3*time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
+// avUpdate обновляет базы Microsoft Defender (Update-MpSignature).
+func avUpdate() (string, error) {
+	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+Update-MpSignature
+$st = Get-MpComputerStatus
+Write-Output ('Базы обновлены: ' + $st.AntivirusSignatureLastUpdated + ' (возраст: ' + $st.AntivirusSignatureAge + ' дн.)')`
+	out, err := runPowerShell(script, 10*time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
+// avScan запускает быструю проверку Microsoft Defender в фоне (MpCmdRun) —
+// синхронный скан задержал бы отчёт агента (1.0.51).
+func avScan() (string, error) {
+	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+$mp = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
+if (-not (Test-Path $mp)) { throw 'не найден MpCmdRun.exe' }
+$p = Start-Process -FilePath $mp -ArgumentList '-Scan','-ScanType','1' -WindowStyle Hidden -PassThru
+Write-Output ('Быстрая проверка запущена в фоне (процесс ' + $p.Id + '), обычно занимает несколько минут. Обнаружения — в журнале Windows и при следующем отчёте.')`
+	out, err := runPowerShell(script, time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
 func sysExe(name string) string {
 	p := filepath.Join(os.Getenv("SystemRoot"), "System32", name)
 	if _, err := os.Stat(p); err == nil {

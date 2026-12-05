@@ -1069,3 +1069,69 @@ func TestRdpNlaAlert(t *testing.T) {
 		}
 	}
 }
+
+// Тревога «базы антивируса устарели»: работающая защита + возраст баз больше
+// порога; 0 — проверка выключена; при выключенной защите остаётся только
+// тревога «антивирус выключен» (1.0.51).
+func TestAvSigAlert(t *testing.T) {
+	a := newTestApp(t)
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1C", ClientID: "c1",
+		Report: &report.Report{Hostname: "SRV-1C", Antivirus: &report.Antivirus{Name: "Microsoft Defender", Enabled: true, RealTime: true, SigAgeDay: 20}}}
+	a.agents["ag1"] = rec
+	find := func() (sig, av bool) {
+		for _, x := range a.alerts {
+			if !x.Active {
+				continue
+			}
+			if strings.HasSuffix(x.Key, "av-sig") {
+				sig = true
+			}
+			if strings.HasSuffix(x.Key, "av") && !strings.HasSuffix(x.Key, "av-sig") {
+				av = true
+			}
+		}
+		return
+	}
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	sig, av := find()
+	a.mu.Unlock()
+	if !sig || av {
+		t.Fatalf("sig age 20: av-sig=%v av=%v", sig, av)
+	}
+	rec.Report.Antivirus.SigAgeDay = 3
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	sig, _ = find()
+	a.mu.Unlock()
+	if sig {
+		t.Fatal("sig age 3: alert must be resolved")
+	}
+	a.data.Settings.AVSigAgeDays = 0
+	rec.Report.Antivirus.SigAgeDay = 40
+	a.mu.Lock()
+	a.analyzeLocked(rec, a.data.Settings)
+	sig, _ = find()
+	// защита выключена + базы старые: только «антивирус выключен»
+	a.data.Settings.AVSigAgeDays = 14
+	rec.Report.Antivirus.SigAgeDay = 20
+	rec.Report.Antivirus.Enabled = false
+	rec.Report.Antivirus.RealTime = false
+	a.analyzeLocked(rec, a.data.Settings)
+	sig2, av2 := find()
+	a.mu.Unlock()
+	if sig {
+		t.Fatal("threshold 0: no alert")
+	}
+	if sig2 || !av2 {
+		t.Fatalf("av off: av-sig=%v av=%v", sig2, av2)
+	}
+	for _, act := range []string{"av-on", "av-update", "av-scan"} {
+		if _, ok := allowedCommands[act]; !ok {
+			t.Fatalf("allowedCommands: %s missing", act)
+		}
+	}
+	if _, ok := ruleCommands["av-update"]; !ok {
+		t.Fatal("ruleCommands: av-update missing")
+	}
+}

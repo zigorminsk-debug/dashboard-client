@@ -339,6 +339,9 @@ var allowedCommands = map[string]string{
 	"msg":             "Сообщение пользователям на экран",
 	"rdp-on":          "Включить удалённый рабочий стол (RDP)",
 	"rdp-nla-on":      "Включить проверку NLA в RDP",
+	"av-on":           "Включить защиту антивируса (Defender)",
+	"av-update":       "Обновить базы антивируса (Defender)",
+	"av-scan":         "Быстрая проверка антивируса (Defender, фоном)",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)

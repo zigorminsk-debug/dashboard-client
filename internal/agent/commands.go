@@ -65,6 +65,12 @@ func execute(c report.Command, col *Collector) (string, error) {
 		return rdpOn()
 	case "rdp-nla-on":
 		return rdpNLAOn()
+	case "av-on":
+		return avOn()
+	case "av-update":
+		return avUpdate()
+	case "av-scan":
+		return avScan()
 	case "wu-scan", "wu-install", "wu-cancel":
 		m := wuMon
 		if m == nil {

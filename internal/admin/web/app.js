@@ -2038,6 +2038,7 @@ const RULE_ACTIONS = [
   ['sw-scan', 'Опись установленных программ'],
   ['wu-scan', 'Проверка обновлений Windows'],
   ['msg', 'Сообщение пользователям на экран'],
+  ['av-update', 'Обновление баз антивируса'],
 ];
 const RULE_SEVS = [['', 'Любая'], ['warning', 'Предупреждение или сбой'], ['critical', 'Только сбои']];
 function ruleActionText(r) {
@@ -2090,7 +2091,7 @@ function ruleEdit(r, done) {
   const argWrap = () => {
     const a = $('#ru-action').value;
     const w = $('#ru-arg-wrap');
-    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan'].includes(a) ? 'none' : '';
+    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan', 'av-update'].includes(a) ? 'none' : '';
     w.querySelector('span').textContent = a === 'msg' ? 'Текст сообщения пользователям (до 400 знаков)' : 'Имя службы';
   };
   argWrap();
@@ -2185,6 +2186,7 @@ const SETTINGS = [
     ['alertStoppedSvc', 'Предупреждать об остановленных службах с автозапуском', 'bool'],
     ['ignoredServices', 'Игнорируемые службы (через запятую, * — шаблон)', 'text'],
     ['alertCritEvents', 'Предупреждать о новых критических событиях в журнале', 'bool'],
+    ['avSigAgeDays', 'Базы антивируса устарели, если не обновлялись N дней (0 — не проверять)', 'number'],
   ], 'Это общие значения для всех серверов. Свои пороги отдельного диска — на странице сервера (⚙ у диска); что проверять на конкретном сервере — там же, «⚙ Что мониторить»; службы клиента — в редактировании клиента. Всё отключённое собрано на странице «Исключения».'],
   ['Резервная копия базы NetMonitor', [
     ['dataBackupEnabled', 'Автоматически сохранять копию клиентов, настроек и журнала инцидентов', 'bool'],
@@ -2998,7 +3000,7 @@ function osLifeKv(o) {
 }
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP' };
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;
 // msgModal: the on-screen message for the users of one agent (💬 on the agent
@@ -3157,6 +3159,8 @@ function agentExtras(a, r, verdicts) {
         <button class="btn sm" data-cmd="clean-temp" title="Удалить временные файлы старше суток из папок TEMP Windows и пользователей — освобождает место на диске C:">🧹 Очистить TEMP (старше суток)</button>
         ${r.rdp && !r.rdp.enabled ? `<button class="btn sm" data-cmd="rdp-on" title="Включить удалённый рабочий стол (fDenyTSConnections=0) и правила брандмауэра «Удалённый рабочий стол»">🖥 Включить RDP</button>` : ''}
         ${r.rdp && !r.rdp.nla ? `<button class="btn sm" data-cmd="rdp-nla-on" title="Включить проверку учётных данных на уровне сети (NLA) в RDP: подбор пароля станет невозможен до входа. Старые клиенты (Windows XP/7 без обновлений) подключаться не смогут">🔑 Включить NLA в RDP</button>` : ''}
+        ${r.antivirus && r.antivirus.name && (!r.antivirus.enabled || !r.antivirus.realTime) ? `<button class="btn sm" data-cmd="av-on" title="Включить защиту Microsoft Defender в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $false); если служба остановлена — запустить. Откажет, если защитой управляет политика или другой антивирус">🛡 Включить защиту</button>` : ''}
+        ${r.antivirus && r.antivirus.name ? `<button class="btn sm" data-cmd="av-update" title="Обновить базы Microsoft Defender (Update-MpSignature), обычно 1–2 минуты">⬇ Обновить базы</button><button class="btn sm" data-cmd="av-scan" title="Запустить быструю проверку Microsoft Defender — в фоне, отчёт агента не задерживается">🔍 Быстрая проверка</button>` : ''}
         ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>

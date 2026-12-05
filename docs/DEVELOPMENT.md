@@ -966,6 +966,19 @@ README, `docs/SECURITY-FINDINGS.md`):
       «🔑 Включить NLA в RDP» в «Удалённых действиях» — только когда из отчёта видно проблему; заголовки
       в CMD_TITLES. Тест `TestRdpNlaAlert` (тревога, снятие, нет при выключенном RDP, allowedCommands);
       jsdom-проверка rdpKv и кнопок.
+- [x] Антивирус-пакет (Defender) (1.0.51). Сбор уже был (`Report.Antivirus`, `O 'AV'` в collect_windows.go).
+      Команды `av-on` (Set-MpPreference -DisableRealtimeMonitoring $false + Start-Service WinDefend;
+      отказ при политике/Tamper Protection виден в выводе, exit 1), `av-update` (Update-MpSignature,
+      таймаут 10 мин), `av-scan` (MpCmdRun -Scan -ScanType 1 через Start-Process — фон: команды
+      выполняются синхронно в цикле отчёта, синхронный скан задерживал бы отчёт). Все — allowedCommands;
+      в ruleCommands добавлен только `av-update` (автодействие «базы устарели → обновить»). Новая тревога
+      `av-sig` «базы антивируса устарели» (agents.go): защита включена, возраст баз > `Settings.AVSigAgeDays`
+      (по умолчанию 14, 0 — не проверять, normalize 0–365); у тревоги «антивирус выключен» подсказка с
+      кнопкой «🛡 Включить защиту». UI: кнопки в «Удалённых действиях» (av-on — только при выключенной
+      защите, av-update/av-scan — при наличии Defender в отчёте), настройка avSigAgeDays в «Порогах
+      серверов», CMD_TITLES + RULE_ACTIONS + скрытие поля arg для av-update. Тест `TestAvSigAlert`
+      (порог, снятие, 0 — выключено, av off — только «антивирус выключен», allowedCommands/ruleCommands);
+      jsdom-проверка кнопок и списков.
 
 План владельца «Делай всё по порядку» (12 пунктов, 2026-12-04) — **выполнен полностью**: пункты 1–6 — в
 релизах 1.0.44–1.0.49, пункты 7–12 — в PR #50 (1.0.50, коммиты 6c12cf9, 5244be9, 622b4f3, d37b3ce, e8a92aa).
