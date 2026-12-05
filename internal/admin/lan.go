@@ -226,6 +226,7 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 	st.agentNext = now.Add(15 * time.Second)
 	ag, online := a.probeAgentLocked(c, h, s, now)
 	st.AgentFix = nil
+	st.AgentAlt = nil
 	a.hwAgentHintLocked(h, st, ag, now, s)
 	if online && now.Sub(st.lastProbe) < agentStale(s)+time.Duration(maxInt(h.Interval, s.DefaultInterval))*time.Second {
 		return
@@ -233,6 +234,10 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 	switch {
 	case ag == nil && strings.TrimSpace(h.Agent) != "":
 		st.LastError = "агент «" + h.Agent + "» не найден — проверьте имя сервера в настройках узла"
+		if alt, hint := a.agentAltLocked(c, nil, now, s); alt != nil {
+			st.AgentAlt = alt
+			st.LastError += ". " + hint
+		}
 	case ag == nil:
 		st.LastError = "у клиента нет агента"
 		fix, hint := a.agentFixLocked(c, h, now, s)
@@ -244,6 +249,10 @@ func (a *App) agentHostTickLocked(c *Client, h *Host, st *HostStatus, now time.T
 			st.LastError += ". Причина: " + hint
 		} else if fix, hint := a.agentFixLocked(c, h, now, s); fix != nil {
 			st.AgentFix = fix
+			st.LastError += ". " + hint
+		}
+		if alt, hint := a.agentAltLocked(c, ag, now, s); alt != nil {
+			st.AgentAlt = alt
 			st.LastError += ". " + hint
 		}
 	default:

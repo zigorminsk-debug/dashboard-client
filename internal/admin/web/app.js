@@ -693,7 +693,7 @@ function hostTile(h, hosts, nc) {
     ${vpnOff ? `<div class="small" style="color:var(--err)">${esc(vpnTitle(h.vpn))} не подключён</div>` : ''}
     ${checks ? `<div class="nt-c">${checks}</div>` : ''}
     ${st.lastError ? `<div class="small brk" style="color:var(--err)">${esc(st.lastError)}</div>` : ''}
-    ${agentFixBtn(st)}
+    ${agentFixBtn(st)}${agentAltBtn(st, h.id)}
     ${snmpHTML(st.snmp)}${routerBadges(st.router)}${zabbixBadge(h)}${hwBadge(h)}${devBadge(h)}
     <div class="nt-f">${spark(st.history, 200, 22)}<span title="Доступность">${st.history?.length ? st.uptime.toFixed(1) + '%' : '—'}</span><span class="muted" title="Последняя проверка">${fmtTime(st.lastCheck, true)}</span></div>
     ${down && st.diag ? `<div class="small nt-diag" title="Вывод автоматической диагностики">🔎 ${esc(st.diag)}</div>` : ''}
@@ -708,6 +708,14 @@ function agentFixBtn(st) {
   if (!f) return '';
   return `<div class="small" style="margin-top:4px"><button class="btn sm primary" data-agentfix="${esc(f.id)}" data-name="${esc(f.name)}" data-from="${esc(f.client || '')}" data-to="${esc(f.to)}" title="${esc(f.why)}">🔗 Привязать агент ${esc(f.name)} к этому клиенту</button></div>`;
 }
+// agentAltBtn: «Проверять через …» — закреплённый агент узла не на связи, а
+// другой агент ЭТОГО клиента на связи (status.agentAlt, agentfix.go). Связан
+// с глобальным обработчиком ниже.
+function agentAltBtn(st, hostId) {
+  const f = st && st.agentAlt;
+  if (!f || !hostId) return '';
+  return `<div class="small" style="margin-top:4px"><button class="btn sm primary" data-host-agent="${esc(hostId)}" data-agent-id="${esc(f.id)}" data-name="${esc(f.name)}" title="${esc(f.why || '')}">🔁 Проверять через ${esc(f.name)}</button></div>`;
+}
 document.addEventListener('click', async e => {
   const b = e.target.closest('[data-agentfix]');
   if (!b) return;
@@ -717,6 +725,14 @@ document.addEventListener('click', async e => {
   const text = from ? `Перенести агент ${b.dataset.name} от клиента «${from}» к этому клиенту? У «${from}» он перестанет проверять узлы.` : `Привязать агент ${b.dataset.name} к этому клиенту? Он начнёт проверять узлы «через агента», сканировать сеть и следить за бэкапами и службами клиента.`;
   if (!await confirmBox(text, 'Привязать')) return;
   await act(() => api('POST', `agents/${b.dataset.agentfix}/assign`, { clientId: cid }), 'Агент привязан — проверка узлов начнётся с его следующим отчётом');
+  poll();
+}, true);
+document.addEventListener('click', async e => {
+  const b = e.target.closest('[data-host-agent]');
+  if (!b) return;
+  e.stopPropagation(); e.preventDefault();
+  if (!await confirmBox(`Проверять узел через агента ${b.dataset.name}? Закреплённый агент будет заменён; вернуть прежнего — в настройках узла, поле «Какой агент проверяет».`, 'Проверять')) return;
+  await act(() => api('POST', `hosts/${b.dataset.hostAgent}/agent`, { agentId: b.dataset.agentId }), `Узел проверяет агент ${b.dataset.name} — состояние обновится по результату его проверки`);
   poll();
 }, true);
 function hostsOverview(hosts, agents, c) {
@@ -973,7 +989,7 @@ function hostInfo(h) {
     ${kv('TCP-порты', h.tcpPorts)}${kv('HTTP', h.httpUrl)}${kv('Логин', h.login, true)}${kv('Пароль', h.password ? '••••••' : '')}
   </div>${h.password ? `<button class="btn sm" style="margin-top:8px" data-copy="${esc(h.password)}">Копировать пароль</button>` : ''}
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
-  ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>${agentFixBtn(h.status)}` : ''}
+  ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>${agentFixBtn(h.status)}${agentAltBtn(h.status, h.id)}` : ''}
   ${hostAgentHTML(h)}
   ${zabbixHTML(h)}
   ${hwHTML(h)}
@@ -1693,6 +1709,7 @@ views.edit = {
       </div>
       <div class="row" style="margin-top:10px">
         <label class="chk"><input type="checkbox" data-h="ping" ${h.ping ? 'checked' : ''}> Ping (ICMP)</label>
+        <span class="small muted" data-hint="checks" style="display:none"></span>
         <label class="chk"><input type="checkbox" data-h="enabled" ${h.enabled !== false ? 'checked' : ''}> Мониторинг включён</label>
         <span class="grow"></span><button class="btn sm c-cfg" data-ssh-test="${i}">Проверить SSH</button><button class="btn sm c-snmp" data-snmp-test="${i}">Проверить SNMP</button><button class="btn sm c-zbx" data-zbx-test="${i}">Проверить Zabbix</button><button class="btn sm c-hw" data-hw-test="${i}">Проверить оборудование</button><button class="btn sm danger" data-rm-host="${i}">Удалить узел</button></div>
     </div>`).join('') || '<div class="muted" style="margin-bottom:10px">Узлов нет — добавьте сервер или роутер клиента.</div>';
@@ -1702,6 +1719,19 @@ views.edit = {
       $$('.c-direct', el).forEach(x => x.style.display = conn === 'vpn' ? 'none' : '');
       $$('.c-vpn', el).forEach(x => x.style.display = conn === 'vpn' || conn === 'auto' ? '' : 'none');
       $$('.c-agent', el).forEach(x => x.style.display = conn === 'agent' ? '' : 'none');
+      // честное предупреждение: пинг выключен и других проверок нет — узел
+      // считается доступным без проверки (пинг больше не подменяется)
+      const hp = $('[data-h=ping]', el), tp = $('[data-h=tcpPorts]', el), hu = $('[data-h=httpUrl]', el), ch = $('[data-hint=checks]', el);
+      const updHint = () => {
+        const none = hp && !hp.checked && (!tp || !tp.value.trim()) && (!hu || !hu.value.trim());
+        if (!ch) return;
+        ch.style.display = none ? '' : 'none';
+        ch.textContent = none ? 'пинг выключен и других проверок нет — узел будет считаться доступным без проверки' : '';
+      };
+      if (hp) hp.onchange = updHint;
+      if (tp) tp.oninput = updHint;
+      if (hu) hu.oninput = updHint;
+      updHint();
       const ad = $('[data-h=address]', el);
       ad.closest('label').querySelector('span').textContent = conn === 'agent' ? 'IP в локальной сети клиента' : 'Белый IP или DNS-имя';
       ad.placeholder = conn === 'agent' ? '192.168.1.50' : '93.84.1.2 или office.example.by';

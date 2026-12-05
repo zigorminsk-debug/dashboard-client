@@ -115,7 +115,7 @@ func checkHost(ctx context.Context, h *Host, defTimeoutMs int) checkResult {
 		return checkResult{err: err.Error(), vpnDown: d}
 	}
 	ports := parsePorts(h.TCPPorts)
-	usePing := h.Ping || (len(ports) == 0 && strings.TrimSpace(h.HTTPURL) == "")
+	usePing := h.Ping // пинг выключен — не подменять принудительным (см. probe.Run)
 	var lastErrs []string
 	var lastChecks []CheckResult
 	for _, rt := range routes {

@@ -203,6 +203,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiPause(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "regenkey" && m == "POST":
 		a.apiRegenKey(w, seg[1])
+	case len(seg) == 3 && seg[0] == "hosts" && seg[2] == "agent" && m == "POST":
+		a.apiHostAgent(w, r, seg[1])
 	case p == "check" && m == "POST":
 		var req struct {
 			ID string `json:"id"`

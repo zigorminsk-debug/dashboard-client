@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"net/http"
 	"sort"
 	"strings"
 	"time"
@@ -16,6 +17,94 @@ type AgentFix struct {
 	Client string `json:"client,omitempty"` // current client name ("" = не назначен)
 	To     string `json:"to"`               // the client of the host: assign the agent here
 	Why    string `json:"why"`              // why we think it is this network
+}
+
+// AgentAlt: a host checked «через агента» whose agent (pinned by name, or
+// the only one) is offline while ANOTHER agent of the same client is online
+// (1.0.54). The card shows the button «Проверять через …» — e.g. the check
+// was pinned to a workstation that is switched off at night, while the main
+// server-agent of the client is always on.
+type AgentAlt struct {
+	ID   string `json:"id"`            // agent to check through
+	Name string `json:"name"`          // its hostname
+	Why  string `json:"why,omitempty"` // shown in the tooltip
+}
+
+// agentAltLocked: an online agent of client c other than ag (the one that is
+// offline); the same client means the same network, so checking through it
+// is meaningful. Returns the suggestion and the line for LastError.
+func (a *App) agentAltLocked(c *Client, ag *AgentRec, now time.Time, s Settings) (*AgentAlt, string) {
+	var best *AgentRec
+	for _, r := range a.clientAgentsLocked(c.ID) {
+		if (ag != nil && r == ag) || now.Sub(r.LastSeen) >= agentStale(s) {
+			continue
+		}
+		if best == nil {
+			best = r
+		}
+	}
+	if best == nil {
+		return nil, ""
+	}
+	instead := ""
+	if ag != nil {
+		instead = " вместо " + ag.Hostname
+	}
+	return &AgentAlt{ID: best.ID, Name: best.Hostname,
+			Why: "Агент " + best.Hostname + " этого клиента на связи и может проверять узел" + instead + ". Кнопка закрепит его за узлом (вернуть прежнего — в настройках узла, «Какой агент проверяет»)."},
+		"проверять может агент " + best.Hostname + " (на связи" + instead + ") — нажмите «Проверять через " + best.Hostname + "»"
+}
+
+// apiHostAgent switches the agent that checks a «через агента» host — the
+// «Проверять через …» button on the host card (st.agentAlt). An empty
+// agentId clears the pin: any agent of the client checks it.
+func (a *App) apiHostAgent(w http.ResponseWriter, r *http.Request, hostID string) {
+	if r.Header.Get("X-NM-Role") == "view" {
+		writeErr(w, 403, "недостаточно прав")
+		return
+	}
+	var req struct {
+		AgentID string `json:"agentId"`
+	}
+	readJSON(r, &req)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var h *Host
+	for _, c := range a.data.Clients {
+		for _, hh := range c.Hosts {
+			if hh.ID == hostID {
+				h = hh
+				break
+			}
+		}
+		if h != nil {
+			break
+		}
+	}
+	if h == nil {
+		writeErr(w, 404, "узел не найден")
+		return
+	}
+	if h.Conn != "agent" {
+		writeErr(w, 400, "узел проверяется не через агента")
+		return
+	}
+	name := ""
+	if req.AgentID != "" {
+		ag, ok := a.agents[req.AgentID]
+		if !ok {
+			writeErr(w, 404, "агент не найден")
+			return
+		}
+		name = ag.Hostname
+	}
+	h.Agent = name
+	saveData(a.dir, a.data)
+	if st := a.status[h.ID]; st != nil {
+		st.LastError = ""
+		st.agentNext = time.Time{} // check again right away
+	}
+	writeJSON(w, map[string]bool{"ok": true})
 }
 
 // agentOwnAddrs: the addresses of the agent's computer (adapters, Radmin, VPNs).
