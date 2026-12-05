@@ -190,7 +190,22 @@ func (a *App) remoteHandler() http.Handler {
 		}
 		a.touchRemote(u, r, via)
 		if !isAPI {
-			files.ServeHTTP(w, r)
+			// index.html с версией в query у /app.js — как в guiHandler: вкладка
+			// браузера на другом компьютере тоже сообщает о своём устаревании
+			// (1.0.60). Cache-Control: no-store и так не даёт браузеру кэшировать.
+			if r.URL.Path != "/" && r.URL.Path != "/index.html" {
+				files.ServeHTTP(w, r)
+				return
+			}
+			b, err := fs.ReadFile(webFS, "web/index.html")
+			if err != nil {
+				http.Error(w, "нет интерфейса", 500)
+				return
+			}
+			html := strings.Replace(string(b), `<script src="/app.js"></script>`,
+				`<script src="/app.js?v=`+version.Version+`"></script>`, 1)
+			w.Header().Set("Content-Type", "text/html; charset=utf-8")
+			w.Write([]byte(html))
 			return
 		}
 		if via == "browser" && r.Method != "GET" && r.Header.Get("X-NetMonitor") != "1" {

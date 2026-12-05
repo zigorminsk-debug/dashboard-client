@@ -311,12 +311,18 @@ function renderShell() {
   // сервер отдаёт index.html с версией в query у /app.js — сверяем при каждой
   // отрисовке и просим Ctrl+F5, пока вкладка не обновится (1.0.57)
   const uiTag = (document.querySelector('script[src^="/app.js"]')?.src || '').match(/v=([^&"']+)/);
-  const staleUI = !!uiTag && !!st.version && decodeURIComponent(uiTag[1]) !== String(st.version);
+  // чей код исполняется в этой вкладке: на сервере — сервер (st.version),
+  // на рабочем месте — её собственный exe (S.local.version); версии рабочей
+  // станции и сервера обновляются независимо и честно различаются (1.0.60)
+  const own = (S.local && S.local.version) || st.version;
+  const staleUI = !!uiTag && !!own && decodeURIComponent(uiTag[1]) !== String(own);
+  const wsOld = !staleUI && isClientMode() && !!S.local?.version && !!st.version && S.local.version !== String(st.version);
   if (crit.length) {
     b.innerHTML = `<div class="banner"><span>🔴 ${crit.length === 1 && alertTarget(crit[0]) ? `<a href="${esc(alertTarget(crit[0]).href)}" style="color:inherit;text-decoration:underline">${esc(crit[0].title)}</a>` : crit.length === 1 ? esc(crit[0].title) : 'Неподтверждённых сбоев: ' + crit.length}</span><span class="grow"></span>${st.soundOff ? '<span class="small">звук выключен в трее</span>' : ''}<a class="btn sm" href="#/alerts">Подробнее</a><button class="btn sm" id="ack-all">Подтвердить все</button></div>`;
     $('#ack-all').onclick = async () => { if (await confirmBox(`Подтвердить все тревоги (${active.filter(a => !a.acked).length})? Сирена и эскалация по ним остановятся.`, 'Подтвердить все')) act(() => api('POST', 'ack', { id: '' }), 'Тревоги подтверждены').then(poll); };
   } else b.innerHTML = '';
-  if (staleUI) b.innerHTML = `<div class="banner"><span>⏳ Интерфейс этой вкладки (${esc(decodeURIComponent(uiTag[1]))}) устарел: сервер уже ${esc(st.version)}. Нажмите Ctrl+F5 (или F5), чтобы загрузить новый — часть страниц может не работать.</span></div>` + b.innerHTML;
+  if (staleUI) b.innerHTML = `<div class="banner"><span>⏳ Интерфейс этой вкладки (${esc(decodeURIComponent(uiTag[1]))}) устарел: программа уже ${esc(own)}. Нажмите Ctrl+F5 (или F5), чтобы загрузить новый — часть страниц может не работать.</span></div>` + b.innerHTML;
+  else if (wsOld) b.innerHTML = `<div class="banner"><span>ℹ️ Программа рабочего места (${esc(S.local.version)}) старее сервера (${esc(st.version)}) — обновите NetMonitor на этом компьютере (или дождитесь автообновления); пока часть новых функций сервера может не отображаться.</span></div>` + b.innerHTML;
   document.title = (active.length ? `(${active.length}) ` : '') + 'NetMonitor';
 }
 function setConn(ok, err) {
@@ -2450,6 +2456,7 @@ views.about = {
     const u = st.update || {};
     setHTML($('#live'), `<div class="toolbar"><h1>О программе</h1></div>
       <div class="card"><div class="row"><img src="/favicon.png" width="56"><div><h2 style="margin:0">NetMonitor ${esc(st.version)}</h2>
+        ${isClientMode() && S.local?.version && S.local.version !== st.version ? `<div class="small">Программа на этом компьютере (рабочее место): <b>${esc(S.local.version)}</b> · сервер: <b>${esc(st.version)}</b>. Рабочее место обновляется отдельно (автообновление или «⬆ Установить» ниже).</div>` : ''}
         <div class="muted small">Мониторинг серверов и роутеров клиентов · сборка ${esc(st.buildDate || 'dev')} ${st.commit ? '· ' + esc(st.commit.slice(0, 7)) : ''}</div>
         <div class="small">Разработчик: <a href="${DEV.site}" target="_blank" rel="noopener">${esc(DEV.name)}</a> · <a href="tel:${DEV.tel}">${esc(DEV.phone)}</a> · <a href="mailto:${DEV.email}">${esc(DEV.email)}</a> · <a href="https://github.com/${esc(st.repo)}/releases" target="_blank">Релизы на GitHub</a></div></div></div></div>
       ${devCard()}
