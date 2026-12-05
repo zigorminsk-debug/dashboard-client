@@ -5,6 +5,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -35,9 +36,45 @@ func newRemoteOps() remoteOps { return winOps{} }
 
 func adminShare(target string) string { return `\\` + target + `\ADMIN$` }
 
+// smbProbeReal: the real probes of probeSMB — TCP 445/139, the address
+// lookup and one ICMP echo (winapi.Ping needs no administrator rights).
+var smbProbeReal = smbProbeFns{
+	dial: func(host, port string, ms int) error {
+		c, err := net.DialTimeout("tcp", net.JoinHostPort(host, port), time.Duration(ms)*time.Millisecond)
+		if err == nil {
+			c.Close()
+		}
+		return err
+	},
+	lookup: func(host string) (net.IP, error) {
+		a, err := net.ResolveIPAddr("ip4", host)
+		if err != nil {
+			return nil, err
+		}
+		return a.IP, nil
+	},
+	ping: func(ip net.IP, ms int) error {
+		_, err := winapi.Ping(ip, nil, time.Duration(ms)*time.Millisecond)
+		return err
+	},
+}
+
+// probeSMB: the pre-flight check of connect — the exact cause while the
+// credentials do not matter yet.
+func probeSMB(target string) error {
+	host := target
+	if h, _, err := net.SplitHostPort(target); err == nil {
+		host = h
+	}
+	return probeSMBVerdict(target, host, smbProbeReal)
+}
+
 // connect: an SMB session to ADMIN$ with the login (WNetAddConnection2 — the
 // password goes straight to Windows, not through a command line).
 func (winOps) connect(target string, cred report.Credential) error {
+	if err := probeSMB(target); err != nil {
+		return err
+	}
 	share := adminShare(target)
 	remote, _ := syscall.UTF16PtrFromString(share)
 	user, _ := syscall.UTF16PtrFromString(cred.User)

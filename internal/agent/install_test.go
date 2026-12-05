@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"os"
 	"strings"
 	"sync"
@@ -322,5 +323,52 @@ func TestInstallerSCMFallback(t *testing.T) {
 	}
 	if wmiBlocked(&installErr{"0x800706ba", ""}) {
 		t.Fatal("an explained error is final")
+	}
+}
+
+// probeSMBVerdict: порт 445 (или 139) открыт — продолжаем; иначе ping отличает
+// выключенный компьютер от закрытого «Общего доступа к файлам»; неразрешённое
+// имя пропускает пробу (диагностику продолжит smbError).
+func TestProbeSMBVerdict(t *testing.T) {
+	open445 := func(host, port string, ms int) error {
+		if port != "445" {
+			return errors.New("closed")
+		}
+		return nil
+	}
+	open139 := func(host, port string, ms int) error {
+		if port != "139" {
+			return errors.New("closed")
+		}
+		return nil
+	}
+	closed := func(host, port string, ms int) error { return errors.New("closed") }
+	ip := net.IPv4(192, 168, 1, 171)
+	fBase := smbProbeFns{
+		dial:   closed,
+		lookup: func(host string) (net.IP, error) { return ip, nil },
+		ping:   func(net.IP, int) error { return nil },
+	}
+
+	if probeSMBVerdict("x", "x", smbProbeFns{dial: open445}) != nil {
+		t.Fatal("445 open must pass")
+	}
+	if probeSMBVerdict("x", "x", smbProbeFns{dial: open139}) != nil {
+		t.Fatal("139 open must pass (NetBIOS fallback)")
+	}
+	if probeSMBVerdict("x", "x", smbProbeFns{dial: closed, lookup: func(string) (net.IP, error) { return nil, errors.New("no name") }}) != nil {
+		t.Fatal("unresolved name must skip the probe")
+	}
+
+	f := fBase
+	f.ping = func(net.IP, int) error { return errors.New("timeout") }
+	e := probeSMBVerdict("192.168.1.171", "192.168.1.171", f)
+	if e == nil || !strings.Contains(e.msg, "не отвечает на ping") {
+		t.Fatalf("ping fail: %+v", e)
+	}
+
+	e = probeSMBVerdict("192.168.1.171", "192.168.1.171", fBase)
+	if e == nil || !strings.Contains(e.msg, "порт 445") || !strings.Contains(e.hint, "Общий доступ к файлам и принтерам") {
+		t.Fatalf("ping ok: %+v", e)
 	}
 }

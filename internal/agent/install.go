@@ -373,6 +373,42 @@ func wmiFirewallHint(target string) string {
 		"Должен быть открыт и «Общий доступ к файлам и принтерам (SMB-входящий трафик)». После установки правила WMI можно снова выключить."
 }
 
+// smbProbeFns: injection points of probeSMBVerdict (tests substitute their own).
+type smbProbeFns struct {
+	dial   func(host, port string, ms int) error
+	lookup func(host string) (net.IP, error)
+	ping   func(ip net.IP, ms int) error
+}
+
+// probeSMBVerdict: pre-flight diagnosis of the remote install target before
+// the SMB login (probeSMB in install_windows.go runs the real probes) — the
+// administrator sees the exact reason instead of one combined «недоступен или
+// закрыт порт 445». Port 445 open (or 139 — NetBIOS, for old machines) means
+// SMB is reachable: go on to the login, further errors come from smbError.
+// Otherwise ping distinguishes a switched-off computer from a closed
+// «Общий доступ к файлам и принтерам». When the name does not resolve the
+// probe is skipped: Windows can still resolve it for SMB, and the old
+// smbError message applies.
+func probeSMBVerdict(target, host string, f smbProbeFns) *installErr {
+	if f.dial(host, "445", 4000) == nil || f.dial(host, "139", 2000) == nil {
+		return nil
+	}
+	ip, err := f.lookup(host)
+	if err != nil || ip == nil {
+		return nil
+	}
+	if f.ping(ip, 2000) != nil {
+		return &installErr{
+			"компьютер " + target + " не отвечает на ping с главного агента — он выключен или недоступен",
+			"Проверьте, что компьютер включён и виден с главного агента: запустите на нём ping " + host + ". Если компьютер в другом сегменте сети — нужна маршрутизация или VPN.",
+		}
+	}
+	return &installErr{
+		"компьютер " + target + " отвечает на ping, но закрыт порт 445 (общий доступ к файлам)",
+		"На компьютере должен быть включён «Общий доступ к файлам и принтерам» и разрешено правило брандмауэра «Общий доступ к файлам и принтерам (SMB-входящий трафик)» для текущего профиля сети. Проверьте также, что запущена служба «Сервер», и сторонний антивирус.",
+	}
+}
+
 // explainInstall: the message and the advice for the administrator.
 func explainInstall(err error, target string) (string, string) {
 	var ie *installErr

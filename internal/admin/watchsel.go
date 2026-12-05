@@ -205,8 +205,8 @@ func (a *App) svcChoicesLocked(rec *AgentRec, s Settings) []SvcChoice {
 		if !evIs(e, "System", []string{"service control manager"}, 7031, 7034) {
 			continue
 		}
-		if m := quotedRe.FindStringSubmatch(e.Message); m != nil {
-			if c := add(m[1], "", ""); c != nil {
+		if n := svcNameFromMessage(e.Message); n != "" {
+			if c := add(n, "", ""); c != nil {
 				c.Crashes++
 			}
 		}
@@ -325,8 +325,8 @@ func alertOfIgnoredService(al *Alert, prefix, ign string) bool {
 	case strings.HasPrefix(kind, "app:"):
 		return matchIgnored(strings.TrimPrefix(kind, "app:"), ign)
 	case strings.HasPrefix(kind, "evt:svc-crash:"):
-		if m := quotedRe.FindStringSubmatch(al.Message); m != nil {
-			return matchIgnored(m[1], ign)
+		if n := svcNameFromMessage(al.Message); n != "" {
+			return matchIgnored(n, ign)
 		}
 	}
 	return false

@@ -147,3 +147,55 @@ func TestEventRulesAlertsOncePerRule(t *testing.T) {
 		t.Fatalf("key events: %d %+v", len(ke), ke)
 	}
 }
+
+// Имя службы в сообщении SCM 7031/7034: в кавычках и без (часть русских
+// Windows печатает без кавычек), английский текст.
+func TestSvcNameFromMessage(t *testing.T) {
+	cases := []struct{ msg, want string }{
+		{`Служба "Агент сервера 1С:Предприятия 8.3 (x86-64)" неожиданно завершилась. Это произошло 1 раз(а).`, "Агент сервера 1С:Предприятия 8.3 (x86-64)"},
+		{"Служба «Диспетчер печати» неожиданно завершилась. Это произошло 1 раз(а). Следующее корректирующее действие будет выполнено через 5000 мс: Перезапуск службы.", "Диспетчер печати"},
+		{"Служба Spooler неожиданно завершилась. Это произошло 2 раз(а).", "Spooler"},
+		{"Служба Zabbix Agent неожиданно прервана. Это произошло 5 раз(а).", "Zabbix Agent"},
+		{"The Print Spooler service terminated unexpectedly.  It has done this 2 time(s).", "Print Spooler"},
+		{"Система перезагрузилась без корректного завершения работы.", ""},
+		{"", ""},
+	}
+	for _, c := range cases {
+		if got := svcNameFromMessage(c.msg); got != c.want {
+			t.Errorf("%q: got %q, want %q", c.msg, got, c.want)
+		}
+	}
+	ru := &eventRule{Key: "svc-crash", Title: "служба неожиданно завершилась"}
+	e := report.Event{Log: "System", Source: "Service Control Manager", ID: 7034,
+		Message: "Служба MSSQLSERVER неожиданно завершилась. Это произошло 2 раз(а)."}
+	if title := eventTitle(ru, []report.Event{e}); title != "служба неожиданно завершилась: MSSQLSERVER" {
+		t.Errorf("eventTitle: %q", title)
+	}
+}
+
+// Алерты svc-crash, поднятые до 1.0.50 без имени службы, получают его в
+// названии из текста последнего события; у алертов с именем ничего не меняется.
+func TestRetitleSvcCrash(t *testing.T) {
+	a := newTestApp(t)
+	al := &Alert{Key: "agent:ag1:evt:svc-crash:2026-12-01T10:00:00Z", ClientID: "c1", AgentID: "ag1",
+		Severity: "warning", Title: "SRV-FS: служба неожиданно завершилась",
+		Message: "Событий: 2, последнее — [02.12 14:03 Service Control Manager 7034]: Служба MSSQLSERVER неожиданно завершилась. Это произошло 2 раз(а).\nWindows перезапускает такие службы, если это настроено в их свойствах.",
+		Active:  true}
+	named := &Alert{Key: "agent:ag1:evt:svc-crash:2026-12-02T11:00:00Z", ClientID: "c1", AgentID: "ag1",
+		Severity: "warning", Title: "SRV-FS: служба неожиданно завершилась: Spooler",
+		Message: "Событий: 1, последнее — [02.12 15:03 Service Control Manager 7034]: Служба Spooler неожиданно завершилась.", Active: true}
+	a.mu.Lock()
+	a.alerts = []*Alert{al, named}
+	retitleSvcCrashLocked(a)
+	title1 := al.Title
+	retitleSvcCrashLocked(a) // идемпотентно: имя не задваивается
+	title1b := al.Title
+	title2 := named.Title
+	a.mu.Unlock()
+	if title1 != "SRV-FS: служба неожиданно завершилась: MSSQLSERVER" || title1b != title1 {
+		t.Fatalf("retitle: %q then %q", title1, title1b)
+	}
+	if title2 != "SRV-FS: служба неожиданно завершилась: Spooler" {
+		t.Fatalf("named kept: %q", title2)
+	}
+}
