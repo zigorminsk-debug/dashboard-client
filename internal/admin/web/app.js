@@ -3957,11 +3957,23 @@ async function poll() {
   if (polling) return;
   polling = true;
   try {
-    const st = await api('GET', 'state', undefined, 10000);
-    st.settings = st.settings || S.st?.settings;
-    S.st = st;
-    if (S.offlineToast) { S.offlineToast = false; toast('Связь с сервером восстановлена'); }
-    setConn(true);
+    let netOK = false;
+    try {
+      const st = await api('GET', 'state', undefined, 10000);
+      st.settings = st.settings || S.st?.settings;
+      S.st = st;
+      if (S.offlineToast) { S.offlineToast = false; toast('Связь с сервером восстановлена'); }
+      setConn(true);
+      netOK = true;
+    } catch (e) {
+      S.failN = (S.failN || 0) + 1;
+      if (S.failN === 1) S.connDownAt = Date.now();
+      if (S.failN >= 2) { // один потерянный пакет не превращает пилюлю в красную (1.0.58)
+        if (!S.offlineToast) { S.offlineToast = true; toast('Нет связи с сервером: ' + (e.message || e), 'err'); }
+        setConn(false, e.message);
+      }
+      return;
+    }
     renderShell();
     if (!S.editing && S.view && views[S.view].refresh && S.view !== 'events' && S.view !== 'incidents' && $('#modal').classList.contains('hidden')) {
       const g = S.gen;
@@ -3969,11 +3981,15 @@ async function poll() {
       if (g !== S.gen) return;
     }
   } catch (e) {
-    S.failN = (S.failN || 0) + 1;
-    if (S.failN === 1) S.connDownAt = Date.now();
-    if (S.failN >= 2) { // один потерянный пакет не превращает пилюлю в красную (1.0.58)
-      if (!S.offlineToast) { S.offlineToast = true; toast('Нет связи с сервером: ' + (e.message || e)); }
-      setConn(false, e.message);
+    // ошибка отрисовки текущей страницы — не проблема связи (1.0.61): раньше
+    // любой сбой renderLive считался «нет связи» (красная пилюля и ложные
+    // уведомления) и проглатывался без текста. Теперь: пилюля честна, а текст
+    // ошибки виден — его можно прислать разработчику.
+    console.error('view refresh:', e);
+    const msg = (e && e.message) || String(e);
+    if (S.viewErrKey !== S.view + '|' + msg) {
+      S.viewErrKey = S.view + '|' + msg;
+      toast('Ошибка страницы «' + (S.view || '') + '»: ' + msg, 'err');
     }
   } finally { polling = false; }
 }
