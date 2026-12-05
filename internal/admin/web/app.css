@@ -586,6 +586,14 @@ details.more-rows > summary::-webkit-details-marker { display: none; }
 details.more-rows > summary::before { content: '▸ '; color: var(--accent); }
 details.more-rows[open] > summary::before { content: '▾ '; }
 details.more-rows > summary:hover { color: var(--text); }
+/* Профессиональные таблицы (1.0.51): закреплённая шапка при прокрутке,
+   подсветка строки под курсором, цифры по разрядам (колонки чисел и дат
+   выровнены вертикально — показания читаются сверху вниз). */
+table th { position: sticky; top: 0; z-index: 2; background: var(--card); box-shadow: 0 1px 0 var(--line); }
+.tw.stack table th { position: static; box-shadow: none; } /* мобильная раскладка столбцом */
+table tr:hover:not(.lan-new) > td { background: rgba(127,127,127,.07); }
+table td, table th, .metric b, .tile b, .hi-ag-tiles b, .num { font-variant-numeric: tabular-nums; }
+@media print { table th { position: static; box-shadow: none; } table tr:hover > td { background: transparent; } }
 /* phone: the menu button */
 .menu-btn { display: none; }
 .menu-shade { display: none; }
