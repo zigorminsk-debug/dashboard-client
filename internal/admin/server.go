@@ -444,6 +444,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiInventoryEmail(w, r)
 	case seg[0] == "works":
 		a.apiWorks(w, r, seg)
+	case p == "portscan" && (m == "GET" || m == "POST"):
+		a.apiPortScan(w, r)
 	case p == "deadlines.ics" && m == "GET":
 		a.apiDeadlinesICS(w, r)
 	case p == "expiry/check" && m == "POST":
@@ -1061,7 +1063,8 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 	}
 	writeJSON(w, map[string]interface{}{"client": c, "hosts": hosts, "agents": agents, "events": events,
 		"incidents": incidents, "expiry": a.clientExpiryLocked(id),
-		"deadlines": a.calendarLocked(id, time.Now()), "maintenance": maint, "maintActive": desc})
+		"deadlines": a.calendarLocked(id, time.Now()), "maintenance": maint, "maintActive": desc,
+		"extscan": a.extScans[id]})
 }
 
 func (a *App) openIncidentCountLocked() int {

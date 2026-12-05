@@ -609,7 +609,7 @@ views.client = {
     $$('#modal [data-m]').forEach(b => b.onclick = () => { closeModal(); act(() => api('POST', `clients/${c.id}/pause`, { paused: true, minutes: +b.dataset.m }), 'Включён режим обслуживания').then(() => this.refresh(true)); });
   },
   renderLive() {
-    const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive } = this.d;
+    const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive, extscan } = this.d;
     const cv = (S.st?.clients || []).find(x => x.id === c.id);
     const s = cv ? clientState(cv) : 'unknown';
     $('#cl-title').innerHTML = `<span class="dot ${stDot(s)}"></span> ${esc(c.name)} ${c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий приоритет</span>' : ''}`;
@@ -624,6 +624,7 @@ views.client = {
       if (agents?.length) html += `<div class="card"><h2>Серверы с агентом</h2>${agentTable(agents, false)}</div>`;
       if (typeof deadlinesCard === 'function') html += deadlinesCard(c.id, deadlines);
       html += expiryCard(expiry);
+      html += extPortsCard(c, extscan);
       if (maintenance?.length) html += `<div class="card"><h2>Плановые окна обслуживания</h2><div class="small">${maintenance.map(esc).join('<br>')}</div></div>`;
     } else if (this.tab === 'map') {
       html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name, ($('#cl-live')?.clientWidth || 600) - 34)}</div>`;
@@ -659,6 +660,12 @@ views.client = {
     }
     if (this.tab === 'works' && this.worksBind) { const wb = this.worksBind; this.worksBind = null; wb(() => this.refresh(true)); }
     const ec = $('#exp-check'); if (ec) ec.onclick = () => act(() => api('POST', 'expiry/check'), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 5000));
+    const es = $('#ext-rescan');
+    if (es) es.onclick = async () => {
+      es.disabled = true; es.textContent = 'Проверяем… (до 30 с)';
+      try { await api('POST', 'portscan', { id: c.id }); await this.refresh(true); }
+      catch (e) { toast(e.message, 'err'); es.disabled = false; es.textContent = '🔓 Проверить сейчас'; }
+    };
     bindAlerts('#cl-live');
     bindAgentRows('#cl-live');
     const rk = $('#regen-key'); if (rk) rk.onclick = async () => { if (await confirmBox('Создать новый ключ? Уже установленные агенты этого клиента перестанут подключаться, пока не получат новый ключ.', 'Создать')) { await act(() => api('POST', `clients/${c.id}/regenkey`), 'Ключ обновлён'); this.refresh(true); } };
@@ -2571,6 +2578,43 @@ function expiryCard(list) {
       <td class="small muted">${esc(e.kind === 'cert' ? e.issuer || '' : e.registrar || '')}${e.source ? ' · ' + e.source.toUpperCase() : ''}</td></tr>`;
   };
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Сертификаты и домены</h2><button class="btn sm" id="exp-check">⟳ Проверить</button></div><table style="margin-top:8px">${list.map(row).join('')}</table></div>`;
+}
+
+// extPortsCard: результат проверки внешних портов офиса (portscan.go,
+// 1.0.50) — карточка под «Сертификатами и доменами» на вкладке
+// «Узлы и состояние». scan — ExtScanResult или null.
+function extPortsCard(c, scan) {
+  const hasIP = !!(c.externalIp || '').trim();
+  if (!hasIP && !scan) return '';
+  const where = scan ? (scan.inside ? '⚠️ адрес приватный — проверка выполнена не из интернета, результат может отличаться от того, что видят снаружи'
+    : scan.vpn ? '⚠️ адрес в сети VPN (Radmin/CGNAT) — проверка идёт по туннелю, а не из интернета' : '') : '';
+  let body = '';
+  if (!scan) {
+    body = `<div class="muted small">Проверка ещё не выполнялась. NetMonitor сам постучится в типовые порты (RDP, SMB, Winbox, базы данных…) на адресе офиса — как это сделал бы взломщик из интернета. Сторонние сервисы не используются.</div>`;
+  } else {
+    const danger = [], other = [], filtered = [];
+    (scan.ports || []).forEach(p => {
+      if (p.open) (p.danger ? danger : other).push(p);
+      else if (p.filtered) filtered.push(p);
+    });
+    const closedN = (scan.ports || []).length - danger.length - other.length - filtered.length;
+    const badge = p => `<span class="badge ${p.danger ? 'err' : 'warn'}" title="Открыт из интернета${p.danger ? ' — такому порту там не место' : ''}">${p.port} ${esc(p.name)}</span>`;
+    const fbadge = p => `<span class="badge" title="Нет ответа за таймаут — обычно так выглядит закрытый файрволом порт">${p.port} ${esc(p.name)} · фильтруется</span>`;
+    const badgeLine = [];
+    if (danger.length) badgeLine.push(danger.map(badge).join(' '));
+    if (other.length) badgeLine.push(other.map(badge).join(' '));
+    if (filtered.length) badgeLine.push(filtered.map(fbadge).join(' '));
+    body = `<div class="small" style="margin-bottom:6px">Проверено ${fmtTime(scan.at, true)} (${dur((Date.now() - new Date(scan.at)) / 1000)} назад${scan.source === 'auto' ? ', автоматически' : ''}) · адрес <span class="mono">${esc(scan.target)}</span> · ${scan.durationMs < 1000 ? '<1' : Math.round(scan.durationMs / 1000)} с · закрыто: ${closedN}</div>
+      ${badgeLine.length ? `<div class="row" style="gap:6px;margin:6px 0">${badgeLine.join(' ')}</div>` : '<div class="okc small">Опасных открытых портов не видно.</div>'}
+      ${where ? `<div class="small warnc" style="margin-top:6px">${esc(where)}</div>` : ''}
+      ${danger.length ? `<div class="small" style="margin-top:6px">Эти службы не должны быть видны из интернета: закройте их (пробросьте VPN, ограничьте доступ по IP в файрволе). Тревога по ним поднимается автоматически.</div>` : ''}`;
+  }
+  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Внешние порты</h2>
+    ${hasIP ? `<button class="btn sm" id="ext-rescan">🔓 Проверить сейчас</button>` : ''}
+    </div>
+    ${!hasIP ? `<div class="small muted" style="margin-bottom:6px">Внешний IP офиса не задан: «Редактировать» → «Внешний IP офиса». Отсканированный список портов:</div>` : ''}
+    ${body}
+    <p class="small muted" style="margin:8px 0 0">Список портов фиксированный (типовые службы Windows, MikroTik, СУБД). Проверяет сам NetMonitor, раз в неделю повторяет автоматически; открытые снаружи опасные порты — тревога «предупреждение».</p></div>`;
 }
 
 // Network colours: every router (or any host other devices depend on) starts its own

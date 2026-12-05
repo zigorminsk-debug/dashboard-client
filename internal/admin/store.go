@@ -392,6 +392,9 @@ type dataFile struct {
 	Version  int       `json:"version"`
 	Settings Settings  `json:"settings"`
 	Clients  []*Client `json:"clients"`
+	// ExtPorts: результаты проверки внешних портов клиентов (portscan.go,
+	// 1.0.49) — по ID клиента.
+	ExtPorts map[string]*ExtScanResult `json:"extPorts,omitempty"`
 }
 
 const dataVersion = 2
@@ -513,6 +516,9 @@ func loadData(dir string) (*dataFile, error) {
 	} else {
 		return nil, err
 	}
+	if d.ExtPorts == nil {
+		d.ExtPorts = map[string]*ExtScanResult{}
+	}
 	s := &d.Settings
 	def := defaultSettings()
 	if s.GUIPort == 0 {
@@ -603,7 +609,7 @@ func migrateHost(h *Host) {
 // saveData writes data.json atomically; secrets are encrypted with DPAPI.
 func saveData(dir string, d *dataFile) error {
 	type hostCopy = Host
-	out := dataFile{Version: d.Version, Settings: d.Settings}
+	out := dataFile{Version: d.Version, Settings: d.Settings, ExtPorts: d.ExtPorts}
 	out.Settings.DataBackupPasswordEnc = protect(d.Settings.DataBackupPassword)
 	out.Settings.DataBackupPassword = ""
 	out.Settings.RemoteTokenEnc = protect(d.Settings.RemoteToken)
