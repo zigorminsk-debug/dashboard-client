@@ -2041,15 +2041,15 @@ function ruleActionText(r) {
   const t = (RULE_ACTIONS.find(a => a[0] === r.action) || ['', r.action])[1];
   return t + (r.arg && r.action !== 'msg' ? ': ' + r.arg : r.action === 'msg' ? ' «' + r.arg + '»' : '');
 }
-function ruleRow(r) {
+function ruleRow(r, ed) {
   const cl = (S.st?.clients || []).find(c => c.id === r.clientId);
   const cond = r.minSeverity === 'critical' ? 'только сбои, ' : r.minSeverity === 'warning' ? 'предупреждения и сбои, ' : '';
   const last = r.lastAt && !r.lastAt.startsWith('0001') ? `${fmtTime(r.lastAt, true)} (${ago(r.lastAt)})` : 'не срабатывало';
+  const btns = ed === false ? '' : `<td style="white-space:nowrap"><button class="btn sm" data-rules-on="${esc(r.id)}" title="${r.enabled ? 'Выключить' : 'Включить'}">${r.enabled ? '⏸' : '▶'}</button> <button class="btn sm" data-rules-edit="${esc(r.id)}">✏️</button> <button class="btn sm danger" data-rules-del="${esc(r.id)}">🗑</button></td>`;
   return `<tr><td><b>${esc(r.name)}</b>${r.enabled ? '' : ' <span class="badge">выключено</span>'}</td>
     <td class="small">тревога содержит <span class="mono">«${esc(r.match)}»</span>, ${cond}${cl ? 'клиент «' + esc(cl.name) + '»' : 'все клиенты'}</td>
     <td class="small">${esc(ruleActionText(r))}</td>
-    <td class="small muted">${r.cooldownMin || 30} мин · ${esc(last)} · раз: ${r.fireCount || 0}${r.lastResult ? '<br>' + esc(r.lastResult) : ''}</td>
-    <td style="white-space:nowrap"><button class="btn sm" data-rules-on="${esc(r.id)}" title="${r.enabled ? 'Выключить' : 'Включить'}">${r.enabled ? '⏸' : '▶'}</button> <button class="btn sm" data-rules-edit="${esc(r.id)}">✏️</button> <button class="btn sm danger" data-rules-del="${esc(r.id)}">🗑</button></td></tr>`;
+    <td class="small muted">${r.cooldownMin || 30} мин · ${esc(last)} · раз: ${r.fireCount || 0}${r.lastResult ? '<br>' + esc(r.lastResult) : ''}</td>${btns}</tr>`;
 }
 async function rulesBlock() {
   const el = $('#rules-block');
@@ -2057,8 +2057,10 @@ async function rulesBlock() {
   let list = null;
   try { list = await api('GET', 'rules'); } catch (e) { /* нет соединения — блок останется «Загрузка…» */ }
   if (!$('#rules-block')) return;
-  el.innerHTML = `${list && list.length ? `<table class="nosort"><tr><th>Правило</th><th>Условие</th><th>Действие</th><th>Перезарядка · последнее срабатывание</th><th></th></tr>${list.map(ruleRow).join('')}</table>` : '<div class="muted small">Правил нет. Пример: служба SQL остановилась — перезапустить её автоматически.</div>'}
-    <div class="row" style="margin-top:10px"><button class="btn primary" id="rules-add">＋ Добавить правило</button></div>`;
+  const ed = typeof canEditServer !== 'function' || canEditServer();
+  el.innerHTML = `${list && list.length ? `<table class="nosort"><tr><th>Правило</th><th>Условие</th><th>Действие</th><th>Перезарядка · последнее срабатывание</th>${ed ? '<th></th>' : ''}</tr>${list.map(r => ruleRow(r, ed)).join('')}</table>` : '<div class="muted small">Правил нет. Пример: служба SQL остановилась — перезапустить её автоматически.</div>'}
+    ${ed ? '<div class="row" style="margin-top:10px"><button class="btn primary" id="rules-add">＋ Добавить правило</button></div>' : '<div class="muted small">Рабочее место «только просмотр»: правила видны, менять их — с полными правами.</div>'}`;
+  if (!ed) return;
   $('#rules-add').onclick = () => ruleEdit(null, rulesBlock);
   $$('[data-rules-on]').forEach(b => b.onclick = () => act(() => api('POST', `rules/${b.dataset.rulesOn}/toggle`), 'Готово').then(rulesBlock));
   $$('[data-rules-edit]').forEach(b => b.onclick = async () => { const l = await api('GET', 'rules'); ruleEdit((l || []).find(x => x.id === b.dataset.rulesEdit), rulesBlock); });

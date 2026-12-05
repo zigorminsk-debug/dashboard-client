@@ -882,7 +882,8 @@ README, `docs/SECURITY-FINDINGS.md`):
       `/rules/{id}/toggle`, DELETE `/rules/{id}`; view → 403. UI — Настройки → «🤖 Автодействия по правилам»
       (`rulesBlock`/`ruleEdit`/`ruleRow`, каталог RULE_ACTIONS в app.js). Тесты `TestRuleFires` (срабатывание,
       перезарядка, эскалация, несовпадение, выключенное), `TestRuleNoAgent` (нет команд, paused),
-      `TestRuleValidateAndAPI` (валидация, CRUD, view 403).
+      `TestRuleValidateAndAPI` (валидация, CRUD, view 403). Рабочее место «только просмотр» видит правила
+      без кнопок изменения (ruleRow принимает флаг прав).
 - [x] Лицензия ESXi → «Сроки» (пункт 12 плана; `hw/esxi.go`, `admin/hardware.go`, `admin/certs.go`):
       `collectESXi` делает отдельный запрос RetrieveProperties к LicenseManager (`<all>true</all>` —
       лицензии и evaluation; ошибки не мешают основному сбору), `parseESXiLicenses` разбирает
@@ -907,7 +908,9 @@ README, `docs/SECURITY-FINDINGS.md`):
       перепривязывается после обновления карточки). Тесты `TestExtTargetClean`, `TestScanExtPorts`,
       `TestApplyExtScan`, `TestPortScanAPI`, `TestExtPortsAutoCheck`; jsdom-проверка карточки.
 
-План владельца «Делай всё по порядку» (12 пунктов, 2026-12-04), выполняется в этой ветке по порядку:
+План владельца «Делай всё по порядку» (12 пунктов, 2026-12-04) — **выполнен полностью**: пункты 1–6 — в
+релизах 1.0.44–1.0.49, пункты 7–12 — в PR #50 (1.0.50, коммиты 6c12cf9, 5244be9, 622b4f3, d37b3ce, e8a92aa).
+Осталась только проверка владельцем на реальной Windows (см. ниже).
 - [x] 1. **Устаревшие ОС и план модернизации** (`modernize.go`): срок поддержки Windows по сборке и редакции
       (`osLifecycle`, таблицы `win10Vers`, `win11Vers`, `win10LTSC`, `win11LTSC`, `serverVers` — даты Microsoft
       Lifecycle на декабрь 2026; новые версии дописывать туда), совместимость процессора с Windows 11 (`win11CPU`,
