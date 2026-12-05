@@ -562,7 +562,7 @@ views.guide = {
     setView(`<div class="toolbar"><h1>Руководство</h1><span class="grow"></span><input id="g-q" placeholder="Поиск по руководству…" style="max-width:280px"></div>
       <div class="guide"><nav class="card g-toc">${GUIDE.map(s => `<a href="#/guide/${s.id}" data-g="${s.id}"><span class="g-ic">${s.icon}</span>${esc(s.title)}</a>`).join('')}</nav>
       <div class="g-body">${GUIDE.map(s => `<section class="card g-sec" id="g-${s.id}"><h2><span class="g-ic">${s.icon}</span>${esc(s.title)}</h2>${s.html}</section>`).join('')}
-      <p id="g-none" class="muted" style="display:none">Ничего не найдено.</p></div></div>`;
+      <p id="g-none" class="muted" style="display:none">Ничего не найдено.</p></div></div>`);
     const q = $('#g-q');
     q.oninput = () => {
       const t = q.value.trim().toLowerCase();

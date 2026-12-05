@@ -276,7 +276,7 @@ document.addEventListener('toggle', e => { const d = e.target; if (d && d.datase
 views.exceptions = {
   async mount() {
     setView(`<div class="toolbar"><h1>🔕 Исключения и отключения</h1><span class="grow"></span><a class="btn" href="#/settings">⚙ Настройки</a></div>
-      <p class="small muted" style="margin-top:0">Всё, что сейчас не проверяется или проверяется не по общим правилам, — в одном месте. Если тревоги «почему-то нет», ответ здесь.</p><div id="live"><div class="muted">Загрузка…</div></div>`;
+      <p class="small muted" style="margin-top:0">Всё, что сейчас не проверяется или проверяется не по общим правилам, — в одном месте. Если тревоги «почему-то нет», ответ здесь.</p><div id="live"><div class="muted">Загрузка…</div></div>`);
     await this.refresh(true);
   },
   async refresh(force) {

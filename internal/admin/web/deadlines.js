@@ -99,7 +99,7 @@ views.deadlines = {
       <div class="chips" id="dl-days">${[[30, '30 дней'], [90, '3 месяца'], [365, 'Год'], [0, 'Все']].map(([d, t]) => `<span class="chip ${d === this.days ? 'active' : ''}" data-days="${d}">${t}</span>`).join('')}</div>
       <select id="dl-cl" style="width:220px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${esc(c.id)}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <a class="btn" href="/api/deadlines.ics" title="Файл календаря с напоминаниями: откройте в Outlook, Google Календаре или на телефоне">📆 В календарь (.ics)</a>
-      <button class="btn primary" id="dl-new">＋ Добавить</button></div><div id="live"></div>`;
+      <button class="btn primary" id="dl-new">＋ Добавить</button></div><div id="live"></div>`);
     $$('#dl-days [data-days]').forEach(b => b.onclick = () => { this.days = +b.dataset.days; $$('#dl-days .chip').forEach(x => x.classList.toggle('active', x === b)); this.refresh(); });
     $('#dl-cl').onchange = e => { this.client = e.target.value; this.refresh(); };
     $('#dl-new').onclick = () => {
