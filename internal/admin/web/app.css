@@ -54,6 +54,7 @@ button.link { background: none; border: 0; color: var(--muted); cursor: pointer;
 button.link:hover { color: var(--text); }
 input, select, textarea { background: var(--bg); color: var(--text); border: 1px solid var(--line); border-radius: 7px; padding: 7px 9px; font: inherit; width: 100%; }
 input:focus, select:focus, textarea:focus { outline: none; border-color: var(--accent); }
+button:focus-visible, .btn:focus-visible, summary:focus-visible, a:focus-visible, .chip:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; border-radius: 4px; }
 input[type=checkbox] { width: auto; }
 textarea { min-height: 70px; resize: vertical; }
 label.f { display: flex; flex-direction: column; gap: 4px; font-size: 12px; color: var(--muted); }
