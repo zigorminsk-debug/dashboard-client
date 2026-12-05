@@ -511,6 +511,7 @@ function clientCard(c, s) {
 
 views.client = {
   tab: 'main',
+  worksMonth: '',
   async mount(id) {
     this.id = id;
     $('#view').innerHTML = '<div class="muted">Загрузка…</div>';
@@ -577,7 +578,7 @@ views.client = {
       <div id="cl-alerts"></div>
       ${top.length ? `<div class="cl-top">${top.join('')}</div>` : ''}
       ${missing.length ? `<div class="cl-missing small muted">Не заполнены ${missing.join(' и ')} — <a href="#/edit/${c.id}">добавить</a></div>` : ''}
-      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
+      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="works">Учёт времени</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
       <div id="cl-live"></div>`;
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
     $('#cl-msg').onclick = () => msgModalClient(c);
@@ -628,6 +629,11 @@ views.client = {
       html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name, ($('#cl-live')?.clientWidth || 600) - 34)}</div>`;
     } else if (this.tab === 'incidents') {
       html += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Инциденты</h2><a class="btn sm" href="#/incidents">Весь журнал →</a></div><div style="margin-top:10px">${(incidents || []).map(i => incidentRow(i, false)).join('') || '<div class="muted">Инцидентов не было</div>'}</div></div>`;
+    } else if (this.tab === 'works') {
+      if (!this.worksMonth) this.worksMonth = wkMonthISO(new Date());
+      const wt = worksTab(c, canEditServer());
+      html += wt.html;
+      this.worksBind = wt.bind;
     } else if (this.tab === 'lan') {
       html += `<div id="lan-box">${this.lanData && this.lanData.cid === c.id ? lanHTML(this.lanData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'agent') {
@@ -651,6 +657,7 @@ views.client = {
       $('#dl-add').onclick = () => dlEdit(c.id, null, () => this.refresh(true));
       dlBind('#dl-card', deadlines || [], () => this.refresh(true));
     }
+    if (this.tab === 'works' && this.worksBind) { const wb = this.worksBind; this.worksBind = null; wb(() => this.refresh(true)); }
     const ec = $('#exp-check'); if (ec) ec.onclick = () => act(() => api('POST', 'expiry/check'), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 5000));
     bindAlerts('#cl-live');
     bindAgentRows('#cl-live');
@@ -1386,6 +1393,7 @@ function alertHTML(a, opt) {
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано">💬</button>` : ''}
+    ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
     ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
@@ -1486,6 +1494,7 @@ function bindAlerts(root) {
   $$(root + ' [data-pause1h]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', `clients/${b.dataset.pause1h}/pause`, { paused: true, minutes: 60 }), `«${b.dataset.cname}»: обслуживание на 1 час`).then(poll); });
   $$(root + ' [data-call-msg]').forEach(b => b.onclick = e => { e.stopPropagation(); msgModalClient({ id: b.dataset.callMsg, name: b.dataset.cname || 'клиент' }); });
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
+  $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {
@@ -1533,7 +1542,8 @@ views.edit = {
         <div class="grid3">${f('name', 'Название *', 'ООО «Ромашка», офис на Ленина')}${f('legalName', 'Юридическое лицо')}
           <label class="f"><span>Приоритет</span><select data-k="priority">${[['normal', 'Обычный'], ['high', 'Высокий'], ['vip', 'VIP']].map(([v, t]) => `<option value="${v}" ${c.priority === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
           ${f('address', 'Адрес', 'г. Минск, ул. ..., офис ...')}${f('workHours', 'Режим работы', 'пн-пт 9:00-18:00')}${f('tags', 'Теги', 'бухгалтерия, 1С')}
-          ${f('contract', 'Договор обслуживания', '№ 12/2025 от ...')}${f('sla', 'SLA / время реакции', '2 часа')}${f('externalIp', 'Внешний IP офиса')}</div>
+          ${f('contract', 'Договор обслуживания', '№ 12/2025 от ...')}${f('sla', 'SLA / время реакции', '2 часа')}${f('externalIp', 'Внешний IP офиса')}
+          ${f('rate', 'Ставка за час (для акта, необязательно)', '35', 'number')}</div>
       </div>
       <div class="card section"><h2>Контактные лица</h2><div id="contacts"></div><button class="btn sm" id="add-contact">＋ Контакт</button></div>
       <div class="card section"><h2>Узлы для мониторинга (серверы, роутеры…)</h2>
@@ -1751,7 +1761,7 @@ views.edit = {
   },
   collect() {
     const c = this.c;
-    $$('[data-k]').forEach(el => c[el.dataset.k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.value);
+    $$('[data-k]').forEach(el => c[el.dataset.k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.type === 'number' ? (+el.value || 0) : el.value);
     if ($$('[data-chkcat]').length) c.checksOff = $$('[data-chkcat]').filter(el => !el.checked).map(el => el.dataset.chkcat);
     c.contacts = $$('.contact').map(row => { const o = {}; $$('[data-c]', row).forEach(el => o[el.dataset.c] = el.value.trim()); return o; });
     c.hosts = $$('.hostedit').map(el => {
@@ -2047,6 +2057,9 @@ const SETTINGS = [
     ['certCritDays', 'Сбой, когда осталось дней', 'number'],
     ['certCheckHours', 'Проверять сертификаты каждые N часов', 'number'],
   ], 'Какие сайты и домены проверять — в редактировании клиента → «SSL-сертификаты и домены».'],
+  ['Учёт времени и акт', [
+    ['orgName', 'Организация-исполнитель в шапке акта: ООО «Ромашка-Сервис», CSL.BY…', 'text'],
+  ], 'Работы ведутся на вкладке «Учёт времени» карточки клиента; печатный «Акт выполненных работ» — кнопка «🧾 Акт за месяц» там же. Ставка за час — в редактировании клиента.'],
   ['ИБП и принтеры', [
     ['printerLowPct', 'Принтеры: тревога, когда тонера (чернил) осталось N% и меньше (1–50)', 'number'],
   ], 'ИБП и принтеры добавляются как узлы клиента (редактирование клиента → «Узлы»), сводка — «Инвентаризация».'],

@@ -442,6 +442,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiInventoryReport(w, r)
 	case p == "inventory/email" && m == "POST":
 		a.apiInventoryEmail(w, r)
+	case seg[0] == "works":
+		a.apiWorks(w, r, seg)
 	case p == "deadlines.ics" && m == "GET":
 		a.apiDeadlinesICS(w, r)
 	case p == "expiry/check" && m == "POST":
@@ -1306,6 +1308,10 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		c.AgentKey = old.AgentKey
 		c.Paused, c.PausedUntil = old.Paused, old.PausedUntil
 		c.Deadlines = old.Deadlines // edited in «Сроки», not in the client form
+		c.Works = old.Works         // edited in «Учёт времени», not in the client form
+		if c.Rate < 0 {
+			c.Rate = 0
+		}
 		*old = c
 		// reset schedule so that changes take effect immediately
 		for _, h := range c.Hosts {

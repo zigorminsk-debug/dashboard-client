@@ -804,6 +804,23 @@ README, `docs/SECURITY-FINDINGS.md`):
       `TestAssistStageAndCall`, `TestAssistTextAndCooldown`, `TestAssistStageLimits`, `TestAssistQueueTrim`,
       `TestAssistServeHTTP`, `TestAssistLoopBind`, `TestAssistRunAssistNoService`, `TestAssistSanitize`,
       `TestAssistShotOK`, `TestAssistCalls`, `TestAssistCallsPauseAndShot`, `TestAssistCallReminder`.
+- [x] Учёт времени и акт (пункт 7 плана; `admin/works.go`, `web/works.js`): журнал работ по клиенту
+      (`Client.Works []WorkEntry` — дата YYYY-MM-DD, минуты 1…1440, описание ≤500 знаков с очисткой,
+      источник manual/incident/call, RefID, Created/Updated; `Client.Rate` — ставка за час, поле
+      «Редактировать» → «Ставка за час (для акта, необязательно)», при сохранении клиента из формы журнал
+      сохраняется, как Deadlines). API `POST /api/works` `{clientId, work}` (add/update, view → 403),
+      `DELETE /api/works/{client}/{id}`, `GET /api/works/report?client=&month=YYYY-MM` — печатный акт
+      (шаблон actTmpl: «АКТ выполненных работ за <месяц>», дата и город от руки, исполнитель —
+      `Settings.OrgName` (Настройки → «Учёт времени и акт»), заказчик — юрлицо, договор, таблица по датам
+      с источником, часы по строке «1,5», итог «N ч M мин», при ставке — «Итого к оплате: часы × ставка
+      руб.»), `POST /api/works/email?client=&month=&to=` — акт письмом (получатели: to → MailTo → контакты;
+      print.js кнопка «nm-mail» теперь читает `data-mail-url`/`data-month`). Вкладка «Учёт времени»
+      карточки клиента (`worksTab`: месяц ‹›, итог, таблица, «＋ Добавить работу», «🧾 Акт за месяц»);
+      кнопка «⏱» на карточке тревоги с инцидентом (`worksFromAlert`: дата сегодня, минуты = длительность
+      сбоя с округлением вверх до 15, «Устранение: …» / «Заявка пользователя: …» из названия). Записи
+      пишутся в журнал NetMonitor. Тесты `TestWorksAPI`, `TestWorksKeepOnClientSave`, `TestWorksReport`,
+      `TestWorksEmail`, `TestWorkHelpers`; jsdom: вкладка, фильтр месяца, модальное окно, подстановка
+      из тревоги, права view.
 
 План владельца «Делай всё по порядку» (12 пунктов, 2026-12-04), выполняется в этой ветке по порядку:
 - [x] 1. **Устаревшие ОС и план модернизации** (`modernize.go`): срок поддержки Windows по сборке и редакции
@@ -839,7 +856,7 @@ README, `docs/SECURITY-FINDINGS.md`):
     «…»» в Ctrl+K;
   - тесты `TestParseSWScan`, `TestSWMonitorAttachAck`, `TestSoftwareBannedAndActivation`, `TestSoftwareAPI`,
     `TestSWLists`; jsdom: карточка, страница и поиск, экранирование.
-- [x] 4. История входов. - [x] 5. Сообщение пользователям. - [x] 6. Кнопка «Позвать администратора» (см. ниже).
+- [x] 4. История входов. - [x] 5. Сообщение пользователям. - [x] 6. Кнопка «Позвать администратора». - [x] 7. Учёт времени и акт (см. ниже).
 - [ ] 7. Учёт времени и акт. - [ ] 8. Внешнее сканирование портов. - [ ] 9. Проверки домена.
 - [ ] 10. Сертификаты в хранилищах Windows → «Сроки». - [ ] 11. Автодействия по правилам. - [ ] 12. Лицензия ESXi → «Сроки».
 
