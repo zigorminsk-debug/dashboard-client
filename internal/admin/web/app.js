@@ -824,10 +824,10 @@ function lanHTML(v, c) {
       <td class="mono small">${esc(d.mac || '')}</td><td class="small">${d.ms ? Math.round(d.ms) + ' мс' : '<span class="muted" title="Не отвечает на ping, найдено по ARP">ARP</span>'}</td>
       <td class="small">${fmtTime(d.firstSeen)}</td><td class="small">${fmtTime(d.lastSeen)}</td><td>${st}</td>
       <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''}${d.mac ? ` <button class="btn sm" data-lan-wol="${esc(d.key)}" title="Включить компьютер по сети (Wake-on-LAN): агент клиента отправит magic-пакет на MAC. Нужно, чтобы Wake-on-LAN был включён в BIOS/UEFI и в свойствах сетевой карты, а какой-нибудь агент этого клиента был на связи">⏻ WOL</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? 'Главный агент ' + v.installVia + ' установит на этот компьютер агента NetMonitor (нужен логин администратора компьютера)' : 'Установить агента NetMonitor на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
-  }).join('');
+  });
   return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
       <span class="small muted">${v.nets?.length ? 'Сеть: ' + esc(v.nets.join(', ')) + ' · ' : ''}${v.lastScan && !String(v.lastScan).startsWith('0001') ? 'сканирование: ' + fmtTime(v.lastScan) : ''}${devs.length ? ' · найдено: ' + devs.length : ''}${newN ? ` · <b style="color:var(--err)">новых: ${newN}</b>` : ''}</span></div>
-    ${bulk}${devs.length ? `<table style="margin-top:10px"><tr><th></th><th>IP</th><th>Имя</th><th>Производитель</th><th>MAC</th><th>Ping</th><th>Впервые</th><th>Последний раз</th><th></th><th></th></tr>${rows}</table>` : '<div class="muted" style="margin-top:10px">Устройства ещё не найдены.</div>'}
+    ${bulk}${devs.length ? `<table style="margin-top:10px"><tr><th></th><th>IP</th><th>Имя</th><th>Производитель</th><th>MAC</th><th>Ping</th><th>Впервые</th><th>Последний раз</th><th></th><th></th></tr>${moreBlock(rows, 'устройства', 12)}</table>` : '<div class="muted" style="margin-top:10px">Устройства ещё не найдены.</div>'}
     <p class="small muted" style="margin-top:10px">Устройства, добавленные в мониторинг, проверяет агент клиента изнутри сети: белый IP и VPN для них не нужны. «Новое» — устройство появилось после первого сканирования.</p></div>`;
 }
 function bindLan(c, v, reload) {
@@ -1524,8 +1524,9 @@ function goTo(href) {
 }
 function eventsTable(ev) {
   if (!ev.length) return '<div class="muted">Событий нет</div>';
-  return `<table><tr><th style="width:120px">Время</th><th style="width:80px"></th><th>Событие</th></tr>${ev.map(e => `<tr><td class="small">${fmtTime(e.time, true)}</td><td><span class="sev ${e.severity}">${SEV[e.severity] || e.severity}</span></td>
-    <td>${e.clientId ? `<a href="#/client/${esc(e.clientId)}" class="ev-go" title="Открыть клиента"><b>${esc(e.title)}</b></a>` : `<b>${esc(e.title)}</b>`}${e.client && !e.title.includes(e.client) ? ` <span class="muted small">· ${esc(e.client)}</span>` : ''}${e.message ? `<div class="small muted">${esc(e.message)}</div>` : ''}</td></tr>`).join('')}</table>`;
+  const rows = ev.map(e => `<tr><td class="small">${fmtTime(e.time, true)}</td><td><span class="sev ${e.severity}">${SEV[e.severity] || e.severity}</span></td>
+    <td>${e.clientId ? `<a href="#/client/${esc(e.clientId)}" class="ev-go" title="Открыть клиента"><b>${esc(e.title)}</b></a>` : `<b>${esc(e.title)}</b>`}${e.client && !e.title.includes(e.client) ? ` <span class="muted small">· ${esc(e.client)}</span>` : ''}${e.message ? `<div class="small muted">${esc(e.message)}</div>` : ''}</td></tr>`);
+  return `<table><tr><th style="width:120px">Время</th><th style="width:80px"></th><th>Событие</th></tr>${moreBlock(rows, 'события', 50)}</table>`;
 }
 
 // ---------------------------------------------------------------- client edit
@@ -2472,6 +2473,14 @@ function periodChips(cur, attr = 'data-days') {
   return `<div class="chips">${[[1, '24 ч'], [7, 'Неделя'], [30, 'Месяц'], [365, 'Год']].map(([d, t]) => `<span class="chip ${cur === d ? 'active' : ''}" ${attr}="${d}">${t}</span>`).join('')}</div>`;
 }
 
+// moreBlock: длинные списки свёрнуты по умолчанию («портянки», 1.0.51):
+// первые limit строк на виду, остальные — в раскрывающемся блоке.
+function moreBlock(rows, what, limit = 8) {
+  if (rows.length <= limit + 2) return rows.join('');
+  return rows.slice(0, limit).join('') +
+    `<details class="more-rows"><summary>${esc(what)}: ещё ${rows.length - limit} (всего ${rows.length})</summary>${rows.slice(limit).join('')}</details>`;
+}
+
 // incidents & comments
 function commentsHTML(list) {
   return (list || []).map(c => `<div class="comment"><span class="muted small">${fmtTime(c.time)}${c.source === 'telegram' ? ' · Telegram' : ''}</span> ${esc(c.text)}</div>`).join('');
@@ -2864,7 +2873,7 @@ views.incidents = {
       <div class="tile ${list.some(i => i.active) ? 'err' : 'ok'}"><b>${list.filter(i => i.active).length}</b><span>открыто сейчас</span></div>
       <div class="tile"><b>${dur(total)}</b><span>суммарная длительность сбоев</span></div>
       <div class="tile"><b>${list.filter(i => (i.comments || []).length).length}</b><span>с комментариями</span></div></div>
-      <div class="card">${list.map(i => incidentRow(i, true)).join('') || '<div class="muted">Инцидентов нет 🎉</div>'}</div>`;
+      <div class="card">${list.length ? moreBlock(list.map(i => incidentRow(i, true)), 'инциденты', 15) : '<div class="muted">Инцидентов нет 🎉</div>'}</div>`;
     bindComments('#live', () => this.refresh());
   }
 };
@@ -3148,21 +3157,21 @@ function agentExtras(a, r, verdicts) {
     <td class="small">${ap.version ? esc(ap.version) : ''}</td>
     <td class="small">${mem}${share ? ` <span class="${share >= (S.st?.settings?.rphostWarnPct || 75) ? 'warnc' : 'muted'}">(${share}% ОЗУ)</span>` : ''}${ap.maxMB ? `<div class="muted">самый большой: ${(ap.maxMB / 1024).toFixed(1)} ГБ</div>` : ''}</td>
     <td>${ap.kind !== '1c-rphost' && ap.state !== 'NotFound' && r.commandsEnabled ? `<button class="btn sm" data-cmd="${run ? 'service-restart' : 'service-start'}" data-arg="${esc(ap.name)}" title="${run ? 'Перезапустить' : 'Запустить'} службу «${esc(ap.display || ap.name)}» (имя службы: ${esc(ap.name)})">${run ? '⟳ Перезапустить' : '▶ Запустить'}</button>` : ''}</td></tr>`;
-  }).join('');
+  });
   const dbs = (r.databases || []).map(db => `<tr><td><b>${esc(db.name)}</b><div class="small muted">${esc(db.instance === '.' ? 'MSSQLSERVER' : db.instance)} · ${esc(db.recovery || '')}</div></td>
     <td><span class="badge ${!db.state || /online/i.test(db.state) ? 'ok' : 'err'}">${esc(db.state || '')}</span></td>
     <td>${(db.dataMB / 1024).toFixed(2)} ГБ</td><td class="${db.logMB > 1024 && db.logMB > db.dataMB ? 'warnc' : ''}">${(db.logMB / 1024).toFixed(2)} ГБ</td>
-    <td class="small">${db.backupKnown ? fmtTime(db.lastFull) : '<span class="muted">нет доступа к msdb</span>'}${db.recovery === 'FULL' && db.backupKnown ? `<div class="muted">журнал: ${fmtTime(db.lastLog)}</div>` : ''}</td></tr>`).join('');
+    <td class="small">${db.backupKnown ? fmtTime(db.lastFull) : '<span class="muted">нет доступа к msdb</span>'}${db.recovery === 'FULL' && db.backupKnown ? `<div class="muted">журнал: ${fmtTime(db.lastLog)}</div>` : ''}</td></tr>`);
   const cmds = (a.commands || []).slice().reverse().slice(0, 12).map(c => `<tr><td class="small">${fmtTime(c.created, true)}</td><td><b>${esc(CMD_TITLES[c.action] || c.action)}</b>${c.arg ? ' <span class="mono small">' + esc(c.action === 'msg' ? c.arg.replace(/^\d+\|/, '') : c.arg) + '</span>' : ''}</td>
     <td><span class="badge ${c.status === 'done' ? (c.ok ? 'ok' : 'err') : c.status === 'expired' ? 'err' : 'warn'}">${{ pending: 'в очереди', sent: 'выполняется', done: c.ok ? 'выполнено' : 'ошибка', expired: 'агент не забрал' }[c.status] || c.status}</span></td>
-    <td class="small pre">${esc(c.output || '')}</td></tr>`).join('');
+    <td class="small pre">${esc(c.output || '')}</td></tr>`);
   const stoppedBtns = r.commandsEnabled ? (r.stoppedServices || []).slice(0, 8).map(sv => `<button class="btn sm" data-cmd="service-start" data-arg="${esc(sv.name)}" title="Запустить службу «${esc(sv.display)}» (имя службы: ${esc(sv.name)})">▶ ${esc(sv.display)}</button>`).join(' ') : '';
   return {
     fc,
     html: `
     ${backups || r.backupsChecked ? `<div class="card"><h2>Резервные копии</h2>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : '<div class="muted">Заданий нет. Папки с бэкапами задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>'}</div>` : ''}
-    ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${apps}</table>` : ''}
-      ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${dbs}</table>` : ''}
+    ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${moreBlock(apps, 'службы', 8)}</table>` : ''}
+      ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${moreBlock(dbs, 'базы', 8)}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
     ${a.source ? '' : `<div class="card"><h2>Удалённые действия</h2>
       ${r.commandsEnabled ? `<div class="row">
@@ -3180,7 +3189,7 @@ function agentExtras(a, r, verdicts) {
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
         <p class="small muted">Только фиксированный набор безопасных действий; произвольные команды агент не выполняет. Команда выполняется при следующем отчёте агента.</p>`
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
-      ${cmds ? `<h3>Последние команды</h3><table>${cmds}</table>` : ''}</div>`}`
+      ${cmds ? `<h3>Последние команды</h3><table>${moreBlock(cmds, 'команды', 4)}</table>` : ''}</div>`}`
   };
 }
 // ---------------------------------------------------------------- Hyper-V
@@ -3543,7 +3552,7 @@ function secLogTable(a) {
   const d = secLogUI.data, rows = secLogRows();
   const sevC = { critical: 'critical', warning: 'warning', info: 'info' };
   return `<div class="small muted">Получено ${fmtTime(secLogUI.at, true)}: за ${d.days} дн. записей ${d.total}${d.hidden ? `, скрытых фильтрами ${d.hidden}` : ''}${d.truncated ? ' (показаны последние ' + d.entries.length + ')' : ''} · на сервере хранится ${d.keepDays} дн.${d.error ? ' · ошибка: ' + esc(d.error) : ''}</div>
-    ${rows.length ? `<table class="small">${rows.slice(0, 1500).map((e, i) => `<tr${e.hidden ? ' style="opacity:.6"' : ''}><td style="width:118px">${fmtTime(e.time, true)}</td><td><span class="sev ${sevC[e.sev] || ''}">${e.sev === 'critical' ? 'КРИТ.' : e.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(e.text)}${e.hidden ? `<div class="muted">🔇 скрыто: ${esc(e.hidden)}</div>` : ''}</td><td>${SEC_KINDS[e.kind] && !e.hidden && e.subj ? `<button class="btn sm" data-slhide="${i}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}</td></tr>`).join('')}</table>` : '<div class="muted small" style="margin-top:6px">Записей нет.</div>'}`;
+    ${rows.length ? `<table class="small">${moreBlock(rows.slice(0, 1500).map((e, i) => `<tr${e.hidden ? ' style="opacity:.6"' : ''}><td style="width:118px">${fmtTime(e.time, true)}</td><td><span class="sev ${sevC[e.sev] || ''}">${e.sev === 'critical' ? 'КРИТ.' : e.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(e.text)}${e.hidden ? `<div class="muted">🔇 скрыто: ${esc(e.hidden)}</div>` : ''}</td><td>${SEC_KINDS[e.kind] && !e.hidden && e.subj ? `<button class="btn sm" data-slhide="${i}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}</td></tr>`), 'записи', 50)}</table>` : '<div class="muted small" style="margin-top:6px">Записей нет.</div>'}`;
 }
 function secLogRender(a) {
   const box = $('#sl-body'); if (!box) return;
@@ -3825,6 +3834,6 @@ function keyEventsCard(list) {
     return `<div class="kev ${e.sev}"><div class="row" style="gap:8px"><span class="sev ${e.sev}">${e.sev === 'critical' ? 'СБОЙ' : 'ВНИМАНИЕ'}</span><b>${esc(e.title)}</b>
       <span class="grow"></span><span class="small muted">${g.length > 1 ? g.length + (g.length % 10 >= 2 && g.length % 10 <= 4 && (g.length % 100 < 12 || g.length % 100 > 14) ? ' раза' : ' раз') + ', последнее ' : ''}${fmtTime(e.time)}</span></div>
       <div class="small">${esc(e.advice)}</div>
-      <details class="small"><summary class="muted">События (${g.length})</summary>${g.slice(0, 10).map(x => `<div class="kev-ev"><span class="muted">${fmtTime(x.time)} · ${esc(x.source)} ${x.id}</span> ${esc(x.message)}</div>`).join('')}</details></div>`;
+      <details class="small"><summary class="muted">События (${g.length})</summary>${g.slice(0, 10).map(x => `<div class="kev-ev"><span class="muted">${fmtTime(x.time)} · ${esc(x.source)} ${x.id}</span> ${esc(x.message)}</div>`).join('')}${g.length > 10 ? `<div class="muted small">… и ещё ${g.length - 10} за сутки — см. журнал событий</div>` : ''}</details></div>`;
   }).join('')}</div>`;
 }

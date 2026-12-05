@@ -30,12 +30,13 @@ function worksTab(c, editable) {
   const total = works.reduce((s, w) => s + (+w.minutes || 0), 0);
   const rate = +c.rate || 0;
   const money = rate ? ` · <b>${wkMoney(total / 60 * rate)} руб.</b> по ставке ${wkMoney(rate)} руб./ч` : '';
-  const rows = works.map(w => `<tr>
+  let rows = works.map(w => `<tr>
     <td class="mono">${wkDate(w.date)}</td>
     <td>${esc(w.title).replace(/\n/g, '<br>')}</td>
     <td class="num">${wkHoursDec(w.minutes)}</td>
     <td>${WK_SRC[w.source] ? '<span class="badge">' + WK_SRC[w.source] + '</span>' : '<span class="muted small">вручную</span>'}</td>
-    <td style="white-space:nowrap;text-align:right">${editable ? `<button class="btn sm" data-wk-edit="${esc(w.id)}" title="Изменить">✎</button> <button class="btn sm danger" data-wk-rm="${esc(w.id)}" title="Удалить">✕</button>` : ''}</td></tr>`).join('');
+    <td style="white-space:nowrap;text-align:right">${editable ? `<button class="btn sm" data-wk-edit="${esc(w.id)}" title="Изменить">✎</button> <button class="btn sm danger" data-wk-rm="${esc(w.id)}" title="Удалить">✕</button>` : ''}</td></tr>`);
+  rows = moreBlock(rows, 'записи', 20);
   const html = `<div class="card" id="wk-card">
     <div class="row"><h2 class="grow" style="margin:0">Учёт времени: ${wkMonthName(iso)}</h2>
       <button class="btn sm" data-wk-month="${wkPrev(iso)}" title="Предыдущий месяц">‹</button>

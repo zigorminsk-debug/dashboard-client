@@ -579,6 +579,13 @@ th.sort-desc::after { content: ' ▼'; font-size: 10px; color: var(--accent); }
 .card.away { border-left: 4px solid var(--info); margin-bottom: 14px; }
 .away-it { padding: 3px 0; }
 .pat-list { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+/* свёрнутые списки («портянки»): «ещё N» */
+details.more-rows { margin: 0; }
+details.more-rows > summary { cursor: pointer; color: var(--muted); font-size: 12px; padding: 5px 0 3px; user-select: none; list-style: none; }
+details.more-rows > summary::-webkit-details-marker { display: none; }
+details.more-rows > summary::before { content: '▸ '; color: var(--accent); }
+details.more-rows[open] > summary::before { content: '▾ '; }
+details.more-rows > summary:hover { color: var(--text); }
 /* phone: the menu button */
 .menu-btn { display: none; }
 .menu-shade { display: none; }
