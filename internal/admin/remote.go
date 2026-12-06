@@ -866,6 +866,23 @@ func (a *App) apiLocal(w http.ResponseWriter, r *http.Request, sub string) {
 		a.restartSelf()
 	case sub == "failover" || strings.HasPrefix(sub, "failover/"):
 		a.apiLocalFailover(w, r, strings.TrimPrefix(strings.TrimPrefix(sub, "failover"), "/"))
+	case sub == "update" && r.Method == "GET":
+		// своё состояние обновления ЭТОГО компьютера: в режиме рабочего места
+		// updateLoop работает локально (app.go), а UI раньше показывал состояние
+		// обновления сервера и кнопками обновлял сервер (1.0.63)
+		a.mu.RLock()
+		u := a.update
+		a.mu.RUnlock()
+		writeJSON(w, u)
+	case sub == "update/check" && r.Method == "POST":
+		a.CheckUpdate()
+		a.mu.RLock()
+		u := a.update
+		a.mu.RUnlock()
+		writeJSON(w, u)
+	case sub == "update/install" && r.Method == "POST":
+		go a.InstallUpdate()
+		writeJSON(w, map[string]bool{"ok": true})
 	case sub == "sound" && r.Method == "POST":
 		var req localSoundPrefs
 		if err := readJSON(r, &req); err != nil {

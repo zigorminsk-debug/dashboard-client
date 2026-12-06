@@ -2458,20 +2458,28 @@ function devCard() {
 }
 views.about = {
   mount() { setView('<div id="live"></div>'); this.refresh(); },
-  refresh() {
+  async refresh() {
     const st = S.st; if (!st) return;
-    const u = st.update || {};
+    // на рабочем месте карточка про ЭТОТ компьютер: своё состояние обновления
+    // (local/update) и своя версия — st.update и st.version относятся к серверу
+    // (раньше «Установлена последняя версия 1.0.62» показывалась на рабочем
+    // месте с exe 1.0.61, а «⬆ Установить» обновлял сервер, 1.0.63)
+    const ws = isClientMode();
+    let u = st.update || {};
+    if (ws) { try { u = await api('GET', 'local/update'); } catch (e) { u = { error: e.message }; } }
+    const ver = ws ? (S.local?.version || '') : st.version;
     setHTML($('#live'), `<div class="toolbar"><h1>О программе</h1></div>
       <div class="card"><div class="row"><img src="/favicon.png" width="56"><div><h2 style="margin:0">NetMonitor ${esc(st.version)}</h2>
         ${isClientMode() && S.local?.version && S.local.version !== st.version ? `<div class="small">Программа на этом компьютере (рабочее место): <b>${esc(S.local.version)}</b> · сервер: <b>${esc(st.version)}</b>. Рабочее место обновляется отдельно (автообновление или «⬆ Установить» ниже).</div>` : ''}
         <div class="muted small">Мониторинг серверов и роутеров клиентов · сборка ${esc(st.buildDate || 'dev')} ${st.commit ? '· ' + esc(st.commit.slice(0, 7)) : ''}</div>
         <div class="small">Разработчик: <a href="${DEV.site}" target="_blank" rel="noopener">${esc(DEV.name)}</a> · <a href="tel:${DEV.tel}">${esc(DEV.phone)}</a> · <a href="mailto:${DEV.email}">${esc(DEV.email)}</a> · <a href="https://github.com/${esc(st.repo)}/releases" target="_blank">Релизы на GitHub</a></div></div></div></div>
       ${devCard()}
-      <div class="card"><h2>Обновления</h2>
+      <div class="card"><h2>${ws ? 'Обновления — этот компьютер (рабочее место)' : 'Обновления'}</h2>
+        ${ws ? `<div class="small muted" style="margin-bottom:6px">Сервер: <b>${esc(st.version)}</b> — он обновляется отдельно, на компьютере сервера.</div>` : ''}
         ${u.available ? `<div class="alert warning" style="border-left-color:var(--info)"><div>⬆</div><div class="grow"><div class="t">Доступна версия ${esc(u.latest)}</div><div class="small">Программа загрузит обновление с GitHub, установит его и перезапустится.</div></div><button class="btn primary" id="u-inst" ${u.installing ? 'disabled' : ''}>${u.installing ? 'Установка…' : 'Установить'}</button></div>`
-        : `<p>${isDevBuild(st.version) ? 'Это тестовая сборка (не из релиза GitHub) — обновления для неё не устанавливаются.' : u.latest ? `Установлена последняя версия <b>${esc(st.version)}</b>.` : 'Проверка ещё не выполнялась.'}</p>`}
+        : `<p>${isDevBuild(ver) ? 'Это тестовая сборка (не из релиза GitHub) — обновления для неё не устанавливаются.' : u.latest ? `Установлена последняя версия <b>${esc(ver)}</b>.` : 'Проверка ещё не выполнялась.'}</p>`}
         ${u.error ? `<p style="color:var(--err)">${esc(u.error)}</p>` : ''}
-        <div class="kv" style="margin-bottom:10px"><div>Установлена</div><div>${esc(st.version)}</div><div>Последняя на GitHub</div><div>${u.latest ? `<a href="${esc(u.url || `https://github.com/${st.repo}/releases`)}" target="_blank">${esc(u.latest)}</a>` : '—'}</div></div>
+        <div class="kv" style="margin-bottom:10px"><div>Установлена</div><div>${esc(ver)}</div><div>Последняя на GitHub</div><div>${u.latest ? `<a href="${esc(u.url || `https://github.com/${st.repo}/releases`)}" target="_blank">${esc(u.latest)}</a>` : '—'}</div></div>
         <div class="row"><button class="btn" id="u-check" ${S.updChecking ? 'disabled' : ''}>${S.updChecking ? '⟳ Проверка…' : 'Проверить сейчас'}</button><span class="small muted">Последняя проверка: ${fmtTime(u.checkedAt)}</span></div>
         <p class="small muted">Новая версия появляется на GitHub после того, как изменения приняты в основную ветку (main): сборка получает следующий номер и публикуется как релиз. Программа проверяет релизы каждые ${esc(st.settings?.updateHours || 6)} ч и по этой кнопке.</p>
         ${u.notes ? `<h3>Что нового в ${esc(u.latest)}</h3><div class="md">${md(u.notes)}</div>` : ''}</div>`);
