@@ -47,7 +47,7 @@ function renderRemoteBadge() {
 }
 
 // workstation: actions on this computer itself are not sent to the server
-const LOCAL_EP = { quit: 'local/quit', opendata: 'local/opendata', 'test/sound': 'local/test/sound', 'test/notify': 'local/test/sound' };
+const LOCAL_EP = { quit: 'local/quit', opendata: 'local/opendata', 'test/sound': 'local/test/sound', 'test/notify': 'local/test/sound', 'update/check': 'local/update/check', 'update/install': 'local/update/install' };
 const apiOrig = api;
 // eslint-disable-next-line no-func-assign
 api = function (method, url, body, timeoutMs) {
