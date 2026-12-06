@@ -411,7 +411,7 @@ type dataFile struct {
 	Settings Settings  `json:"settings"`
 	Clients  []*Client `json:"clients"`
 	// ExtPorts: результаты проверки внешних портов клиентов (portscan.go,
-	// 1.0.50) — по ID клиента.
+	// 1.0.49) — по ID клиента.
 	ExtPorts map[string]*ExtScanResult `json:"extPorts,omitempty"`
 	// Rules: автодействия по правилам (rules.go, п.11 плана).
 	Rules []*Rule `json:"rules,omitempty"`

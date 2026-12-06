@@ -107,7 +107,7 @@ type App struct {
 	callSeen  map[string]time.Time
 	callShots map[string][]byte
 	// extScans: результаты проверки внешних портов клиентов (portscan.go,
-	// 1.0.50) — по ID клиента; extTick: когда в последний раз автопроверка
+	// 1.0.49) — по ID клиента; extTick: когда в последний раз автопроверка
 	// брала клиента (раз в час, раз в неделю по клиенту).
 	extScans map[string]*ExtScanResult
 	extTick  time.Time
