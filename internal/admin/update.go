@@ -124,6 +124,7 @@ func (a *App) InstallUpdate() {
 		}
 		a.mu.Lock()
 		a.logLocked("info", "", "Установка обновления "+rel.Version(), "")
+		a.writeUpdateGraceLocked() // снимок «кто на связи» для тишины после перезапуска (grace.go, 1.0.66)
 		a.mu.Unlock()
 		cmd := exec.Command(setup, "/VERYSILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/SP-", "/NOCANCEL")
 		if err := cmd.Start(); err != nil {
@@ -144,6 +145,7 @@ func (a *App) InstallUpdate() {
 	}
 	a.mu.Lock()
 	a.logLocked("info", "", "Обновлено до версии "+rel.Version(), "")
+	a.writeUpdateGraceLocked() // снимок «кто на связи» для тишины после перезапуска (grace.go, 1.0.66)
 	a.mu.Unlock()
 	if err := exec.Command(exe, "--background", "--wait-prev").Start(); err != nil {
 		fail(err)

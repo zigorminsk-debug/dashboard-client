@@ -230,6 +230,9 @@ func humanDuration(d time.Duration) string {
 
 // notifyLocked shows a toast, plays a sound and sends Telegram messages.
 func (a *App) notifyLocked(al *Alert, recovered bool) {
+	if a.notificationsMutedLocked(time.Now(), al.Key) {
+		return // пауза сигналов после обновления (grace.go, 1.0.66)
+	}
 	s := a.data.Settings
 	defer a.updateTrayLocked()
 	quiet := a.quietForLocked(al.ClientID)
@@ -339,6 +342,7 @@ func (a *App) alertLoop() {
 		a.mu.Lock()
 		s := a.data.Settings
 		a.checkAgentsOfflineLocked()
+		a.checkGraceLocked(time.Now()) // конец паузы обновления, когда все агенты снимка отчитались (grace.go)
 		a.snoozeTickLocked(time.Now())
 		a.escalationTickLocked(time.Now())
 		a.callRemindLocked(time.Now()) // напоминание по заявке «позвать администратора»
@@ -353,7 +357,7 @@ func (a *App) alertLoop() {
 		}
 		if s.SoundEnabled && !a.soundOff && s.SoundRepeatMin > 0 && time.Since(a.lastSound) >= time.Duration(s.SoundRepeatMin)*time.Minute {
 			for _, al := range a.alerts {
-				if al.Active && !al.Acked && al.Severity == "critical" && a.soundAllowedLocked(al.ClientID) {
+				if al.Active && !al.Acked && al.Severity == "critical" && a.soundAllowedLocked(al.ClientID) && !a.notificationsMutedLocked(time.Now(), al.Key) {
 					winapi.PlayWav(soundAlarm)
 					a.lastSound = time.Now()
 					if a.tray != nil {

@@ -118,6 +118,10 @@ type App struct {
 	agents   map[string]*AgentRec
 	update   UpdateInfo
 	soundOff bool // temporary mute from the tray
+	// grace/graceUntil: пауза сигналов и уведомлений после обновления
+	// программы (grace.go, 1.0.66) — до связи с агентами снимка, ≤ 5 минут.
+	grace      *updateGrace
+	graceUntil time.Time
 
 	tray       *winapi.Tray
 	lastSound  time.Time
@@ -218,6 +222,7 @@ func New(opt Options) (*App, error) {
 	a.loadRouters()
 	a.loadIncidents()
 	a.loadFailover()
+	a.loadUpdateGrace() // пауза сигналов после обновления (grace.go, 1.0.66)
 	a.history = loadHistory(a.historyPath())
 	if s := d.Settings; s.Role == "client" && s.RemoteServer != "" && s.RemoteToken != "" {
 		if u, err := url.Parse(s.RemoteServer); err == nil && u.Host != "" {

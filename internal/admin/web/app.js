@@ -324,6 +324,18 @@ function renderShell() {
   const own = (S.local && S.local.version) || st.version;
   const staleUI = !!uiTag && !!own && decodeURIComponent(uiTag[1]) !== String(own);
   const wsOld = !staleUI && isClientMode() && !!S.local?.version && !!st.version && S.local.version !== String(st.version);
+  // обновление программы больше не требует Ctrl+F5 (1.0.66): вкладка с кодом
+  // старее запущенной программы перезагружается сама — ОДИН раз на версию
+  // (sessionStorage-страж: если новая страница снова устарела — не зацикливаемся,
+  // показываем баннер 1.0.57) и только без несохранённых правок
+  if (staleUI && !S.dirty) {
+    let again = true;
+    try {
+      again = sessionStorage.getItem('nm-ui-reload') !== String(own);
+      if (again) sessionStorage.setItem('nm-ui-reload', String(own));
+    } catch (e) { again = false; } // хранилище недоступно — остаётся баннер
+    if (again) { location.reload(); return; }
+  }
   // баннеры собираются в одну строку и присваиваются ОДИН раз: переприсвоение
   // b.innerHTML поверх уже вставленного крит-баннера пересобирало DOM и убивало
   // навешенный обработчик «Подтвердить все» — при втором баннере (устаревшая
