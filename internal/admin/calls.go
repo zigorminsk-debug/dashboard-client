@@ -4,9 +4,11 @@ package admin
 // заявку пользователя на 127.0.0.1 (agent/assist.go), передаёт её в отчёте,
 // здесь она становится тревогой «предупреждение» с инцидентом, уходит в
 // Telegram (notifyLocked), а через 15 минут без реакции — напоминание
-// (callRemindLocked из alertLoop). Снимок экрана держится в памяти до
-// закрытия заявки (не в резервной копии): его показывает карточка тревоги
-// через GET /api/agents/<id>/calls/<nonce>/shot.
+// (callRemindLocked из alertLoop). С 1.0.65 заявки не попадают в общий список
+// «Тревоги» — у них отдельная вкладка «Help me please», свой звуковой сигнал
+// (assets.CallSound) и обязательный телефон пользователя. Снимок экрана
+// держится в памяти до закрытия заявки (не в резервной копии): его показывает
+// карточка тревоги через GET /api/agents/<id>/calls/<nonce>/shot.
 //
 // Заявка не подавляется обслуживанием клиента (IgnorePause): человек нажал
 // кнопку — администратор должен это увидеть в любом случае. Повторная
@@ -55,6 +57,7 @@ func (a *App) assistCallsLocked(rec *AgentRec, calls []report.AssistCall, now ti
 			continue // уже в журнале: отчёт доставился повторно
 		}
 		user := trimRunes(sanitizeCallLine(c.User), 100)
+		phone := report.NormalizePhone(sanitizeCallLine(c.Phone)) // агент уже нормализовал — это второй рубеж
 		text := sanitizeCallTextServer(c.Text)
 		if text == "" && c.Shot == "" {
 			continue // пустую заявку не показываем (повторный nonce не занимает)
@@ -87,7 +90,7 @@ func (a *App) assistCallsLocked(rec *AgentRec, calls []report.AssistCall, now ti
 			Message: strings.TrimSpace(msg)})
 		for _, al := range a.alerts {
 			if al.Key == key2 {
-				al.CallUser, al.CallNonce, al.CallShot = user, nonce, shot != ""
+				al.CallUser, al.CallNonce, al.CallShot, al.CallPhone = user, nonce, shot != "", phone
 				break
 			}
 		}
@@ -231,6 +234,9 @@ func (a *App) callRemindLocked(now time.Time) {
 		s := "⏰ <b>Заявка без ответа 15 минут</b>\n" + html.EscapeString(trimRunes(al.Title, 150))
 		if al.Message != "" {
 			s += "\n" + html.EscapeString(trimRunes(al.Message, 300))
+		}
+		if al.CallPhone != "" {
+			s += "\n📞 Телефон пользователя: " + html.EscapeString(al.CallPhone)
 		}
 		go a.sendTelegram(s, nil, false)
 	}

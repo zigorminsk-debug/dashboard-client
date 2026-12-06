@@ -22,7 +22,7 @@ func TestAssistCalls(t *testing.T) {
 	a.agents = map[string]*AgentRec{"a1": rec}
 	shot := "AAECAw" // не JPEG: тревога будет, снимка не будет
 	calls := []report.AssistCall{
-		{Time: now, User: "DOMINA\tiv", Text: "Не печатает принтер\nи не открывается 1С", Nonce: strings.Repeat("a", 16)},
+		{Time: now, User: "DOMINA\tiv", Phone: "291234567", Text: "Не печатает принтер\nи не открывается 1С", Nonce: strings.Repeat("a", 16)},
 		{Time: now, Text: "второй без пользователя", Nonce: strings.Repeat("b", 16)},
 		{Time: now, Text: "с плохим снимком", Nonce: strings.Repeat("c", 16), Shot: shot},
 		{Time: now, Text: "плохой nonce не пройдёт", Nonce: "zzz"},
@@ -53,6 +53,9 @@ func TestAssistCalls(t *testing.T) {
 	}
 	if first.Severity != "warning" || first.CallUser != "DOMINA iv" || first.CallShot || first.CallNonce != strings.Repeat("a", 16) {
 		t.Errorf("поля заявки: %+v", first)
+	}
+	if first.CallPhone != "+375 29 123-45-67" {
+		t.Errorf("телефон заявки: %q, want +375 29 123-45-67", first.CallPhone)
 	}
 	if first.IncidentID == "" || a.findIncident(first.IncidentID) == nil {
 		t.Errorf("инцидент не открыт: %q", first.IncidentID)
@@ -191,4 +194,54 @@ func TestAssistCallReminder(t *testing.T) {
 		t.Error("подтверждённой заявке напоминание не нужно")
 	}
 	a.mu.Unlock()
+}
+
+// «Подтвердить все» (Ack("")) не трогает заявки «позвать администратора» (1.0.65):
+// у заявок своё подтверждение — «✅ Выполнено», молча прятать их из отдельной
+// вкладки «Help me please» нельзя. Заявки по одной подтверждаются как раньше.
+func TestAckAllSkipsCalls(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа"}}
+	rec := &AgentRec{ID: "a1", Hostname: "PC02", ClientID: "c1", LastSeen: now}
+	a.agents = map[string]*AgentRec{"a1": rec}
+	a.mu.Lock()
+	a.assistCallsLocked(rec, []report.AssistCall{{Time: now, Text: "принтер", Nonce: strings.Repeat("a", 16)}}, now)
+	// обычная тревога
+	a.raiseLocked(alertSpec{Key: "svc:test", ClientID: "c1", AgentID: "a1", Severity: "critical", Title: "Служба остановлена"})
+	a.mu.Unlock()
+	var callID, otherID string
+	a.mu.RLock()
+	for _, al := range a.alerts {
+		if strings.HasPrefix(al.Key, "call:") {
+			callID = al.ID
+		} else {
+			otherID = al.ID
+		}
+	}
+	a.mu.RUnlock()
+	if callID == "" || otherID == "" {
+		t.Fatal("тревоги не созданы")
+	}
+	a.Ack("") // «Подтвердить все»
+	a.mu.RLock()
+	acked := map[string]bool{}
+	for _, al := range a.alerts {
+		acked[al.ID] = al.Acked
+	}
+	a.mu.RUnlock()
+	if !acked[otherID] {
+		t.Error("обычная тревога не подтверждена")
+	}
+	if acked[callID] {
+		t.Error("заявка подтверждена «Подтвердить все» — её нельзя прятать молча")
+	}
+	a.Ack(callID) // по одной — можно
+	a.mu.RLock()
+	for _, al := range a.alerts {
+		if al.ID == callID && !al.Acked {
+			t.Error("заявка по одной не подтверждается")
+		}
+	}
+	a.mu.RUnlock()
 }
