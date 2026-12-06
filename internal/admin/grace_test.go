@@ -8,6 +8,7 @@ package admin
 // POST /api/clients/<id>/msg больше не отвечает «not found».
 
 import (
+	"net/url"
 	"os"
 	"path/filepath"
 	"strings"
@@ -15,6 +16,7 @@ import (
 	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 )
 
 func TestUpdateGraceLifecycle(t *testing.T) {
@@ -163,4 +165,52 @@ func TestAgentUpdateGrace(t *testing.T) {
 	if n != 1 {
 		t.Fatalf("после паузы тревога должна подняться: %d", n)
 	}
+}
+
+// (1.0.67) обновление без снимка (Setup-установщиком вручную или с версии
+// раньше 1.0.66): при первом запуске новой версии (Settings.LastVersion
+// отличается) пауза сигналов ставится так же, как по снимку; та же версия и
+// первый запуск — паузы нет; рабочее место (rc != nil) не глушится.
+func TestStartupGrace(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.agents = map[string]*AgentRec{
+		"a1": {ID: "a1", Hostname: "SRV", LastSeen: now},
+		"a2": {ID: "a2", Hostname: "OLD", LastSeen: now.Add(-time.Hour)}, // давний — не в снимке
+		"a3": {ID: "a3", Hostname: "VIA", LastSeen: now, Source: "hardware"},
+	}
+	defer func(v string) { version.Version = v }(version.Version)
+	version.Version = "1.0.67"
+	a.data.Settings.LastVersion = "1.0.66"
+	a.mu.Lock()
+	a.startupGrace()
+	if !a.graceActiveLocked(now.Add(time.Second)) {
+		a.mu.Unlock()
+		t.Fatal("после смены версии пауза не включилась")
+	}
+	if n := len(a.grace.Agents); n != 1 {
+		a.mu.Unlock()
+		t.Fatalf("в снимке %d агентов, want 1 (свежий без source)", n)
+	}
+	a.mu.Unlock()
+	// та же версия — пауза не ставится
+	a.mu.Lock()
+	a.grace, a.graceUntil = nil, time.Time{}
+	a.data.Settings.LastVersion = version.Version
+	a.startupGrace()
+	if a.graceActiveLocked(now.Add(time.Second)) {
+		a.mu.Unlock()
+		t.Fatal("при той же версии пауза не нужна")
+	}
+	a.mu.Unlock()
+	// рабочий место: данные сервера — пауза не нужна
+	a.mu.Lock()
+	a.data.Settings.LastVersion = "1.0.66"
+	a.rc = &remoteConn{info: &connInfo{base: &url.URL{Scheme: "https", Host: "srv:8766"}, token: "t"}}
+	a.startupGrace()
+	if a.graceActiveLocked(now.Add(time.Second)) {
+		a.mu.Unlock()
+		t.Fatal("рабочему месту пауза не нужна")
+	}
+	a.mu.Unlock()
 }

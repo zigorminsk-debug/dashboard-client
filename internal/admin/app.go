@@ -230,6 +230,11 @@ func New(opt Options) (*App, error) {
 			a.rcState.Error = "подключение…"
 		}
 	}
+	// (1.0.67) обновление, поставленное вручную (Setup-установщиком) или
+	// версией раньше 1.0.66 (без снимка update-grace.json): при первом запуске
+	// новой версии — та же пауза сигналов, что делает снимок (grace.go).
+	a.startupGrace()
+	a.data.Settings.LastVersion = version.Version
 	saveData(dir, d) // persist generated keys/tokens
 	return a, nil
 }

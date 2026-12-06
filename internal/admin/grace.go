@@ -21,6 +21,9 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
+	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 )
 
 const (
@@ -98,6 +101,39 @@ func (a *App) graceActiveLocked(now time.Time) bool {
 // и не рассылаются; заявки «позвать администратора» — исключение.
 func (a *App) notificationsMutedLocked(now time.Time, key string) bool {
 	return a.graceActiveLocked(now) && !strings.HasPrefix(key, "call:")
+}
+
+// startupGrace: пауза сигналов при первом запуске программы после обновления
+// (вызывается из New, 1.0.67). Снимок update-grace.json пишет только
+// InstallUpdate (обновление «⬆ Обновить» из программы, 1.0.66); установка
+// вручную через Setup-установщик или обновление с версии раньше 1.0.66 снимка
+// не оставляют — владелец видел, что уведомления при таком обновлении не
+// отключились. Здесь сравнение с версией прошлого запуска
+// (Settings.LastVersion): версия сменилась — та же пауза, что и по снимку:
+// до связи со всеми, кто был на связи при прошлом запуске, но не дольше
+// updateGraceMax. Рабочие места (rc != nil) живут данными сервера — им пауза
+// не нужна; снимок (a.grace от loadUpdateGrace) сильнее — ничего не делаем.
+// a.mu not held: New — поток ещё один.
+func (a *App) startupGrace() {
+	if a.grace != nil || a.rc != nil || updater.IsDev() {
+		return
+	}
+	v := a.data.Settings.LastVersion
+	if v == "" || v == version.Version {
+		return // первый запуск (или версия не менялась) — не глушим
+	}
+	interval := time.Duration(a.data.Settings.AgentInterval) * time.Second
+	if interval <= 0 {
+		interval = time.Minute
+	}
+	fresh := map[string]bool{}
+	for id, rec := range a.agents {
+		if rec.Source == "" && !rec.isVirtual() && time.Since(rec.LastSeen) <= 2*interval+time.Minute {
+			fresh[id] = true
+		}
+	}
+	a.grace, a.graceUntil = &updateGrace{At: time.Now(), Agents: fresh}, time.Now().Add(updateGraceMax)
+	log.Printf("Программа обновлена (%s → %s): сигналы и уведомления приостановлены до связи со всеми, кто был на связи, но не дольше 5 минут", v, version.Version)
 }
 
 // checkGraceLocked завершает паузу раньше срока, когда все агенты снимка
