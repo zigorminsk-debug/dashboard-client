@@ -5,8 +5,17 @@ package winapi
 // Clipboard (буфет обмена) for the remote support session: reading and
 // writing the text clipboard. These run in the user-session worker (the
 // service in session 0 has no clipboard).
+//
+// Note on unsafe: GlobalLock returns the block pointer as its RETURN value,
+// and go vet's unsafeptr check rejects converting a uintptr variable that
+// came from a Call result (unlike pointers filled through an out-param, as
+// in wts_windows.go). So we never convert the block pointer at all: the
+// length comes from lstrlenW and the bytes move via RtlMoveMemory, with the
+// Go-side buffer passed as uintptr(unsafe.Pointer(&buf[0])) — the same
+// vet-clean shape as shot_windows.go.
 
 import (
+	"encoding/binary"
 	"errors"
 	"syscall"
 	"time"
@@ -23,6 +32,8 @@ var (
 	procGlobalLock       = kernel32.NewProc("GlobalLock")
 	procGlobalUnlock     = kernel32.NewProc("GlobalUnlock")
 	procGlobalFree       = kernel32.NewProc("GlobalFree")
+	procLstrlenW         = kernel32.NewProc("lstrlenW")
+	procRtlMoveMemory    = kernel32.NewProc("RtlMoveMemory")
 )
 
 const (
@@ -47,19 +58,32 @@ func GetClipboardText() string {
 	if h == 0 {
 		return ""
 	}
-	ptr, _, _ := procGlobalLock.Call(h)
-	if ptr == 0 {
+	block, _, _ := procGlobalLock.Call(h)
+	if block == 0 {
 		return ""
 	}
 	defer procGlobalUnlock.Call(h)
 
-	u := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), 1<<20)
-	// clipboard text is NUL-terminated
-	end := 0
-	for end < len(u) && u[end] != 0 {
-		end++
+	// clipboard text is NUL-terminated; lstrlenW measures it in characters
+	// (it reads the locked block, so this is safe), then RtlMoveMemory copies
+	// the bytes into Go memory. The block pointer stays a uintptr end to
+	// end — nothing converts it (see the file comment).
+	n, _, _ := procLstrlenW.Call(block)
+	if n == 0 {
+		return ""
 	}
-	return syscall.UTF16ToString(u[:end])
+	size := uintptr(n+1) * 2 // characters + trailing NUL, in bytes
+	b := make([]byte, size)
+	procRtlMoveMemory.Call(
+		uintptr(unsafe.Pointer(&b[0])),
+		block,
+		size,
+	)
+	u := make([]uint16, size/2)
+	for i := range u {
+		u[i] = binary.LittleEndian.Uint16(b[i*2:])
+	}
+	return syscall.UTF16ToString(u)
 }
 
 // SetClipboardText places text on the clipboard (CF_UNICODETEXT), replacing
@@ -88,17 +112,27 @@ func SetClipboardText(text string) error {
 	if err != nil {
 		return err
 	}
-	size := uintptr((len(u)) * 2) // include trailing NUL
+	size := uintptr(len(u)) * 2 // include trailing NUL
 	h, _, _ := procGlobalAlloc.Call(ghMemMoveable, size)
 	if h == 0 {
 		return errors.New("GlobalAlloc failed")
 	}
-	ptr, _, _ := procGlobalLock.Call(h)
-	if ptr == 0 {
+	block, _, _ := procGlobalLock.Call(h)
+	if block == 0 {
 		procGlobalFree.Call(h)
 		return errors.New("GlobalLock failed")
 	}
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(ptr)), size), unsafe.Slice((*byte)(unsafe.Pointer(&u[0])), size))
+	// copy the UTF-16 bytes (including the NUL) into the locked block; the
+	// block pointer stays a uintptr — nothing converts it (see file comment)
+	b := make([]byte, size)
+	for i := 0; i < len(u); i++ {
+		binary.LittleEndian.PutUint16(b[i*2:], u[i])
+	}
+	procRtlMoveMemory.Call(
+		block,
+		uintptr(unsafe.Pointer(&b[0])),
+		size,
+	)
 	procGlobalUnlock.Call(h)
 
 	if r, _, _ := procEmptyClipboard.Call(); r == 0 {

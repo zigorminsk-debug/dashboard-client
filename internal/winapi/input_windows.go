@@ -12,15 +12,14 @@ package winapi
 
 import (
 	"errors"
-	"unicode/utf16"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 )
 
 var (
-	procSendInput        = user32.NewProc("SendInput")
-	procGetSystemMetrics = user32.NewProc("GetSystemMetrics")
-	procVkKeyScanW       = user32.NewProc("VkKeyScanW")
+	procSendInput  = user32.NewProc("SendInput")
+	procVkKeyScanW = user32.NewProc("VkKeyScanW")
 )
 
 const (
