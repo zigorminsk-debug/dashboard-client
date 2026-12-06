@@ -1483,7 +1483,8 @@ function bindAgentRows(root) {
 // else the host (the client card opens with the host window), else the client.
 function alertTarget(a) {
   const ag = a.agentId && (S.st?.agents || []).find(x => x.id === a.agentId);
-  if (a.agentId && (ag || !a.clientId)) return { href: '#/agent/' + a.agentId, label: ag ? (ag.source === 'hardware' ? 'оборудование' : ag.source === 'zabbix' ? 'Zabbix-узел' : 'сервер') + ' «' + ag.hostname + '»' : 'сервер' };
+  // (1.0.69) рабочий компьютер в тревоге — «компьютер», а не «сервер»
+  if (a.agentId && (ag || !a.clientId)) return { href: '#/agent/' + a.agentId, label: ag ? (ag.source === 'hardware' ? 'оборудование' : ag.source === 'zabbix' ? 'Zabbix-узел' : ag.pc ? 'компьютер' : 'сервер') + ' «' + ag.hostname + '»' : 'сервер' };
   if (a.hostId && a.clientId) {
     const h = ((S.st?.clients || []).find(c => c.id === a.clientId)?.hosts || []).find(x => x.id === a.hostId);
     return { href: `#/client/${a.clientId}/host/${a.hostId}`, label: h ? 'узел «' + h.name + '»' : 'узел' };
@@ -1543,7 +1544,8 @@ function alertHTML(a, opt) {
       ${qa ? `<div class="row al-qa">${qa}</div>` : ''}
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
-    ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано">💬</button>` : ''}
+    ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
+    ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
     ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
@@ -1644,6 +1646,11 @@ function bindAlerts(root) {
   $$(root + ' [data-snooze]').forEach(b => b.onclick = e => { e.stopPropagation(); snoozeMenu([b.dataset.snooze]); });
   $$(root + ' [data-pause1h]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', `clients/${b.dataset.pause1h}/pause`, { paused: true, minutes: 60 }), `«${b.dataset.cname}»: обслуживание на 1 час`).then(poll); });
   $$(root + ' [data-call-msg]').forEach(b => b.onclick = e => { e.stopPropagation(); msgModalClient({ id: b.dataset.callMsg, name: b.dataset.cname || 'клиент' }); });
+  $$(root + ' [data-screen-msg]').forEach(b => b.onclick = e => { // (1.0.69) написать пользователю компьютера прямо с тревоги
+    e.stopPropagation();
+    const ag = (S.st?.agents || []).find(x => x.id === b.dataset.screenMsg);
+    if (ag) msgModal(ag); else toast('Агент не найден — откройте страницу компьютера', 'err');
+  });
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
