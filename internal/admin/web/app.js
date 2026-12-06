@@ -2418,11 +2418,14 @@ async function checkUpdateNow() {
   if (S.updChecking) return;
   S.updChecking = true; views.about.refresh();
   try {
+    // в режиме рабочего места проверяем обновления ЭТОГО компьютера
+    // (LOCAL_EP перенаправит на local/update/check), не сервера (1.0.63)
     const u = await api('POST', 'update/check');
+    const own = isClientMode() ? (S.local?.version || '') : (S.st?.version || '');
     if (u.error) toast('Не удалось проверить обновления: ' + u.error, 'err');
     else if (u.available) toast('Доступна новая версия ' + u.latest + ' — нажмите «Установить»', 'ok');
-    else if (isDevBuild(S.st?.version)) toast('Тестовая сборка: последняя версия на GitHub — ' + u.latest, 'ok');
-    else toast('Обновлений нет: установлена последняя версия ' + (S.st?.version || u.latest), 'ok');
+    else if (isDevBuild(own)) toast('Тестовая сборка: последняя версия на GitHub — ' + u.latest, 'ok');
+    else toast('Обновлений нет: установлена последняя версия ' + (own || u.latest), 'ok');
   } catch (e) { toast('Не удалось проверить обновления: ' + e.message, 'err'); }
   S.updChecking = false;
   await poll();
@@ -2467,6 +2470,9 @@ views.about = {
     const ws = isClientMode();
     let u = st.update || {};
     if (ws) { try { u = await api('GET', 'local/update'); } catch (e) { u = { error: e.message }; } }
+    // версия этого компьютера: на рабочем месте — её exe (S.local.version из
+    // local/info, приходит с машины). st.version — версия СЕРВЕРА и в карточке
+    // рабочего места показана только в строке «Сервер: …»
     const ver = ws ? (S.local?.version || '') : st.version;
     setHTML($('#live'), `<div class="toolbar"><h1>О программе</h1></div>
       <div class="card"><div class="row"><img src="/favicon.png" width="56"><div><h2 style="margin:0">NetMonitor ${esc(st.version)}</h2>
@@ -2485,7 +2491,7 @@ views.about = {
         ${u.notes ? `<h3>Что нового в ${esc(u.latest)}</h3><div class="md">${md(u.notes)}</div>` : ''}</div>`);
     $('#u-check').onclick = checkUpdateNow;
     if (location.hash === '#/about/dev') $('#dev').scrollIntoView({ block: 'start' });
-    const ui = $('#u-inst'); if (ui) ui.onclick = () => act(() => api('POST', 'update/install'), 'Загрузка обновления…');
+    const ui = $('#u-inst'); if (ui) ui.onclick = () => act(() => api('POST', 'update/install'), 'Загрузка обновления этого компьютера…');
   }
 };
 
