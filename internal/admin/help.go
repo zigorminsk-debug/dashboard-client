@@ -46,10 +46,10 @@ type helpSession struct {
 	AbortBy   string // "user" when the user on the machine stopped control
 
 	// control messages queued for the agent (drained into Reply.Help)
-	Inputs   []report.InputEvent
-	TermID   string
+	Inputs    []report.InputEvent
+	TermID    string
 	TermInput string
-	Chat     string
+	Chat      string
 
 	// latest from the agent
 	ScreenB64 string
@@ -63,10 +63,10 @@ type helpSession struct {
 
 	// clipboard: the admin may read (ClipGet) or write (ClipSet) the
 	// machine's clipboard; ClipOut carries the read-back text.
-	ClipSet   string
-	ClipGet   bool
-	ClipOut   string
-	ClipAt    time.Time
+	ClipSet string
+	ClipGet bool
+	ClipOut string
+	ClipAt  time.Time
 
 	LastActivity time.Time
 }
@@ -104,12 +104,12 @@ func (a *App) helpStartLocked(agentID, who string) (string, string) {
 	}
 	sid := newID()
 	hs := &helpSession{
-		Sid:        sid,
-		AgentID:    agentID,
-		ClientID:   rec.ClientID,
-		StartedBy:  who,
-		StartedAt:  time.Now(),
-		ScreenOn:   true, // the admin connects to see the screen
+		Sid:          sid,
+		AgentID:      agentID,
+		ClientID:     rec.ClientID,
+		StartedBy:    who,
+		StartedAt:    time.Now(),
+		ScreenOn:     true, // the admin connects to see the screen
 		LastActivity: time.Now(),
 	}
 	a.helpSessions[agentID] = hs
@@ -185,7 +185,7 @@ func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now ti
 		hs.ScreenH = hr.ScreenH
 		hs.ScreenAt = now
 	}
-	if hr.Aborted && !hs.AbortBy {
+	if hr.Aborted && hs.AbortBy == "" {
 		hs.AbortBy = "user"
 		hs.End = true
 		hs.EndAt = now
