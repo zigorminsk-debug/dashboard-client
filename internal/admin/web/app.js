@@ -506,7 +506,7 @@ function hostProblem(h, alertHosts) {
 const agDot = a => stateDot(a.online ? 'up' : a.pc ? 'off' : 'down');
 const agOffBadge = a => a.online || !a.pc ? '' : a.stale
   ? ` <span class="badge warn" title="Рабочий компьютер не выходил на связь ${esc(String(a.offDays))} дн. — дольше порога в Настройках («Рабочий компьютер давно не на связи, дней»). Проверьте, не сломан ли он, не заменён ли и не переустановлена ли Windows без агента. Список — «Инвентаризация» → «Давно не на связи».">давно не на связи: ${esc(String(a.offDays))} дн.</span>`
-  : ' <span class="badge" title="Рабочий компьютер выключен или не на связи — это нормально, тревоги нет. Если компьютер — сервер, укажите это: страница агента → «⚙ Что мониторить» → «Тип компьютера».">выключен</span>';
+  : ' <span class="badge" title="Рабочий компьютер выключен или не на связи — это нормально, тревоги нет. Windows 7/8/10/11 всегда считается рабочим компьютером; если это сервер под Windows Server, укажите тип: страница агента → «⚙ Что мониторить» → «Тип компьютера».">выключен</span>';
 const agentProblem = a => (!a.online && !a.pc) || (a.diskMinPct != null && a.diskMinPct < 20) || a.cpu > 90 || a.mem > 92;
 
 // Dashboard card: the router (main node) first and only the hosts with problems;
@@ -525,7 +525,7 @@ function clientCard(c, s) {
   const main = ordered.filter(h => isMainHost(h, all));
   const shown = new Set(main.map(h => h.id));
   const behindDown = [], noVpn = {};
-  const probs = ordered.filter(h => {
+  let probs = ordered.filter(h => {
     if (shown.has(h.id) || !hostProblem(h, alertHosts)) return false;
     if (h.status.dependent) { behindDown.push(h); return false; } // folded: it is the router's fault
     if (h.status.state !== 'down' && isVpnConn(h) && h.enabled !== false && !vpnUp(h) && !alertHosts.has(h.id)) { // folded: VPN of this PC is off
@@ -534,12 +534,44 @@ function clientCard(c, s) {
     return true;
   });
   probs.forEach(h => shown.add(h.id));
-  const folded = new Set([...behindDown, ...Object.values(noVpn).flat()].map(h => h.id));
+  // (1.0.68) PC не занимают строки на главном экране: их проблемы складываются
+  // в одну строку «есть проблема с PC» со списком при наведении (где и что
+  // случилось, переход к проблемному PC)
+  const pcProbs = [];
+  const pcHostText = h => {
+    const st = h.status;
+    let t = st.state === 'down' ? 'нет связи' : (STATE[st.state] || st.state || 'проблема');
+    if (st.state !== 'up' && st.lastError) t += ' — ' + st.lastError.split('\n')[0];
+    else if (st.fails > 0) t += ` — сбои: ${st.fails}`;
+    return t;
+  };
+  const pcHosts = probs.filter(h => h.kind === 'pc');
+  probs = probs.filter(h => h.kind !== 'pc');
+  const folded = new Set([...behindDown, ...Object.values(noVpn).flat(), ...pcHosts].map(h => h.id));
   const rest = ordered.filter(h => !shown.has(h.id) && !folded.has(h.id));
+  const pcIdx = new Map(); // href → entry: один ПК — одна строка списка, повторные — «(+N)»
+  const pcAdd = (name, text, href) => {
+    const e = href && pcIdx.get(href);
+    if (e) { e.dup++; e.text = `${e.base} (+${e.dup - 1})`; return; }
+    const ent = { name, text, href, base: text, dup: 1 };
+    pcProbs.push(ent);
+    if (href) pcIdx.set(href, ent);
+  };
+  pcHosts.forEach(h => pcAdd(h.name, pcHostText(h), `#/client/${esc(c.id)}/host/${esc(h.id)}`));
   const agents = clientAgents(c.id);
   const agentRow = a => `<div class="hrow go" data-go="#/agent/${esc(a.id)}" title="Открыть сервер">${agDot(a)}<span class="ic">⛁</span><span class="nm">${esc(a.hostname)}${a.online ? '' : a.pc ? agOffBadge(a) : ' <span class="small" style="color:var(--err)">агент не на связи</span>'}</span>
       <span class="metric">ЦП<b>${pct(a.cpu)}</b></span><span class="metric">ОЗУ<b>${pct(a.mem)}</b></span><span class="metric">${esc(a.diskMin || 'диск')}<b style="color:${a.diskMinPct < 10 ? 'var(--err)' : a.diskMinPct < 20 ? 'var(--warn)' : 'inherit'}">${pct(a.diskMinPct)}</b></span></div>`;
-  const badAgents = agents.filter(agentProblem), okAgents = agents.length - badAgents.length;
+  const pcAgentText = a => {
+    const t = [];
+    if (!a.online) t.push('агент не на связи');
+    if (a.cpu > 90) t.push('ЦП ' + pct(a.cpu));
+    if (a.mem > 92) t.push('ОЗУ ' + pct(a.mem));
+    if (a.diskMinPct != null && a.diskMinPct < 20) t.push(`${a.diskMin || 'диск'} ${pct(a.diskMinPct)}`);
+    return t.join(', ') || 'проблема';
+  };
+  const pcAgentsBad = agents.filter(a => a.pc && agentProblem(a));
+  pcAgentsBad.forEach(a => pcAdd(a.hostname, pcAgentText(a), '#/agent/' + esc(a.id)));
+  const badAgents = agents.filter(a => !a.pc && agentProblem(a)), okAgents = agents.length - pcAgentsBad.length - badAgents.length;
   // summary of what is fine
   const dots = rest.map(h => `<i class="sd ${h.status.state === 'up' ? 'up' : h.status.state === 'down' ? 'down' : ''}" title="${esc(h.name + ' — ' + (STATE[h.status.state] || h.status.state))}"></i>`).join('');
   const upN = rest.filter(h => h.status.state === 'up').length, waitN = rest.length - upN;
@@ -552,14 +584,30 @@ function clientCard(c, s) {
   const summary = sum.length ? `<div class="hsum">${dots ? `<span class="sdots">${dots}</span>` : ''}<span>${sum.join(' · ')}</span></div>` : '';
   const pr = c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий</span>' : '';
   const paused = c.paused ? `<span class="badge">обслуживание${c.pausedUntil && !c.pausedUntil.startsWith('0001') ? ' до ' + fmtTime(c.pausedUntil) : ''}</span>` : '';
-  const hostAl = al.filter(a => !a.hostId || !shown.has(a.hostId) || h0(a));
+  const hostAl0 = al.filter(a => !a.hostId || !shown.has(a.hostId) || h0(a));
   function h0(a) { const h = all.find(x => x.id === a.hostId); return h && h.status.state === 'up'; } // e.g. certificate warnings on a working host
+  // (1.0.68) тревоги по PC — в тот же список «есть проблема с PC», не в строку ⚠
+  const pcIds = new Set(pcHosts.map(h => h.id)), pcAgentIds = new Set(agents.filter(a => a.pc).map(a => a.id));
+  const pcAlertName = a => {
+    if (a.hostId) { const h = all.find(x => x.id === a.hostId); if (h) return h.name; }
+    if (a.agentId) { const ag = agents.find(x => x.id === a.agentId); if (ag) return ag.hostname; }
+    return c.name;
+  };
+  const hostAl = hostAl0.filter(a => {
+    if ((a.hostId && pcIds.has(a.hostId)) || (a.agentId && pcAgentIds.has(a.agentId))) {
+      const tg = alertTarget(a);
+      pcAdd(pcAlertName(a), a.title.replace(c.name + ': ', '').replace(c.name + ' / ', ''), tg ? tg.href : '');
+      return false;
+    }
+    return true;
+  });
   const alTg = hostAl.length ? alertTarget(hostAl[0]) : null;
   const alTg2 = alTg;
   const alTitles = [...new Set(hostAl.map(a => a.title.replace(c.name + ': ', '').replace(c.name + ' / ', '')))];
   const alTip = (alTg2 ? 'Открыть: ' + alTg2.label + '\n' : '') + alTitles.join('\n');
   const alertLine = hostAl.length ? `<div class="small${alTg2 ? ' go' : ''}"${alTg2 ? ` data-go="${esc(alTg2.href)}"` : ''} title="${esc(alTip)}" style="color:${hostAl.some(a => a.severity === 'critical') ? 'var(--err)' : 'var(--warn)'};margin-top:6px">⚠ ${esc(hostAl[0].title.replace(c.name + ': ', '').replace(c.name + ' / ', ''))}${hostAl.length > 1 ? ' (+' + (hostAl.length - 1) + ')' : ''}</div>` : '';
-  const body = main.map(hostRow).join('') + probs.map(hostRow).join('') + badAgents.map(agentRow).join('');
+  const pcLine = pcProbs.length ? `<div class="hrow pcprob"><span class="ic">💻</span><span class="nm" style="color:var(--warn)">есть проблема с PC${pcProbs.length > 1 ? ' — ' + pcProbs.length : ''}</span><span class="small muted pcarr">наведите — где и что ▾</span><div class="pcdrop">${pcProbs.map(p => `<div class="pcrow go" data-go="${esc(p.href)}"><span class="nm"><b>${esc(p.name)}</b></span><span class="small muted">${esc(p.text)}</span></div>`).join('')}</div></div>` : '';
+  const body = main.map(hostRow).join('') + probs.map(hostRow).join('') + badAgents.map(agentRow).join('') + pcLine;
   return `<div class="ccard ${s}" data-id="${c.id}" title="Открыть: все узлы и сведения клиента">
     <div class="head"><span class="dot ${stDot(s)}"></span><b>${esc(c.name)}</b>${pr}${paused}<span class="grow"></span>
       ${c.phone ? `<span class="small muted copy" data-copy="${esc(c.phone)}" title="Скопировать телефон">📞 ${esc(c.phone)}</span>` : ''}</div>
@@ -3207,7 +3255,7 @@ const msgArg = (sec, text) => sec + '|' + text;
 // page) — the text, the auto-close time; the result comes with the command.
 function msgModal(agent, onDone) {
   modal(`<h2>💬 Сообщение пользователям «${esc(agent.hostname || '')}»</h2>
-    <p class="small muted">Появится окно «Сообщение администратора» с текстом в каждом сеансе вошедшего пользователя — за компьютером и в RDP. Только серверы: на компьютерах пользователей плашки не показываются (1.0.67). Выполняет только показ текста, ничего не запускает.</p>
+    <p class="small muted">Появится окно «Сообщение администратора» с текстом в каждом сеансе вошедшего пользователя — за компьютером и в RDP. Отправить можно на любой компьютер, включая рабочие машины пользователей (1.0.68); рассылка из карточки клиента по-прежнему идёт только на серверы. Выполняет только показ текста, ничего не запускает.</p>
     <label class="f"><span>Текст сообщения (до 1000 знаков)</span><textarea id="mm-text" rows="4" maxlength="1000" placeholder="Например: В 18:00 сервер будет перезагружен. Сохраните документы."></textarea></label>
     <label class="f"><span>Закрыть само</span><select id="mm-time"><option value="300">через 5 минут</option><option value="60">через 1 минуту</option><option value="1800">через 30 минут</option><option value="0">только кнопкой «ОК»</option></select></label>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="mm-no">Отмена</button><button class="btn primary" id="mm-ok">Показать</button></div>`);
@@ -3361,7 +3409,7 @@ function agentExtras(a, r, verdicts) {
         ${r.rdp && !r.rdp.nla ? `<button class="btn sm" data-cmd="rdp-nla-on" title="Включить проверку учётных данных на уровне сети (NLA) в RDP: подбор пароля станет невозможен до входа. Старые клиенты (Windows XP/7 без обновлений) подключаться не смогут">🔑 Включить NLA в RDP</button>` : ''}
         ${r.antivirus && r.antivirus.name && (!r.antivirus.enabled || !r.antivirus.realTime) ? `<button class="btn sm" data-cmd="av-on" title="Включить защиту Microsoft Defender в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $false); если служба остановлена — запустить. Откажет, если защитой управляет политика или другой антивирус">🛡 Включить защиту</button>` : ''}
         ${r.antivirus && r.antivirus.name ? `<button class="btn sm" data-cmd="av-update" title="Обновить базы Microsoft Defender (Update-MpSignature), обычно 1–2 минуты">⬇ Обновить базы</button><button class="btn sm" data-cmd="av-scan" title="Запустить быструю проверку Microsoft Defender — в фоне, отчёт агента не задерживается">🔍 Быстрая проверка</button>` : ''}
-        ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP). Только серверы — на ПК пользователей плашки не выводятся (1.0.67)">💬 Сообщение пользователям</button>` : ''}
+        ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
@@ -3422,7 +3470,7 @@ function watchModal(a, d, done) {
       <option value="" ${a.kind ? '' : 'selected'}>Определить автоматически (сейчас — ${d.autoPc ? 'рабочий компьютер' : 'сервер'})</option>
       <option value="server" ${a.kind === 'server' ? 'selected' : ''}>Сервер — тревога, если агент не на связи</option>
       <option value="pc" ${a.kind === 'pc' ? 'selected' : ''}>Рабочий компьютер — может быть выключен, тревоги нет</option></select>
-    <p class="small muted" style="margin-top:4px">Рабочий компьютер выключают на ночь и в выходные, поэтому «агент не выходит на связь» для него не тревога: в списках он серый, «выключен». Если он молчит дольше ${esc(String(d.pcStaleDays || 30))} дн. (Настройки → «Подключение агентов»), в «Инвентаризации» появится отметка «давно не на связи». Автоматически сервером считаются Windows Server и главный агент, через которого работают другие.</p>`}
+    <p class="small muted" style="margin-top:4px">Рабочий компьютер выключают на ночь и в выходные, поэтому «агент не выходит на связь» для него не тревога: в списках он серый, «выключен». Если он молчит дольше ${esc(String(d.pcStaleDays || 30))} дн. (Настройки → «Подключение агентов»), в «Инвентаризации» появится отметка «давно не на связи». Автоматически сервером считаются Windows Server и главный агент, через которого работают другие. Windows 7/8/10/11 — всегда рабочий компьютер: тип «Сервер» на ней не действует (1.0.68).</p>`}
     <h3>Проверки</h3>
     <div class="wm-cats">${cats.map(c => `<label class="chk"><input type="checkbox" data-cat="${c.id}" ${off.has(c.id) ? '' : 'checked'}><span><b>${esc(c.title)}</b><div class="small muted">${esc(c.hint)}</div></span></label>`).join('')}</div>
     <h3 style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">Службы <span class="muted small">(${svcs.length})</span><span class="grow"></span>

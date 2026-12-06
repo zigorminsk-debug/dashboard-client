@@ -14,6 +14,7 @@ package admin
 
 import (
 	"net/http"
+	"regexp"
 	"strings"
 	"time"
 )
@@ -34,8 +35,31 @@ func autoIsPC(rec *AgentRec) bool {
 	return strings.Contains(os, "windows")
 }
 
+// clientWinRe: клиентская Windows — 7/8/8.1/10/11 (и XP/Vista). Серверные
+// редакции в строке ОС всегда названы «Windows Server …», они под шаблон не
+// подходят; голое «Windows» (без версии) шаблоном не считается — там решает
+// тип вручную, как раньше.
+var clientWinRe = regexp.MustCompile(`windows (xp|vista|7|8|8\.1|10|11)\b`)
+
+// isClientWindows: the installed system is a client Windows (7/8/10/11 …).
+// Such a computer cannot be a server: neither a main agent carrying the LAN
+// behind it (RelayPort) nor a manual «Тип компьютера → Сервер» makes it one
+// (просьба владельца, 1.0.68: плашки «Сообщение пользователям» уходили на
+// ПК, потому что их агенты были главными для своей сети).
+func isClientWindows(rec *AgentRec) bool {
+	if rec.Report == nil || rec.Report.Partial {
+		return false // a partial report: no reliable OS line yet
+	}
+	return clientWinRe.MatchString(strings.ToLower(rec.Report.OS))
+}
+
 // agentIsPC: the agent is a workstation — no «не выходит на связь» alerts.
+// Клиентская Windows (7/8/10/11) — всегда рабочая машина, что бы ни было
+// выбрано вручную (1.0.68).
 func agentIsPC(rec *AgentRec) bool {
+	if rec.Source == "" && isClientWindows(rec) {
+		return true
+	}
 	switch rec.Kind {
 	case "server":
 		return false
