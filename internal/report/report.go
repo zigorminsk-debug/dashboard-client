@@ -1253,6 +1253,9 @@ type HelpReport struct {
 	TermID   string `json:"termId,omitempty"`
 	TermOut  string `json:"termOut,omitempty"`
 	TermDone bool   `json:"termDone,omitempty"`
+	// Clipboard: the current clipboard text when the admin asked for it
+	// (HelpReply.ClipGet). Only set on a get request; cleared afterwards.
+	Clipboard string `json:"clipboard,omitempty"`
 }
 
 // ChatMsg is one message of a remote support session chat.
@@ -1282,6 +1285,12 @@ type HelpReply struct {
 	TermInput string `json:"termIn,omitempty"`
 	// Chat: a message the admin sent to the user.
 	Chat string `json:"chat,omitempty"`
+	// Clipboard: a text the admin wants placed on the remote machine's
+	// clipboard (set). Empty = no set request.
+	Clipboard string `json:"clipboard,omitempty"`
+	// ClipGet: the admin wants the remote clipboard text back — the agent
+	// reads it and returns it in HelpReport.Clipboard.
+	ClipGet bool `json:"clipGet,omitempty"`
 	// End: the admin closed the session — the agent stops sending the screen
 	// and clears the local session state.
 	End bool `json:"end,omitempty"`

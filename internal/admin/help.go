@@ -15,6 +15,7 @@ package admin
 import (
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 	"time"
 
@@ -29,6 +30,7 @@ const (
 	helpChatMax        = 100              // chat messages kept per session
 	helpTermMax        = 2000             // terminal line cap (chars)
 	helpTermOutMax     = 8000             // terminal output cap (chars, mirrors agent)
+	helpClipMax        = 16000            // clipboard text cap (chars, mirrors agent)
 )
 
 // helpSession is one remote support session for an agent.
@@ -58,6 +60,13 @@ type helpSession struct {
 	TermDone  bool
 	TermAt    time.Time
 	ChatLog   []report.ChatMsg
+
+	// clipboard: the admin may read (ClipGet) or write (ClipSet) the
+	// machine's clipboard; ClipOut carries the read-back text.
+	ClipSet   string
+	ClipGet   bool
+	ClipOut   string
+	ClipAt    time.Time
 
 	LastActivity time.Time
 }
@@ -145,6 +154,14 @@ func (a *App) helpConsumeLocked(rec *AgentRec) *report.HelpReply {
 		hr.Chat = hs.Chat
 		hs.Chat = ""
 	}
+	if hs.ClipSet != "" {
+		hr.Clipboard = hs.ClipSet
+		hs.ClipSet = ""
+	}
+	if hs.ClipGet {
+		hr.ClipGet = true
+		hs.ClipGet = false
+	}
 	// drop sessions that ended and have been confirmed/aged out
 	if hs.End && !hs.ScreenOn && len(hs.Inputs) == 0 && hs.TermID == "" && hs.Chat == "" {
 		if !hs.EndAt.IsZero() && time.Since(hs.EndAt) > helpEndGrace {
@@ -191,6 +208,16 @@ func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now ti
 		hs.TermDone = hr.TermDone
 		hs.TermAt = now
 	}
+	if hr.Clipboard != "" {
+		out := hr.Clipboard
+		if len(out) > helpClipMax {
+			out = out[:helpClipMax] + "…"
+		}
+		hs.ClipOut = out
+		hs.ClipAt = now
+		a.logLocked("info", hs.ClientID, "Буфет обмена удалённого управления: "+rec.Hostname,
+			"Администратор получил содержимое буфета обмена компьютера ("+strconv.Itoa(len(out))+" символов).")
+	}
 	// auto-end an idle session
 	if !hs.End && now.Sub(hs.LastActivity) > helpSessionTimeout {
 		hs.End = true
@@ -216,13 +243,14 @@ func (a *App) helpStateLocked(agentID string) map[string]interface{} {
 		return nil
 	}
 	out := map[string]interface{}{
-		"sid":      hs.Sid,
-		"screenOn": hs.ScreenOn,
-		"active":   !hs.End,
-		"aborted":  hs.AbortBy != "",
-		"termOut":  hs.TermOut,
-		"termDone": hs.TermDone,
-		"chat":     hs.ChatLog,
+		"sid":       hs.Sid,
+		"screenOn":  hs.ScreenOn,
+		"active":    !hs.End,
+		"aborted":   hs.AbortBy != "",
+		"termOut":   hs.TermOut,
+		"termDone":  hs.TermDone,
+		"chat":      hs.ChatLog,
+		"clipboard": hs.ClipOut,
 	}
 	if hs.ScreenW > 0 {
 		out["screenW"] = hs.ScreenW
@@ -387,6 +415,45 @@ func (a *App) apiHelp(w http.ResponseWriter, r *http.Request, sub string) {
 				hs.ChatLog = hs.ChatLog[len(hs.ChatLog)-helpChatMax:]
 			}
 			hs.LastActivity = time.Now()
+			a.mu.Unlock()
+			writeJSON(w, map[string]bool{"ok": true})
+
+		case len(parts) == 2 && parts[1] == "clipboard" && r.Method == "POST":
+			// place text on the remote machine's clipboard (write)
+			var req struct {
+				Text string `json:"text"`
+			}
+			if err := readJSON(r, &req); err != nil {
+				a.mu.Unlock()
+				writeErr(w, 400, "некорректный буфет обмена")
+				return
+			}
+			text := trimRunes(req.Text, helpClipMax)
+			hs := a.helpSessions[agentID]
+			if hs == nil || hs.End {
+				a.mu.Unlock()
+				writeErr(w, 404, "сессия помощи не найдена или завершена")
+				return
+			}
+			hs.ClipSet = text
+			hs.LastActivity = time.Now()
+			a.logLocked("info", hs.ClientID, "Запись буфета обмена удалённого управления: "+agentID,
+				"Администратор поместил текст ("+strconv.Itoa(len(text))+" символов) в буфет обмена компьютера.")
+			a.mu.Unlock()
+			writeJSON(w, map[string]bool{"ok": true})
+
+		case len(parts) == 2 && parts[1] == "clipboard" && r.Method == "GET":
+			// read the remote machine's clipboard (request a read-back)
+			hs := a.helpSessions[agentID]
+			if hs == nil || hs.End {
+				a.mu.Unlock()
+				writeErr(w, 404, "сессия помощи не найдена или завершена")
+				return
+			}
+			hs.ClipGet = true
+			hs.LastActivity = time.Now()
+			a.logLocked("info", hs.ClientID, "Чтение буфета обмена удалённого управления: "+agentID,
+				"Администратор запросил содержимое буфета обмена компьютера.")
 			a.mu.Unlock()
 			writeJSON(w, map[string]bool{"ok": true})
 

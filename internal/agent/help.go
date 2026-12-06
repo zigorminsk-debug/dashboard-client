@@ -30,6 +30,8 @@ const (
 	helpTermOutMax  = 8000          // terminal output cap (chars)
 	helpTermTimeout = 30 * time.Second // terminal command timeout
 	helpWorkerPoll  = 700 * time.Millisecond // worker poll interval
+	helpClipMax     = 16000 // clipboard text cap (chars)
+	helpWorkerDead  = 5 * time.Second // relaunch the worker when it is silent this long
 )
 
 // helpManager keeps the state of the running session and turns a server reply
@@ -59,6 +61,19 @@ type helpSession struct {
 	termID   string
 	termOut  string
 	termDone bool
+
+	// clipboard: the admin may read (clipGet) or write (clipSet) the
+	// machine's clipboard; clipOut carries the read-back text.
+	clipSet string
+	clipGet bool
+	clipOut string
+
+	// workerSession is the Windows session id the worker was launched in;
+	// lastWorkerSeen is the last poll/register/frame from it. The user may
+	// log off and another user log in (a new session): the service relaunches
+	// the worker when the session changes or the worker goes silent.
+	workerSession     uint32
+	lastWorkerSeen    time.Time
 }
 
 func newHelpManager() *helpManager {
@@ -97,6 +112,8 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 	var runTerm, runTermInput string
 	var chat string
 	var launchSid string
+	var clipSet string
+	var clipGet bool
 	h.mu.Lock()
 	if h.sess == nil || h.sess.sid != hr.Sid {
 		h.sess = &helpSession{sid: hr.Sid}
@@ -112,6 +129,12 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 	}
 	if hr.Chat != "" {
 		chat = hr.Chat
+	}
+	if hr.Clipboard != "" {
+		clipSet = hr.Clipboard
+	}
+	if hr.ClipGet {
+		clipGet = true
 	}
 	if h.sess.screenOn && !h.sess.workerStart {
 		h.sess.workerStart = true
@@ -132,9 +155,17 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 	if chat != "" {
 		messageToUsers("0|" + chat)
 	}
+	// clipboard: the worker does it in the user session (clipboard is per-session)
+	if clipGet || clipSet != "" {
+		h.mu.Lock()
+		h.sess.clipSet = clipSet
+		h.sess.clipGet = clipGet
+		h.mu.Unlock()
+	}
 	if launchSid != "" {
 		go h.launchWorker(launchSid)
 	}
+	h.ensureWorker()
 
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -149,6 +180,10 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 		rep.TermID = h.sess.termID
 		rep.TermOut = h.sess.termOut
 		rep.TermDone = h.sess.termDone
+	}
+	if h.sess.clipGet && h.sess.clipOut != "" {
+		rep.Clipboard = h.sess.clipOut
+		h.sess.clipOut = ""
 	}
 	return rep
 }
@@ -166,9 +201,40 @@ func (h *helpManager) launchWorker(sid string) {
 		logf("Помощь: никто не вошёл в систему — удалённое управление невозможно (нет сеанса пользователя)")
 		return
 	}
+	h.mu.Lock()
+	h.sess.workerSession = sid0
+	h.sess.lastWorkerSeen = time.Now()
+	h.mu.Unlock()
 	if err := winapi.LaunchInSession(sid0, exe, []string{"help", sid}); err != nil {
 		logf("Помощь: не удалось запустить воркер в сеансе %d: %v", sid0, err)
 	}
+}
+
+// ensureWorker relaunches the worker when the user's session changed (the user
+// logged off and another user logged in, or the session was recreated) or when
+// the worker went silent (it died with its session). This is what makes the
+// «help» session survive a user switch: the new worker captures the new user's
+// screen and injects input into the new session.
+func (h *helpManager) ensureWorker() {
+	h.mu.Lock()
+	if h.sess == nil || !h.sess.screenOn || h.sess.end || !h.sess.workerStart {
+		h.mu.Unlock()
+		return
+	}
+	now := time.Now()
+	sid := h.sess.sid
+	sess := h.sess.workerSession
+	lastSeen := h.sess.lastWorkerSeen
+	h.mu.Unlock()
+	cur := winapi.InteractiveSessionID()
+	dead := cur == 0 || cur != sess || now.Sub(lastSeen) > helpWorkerDead
+	if !dead {
+		return
+	}
+	// relaunch for the current session; keep workerStart true so the watchdog
+	// retries until the new worker registers and polls.
+	logf("Помощь: перезапуск воркера удалённого управления (сеанс изменился или воркер молчит)")
+	go h.launchWorker(sid)
 }
 
 // abort is called from the local assist stop (the user pressed the button):
@@ -192,21 +258,31 @@ func (h *helpManager) workerRegister(sid string) {
 	if h.sess == nil || h.sess.sid != sid {
 		h.sess = &helpSession{sid: sid}
 	}
+	h.sess.lastWorkerSeen = time.Now()
 }
 
 // workerPoll returns what the worker should do now: whether to capture a frame,
 // the queued inputs to inject, and whether to stop.
-func (h *helpManager) workerPoll(sid string) (capture bool, inputs []report.InputEvent, stop bool) {
+func (h *helpManager) workerPoll(sid string) (capture bool, inputs []report.InputEvent, stop bool, clipSet string, clipGet bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.sess == nil || h.sess.sid != sid {
-		return false, nil, true
+		return false, nil, true, "", false
 	}
 	capture = h.sess.screenOn && !h.sess.end
 	inputs = h.sess.pendingInputs
 	h.sess.pendingInputs = nil
 	stop = h.sess.end
-	return capture, inputs, stop
+	h.sess.lastWorkerSeen = time.Now()
+	clipSet = h.sess.clipSet
+	clipGet = h.sess.clipGet
+	if h.sess.clipGet {
+		h.sess.clipGet = false
+	}
+	if clipSet != "" {
+		h.sess.clipSet = ""
+	}
+	return capture, inputs, stop, clipSet, clipGet
 }
 
 // workerFrame stores the frame the worker captured; it goes out with the next
@@ -223,6 +299,21 @@ func (h *helpManager) workerFrame(sid, screen string, w, hh int) {
 	h.sess.frame = screen
 	h.sess.frameW = w
 	h.sess.frameH = hh
+	h.sess.lastWorkerSeen = time.Now()
+}
+
+// workerClipboard stores the clipboard text the worker read; it goes out with
+// the next report (HelpReport.Clipboard) when the admin asked for a read.
+func (h *helpManager) workerClipboard(sid, text string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sess == nil || h.sess.sid != sid || h.sess.end {
+		return
+	}
+	if len(text) > helpClipMax {
+		text = text[:helpClipMax]
+	}
+	h.sess.clipOut = text
 }
 
 // logf is a small wrapper so the package does not import "log" everywhere.

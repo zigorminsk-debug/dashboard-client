@@ -259,14 +259,14 @@ func (a *Assist) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		consoleJSON(w, 200, map[string]bool{"ok": true})
 	case "GET /help/poll":
-		// the worker asks what to do next: capture, inputs, stop
+		// the worker asks what to do next: capture, inputs, stop, clipboard
 		sid := r.URL.Query().Get("sid")
 		if a.help == nil || sid == "" {
 			consoleJSON(w, 200, map[string]interface{}{"stop": true})
 			return
 		}
-		capture, inputs, stop := a.help.workerPoll(sid)
-		consoleJSON(w, 200, map[string]interface{}{"capture": capture, "inputs": inputs, "stop": stop})
+		capture, inputs, stop, clipSet, clipGet := a.help.workerPoll(sid)
+		consoleJSON(w, 200, map[string]interface{}{"capture": capture, "inputs": inputs, "stop": stop, "clipSet": clipSet, "clipGet": clipGet})
 	case "POST /help/frame":
 		// the worker pushes a captured screen frame
 		var f struct {
@@ -281,6 +281,20 @@ func (a *Assist) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		}
 		if a.help != nil {
 			a.help.workerFrame(f.Sid, f.Screen, f.W, f.H)
+		}
+		consoleJSON(w, 200, map[string]bool{"ok": true})
+	case "POST /help/clipboard":
+		// the worker sends back the clipboard text it read
+		var c struct {
+			Sid  string `json:"sid"`
+			Text string `json:"text"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&c); err != nil || c.Sid == "" {
+			consoleJSON(w, 400, map[string]string{"error": "некорректный буфет обмена"})
+			return
+		}
+		if a.help != nil {
+			a.help.workerClipboard(c.Sid, c.Text)
 		}
 		consoleJSON(w, 200, map[string]bool{"ok": true})
 	default:

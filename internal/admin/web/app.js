@@ -3372,6 +3372,12 @@ async function helpStart(agentId) {
           </div>
         </div>
         <div class="help-box">
+          <div class="help-h">Буфет обмена</div>
+          <div class="row"><button class="btn sm" id="hp-clip-get" title="Скопировать содержимое буфета обмена компьютера">📥 Скопировать с компьютера</button>
+          <span class="small muted" id="hp-clip-info">—</span></div>
+          <div class="row" style="margin-top:6px"><input class="search" id="hp-clip" placeholder="текст для буфета компьютера" autocomplete="off"><button class="btn sm" id="hp-clip-set">📤 Поместить в буфет</button></div>
+        </div>
+        <div class="help-box">
           <div class="help-h">Сообщения пользователю</div>
           <textarea id="hp-chat" rows="2" placeholder="сообщение появится на экране компьютера пользователя"></textarea>
           <div class="row" style="margin-top:6px"><button class="btn sm" id="hp-chat-send">Отправить</button></div>
@@ -3408,6 +3414,7 @@ async function helpStart(agentId) {
       if (st.aborted) { setStatus('пользователь отменил доступ', 'warn'); stop(); return; }
       if (st.termOut !== undefined && st.termOut) { $('#hp-term').textContent = st.termOut; }
       if (st.termDone) { $('#hp-term').textContent += '\n[готово]'; }
+      if (st.clipboard !== undefined && st.clipboard) { $('#hp-clip-info').textContent = 'буфет: ' + st.clipboard; }
       setStatus(st.screenOn ? 'экран он, управление' : 'просмотр', st.screenOn ? 'taken' : 'work');
     } catch (e) { setStatus('нет связи', 'warn'); }
   }
@@ -3471,6 +3478,15 @@ async function helpStart(agentId) {
     api('POST', `help/${encodeURIComponent(A)}/chat`, { text: t }).catch(e => toast(e.message, 'err'));
     $('#hp-chat').value = '';
   };
+  $('#hp-clip-get').onclick = () => {
+    api('GET', `help/${encodeURIComponent(A)}/clipboard`).then(() => toast('Запрос на чтение буфета отправлен', 'ok')).catch(e => toast(e.message, 'err'));
+  };
+  $('#hp-clip-set').onclick = () => {
+    const t = $('#hp-clip').value;
+    if (!t) return;
+    api('POST', `help/${encodeURIComponent(A)}/clipboard`, { text: t }).then(() => { toast('Текст отправлен в буфет компьютера', 'ok'); $('#hp-clip').value = ''; }).catch(e => toast(e.message, 'err'));
+  };
+  $('#hp-clip').addEventListener('keydown', e => { if (e.key === 'Enter') $('#hp-clip-set').click(); });
 
   poll();
   H.timer = setInterval(poll, 2000);
