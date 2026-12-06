@@ -569,7 +569,20 @@ func (a *App) apiAgentCommand(w http.ResponseWriter, r *http.Request, id string)
 		writeErr(w, 403, "недостаточно прав")
 		return
 	}
+	if req.Action == "msg" {
+		// подпись администратора (1.0.67): в окне видно, кто прислал сообщение
+		if who, _ := url.QueryUnescape(r.Header.Get("X-NM-User")); who != "" {
+			req.Arg += "\n— администратор " + who
+		}
+	}
 	a.mu.Lock()
+	// (1.0.67) плашки «Сообщение пользователям» выводятся только на серверах:
+	// на рабочие компьютеры пользователей они не отправляются вовсе
+	if req.Action == "msg" && agentIsPC(a.agents[id]) {
+		a.mu.Unlock()
+		writeErr(w, 400, "сообщения пользователям показываются только на серверах — на компьютеры пользователей они не выводятся")
+		return
+	}
 	cl, err := a.queueCommandLocked(id, req.Action, strings.TrimSpace(req.Arg))
 	interval := a.data.Settings.AgentInterval
 	a.mu.Unlock()

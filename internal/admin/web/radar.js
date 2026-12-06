@@ -228,6 +228,10 @@ const Radar = (() => {
     const fg = ctx.createRadialGradient(cx, cy, 0, cx, cy, R);
     fg.addColorStop(0, '#0e2a5a'); fg.addColorStop(1, C.face2);
     ctx.fillStyle = fg; ctx.fill();
+    if (sea && Sea.night) { // (1.0.67) ночью экран сонара темнеет вместе с морем
+      const n = Sea.night();
+      if (n > 0.02) { ctx.fillStyle = `rgba(2,10,26,${(0.28 * n).toFixed(3)})`; ctx.fill(); }
+    }
     // degree ticks on the bezel
     ctx.save(); ctx.translate(cx, cy);
     for (let d = 0; d < 360; d += 5) {
@@ -546,6 +550,7 @@ const Radar = (() => {
           verb = ac.createConvolver(); verb.buffer = ir;
           const wet = ac.createGain(); wet.gain.value = 0.6;
           verb.connect(wet); wet.connect(bus);
+          buildOcean(); // океан: прибой и киты на тех же шинах (1.0.67)
         }
         if (ac.state === 'suspended') ac.resume().catch(() => { });
         return ac.state !== 'closed';
@@ -602,7 +607,62 @@ const Radar = (() => {
     function setVol(v) { if (master) master.gain.setTargetAtTime(v * GAIN_MAX, ac.currentTime, 0.05); }
     function test() { if (ctxOk()) { ping(); echo({ state: 'up', r: 0.4, ang: -0.6 }, performance.now() + 2000); echo({ state: 'down', r: 0.7, ang: 0.8 }, performance.now() + 4000); } }
     function wake() { if (sound && ac && ac.state === 'suspended') ac.resume().catch(() => { }); }
-    return { ping, echo, setVol, test, wake, muted, ctxOk };
+    // ---- океан: прибой и «пение китов» (1.0.67, просьба владельца) -----------
+    // Тот же выключатель звука и те же тихие часы, что у сонара: непрерывный
+    // фильтрованный шум с медленным «дыханием» (волны) и редкие китовые
+    // стоны — синусы с долгим глиссандо через общий реверб «воды».
+    let oceanG = null, oceanM = null, nextWhale = 0;
+    function buildOcean() {
+      if (oceanG) return;
+      const len = Math.floor(ac.sampleRate * 4), buf = ac.createBuffer(2, len, ac.sampleRate);
+      for (let ch = 0; ch < 2; ch++) { // мягкий «коричневый» шум — шум прибоя
+        const d = buf.getChannelData(ch); let l = 0;
+        for (let i = 0; i < len; i++) { l = l * 0.965 + (Math.random() * 2 - 1) * 0.035; d[i] = l * 3.4; }
+      }
+      const src = ac.createBufferSource(); src.buffer = buf; src.loop = true;
+      const lp = ac.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 420; lp.Q.value = 0.3;
+      oceanG = ac.createGain(); oceanG.gain.value = 0.5;
+      // «дыхание» волн: два медленных колебания громкости разной частоты
+      for (const [f, dep] of [[0.07, 0.22], [0.021, 0.16]]) {
+        const lfo = ac.createOscillator(), lg = ac.createGain();
+        lfo.frequency.value = f; lg.gain.value = dep;
+        lfo.connect(lg); lg.connect(oceanG.gain); lfo.start();
+      }
+      oceanM = ac.createGain(); oceanM.gain.value = 0; // общий уровень: 0 — тихо
+      src.connect(lp); lp.connect(oceanG); oceanG.connect(oceanM);
+      oceanM.connect(dry); oceanM.connect(verb);
+      src.start();
+    }
+    function whale() { // один китовый стон: долгий глиссандо-синус
+      const t = ac.currentTime + 0.05, f = 140 + Math.random() * 190, dur = 2.2 + Math.random() * 2.3;
+      const g = ac.createGain(), p = ac.createStereoPanner ? ac.createStereoPanner() : null;
+      g.gain.setValueAtTime(0.0001, t);
+      g.gain.exponentialRampToValueAtTime(0.34 + Math.random() * 0.2, t + dur * 0.3);
+      g.gain.exponentialRampToValueAtTime(0.0001, t + dur);
+      const mk = (fq, gg) => {
+        const o = ac.createOscillator(); o.type = 'sine';
+        o.frequency.setValueAtTime(fq, t);
+        o.frequency.exponentialRampToValueAtTime(fq * (Math.random() < 0.5 ? 0.62 : 1.45), t + dur); // вниз или вверх — «кит» свой
+        o.connect(gg); o.start(t); o.stop(t + dur + 0.1);
+        return o;
+      };
+      const g2 = ac.createGain(); g2.gain.value = 0.3; g2.connect(g); // октава потише
+      mk(f, g); mk(f * 2, g2);
+      g.connect(dry);
+      let out = g;
+      if (p) { p.pan.value = (Math.random() * 1.4 - 0.7); g.connect(p); out = p; }
+      out.connect(verb); // больше «воды»
+    }
+    function tick(now) { // вызывается из frame(): включает прибой и планирует китов
+      if (!sound || muted()) {
+        if (oceanM && ac) oceanM.gain.setTargetAtTime(0, ac.currentTime, 0.6);
+        return;
+      }
+      if (!ctxOk()) return;
+      oceanM.gain.setTargetAtTime(0.14, ac.currentTime, 1.5);
+      if (now >= nextWhale) { whale(); nextWhale = now + 16000 + Math.random() * 26000; } // стон раз в 16–42 с
+    }
+    return { ping, echo, setVol, test, wake, muted, ctxOk, tick };
   })();
   function setSound(on) {
     sound = on; setPref('sound', sound);
@@ -616,6 +676,7 @@ const Radar = (() => {
     const now = performance.now();
     raf = requestAnimationFrame(frame);
     if (document.hidden) return;
+    Sonar.tick(now); // прибой и киты (1.0.67)
     const period = SPEEDS[speed] * 1000;
     const pos = (now - t0) / period;
     prevBeam = beam;

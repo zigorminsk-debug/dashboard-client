@@ -10,6 +10,7 @@ package admin
 import (
 	"fmt"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -104,6 +105,11 @@ func (a *App) apiClientMessage(w http.ResponseWriter, r *http.Request, id string
 		writeErr(w, 400, err.Error())
 		return
 	}
+	// подпись администратора (1.0.67, просьба владельца): окно сообщения
+	// приходит «от администратора», в тексте — кто именно его прислал
+	if who, _ := url.QueryUnescape(r.Header.Get("X-NM-User")); who != "" {
+		text = text + "\n— администратор " + who
+	}
 	a.mu.Lock()
 	c := a.findClient(id)
 	if c == nil {
@@ -114,6 +120,11 @@ func (a *App) apiClientMessage(w http.ResponseWriter, r *http.Request, id string
 	ids := make([]string, 0, len(a.agents))
 	for aid, rec := range a.agents {
 		if rec.ClientID != id || rec.Source != "" || rec.isVirtual() || rec.Report == nil || !rec.Report.CommandsEnabled {
+			continue
+		}
+		// (1.0.67) плашки «Сообщение пользователям» выводятся только на
+		// серверах — рабочие компьютеры пользователей не трогаем
+		if agentIsPC(rec) {
 			continue
 		}
 		ids = append(ids, aid)
@@ -136,7 +147,7 @@ func (a *App) apiClientMessage(w http.ResponseWriter, r *http.Request, id string
 	a.mu.Unlock()
 	a.requestAgentSave()
 	if len(ok) == 0 {
-		msg := "нет компьютеров с агентом, которому можно показать сообщение"
+		msg := "нет серверов с агентом, которым можно показать сообщение (плашки выводятся только на серверы)"
 		if len(failed) > 0 {
 			msg = failed[0].Err
 		}

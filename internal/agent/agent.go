@@ -396,6 +396,7 @@ func Run(stop <-chan struct{}) error {
 			if reply.Client != "" {
 				client = reply.Client
 			}
+			SetMsgClient(client) // заголовок окна сообщения: «Сообщение администратора · <клиент>» (1.0.67)
 			if reply.ResetID {
 				id := ResetInstance()
 				log.Printf("Сервер NetMonitor получает отчёты от другого компьютера с таким же идентификатором (копия ВМ вместе с агентом). Создан новый идентификатор: %s", id.MachineID[:12])

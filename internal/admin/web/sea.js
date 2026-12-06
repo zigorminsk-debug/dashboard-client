@@ -60,9 +60,56 @@ const Sea = (() => {
   }
 
   let artAt = 0, built = '', far = null, mid = null, near = null, vign = null, caus = [], causPat = [], softSand = null, softInk = null, softDot = null, softFog = null;
+  let dnAt = -1; // когда последний раз считали день/ночь (1.0.67)
   let nearPath = null, midPath = null, sandPath = null;
+  // ---- день и ночь (1.0.67) -------------------------------------------------
+  // Свет зависит от реальных часов: от заката до рассвета (21:30…06:30 по
+  // часам компьютера) — тёмная ночь, на закате/рассвете — тёплый переход,
+  // днём — как раньше. Ключ — асинхронный, поэтому смещение фаз не видно.
+  // night: 0 = день, 1 = ночь; dusk 0..1 — тёплый оттенок у поверхности.
+  function daylight(now) {
+    const d = new Date(), h = d.getHours() + d.getMinutes() / 60;
+    const dawn = 6.5, dusk = 21.5, w = 1.5; // ширина перехода, часы
+    let night, duskK = 0;
+    if (h < dawn - w / 2 || h > dusk + w / 2) night = 1;
+    else if (h < dawn + w / 2) { const k = (h - (dawn - w / 2)) / w; night = 1 - k; duskK = 1 - Math.abs(k - 0.5) * 2; }
+    else if (h > dusk - w / 2) { const k = (h - (dusk - w / 2)) / w; night = k; duskK = 1 - Math.abs(k - 0.5) * 2; }
+    else night = 0;
+    return { night, duskK };
+  }
+  let DN = { night: 0, duskK: 0 };
+  function darkWater(g, now) {
+    // сдвиг цвета воды: к ночи — глубокий синий без «солнца», к закату — тёплый
+    const n = DN.night, warm = DN.duskK * (1 - n);
+    const mix = (a, b, t) => Math.round(a + (b - a) * t);
+    const top = [mix(34, 8, n), mix(169, 52, n), mix(204, 118, n)];
+    const midc = [mix(15, 5, n), mix(118, 42, n), mix(165, 96, n)];
+    const bot = [mix(8, 2, n), mix(73, 22, n), mix(61, 52, n)];
+    if (warm) { top[0] = Math.min(255, top[0] + 70 * warm); top[1] = Math.min(255, top[1] + 18 * warm); midc[0] = Math.min(255, midc[0] + 40 * warm); }
+    const wg = g.createLinearGradient(0, 0, 0, H);
+    wg.addColorStop(0, `rgb(${top})`); wg.addColorStop(0.22, `rgb(${midc})`); wg.addColorStop(0.55, `rgb(${bot})`); wg.addColorStop(1, '#02101f');
+    g.fillStyle = wg; g.fillRect(0, 0, W, H);
+  }
+  function nightOverlay() {
+    // «луна вместо солнца»: тёмная вуаль поверх всего моря + холодный оттенок
+    const n = DN.night;
+    if (n <= 0.01) return;
+    const g = ctx.createLinearGradient(0, 0, 0, H);
+    g.addColorStop(0, `rgba(6,16,40,${0.55 * n})`); g.addColorStop(0.5, `rgba(4,12,32,${0.35 * n})`); g.addColorStop(1, `rgba(2,8,22,${0.22 * n})`);
+    ctx.fillStyle = g; ctx.fillRect(0, 0, W, H);
+    // moonlight: холодный столб света от «луны» сверху
+    ctx.save(); ctx.globalCompositeOperation = 'lighter';
+    const mx = W * 0.62, rg = ctx.createLinearGradient(mx, 0, mx, H * 0.9);
+    rg.addColorStop(0, `rgba(140,180,255,${0.14 * n})`); rg.addColorStop(1, 'rgba(140,180,255,0)');
+    ctx.fillStyle = rg; ctx.beginPath(); ctx.moveTo(mx - W * 0.09, 0); ctx.lineTo(mx + W * 0.09, 0); ctx.lineTo(mx + W * 0.2, H * 0.9); ctx.lineTo(mx - W * 0.2, H * 0.9); ctx.closePath(); ctx.fill();
+    ctx.restore();
+  }
   let snow = [], fish = [], schools = [], jelly = [], kelp = [], anem = [], bubbles = [], rings = [], vents = [], silt = [], fx = [], bokeh = [], fronds = [];
-  let turtle = null, ray = null, last = 0, subX = -1, subDir = 1, sub = null;
+  let turtle = null, ray = null, last = 0, subX = -1, subY = -1, subDir = 1, sub = null;
+  // подлодка (1.0.67): конечный автомат — круиз вдоль дна, всплытие на
+  // перископную глубину (мачта с обзором и кольцами сонара), погружение;
+  // масштаб subZ — подходит к камере и отходит. Классический проход остался.
+  let subSt = 'cruise', subT = 0, subZ = 0.55, subZT = 0.55, subPer = 0, subTX = 0, subScopeT = 0;
   let divers = [], ship = null;
   let exp = false, expP = 0, cam = null, found = {}, msg = null, hot = null, hintAt = 0;
 
@@ -642,6 +689,7 @@ const Sea = (() => {
     ray = { x: rnd(0, W), y: H * rnd(0.1, 0.2), dir: Math.random() < 0.5 ? 1 : -1, p: 0 };
     bubbles = []; rings = []; silt = []; fx = []; darts = []; props = [];
     if (subX < 0) subX = -W * 0.15;
+    subSt = 'cruise'; subT = 0; subZ = subZT = 0.55; subPer = 0; if (cy) subY = cy + R * 0.42;
     op = null; lbox = lboxT = 0; tscale = tsT = 1; slowT = 0; shake = 0; cap = null; rocks = {};
     if (!(opIn > 0)) opIn = rnd(20, 35);
     divers = Array.from({ length: W > 1400 ? 3 : 2 }, (_, i) => newDiver(i, false));
@@ -835,14 +883,17 @@ const Sea = (() => {
     ctx.beginPath(); ctx.moveTo(-s * 0.45, 0); ctx.quadraticCurveTo(-s * 0.8, Math.sin(r.p * 0.7) * 6, -s * 1.15, Math.sin(r.p * 0.7 + 1) * 4); ctx.stroke();
     ctx.restore();
   }
-  function drawSub(x, y, dir, t) {
-    const L = Math.max(130, Math.min(240, W * 0.125)), h = L * 0.22;
+  function drawSub(x, y, dir, t, z, per) {
+    if (z == null) z = 1;
+    const L = Math.max(130, Math.min(240, W * 0.125)) * z, h = L * 0.22;
     ctx.save(); ctx.translate(x, y); ctx.scale(dir, 1);
-    ctx.globalCompositeOperation = 'lighter'; // searchlight
-    const cone = ctx.createRadialGradient(L * 0.5, 0, 2, L * 0.5, 0, L * 1.6);
-    cone.addColorStop(0, 'rgba(255,240,190,.3)'); cone.addColorStop(1, 'rgba(255,240,190,0)');
-    ctx.fillStyle = cone; ctx.beginPath(); ctx.moveTo(L * 0.5, -h * 0.1); ctx.lineTo(L * 2.1, -h * 2.2); ctx.lineTo(L * 2.1, h * 2.6); ctx.closePath(); ctx.fill();
-    ctx.globalCompositeOperation = 'source-over';
+    if (!per || per < 0.3) { // прожектор — только в круизе, у перископа мачта вместо света
+      ctx.globalCompositeOperation = 'lighter'; // searchlight
+      const cone = ctx.createRadialGradient(L * 0.5, 0, 2, L * 0.5, 0, L * 1.6);
+      cone.addColorStop(0, 'rgba(255,240,190,.3)'); cone.addColorStop(1, 'rgba(255,240,190,0)');
+      ctx.fillStyle = cone; ctx.beginPath(); ctx.moveTo(L * 0.5, -h * 0.1); ctx.lineTo(L * 2.1, -h * 2.2); ctx.lineTo(L * 2.1, h * 2.6); ctx.closePath(); ctx.fill();
+      ctx.globalCompositeOperation = 'source-over';
+    }
     const hg = ctx.createLinearGradient(0, -h, 0, h);
     hg.addColorStop(0, '#6e8599'); hg.addColorStop(0.45, '#3c5468'); hg.addColorStop(1, '#18242f');
     ctx.fillStyle = hg;
@@ -850,6 +901,16 @@ const Sea = (() => {
     ctx.beginPath(); ctx.moveTo(-L * 0.06, -h * 0.42); ctx.lineTo(-L * 0.02, -h * 1.05); ctx.lineTo(L * 0.14, -h * 1.05); ctx.lineTo(L * 0.18, -h * 0.42); ctx.closePath(); ctx.fill();
     ctx.strokeStyle = '#4a6176'; ctx.lineWidth = Math.max(1.5, L * 0.012);
     ctx.beginPath(); ctx.moveTo(L * 0.08, -h * 1.05); ctx.lineTo(L * 0.08, -h * 1.45); ctx.lineTo(L * 0.13, -h * 1.45); ctx.stroke();
+    if (per > 0.02) { // перископная мачта (1.0.67): выдвигается и медленно осматривает местность
+      const mh = h * 0.55 + per * h * 1.6, sw = Math.sin(t * 0.0009) * 0.9;
+      ctx.strokeStyle = '#2c3c4c'; ctx.lineWidth = Math.max(2, L * 0.016);
+      ctx.beginPath(); ctx.moveTo(L * 0.08, -h * 0.9); ctx.lineTo(L * 0.08, -h * 0.9 - mh); ctx.stroke();
+      const hy = -h * 0.9 - mh, gw = h * 0.42 * Math.abs(Math.cos(sw)) + h * 0.08; // головка поворачивается — видно в профиль
+      ctx.lineWidth = Math.max(2, L * 0.02);
+      ctx.beginPath(); ctx.moveTo(L * 0.08 - gw * 0.5, hy); ctx.lineTo(L * 0.08 + gw * 0.5, hy); ctx.stroke();
+      ctx.fillStyle = 'rgba(255,214,120,.95)';
+      ctx.beginPath(); ctx.arc(L * 0.08 + Math.sign(Math.cos(sw) || 1) * gw * 0.42, hy, h * 0.08, 0, TAU); ctx.fill();
+    }
     ctx.strokeStyle = 'rgba(190,50,50,.85)'; ctx.lineWidth = Math.max(1.5, h * 0.09); // red waterline stripe
     ctx.beginPath(); ctx.ellipse(0, 0, L * 0.49, h * 0.42, 0, Math.PI * 0.12, Math.PI * 0.88); ctx.stroke();
     ctx.fillStyle = '#22313f';
@@ -876,6 +937,49 @@ const Sea = (() => {
     ctx.fillStyle = '#f4f7fa'; ctx.fillText('CSL.BY', tx, ty);
     ctx.restore();
     return L;
+  }
+  // ---- подлодка: конечный автомат (1.0.67) ----------------------------------
+  function subUpd(dt, now, L0) {
+    subT += dt;
+    const spd = Math.max(26, W / 55), baseY = cy + R * 0.42;
+    if (subY < 0 || !isFinite(subY)) subY = baseY;
+    subZ += (subZT - subZ) * Math.min(1, dt * 0.45);
+    switch (subSt) {
+      case 'cruise': // обычный проход вдоль дна; масштаб периодически растёт — подходит к камере и отходит
+        subPer = Math.max(0, subPer - dt * 1.5);
+        subX += subDir * spd * dt;
+        if (subX > W + L0 * 1.5) subDir = -1; else if (subX < -L0 * 1.5) subDir = 1;
+        subY += (baseY + Math.sin(now * 0.0006) * 6 - subY) * Math.min(1, dt);
+        if (subT > 10) { subZT = pickOf([0.55, 0.55, 0.55, 0.9, 1.2]); subT = 0; }
+        if (Math.random() < dt / 34) { subSt = 'rise'; subT = 0; subTX = clamp(subX, W * 0.16, W * 0.84); subZT = 1.05; } // раз в ~34 с — на перископ
+        break;
+      case 'rise': { // всплытие на перископную глубину у поверхности
+        const dx = subTX - subX, dy = H * 0.15 - subY;
+        subX += clamp(dx, -spd * dt * 0.6, spd * dt * 0.6);
+        subY += clamp(dy, -spd * dt, spd * dt);
+        if (Math.abs(dx) > 8) subDir = sgn(dx);
+        if (Math.abs(dy) < 10 || subT > 9) { subSt = 'scope'; subT = 0; subScopeT = rnd(7, 11); }
+        break;
+      }
+      case 'scope': { // стоит у поверхности: мачта поднята, медленно осматривается, даёт кольца сонара
+        subPer = Math.min(1, subPer + dt * 0.9);
+        subY += Math.sin(now * 0.001) * 1.5 * dt;
+        subX += Math.sin(now * 0.0004) * 3 * dt;
+        if (Math.random() < dt * 0.55) rings.push({ x: subX + subDir * L0 * subZ * 0.42, y: subY - L0 * subZ * 0.34, r: 6, a: 0.8 });
+        if (subT > subScopeT) { subSt = 'dive'; subT = 0; subZT = 0.55; }
+        break;
+      }
+      case 'dive': { // обратно на глубину
+        subPer = Math.max(0, subPer - dt * 1.5);
+        const dy = baseY + Math.sin(now * 0.0006) * 6 - subY;
+        subY += clamp(dy, -spd * dt, spd * dt);
+        if (Math.abs(dy) < 10 || subT > 9) { subSt = 'cruise'; subT = 0; subZT = 0.55; }
+        break;
+      }
+    }
+    drawSub(subX, subY, subDir, now, subZ, subPer);
+    sub = { x: subX, y: subY };
+    if (subSt !== 'scope' && Math.random() < dt * 9) bubbles.push({ x: subX - subDir * L0 * subZ * 0.55, y: subY + rnd(-4, 4) * subZ, r: rnd(1.2, 3.5) * (0.7 + subZ * 0.5), v: rnd(18, 40), p: rnd(0, 6) });
   }
 
   // ---- divers ----------------------------------------------------------------
@@ -1054,15 +1158,23 @@ const Sea = (() => {
   // down from the surface; both groups take cover behind coral rocks, peek
   // out, aim and shoot spearguns (a spear with a pale streak and a trail of
   // bubbles; it sticks in the rock, clanks off the capsule, or hits a diver —
-  // a hit only knocks him back; two hits and a saboteur gives up the fight).
-  // When the timer runs low the CSL.BY sapper dashes to the charge under
-  // covering fire (the saboteurs then hardly dare to peek out) and cuts the
-  // wire — or, when there is time, carries the charge up into open water,
-  // where it blows up harmlessly. The saboteurs flee or surrender, the team
-  // shows «OK» and swims up. Who shoots when, aim, misses, timings and the
-  // ending are random; letterbox bars with subtitles and the timer, slow
-  // motion at the key moments, the screen shakes at the blast. Every 1.5–2.5
-  // minutes; never starts while the wreck is explored or on a narrow window.
+  // a hit only knocks him back; a second hit is lethal (1.0.67): the diver
+  // drops his gun, sinks and lies on the sand until the scene ends — and it
+  // can happen to both teams now).
+  // (1.0.67) four kinds of attack, picked by weight:
+  //   plant  — the classic: mine the capsule, fight, the CSL.BY sapper dashes
+  //            under covering fire and cuts the wire — or carries the charge
+  //            up into open water, where it blows up harmlessly;
+  //   ambush — an interceptor on the line: the fight starts at once, the team
+  //            must knock both saboteurs out before the device finishes;
+  //   siege  — a saboteur with a cutter tries to open the capsule (timer),
+  //            his partner covers him from the rocks;
+  //   hunt   — a duel: a saboteur ambushed a lone CSL.BY diver.
+  // In every ending the survivors flee or surrender, the team shows «OK» and
+  // swims up. Who shoots when, aim, misses, timings and the ending are
+  // random; letterbox bars with subtitles and the timer, slow motion at the
+  // key moments, the screen shakes at the blast. Every 1.5–2.5 minutes;
+  // never starts while the wreck is explored or on a narrow window.
   const SABO = { suit: '#3a4554', acc: '#e04a3f', tank: '#a8b2bc', fin: '#4d5a6b' }; // dark, but readable on the coral
   const CSLK = { suit: '#14467e', acc: '#ffffff', tank: '#f1f5f9', fin: '#2f8fff', logo: true, tag: 'csl.by' };
   const HOLD = { ns: 0.55, ne: -1.15, fs: 0.75, fe: -1.2, amp: 0.22, kf: 4 };
@@ -1070,6 +1182,7 @@ const Sea = (() => {
   const SWIMG = { ns: 0.2, ne: -0.25, fs: 2.6, fe: 0.3, amp: 0.5, kf: 7 };
   const WORK = { ns: 0.85, ne: -1.0, fs: 0.7, fe: -0.85, amp: 0.12, kf: 3 };
   const HANDSUP = { ns: -1.55, ne: -0.15, fs: -1.45, fe: -0.2, amp: 0.2, kf: 3 };
+  let dbgDt = 0, dbgTs = 1;
   let op = null, opIn = 0, darts = [], props = [], rocks = {}, lbox = 0, lboxT = 0, tscale = 1, tsT = 1, slowT = 0, shake = 0, cap = null;
   const inOp = x => !!op && (op.side > 0 ? x > W - op.sw - 40 : x < op.sw + 40);
   function opLayout() {
@@ -1101,18 +1214,42 @@ const Sea = (() => {
   function startOp(L) {
     const o = op = Object.assign(L, { t: 0, pt: 0, ph: 'in', team: [], left: 0, armed: false, fire: false, supp: null, cover: null, wt: 0 });
     o.charge = { st: 'none', x: o.C.x - o.inw * o.C.w * 0.12, y: o.C.y - o.C.h * 0.55, vx: 0, vy: 0 };
+    // (1.0.67) четыре сценария нападения: классическая минировка, перехватчик
+    // на линии, попытка вскрыть капсулу, засада на одиночного водолаза.
+    o.kind = weighted([['plant', 4], ['ambush', 3], ['siege', 2], ['hunt', 2]]);
     o.stopAt = rnd(1.5, 8); o.dashAt = o.stopAt + rnd(8, 10);
     const ey = o.top + o.bh * rnd(0.3, 0.6);
-    for (let i = 0; i < 2; i++) {
-      const d = opDiver(o, SABO, 's', 10 + i, o.e - o.inw * o.u * (2.5 + i * 1.6), ey + i * o.u * 0.6);
-      d.slot = i ? 0.24 : -0.24; d.cov = o.A; d.os = 'come'; d.job = i ? 'guard' : 'plant';
-      o.team.push(d);
+    const sabo = (i, x, y, job) => {
+      const d = opDiver(o, SABO, 's', 10 + i, x, y);
+      d.slot = i ? 0.24 : -0.24; d.cov = o.A; d.os = 'come'; d.job = job;
+      o.team.push(d); return d;
+    };
+    if (o.kind === 'hunt') { // засада на одиночного водолаза CSL.BY — дуэль
+      sabo(0, o.e - o.inw * o.u * 2.5, ey, 'guard').os = 'go';
+      o.ph = 'duel'; lboxT = 1;
+      spawnCsl(o);
+      say('Диверсант устроил засаду на водолаза CSL.BY!');
+    } else {
+      for (let i = 0; i < 2; i++) sabo(i, o.e - o.inw * o.u * (2.5 + i * 1.6), ey + i * o.u * 0.6, i ? 'guard' : 'plant');
+      if (o.kind === 'siege') { o.lbl = '🔧 '; say('Диверсанты пытаются вскрыть капсулу подводного дата-центра!'); }
+      else if (o.kind === 'ambush') { o.lbl = '📡 '; say('Диверсанты ставят перехватчик на линию дата-центра…'); }
+      else say('Неизвестные водолазы у подводного дата-центра…');
     }
     for (const d of divers) if (inOp(d.x) && d.st === 'swim') nextAct(d);
-    say('Неизвестные водолазы у подводного дата-центра…');
   }
-  const sabos = o => o.team.filter(d => d.team === 's' && d.os !== 'gone' && d.os !== 'out');
-  const csls = o => o.team.filter(d => d.team === 'c');
+  // (1.0.67) команда CSL.BY спускается сверху; сапёр назначается только в
+  // классической минировке — там, где есть заряд
+  function spawnCsl(o) {
+    const n = o.kind === 'hunt' ? 1 : W > 1400 ? 3 : 2, slots = n === 3 ? [-0.27, 0, 0.27] : [-0.22, 0.22];
+    for (let i = 0; i < n; i++) {
+      const d = opDiver(o, CSLK, 'c', 20 + i, o.B.x + slots[i] * o.B.w + rnd(-10, 10), -o.u * (1.5 + i * 0.9));
+      d.slot = slots[i]; d.cov = o.B; d.os = 'go'; d.sapper = o.kind === 'plant' && i === n - 1;
+      o.team.push(d);
+    }
+    return n;
+  }
+  const sabos = o => o.team.filter(d => d.team === 's' && d.os !== 'gone' && d.os !== 'out' && d.os !== 'dead'); // dead (1.0.67) — погибшие
+  const csls = o => o.team.filter(d => d.team === 'c' && d.os !== 'dead');
   const fdir = (o, d) => d.team === 's' ? o.inw : -o.inw; // towards the enemy
   const hidePos = (o, d) => [d.cov.x - fdir(o, d) * d.cov.w * 0.06 + d.slot * d.cov.w, d.cov.y + d.cov.h * 0.08];
   const peekPos = (o, d) => [d.cov.x + d.slot * d.cov.w * 0.85 + fdir(o, d) * d.cov.w * 0.04, d.cov.y - d.cov.h * 0.5 - d.u * d.z * 0.02];
@@ -1120,7 +1257,7 @@ const Sea = (() => {
   const fmtT = s => '0:' + String(Math.max(0, Math.ceil(s))).padStart(2, '0');
   function aimAt(d, x, y) { d.dir = sgn(x - d.x); d.rotT = clamp(Math.atan2(y - d.y, Math.abs(x - d.x) + 1), -0.75, 0.75); }
   function pickFoe(o, d) {
-    const list = o.team.filter(f => f.team !== d.team && f.os !== 'gone' && f.os !== 'out' && f.os !== 'leave' && f.os !== 'surr');
+    const list = o.team.filter(f => f.team !== d.team && f.os !== 'gone' && f.os !== 'out' && f.os !== 'leave' && f.os !== 'surr' && f.os !== 'dead');
     if (!list.length) return null;
     return weighted(list.map(f => [f, (exposed(f) ? 3 : 1) * (d.team === 's' && (f.os === 'dash' || f.os === 'work' || f.os === 'carry') ? 3 : 1)]));
   }
@@ -1151,8 +1288,22 @@ const Sea = (() => {
     const q = dWorld(d, 52, 4); burst(q[0], q[1], 10, 0.8 * d.z);
     a.st = 'fall'; a.t = 0; a.vx *= -0.12; a.vy = -50; a.spin = rnd(-9, 9);
     d.hits++;
-    if (d.team === 's' && d.hits >= 2 && op && op.ph !== 'end') { d.os = 'out'; d.ot = 0; return; }
+    if (d.hits >= 2) { kill(d, a); return; } // (1.0.67) второй гарпун смертелен — для обеих команд, даже после боя
     if (['peek', 'aim', 'back', 'hide'].includes(d.os)) { d.os = 'hit'; d.ot = rnd(0.9, 1.4); }
+  }
+  // (1.0.67) водолаз погиб: ружьё тонет, тело опускается на песок и лежит до
+  // конца сцены. Крови нет — как и раньше, только пузыри и неподвижность.
+  function kill(d, a) {
+    if (a) { fx.push({ k: 'hit', x: a.x, y: a.y, t: 0, s: 0.7 }); const q = dWorld(d, 52, 4); burst(q[0], q[1], 16, 0.9 * d.z); }
+    d.os = 'dead'; d.ot = 0; d.gun = false; d.load = 0; d.foe = null; d.job = '';
+    d.vy += 26; d.spinV = rnd(-1.6, 1.6); d.rotT = 0.55;
+    const h = dWorld(d, d.hand[0], d.hand[1]);
+    props.push({ k: 'gun', x: h[0], y: h[1], vy: 0, ang: d.rot, spin: rnd(-1.5, 1.5), t: 0, s: d.u * d.z / 100 });
+    say(d.team === 's' ? 'Диверсант погиб' : 'Водолаз CSL.BY погиб');
+    if (d.sapper && op) { // сапёр выбыл — эстафету берёт следующий водолаз CSL.BY
+      const s2 = op.team.find(x => x.team === 'c' && x !== d && x.os !== 'dead' && x.os !== 'gone' && x.os !== 'out');
+      if (s2) { s2.sapper = true; d.sapper = false; }
+    }
   }
   function dartHit(a) {
     const o = op; if (!o) return;
@@ -1171,7 +1322,7 @@ const Sea = (() => {
       return;
     }
     for (const d of o.team) {
-      if (d.team === a.team || d.os === 'gone' || d.os === 'leave') continue;
+      if (d.team === a.team || d.os === 'gone' || d.os === 'leave' || d.os === 'dead') continue; // по погибшим не стреляют (1.0.67)
       const s = d.u * d.z / 100;
       for (const c of [[5, 0, 30], [43, -3, 13]]) {
         const p = dWorld(d, c[0], c[1]);
@@ -1220,9 +1371,9 @@ const Sea = (() => {
     let surr = Math.random() < 0.4;
     for (const d of o.team) {
       if (d.team === 's') {
-        if (d.os === 'gone' || d.os === 'out') continue;
+        if (d.os === 'gone' || d.os === 'out' || d.os === 'dead') continue;
         if (surr) { surr = false; d.os = 'surr'; d.ot = rnd(1.8, 2.6); } else { d.os = 'out'; d.ot = rnd(0, 0.6); }
-      } else if (d.os !== 'carry' && d.os !== 'swimback') { d.os = 'hold'; d.ot = 0; }
+      } else if (d.os !== 'dead' && d.os !== 'carry' && d.os !== 'swimback') { d.os = 'hold'; d.ot = 0; } // погибший остаётся лежать (1.0.67)
     }
   }
   function updOpDiver(o, d, dt, now) {
@@ -1239,8 +1390,9 @@ const Sea = (() => {
       }
       case 'stay': // the planter at the capsule, the guard above it
         d.vx *= Math.exp(-3 * dt); d.vy *= Math.exp(-3 * dt);
-        if (d.job === 'plant' && o.ph === 'plant') {
+        if (d.job === 'plant' && (o.ph === 'plant' || o.ph === 'cutting' || o.ph === 'siege')) {
           d.gun = false; d.dir = o.inw; d.rotT = 0.55; pose(d, WORK); pose(d, { ns: 0.85 + 0.2 * Math.sin(now * 0.012), ne: -1.0 + 0.2 * Math.sin(now * 0.017) });
+          if (o.ph !== 'plant' && Math.random() < dt * 3) fx.push({ k: 'spark', x: o.C.x - o.inw * o.C.w * 0.45, y: o.C.y - o.C.h * 0.25, t: 0, s: 0.5 }); // резак строчит искрами (1.0.67)
         } else { d.dir = o.inw; d.rotT = 0.1 + 0.15 * Math.sin(now * 0.0012 + d.i); pose(d, HOLD); }
         break;
       case 'go': { // to the cover
@@ -1332,6 +1484,12 @@ const Sea = (() => {
         if (d.gun) { d.gun = false; const h = dWorld(d, d.hand[0], d.hand[1]); props.push({ k: 'gun', x: h[0], y: h[1], vy: 0, ang: d.rot, spin: rnd(-1.5, 1.5), t: 0, s: d.u * d.z / 100 }); }
         if (d.ot <= 0) { d.os = 'out'; d.ot = 0; }
         break;
+      case 'dead': // (1.0.67) погиб: медленно опускается на песок и лежит до конца сцены
+        d.vx *= Math.exp(-1.2 * dt); d.vy = Math.min(d.vy + 22 * dt, 44);
+        d.rotT += (0.55 * (d.dir > 0 ? 1 : -1) - d.rotT) * Math.min(1, dt * 0.6);
+        pose(d, { ns: 0.45, ne: 0.85, fs: 0.3, fe: 0.4, amp: 0.06, kf: 1.4 });
+        if (d.y >= maxY(d, d.x) - 2 && Math.random() < dt * 2) { const p = dWorld(d, 20, 8); burst(p[0], p[1], 2, 0.4); }
+        break;
       case 'out': // flees off the screen
         if (d.ot > 0) { d.vx *= 0.9; break; }
         steer(d, o.e - o.inw * d.u * 3, d.y - d.u * 0.6, sp * 2.1, dt); swimDir();
@@ -1352,11 +1510,18 @@ const Sea = (() => {
       say('Заряд взорвался в открытой воде — дата-центр цел, никто не пострадал');
       endOp(o);
     }
+    if (o.kind === 'plant' && o.armed && ch.st === 'on' && o.left <= 0) { // (1.0.67) сапёр не успел — взрыв у самой капсулы
+      ch.st = 'gone'; o.armed = false; boom(o, ch.x, ch.y);
+      say('Заряд взорвался у капсулы! Обшивка выдержала — дата-центр работает');
+      endOp(o);
+    }
+    const sAlive = d => d.team === 's' && d.os !== 'dead' && d.os !== 'gone' && d.os !== 'out';
+    const allDown = o.team.every(d => !sAlive(d) || d.os === 'stay');
     switch (o.ph) {
       case 'in':
-        if (o.team.every(d => d.team !== 's' || d.os === 'stay') || o.pt > 16) { o.ph = 'plant'; o.pt = 0; }
+        if (allDown || o.pt > 16) { o.ph = o.kind === 'ambush' ? 'attach' : o.kind === 'siege' ? 'cutting' : 'plant'; o.pt = 0; }
         break;
-      case 'plant':
+      case 'plant': // классика: заряд на капсуле
         if (o.pt > 3.6) {
           o.ph = 'arm'; o.pt = 0; o.armed = true; o.left = rnd(42, 52); ch.st = 'on';
           for (const d of sabos(o)) { d.os = 'go'; d.gun = true; }
@@ -1366,13 +1531,39 @@ const Sea = (() => {
       case 'arm':
         if (o.pt > 3.4) {
           o.ph = 'fight'; o.pt = 0; o.fire = true; lboxT = 1;
-          const n = W > 1400 ? 3 : 2, slots = n === 3 ? [-0.27, 0, 0.27] : [-0.22, 0.22];
-          for (let i = 0; i < n; i++) {
-            const d = opDiver(o, CSLK, 'c', 20 + i, o.B.x + slots[i] * o.B.w + rnd(-10, 10), -o.u * (1.5 + i * 0.9));
-            d.slot = slots[i]; d.cov = o.B; d.os = 'go'; d.sapper = i === n - 1;
-            o.team.push(d);
-          }
+          spawnCsl(o);
           say('Тревога! Команда CSL.BY спускается к дата-центру');
+        }
+        break;
+      case 'attach': // (1.0.67) перехватчик на линии — бой начинается сразу
+        if (o.pt > 2.6) {
+          o.ph = 'raid'; o.pt = 0; o.armed = true; o.left = rnd(26, 34); ch.st = 'on';
+          for (const d of sabos(o)) { d.os = 'go'; d.gun = true; }
+          o.fire = true; lboxT = 1;
+          spawnCsl(o);
+          say('Перехватчик на линии! Команда CSL.BY — на перехват');
+        }
+        break;
+      case 'raid': // (1.0.67) выбить обоих, пока перехватчик работает
+        if (!sabos(o).length) { o.armed = false; ch.st = 'gone'; say('Диверсанты выбиты — перехватчик снят дистанционно'); endOp(o); }
+        else if (o.left <= 0) { o.armed = false; ch.st = 'gone'; say('Перехватчик успел передать данные — но канал уже перекрыт, диверсанты уходят'); endOp(o); }
+        break;
+      case 'cutting': // (1.0.67) резак у капсулы, охрана прикрывает
+        if (!o.cIn) { o.cIn = 1; spawnCsl(o); lboxT = 1; }
+        if (o.pt > 2.5) { o.armed = true; o.left = rnd(30, 40); o.fire = true; o.ph = 'siege'; o.pt = 0; }
+        break;
+      case 'siege': // резак работает — таймер «до вскрытия»
+        if (!sabos(o).some(d => d.job === 'plant')) { o.armed = false; say('Вскрытие сорвано — резак выведен из строя!'); endOp(o); }
+        else if (o.left <= 0) { o.armed = false; say('Капсулу вскрыли! Сигнализация CSL уже на сервере — диверсанты бегут'); endOp(o); }
+        break;
+      case 'duel': // (1.0.67) засада: бой один на один, пока одна из сторон не выбита
+        if (!o.fire && (o.pt > 5 || (sabos(o).every(d => d.os === 'hide') && csls(o).some(d => d.os === 'hide')))) { o.fire = true; say('Диверсант открыл огонь!'); }
+        if (o.pt > 4 && (!sabos(o).length || !csls(o).length)) { o.ph = 'afterduel'; o.pt = 0; }
+        break;
+      case 'afterduel':
+        if (o.pt > 2.5) {
+          say(sabos(o).length ? 'Водолаз CSL.BY погиб — диверсант ушёл в темноту' : 'Диверсант обезврежен — осмотр продолжается');
+          endOp(o);
         }
         break;
       case 'fight':
@@ -1381,12 +1572,19 @@ const Sea = (() => {
           if (s) { o.ph = 'dash'; o.pt = 0; s.os = 'dash'; s.gun = true; o.cover = 'c'; o.supp = 's'; say('Под прикрытием огня сапёр CSL.BY идёт к заряду'); }
         }
         break;
+      case 'dash':
+        // (1.0.67) сапёр мог погибнуть по пути: эстафету берёт следующий живой
+        if (o.pt > 1 && !o.team.some(d => d.sapper && d.os !== 'dead' && d.os !== 'gone' && d.os !== 'out' && ['dash', 'work', 'carry', 'swimback'].includes(d.os))) {
+          const s2 = o.team.find(d => d.sapper && d.os !== 'dead' && d.os !== 'gone' && d.os !== 'out');
+          if (s2) s2.os = 'dash';
+        }
+        break;
       case 'end':
         if (o.pt > 2 && o.pt - dt <= 2) for (const d of csls(o)) if (d.os === 'hold') { d.os = 'cheer'; d.cel = pickOf(['ok', 'fist', 'wave']); }
         if (o.pt > 5.5) { o.ph = 'exit'; o.pt = 0; lboxT = 0; for (const d of csls(o)) if (d.os !== 'gone') d.os = 'leave'; say('Сеть под защитой · csl.by'); }
         break;
       case 'exit':
-        if (o.team.every(d => d.os === 'gone') || o.pt > 16) { op = null; opIn = rnd(90, 150); }
+        if (o.team.every(d => d.os === 'gone' || d.os === 'dead') || o.pt > 16) { op = null; opIn = rnd(90, 150); }
         break;
     }
   }
@@ -1503,7 +1701,7 @@ const Sea = (() => {
       ctx.globalAlpha = lbox;
       ctx.font = `700 ${Math.round(bh * 0.46)}px Consolas, monospace`;
       ctx.fillStyle = off ? '#3dff8a' : red ? '#ff4d4d' : '#ffd0c8';
-      ctx.fillText((off ? '✔ ОБЕЗВРЕЖЕНО ' : '💣 ') + fmtT(op.left), W / 2, bh * lbox / 2);
+      ctx.fillText((off ? '✔ ОБЕЗВРЕЖЕНО ' : (op.lbl || '💣 ')) + fmtT(op.left), W / 2, bh * lbox / 2);
     }
     if (cap && cap.at < 6) {
       const a = Math.min(1, cap.at * 3, (6 - cap.at) * 1.5);
@@ -1686,11 +1884,7 @@ const Sea = (() => {
     g.setTransform(0.5 * waterC.width / (W * 0.5), 0, 0, 0.5 * waterC.height / (H * 0.5), 0, 0);
     g.globalCompositeOperation = 'source-over'; g.globalAlpha = 1;
     if (photo) g.clearRect(0, 0, W, H); // over the picture: only the moving light
-    else {
-      const wg = g.createLinearGradient(0, 0, 0, H);
-      wg.addColorStop(0, '#22a9cc'); wg.addColorStop(0.22, '#0f76a5'); wg.addColorStop(0.55, '#08497a'); wg.addColorStop(1, '#03213d');
-      g.fillStyle = wg; g.fillRect(0, 0, W, H);
-    }
+    else darkWater(g, now); // день/ночь (1.0.67): цвет воды по реальным часам
     g.save(); g.globalCompositeOperation = 'lighter';
     if (e < 0.98) { // the surface seen from below: a rippling bright band
       if (!waterPat) waterPat = g.createPattern(caus[0], 'repeat');
@@ -1705,17 +1899,19 @@ const Sea = (() => {
       g.fillStyle = sg; g.fillRect(0, 0, W, bh * 1.6);
       g.globalAlpha = 1;
     }
-    // light rays fanning out from the sun above, softly flickering
-    const sx = W * 0.38, sy = -H * 0.9;
+    // light rays fanning out from the sun above, softly flickering;
+    // ночью лучи «луны» — слабее и холоднее (1.0.67)
+    const sx = W * 0.38, sy = -H * 0.9, n = DN.night;
     for (let i = 0; i < 8; i++) {
       const bx = W * (0.02 + i * 0.135) + Math.sin(now * 0.00012 + i * 1.7) * W * 0.03;
       const w = W * (0.018 + 0.02 * ((i * 7) % 3)) * (1 + 0.25 * Math.sin(now * 0.0004 + i));
       const fl = 0.75 + 0.25 * Math.sin(now * 0.0011 + i * 2.3) * Math.sin(now * 0.0007 + i);
       const ang = Math.atan2(bx - sx, -sy), len = H * 1.05, dx = Math.sin(ang) * len, dy = Math.cos(ang) * len;
       for (const [wk, a0] of [[2.2, 0.05], [1, 0.11]]) {
-        const a = photo ? a0 * 0.55 : a0;
+        const a = (photo ? a0 * 0.55 : a0) * (1 - n * 0.8); // ночью лучи почти гаснут
+        if (a < 0.004) continue;
         const rg = g.createLinearGradient(0, 0, 0, len * 0.9);
-        rg.addColorStop(0, `rgba(175,240,255,${a * fl})`); rg.addColorStop(1, 'rgba(175,240,255,0)');
+        rg.addColorStop(0, n > 0.5 ? `rgba(140,180,255,${a * fl})` : `rgba(175,240,255,${a * fl})`); rg.addColorStop(1, 'rgba(175,240,255,0)');
         g.fillStyle = rg;
         g.beginPath(); g.moveTo(bx - w * 0.3 * wk, 0); g.lineTo(bx + w * 0.3 * wk, 0);
         g.lineTo(bx + dx + w * 1.6 * wk, dy); g.lineTo(bx + dx - w * 0.9 * wk, dy); g.closePath(); g.fill();
@@ -1925,9 +2121,10 @@ const Sea = (() => {
   }
   function draw(c, now, v) {
     ctx = c; W = v.W; H = v.H; DPR = v.DPR; cx = v.cx; cy = v.cy; R = v.R; HUDS = v.huds || []; if (v.acc) ACC = v.acc;
+    if (now - dnAt > 1000 || dnAt < 0) { dnAt = now; DN = daylight(now); } // день/ночь раз в секунду (1.0.67)
     if (!photo && now - artAt > 400) { artAt = now; if (artReady()) built = ''; } // the pictures have come: the aquarium
     if (built !== W + 'x' + H + '@' + DPR + '/' + Math.round(R)) { seed(); exp = false; expP = 0; }
-    const dtR = Math.min(0.1, last ? (now - last) / 1000 : 0); last = now;
+    const dtR = Math.min(0.1, last ? (now - last) / 1000 : 0); last = now; dbgDt = dtR; dbgTs = tscale;
     // slow motion at the key moments of the operation
     if (slowT > 0 && (slowT -= dtR) <= 0) tsT = 1;
     tscale += (tsT - tscale) * Math.min(1, dtR * 6);
@@ -1975,12 +2172,7 @@ const Sea = (() => {
       for (const f of fish) if (f.home || f.z >= 0.72) drawFish(f);
     }
     const L0 = Math.max(130, Math.min(240, W * 0.125));
-    subX += subDir * Math.max(26, W / 55) * dt;
-    if (subX > W + L0 * 1.5) subDir = -1; else if (subX < -L0 * 1.5) subDir = 1;
-    const subY = cy + R * 0.42 + Math.sin(now * 0.0006) * 6;
-    drawSub(subX, subY, subDir, now);
-    sub = { x: subX, y: subY };
-    if (Math.random() < dt * 9) bubbles.push({ x: subX - subDir * L0 * 0.55, y: subY + rnd(-4, 4), r: rnd(1.2, 3.5), v: rnd(18, 40), p: rnd(0, 6) });
+    subUpd(dt, now, L0);
     for (const g of rings) {
       g.r += dt * 160; g.a -= dt * 0.35;
       if (g.a > 0) { ctx.strokeStyle = hexA(ACC, g.a * 0.6); ctx.lineWidth = 1.5; ctx.beginPath(); ctx.arc(g.x, g.y, g.r, 0, TAU); ctx.stroke(); }
@@ -1999,6 +2191,7 @@ const Sea = (() => {
     ctx.restore();
     front(now, dt);
     letterbox(dtR);
+    nightOverlay(); // ночь поверх всего: вуаль и «лунный» свет (1.0.67)
     if (expP > 0.6) caption((expP - 0.6) / 0.4);
   }
 
@@ -2049,5 +2242,14 @@ const Sea = (() => {
     draw, ping, hitShip, hover, click, enter, leave,
     exploring: () => exp,
     zoom: () => ease(expP), // 0 — the radar, 1 — the camera at the wreck
+    night: () => DN.night, // 0 — день, 1 — ночь (1.0.67): экран сонара темнеет вместе с морем
+    // for tests (crawl-харнесты): состояние сцены, подлодки и дня/ночи
+    debug: () => ({
+      op: op ? { kind: op.kind, ph: op.ph, pt: Math.round(op.pt * 10) / 10, armed: op.armed, left: Math.round(op.left),
+        team: op.team.map(d => ({ team: d.team, os: d.os, hits: d.hits, dead: d.os === 'dead' })) } : null,
+      opIn: Math.round(opIn), dtms: Math.round(dbgDt * 1000), ts: Math.round(dbgTs * 100) / 100, photo,
+      sub: { st: subSt, z: Math.round(subZ * 100) / 100, per: Math.round(subPer * 100) / 100 },
+      dn: DN, daylight,
+    }),
   };
 })();
