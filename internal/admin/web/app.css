@@ -92,6 +92,18 @@ label.chk { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .hrow .lat { flex: none; min-width: 38px; text-align: right; white-space: nowrap; }
 .hrow .spark { flex: none; }
 @container (max-width: 290px) { .hrow .spark { display: none; } }
+/* «есть проблема с PC» (1.0.68): PC не занимают строки на карточке — их
+   проблемы сложены в одну строку, при наведении — список «где и что», клик —
+   к проблемному PC */
+.pcprob { position: relative; cursor: default; }
+.pcprob .pcarr { flex: none; }
+.pcprob .pcdrop { display: none; position: absolute; top: 100%; left: 0; right: 0; z-index: 40; margin-top: 2px; padding: 4px; background: var(--card2); border: 1px solid var(--line); border-radius: 8px; box-shadow: var(--shadow); }
+.pcprob:hover .pcdrop, .pcprob:focus-within .pcdrop { display: block; }
+.pcrow { display: flex; align-items: baseline; gap: 10px; justify-content: space-between; padding: 5px 8px; border-radius: 6px; font-size: 13px; cursor: pointer; }
+.pcrow + .pcrow { border-top: 1px dashed var(--line); }
+.pcrow:hover { background: rgba(127,168,255,.12); }
+.pcrow .nm { flex: none; max-width: 55%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.pcrow .small { text-align: right; }
 .dot { width: 10px; height: 10px; border-radius: 50%; background: var(--idle); flex: none; display: inline-block; }
 .dot.up, .dot.ok { background: var(--ok); box-shadow: 0 0 0 3px rgba(34,179,102,.18); }
 .dot.down, .dot.err { background: var(--err); box-shadow: 0 0 0 3px rgba(229,72,77,.25); animation: pulse 1.2s infinite; }

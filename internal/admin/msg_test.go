@@ -67,11 +67,21 @@ func TestMsgAdminSignature(t *testing.T) {
 	if arg := cmds[0].Arg; !strings.HasPrefix(arg, "300|Проверка") || !strings.Contains(arg, "\n— администратор admin2") {
 		t.Errorf("signature missing: %q", arg)
 	}
-	// на ПК сообщение не принимается вовсе
+	// на ПК со страницы агента сообщение отправить МОЖНО (1.0.68, просьба
+	// владельца): уведомления пользователям этого компьютера
 	w = httptest.NewRecorder()
-	a.apiAgentCommand(w, httptest.NewRequest("POST", "/api/agents/a2/command", strings.NewReader(`{"action":"msg","arg":"х"}`)), "a2")
-	if w.Code != 400 {
-		t.Errorf("PC msg: %d, want 400", w.Code)
+	a.apiAgentCommand(w, httptest.NewRequest("POST", "/api/agents/a2/command", strings.NewReader(`{"action":"msg","arg":"Проверка ПК"}`)), "a2")
+	if w.Code != 200 {
+		t.Errorf("PC msg from the agent page: %d %s, want 200", w.Code, w.Body.String())
+	}
+	a.mu.Lock()
+	pcCmds := a.takeCommandsLocked(a.agents["a2"])
+	a.mu.Unlock()
+	if len(pcCmds) != 1 {
+		t.Fatalf("PC queued %d commands, want 1", len(pcCmds))
+	}
+	if arg := pcCmds[0].Arg; !strings.HasPrefix(arg, "300|Проверка ПК") {
+		t.Errorf("PC arg not normalized: %q", arg)
 	}
 	// без X-NM-User (отправка с самого сервера) подписи нет
 	w = httptest.NewRecorder()

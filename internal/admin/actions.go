@@ -576,13 +576,9 @@ func (a *App) apiAgentCommand(w http.ResponseWriter, r *http.Request, id string)
 		}
 	}
 	a.mu.Lock()
-	// (1.0.67) плашки «Сообщение пользователям» выводятся только на серверах:
-	// на рабочие компьютеры пользователей они не отправляются вовсе
-	if req.Action == "msg" && agentIsPC(a.agents[id]) {
-		a.mu.Unlock()
-		writeErr(w, 400, "сообщения пользователям показываются только на серверах — на компьютеры пользователей они не выводятся")
-		return
-	}
+	// (1.0.68) со страницы агента сообщение уходит на любой компьютер — в том
+	// числе на рабочие машины пользователей (просьба владельца); в рассылке
+	// на весь клиент (message.go) по-прежнему только серверы
 	cl, err := a.queueCommandLocked(id, req.Action, strings.TrimSpace(req.Arg))
 	interval := a.data.Settings.AgentInterval
 	a.mu.Unlock()

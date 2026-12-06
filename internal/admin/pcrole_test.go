@@ -5,6 +5,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
 // A workstation may be switched off: no «не выходит на связь» alert; the
@@ -71,24 +73,24 @@ func TestWorkstationOffline(t *testing.T) {
 	if it := inv(); !it.Stale {
 		t.Fatalf("7 days: %+v", it)
 	}
-	// chosen by hand: a server — the alert is back
+	// chosen by hand: a server — but Windows 10 Pro cannot be one (1.0.68)
 	w := httptest.NewRecorder()
 	a.apiAgentKind(w, httptest.NewRequest("POST", "/api/agents/"+p.ID+"/kind", strings.NewReader(`{"kind":"server"}`)), p.ID)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), `"pc":false`) {
-		t.Fatalf("kind: %d %s", w.Code, w.Body.String())
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"pc":true`) {
+		t.Fatalf("kind on client Windows: %d %s", w.Code, w.Body.String())
 	}
 	a.mu.Lock()
 	a.checkAgentsOfflineLocked()
 	a.mu.Unlock()
-	if activeAlert(a, "agent:"+p.ID+":offline") == nil {
-		t.Fatal("chosen as a server: offline alert expected")
+	if activeAlert(a, "agent:"+p.ID+":offline") != nil {
+		t.Fatal("client Windows: offline alert must stay closed even with manual kind=server")
 	}
-	if it := inv(); it.Type != "server" || it.Off {
-		t.Fatalf("server by hand: %+v", it)
+	if it := inv(); it.Type != "pc" {
+		t.Fatalf("client Windows stays a workstation in the inventory: %+v", it)
 	}
-	// back to a workstation: the alert closes at once
+	// back to auto: the same
 	w = httptest.NewRecorder()
-	a.apiAgentKind(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"kind":"pc"}`)), p.ID)
+	a.apiAgentKind(w, httptest.NewRequest("POST", "/", strings.NewReader(`{"kind":""}`)), p.ID)
 	if activeAlert(a, "agent:"+p.ID+":offline") != nil {
 		t.Fatal("workstation by hand: alert must close")
 	}
@@ -98,12 +100,17 @@ func TestWorkstationOffline(t *testing.T) {
 	if activeAlert(a, "agent:"+s.ID+":offline") != nil {
 		t.Fatal("server chosen as a workstation: alert must close")
 	}
-	// a main agent on Windows 10 is a server automatically
+	// a main agent on Windows 10 is still a workstation (1.0.68): RelayPort
+	// does not make a client OS a server
 	a.mu.Lock()
 	p.Kind, p.RelayPort = "", 8767
 	isPC := agentIsPC(p)
+	srvLike := &AgentRec{Report: &report.Report{OS: "Windows"}, Kind: "server"} // bare «Windows»: the manual kind decides
 	a.mu.Unlock()
-	if isPC {
-		t.Fatal("a main agent must be a server")
+	if !isPC {
+		t.Fatal("a main agent on Windows 10 is still a workstation")
+	}
+	if agentIsPC(srvLike) {
+		t.Fatal("bare «Windows» with manual kind=server must stay a server")
 	}
 }
