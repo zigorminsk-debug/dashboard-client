@@ -317,12 +317,19 @@ function renderShell() {
   const own = (S.local && S.local.version) || st.version;
   const staleUI = !!uiTag && !!own && decodeURIComponent(uiTag[1]) !== String(own);
   const wsOld = !staleUI && isClientMode() && !!S.local?.version && !!st.version && S.local.version !== String(st.version);
-  if (crit.length) {
-    b.innerHTML = `<div class="banner"><span>🔴 ${crit.length === 1 && alertTarget(crit[0]) ? `<a href="${esc(alertTarget(crit[0]).href)}" style="color:inherit;text-decoration:underline">${esc(crit[0].title)}</a>` : crit.length === 1 ? esc(crit[0].title) : 'Неподтверждённых сбоев: ' + crit.length}</span><span class="grow"></span>${st.soundOff ? '<span class="small">звук выключен в трее</span>' : ''}<a class="btn sm" href="#/alerts">Подробнее</a><button class="btn sm" id="ack-all">Подтвердить все</button></div>`;
-    $('#ack-all').onclick = async () => { if (await confirmBox(`Подтвердить все тревоги (${active.filter(a => !a.acked).length})? Сирена и эскалация по ним остановятся.`, 'Подтвердить все')) act(() => api('POST', 'ack', { id: '' }), 'Тревоги подтверждены').then(poll); };
-  } else b.innerHTML = '';
-  if (staleUI) b.innerHTML = `<div class="banner"><span>⏳ Интерфейс этой вкладки (${esc(decodeURIComponent(uiTag[1]))}) устарел: программа уже ${esc(own)}. Нажмите Ctrl+F5 (или F5), чтобы загрузить новый — часть страниц может не работать.</span></div>` + b.innerHTML;
-  else if (wsOld) b.innerHTML = `<div class="banner"><span>ℹ️ Программа рабочего места (${esc(S.local.version)}) старее сервера (${esc(st.version)}) — обновите NetMonitor на этом компьютере (или дождитесь автообновления); пока часть новых функций сервера может не отображаться.</span></div>` + b.innerHTML;
+  // баннеры собираются в одну строку и присваиваются ОДИН раз: переприсвоение
+  // b.innerHTML поверх уже вставленного крит-баннера пересобирало DOM и убивало
+  // навешенный обработчик «Подтвердить все» — при втором баннере (устаревшая
+  // вкладка / рабочее место старее сервера) кнопки не реагировали (1.0.62).
+  // Если разметка не изменилась — DOM не трогается вовсе.
+  let bh = '';
+  if (crit.length) bh += `<div class="banner"><span>🔴 ${crit.length === 1 && alertTarget(crit[0]) ? `<a href="${esc(alertTarget(crit[0]).href)}" style="color:inherit;text-decoration:underline">${esc(crit[0].title)}</a>` : crit.length === 1 ? esc(crit[0].title) : 'Неподтверждённых сбоев: ' + crit.length}</span><span class="grow"></span>${st.soundOff ? '<span class="small">звук выключен в трее</span>' : ''}<a class="btn sm" href="#/alerts">Подробнее</a><button class="btn sm" id="ack-all">Подтвердить все</button></div>`;
+  if (staleUI) bh = `<div class="banner"><span>⏳ Интерфейс этой вкладки (${esc(decodeURIComponent(uiTag[1]))}) устарел: программа уже ${esc(own)}. Нажмите Ctrl+F5 (или F5), чтобы загрузить новый — часть страниц может не работать.</span></div>` + bh;
+  else if (wsOld) bh = `<div class="banner"><span>ℹ️ Программа рабочего места (${esc(S.local.version)}) старее сервера (${esc(st.version)}) — обновите NetMonitor на этом компьютере (или дождитесь автообновления); пока часть новых функций сервера может не отображаться.</span></div>` + bh;
+  if (b.__html !== bh) {
+    b.innerHTML = bh; b.__html = bh;
+    if (crit.length) $('#ack-all').onclick = async () => { if (await confirmBox(`Подтвердить все тревоги (${active.filter(a => !a.acked).length})? Сирена и эскалация по ним остановятся.`, 'Подтвердить все')) act(() => api('POST', 'ack', { id: '' }), 'Тревоги подтверждены').then(poll); };
+  }
   document.title = (active.length ? `(${active.length}) ` : '') + 'NetMonitor';
 }
 function setConn(ok, err) {
