@@ -50,6 +50,8 @@ const usage = `NetMonitor Agent %s
   NetMonitorAgent.exe assist    «Позвать администратора»: ярлык пользователя —
                                 открывает страницу заявки (текст + снимок экрана уходят
                                 в NetMonitor); запускается ярлыком, права администратора не нужны
+  NetMonitorAgent.exe help    <sid>  воркер удалённого управления (внутренний; запускает служба
+                                в сеансе пользователя — снимок экрана и ввод для «помощь»)
 
 АДРЕС — адрес компьютера администратора, например https://26.10.20.30:8766
 (можно указать IP этого компьютера в VPN: Radmin VPN, WireGuard, OpenVPN,
@@ -220,6 +222,16 @@ func main() {
 		check(agent.RunAssist(os.Stdout, func(title, text string) {
 			winapi.MessageBox(title, text, winapi.MbIconWarning|winapi.MbSetForeground|winapi.MbTopMost)
 		}))
+	case "help":
+		// remote support worker (1.0.67, agent/help_worker_windows.go): запускается
+		// службой в сеансе пользователя — снимает экран и вводит события
+		// мыши/клавиатуры для сессии «помощь». Сид — ид сессии.
+		if len(args) < 1 {
+			fmt.Fprintln(os.Stderr, "не указан sid сессии помощи")
+			os.Exit(2)
+		}
+		agent.SetupLog(false)
+		check(agent.RunHelpWorker(args[0], os.Stdout))
 	case "version", "--version", "-v":
 		fmt.Println("NetMonitor Agent", version.Version, version.Variant)
 	default:

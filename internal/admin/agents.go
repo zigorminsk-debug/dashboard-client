@@ -265,6 +265,12 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 		a.assistCallsLocked(rec, r.Calls, now)
 		r.Calls = nil // в журнале и тревоге; в сохранённом отчёте не хранится
 	}
+	if hr := r.Help; hr != nil {
+		// remote support session stream (help.go, 1.0.67): screen, abort,
+		// chat, terminal output. Applied here; not kept in the stored report.
+		a.helpApplyReportLocked(rec, hr, now)
+		r.Help = nil
+	}
 	a.mergeLogonsLocked(rec, r, now)
 	if !r.OfflineSince.IsZero() && r.FailedSends > 0 && a.standby == nil {
 		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",
@@ -305,6 +311,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	reply.CommandsSet, reply.AllowCommands = true, s.AgentCommands
 	reply.ConsoleAuth = a.consoleAuthReplyLocked(rec, r, relayRec != nil && relayRec != rec)
 	reply.Commands = a.takeCommandsLocked(rec)
+	reply.Help = a.helpConsumeLocked(rec) // remote support session control (help.go)
 	reply.WatchSet, reply.Watch = true, a.watchForLocked(rec, now)
 	reply.SoftwareSum = softwareSum(r)
 	a.failoverForAgentLocked(rec, &reply)

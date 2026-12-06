@@ -206,6 +206,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiRemote(w, r, strings.Join(seg[1:], "/"))
 	case seg[0] == "failover":
 		a.apiFailover(w, r, strings.Join(seg[1:], "/"))
+	case seg[0] == "help":
+		a.apiHelp(w, r, strings.Join(seg[1:], "/"))
 	case seg[0] == "transfer" && len(seg) == 2:
 		if r.Header.Get("X-NM-Role") == "view" {
 			writeErr(w, 403, "недостаточно прав")

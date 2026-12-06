@@ -1549,6 +1549,7 @@ function alertHTML(a, opt) {
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
     ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
+    ${isCall && a.active && a.agentId ? `<button class="btn sm primary" data-help-start="${esc(a.agentId)}" title="Подключиться к экрану этого компьютера и управлять им (как AnyDesk) — пользователь дал согласие, отправляя заявку. Без сторонних программ.">🖥 Подключиться</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
     ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
     ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
@@ -1652,6 +1653,7 @@ function bindAlerts(root) {
     if (ag) msgModal(ag); else toast('Агент не найден — откройте страницу компьютера', 'err');
   });
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
+  $$(root + ' [data-help-start]').forEach(b => b.onclick = e => { e.stopPropagation(); helpStart(b.dataset.helpStart); });
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' [data-afix]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах» страницы сервера').then(poll); });
@@ -3323,6 +3325,157 @@ function msgModalClient(c) {
     } catch (e) { $('#mm-ok').disabled = false; toast(e.message, 'err'); }
   };
 }
+// helpStart: открыть панель удалённого управления компьютером из заявки
+// «Help me please» (1.0.67). Подключается к экрану, даёт мышь/клавиатуру,
+// терминал и чат — всё по существующему защищённому каналу агента, как
+// AnyDesk, но без сторонних программ. Пользователь давал согласие, отправляя
+// заявку; может отменить доступ со своей стороны.
+let HELP = null; // active pane state { agentId, gen, sid, screenW, screenH, timer }
+
+async function helpStart(agentId) {
+  if (HELP) { toast('Уже открыта панель удалённого управления — закройте её сначала', 'warn'); return; }
+  let sid = '';
+  try {
+    const r = await api('POST', 'help/start', { agentId });
+    sid = r.sid || '';
+  } catch (e) { toast(e.message, 'err'); return; }
+  const ag = (S.st?.agents || []).find(x => x.id === agentId);
+  const name = ag ? (ag.hostname || ag.id) : agentId;
+  const gen = ++S.gen;
+  HELP = { agentId, gen, sid, screenW: 0, screenH: 0, screenAt: 0 };
+  modal(`<div class="help-pane">
+    <div class="help-bar">
+      <h2>🖥 Удалённое управление: <span class="mono">${esc(name)}</span></h2>
+      <span class="grow"></span>
+      <span class="badge" id="hp-status">подключение…</span>
+      <button class="btn sm" id="hp-refresh" title="Обновить экран">🔄</button>
+      <button class="btn sm" id="hp-end" title="Завершить сессию: администратор больше не видит экран и не управляет компьютером">⏹ Завершить</button>
+      <button class="btn sm" id="hp-close">✕</button>
+    </div>
+    <div class="help-grid">
+      <div class="help-screen">
+        <div class="help-screen-ph" id="hp-ph">экран…</div>
+        <img id="hp-img" class="hidden" alt="Экран компьютера">
+        <div class="small muted" id="hp-info">щёлкните по экрану, чтобы кликнуть в этой точке (масштаб учтён автоматически)</div>
+      </div>
+      <div class="help-side">
+        <div class="help-box">
+          <div class="help-h">Терминал</div>
+          <pre class="help-term" id="hp-term">— введите команду и нажмите «Выполнить» —</pre>
+          <div class="row"><input class="search" id="hp-cmd" placeholder="например: ipconfig /all" autocomplete="off"><button class="btn sm primary" id="hp-run">Выполнить</button></div>
+        </div>
+        <div class="help-box">
+          <div class="help-h">Клавиатура и ввод</div>
+          <div class="row"><input class="search" id="hp-text" placeholder="набрать текст на компьютере" autocomplete="off"><button class="btn sm" id="hp-type">Ввести</button></div>
+          <div class="row" style="margin-top:6px">
+            ${['enter', 'esc', 'tab', 'del', 'f5'].map(k => `<button class="btn sm" data-hp-key="${esc(k)}" title="Нажать ${esc(k)}">${esc(k)}</button>`).join('')}
+          </div>
+        </div>
+        <div class="help-box">
+          <div class="help-h">Сообщения пользователю</div>
+          <textarea id="hp-chat" rows="2" placeholder="сообщение появится на экране компьютера пользователя"></textarea>
+          <div class="row" style="margin-top:6px"><button class="btn sm" id="hp-chat-send">Отправить</button></div>
+        </div>
+      </div>
+    </div>
+  </div>`);
+  $('.modal-box').classList.add('wide');
+  const H = HELP, A = H.agentId;
+
+  function setStatus(t, cls) { const e = $('#hp-status'); if (e) { e.textContent = t; e.className = 'badge ' + (cls || ''); } }
+
+  async function poll() {
+    if (HELP !== H || S.gen !== gen) return;
+    // screen
+    try {
+      const sc = await api('GET', `help/${encodeURIComponent(A)}/screen`);
+      if (HELP !== H || S.gen !== gen) return;
+      if (sc && sc.screen && sc.at !== H.screenAt) {
+        H.screenAt = sc.at; H.screenW = sc.w; H.screenH = sc.h;
+        const img = $('#hp-img');
+        img.src = 'data:image/jpeg;base64,' + sc.screen;
+        img.classList.remove('hidden');
+        const ph = $('#hp-ph'); if (ph) ph.classList.add('hidden');
+        const info = $('#hp-info');
+        if (info) info.textContent = `размер ${sc.w}×${sc.h} · щёлкните по экрану, чтобы кликнуть`;
+      }
+    } catch (e) { /* no frame yet */ }
+    // state
+    try {
+      const st = await api('GET', `help/${encodeURIComponent(A)}/state`);
+      if (HELP !== H || S.gen !== gen) return;
+      if (!st) { setStatus('сессия завершена', 'down'); stop(); return; }
+      if (st.aborted) { setStatus('пользователь отменил доступ', 'warn'); stop(); return; }
+      if (st.termOut !== undefined && st.termOut) { $('#hp-term').textContent = st.termOut; }
+      if (st.termDone) { $('#hp-term').textContent += '\n[готово]'; }
+      setStatus(st.screenOn ? 'экран он, управление' : 'просмотр', st.screenOn ? 'taken' : 'work');
+    } catch (e) { setStatus('нет связи', 'warn'); }
+  }
+
+  function stop() {
+    if (H.timer) clearInterval(H.timer);
+    H.timer = null;
+    if (HELP === H) { HELP = null; closeModal(); poll(); }
+  }
+
+  $('#hp-close').onclick = () => { stop(); };
+  $('#hp-refresh').onclick = () => poll();
+  $('#hp-end').onclick = async () => {
+    try { await api('POST', `help/${encodeURIComponent(A)}/end`, {}); toast('Сессия удалённого управления завершена', 'ok'); } catch (e) { toast(e.message, 'err'); }
+    stop();
+  };
+  // click on the screen -> click at the mapped screen coordinates
+  const img = $('#hp-img');
+  img.addEventListener('click', e => {
+    if (!H.screenW || !H.screenH) return;
+    const r = img.getBoundingClientRect();
+    const sx = Math.round((e.clientX - r.left) * H.screenW / r.width);
+    const sy = Math.round((e.clientY - r.top) * H.screenH / r.height);
+    if (sx < 0 || sy < 0) return;
+    api('POST', `help/${encodeURIComponent(A)}/input`, { kind: 'click', x: sx, y: sy }).catch(() => {});
+  });
+  // drag the screen to move the pointer (mouse move follows)
+  let dragging = false;
+  img.addEventListener('mousedown', e => { dragging = true; });
+  window.addEventListener('mousemove', e => {
+    if (!dragging) return;
+    const r = img.getBoundingClientRect();
+    if (e.clientX < r.left || e.clientX > r.right || e.clientY < r.top || e.clientY > r.bottom) return;
+    const sx = Math.round((e.clientX - r.left) * H.screenW / r.width);
+    const sy = Math.round((e.clientY - r.top) * H.screenH / r.height);
+    api('POST', `help/${encodeURIComponent(A)}/input`, { kind: 'move', x: sx, y: sy }).catch(() => {});
+  });
+  window.addEventListener('mouseup', () => { dragging = false; });
+
+  $('#hp-run').onclick = () => {
+    const line = $('#hp-cmd').value.trim();
+    if (!line) return;
+    $('#hp-term').textContent = '$ ' + line + '\n…';
+    api('POST', `help/${encodeURIComponent(A)}/term`, { line }).catch(e => toast(e.message, 'err'));
+    $('#hp-cmd').value = '';
+  };
+  $('#hp-cmd').addEventListener('keydown', e => { if (e.key === 'Enter') $('#hp-run').click(); });
+  $('#hp-type').onclick = () => {
+    const t = $('#hp-text').value;
+    if (!t) return;
+    api('POST', `help/${encodeURIComponent(A)}/input`, { kind: 'text', text: t }).catch(e => toast(e.message, 'err'));
+    $('#hp-text').value = '';
+  };
+  $('#hp-text').addEventListener('keydown', e => { if (e.key === 'Enter') $('#hp-type').click(); });
+  $('[data-hp-key]').forEach(b => b.onclick = () => {
+    api('POST', `help/${encodeURIComponent(A)}/input`, { kind: 'key', key: b.dataset.hpKey }).catch(() => {});
+  });
+  $('#hp-chat-send').onclick = () => {
+    const t = $('#hp-chat').value.trim();
+    if (!t) return;
+    api('POST', `help/${encodeURIComponent(A)}/chat`, { text: t }).catch(e => toast(e.message, 'err'));
+    $('#hp-chat').value = '';
+  };
+
+  poll();
+  H.timer = setInterval(poll, 2000);
+}
+
 async function agentCommand(agent, action, arg) {
   if (action === 'msg') return msgModal(agent, () => views.agent.refresh());
   const host = agent.hostname;

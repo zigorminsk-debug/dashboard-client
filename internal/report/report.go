@@ -246,6 +246,13 @@ type Report struct {
 	// Office (1.0.48; every 6 hours). Items travel only when NetMonitor does
 	// not have this list yet (Reply.SoftwareSum differs from Sum).
 	Software *SoftwareInv `json:"software,omitempty"`
+
+	// Help: remote support session «help me please» (1.0.67, internal/agent/
+	// help.go). When a help session is active on this agent, the agent sends
+	// the latest screen frame, the chat messages and the terminal output in
+	// this field. The server answers in Reply.Help. The channel is the same
+	// pinned TLS report channel — no extra ports or applications.
+	Help *HelpReport `json:"help,omitempty"`
 }
 
 // SoftwareInv is the software inventory of a computer.
@@ -1023,6 +1030,11 @@ type Reply struct {
 	// (SoftwareInv.Sum; 1.0.48) — the agent sends the list when its own
 	// differs.
 	SoftwareSum string `json:"softwareSum,omitempty"`
+	// Help: the remote support session for this agent (1.0.67). Built from
+	// the administrator's actions in the «Help me please» panel; the agent
+	// applies it on the next report cycle (screen, inputs, terminal, chat,
+	// end). Empty when there is no session.
+	Help *HelpReply `json:"help,omitempty"`
 }
 
 // ConsoleAuth: Reply.ConsoleAuth.
@@ -1210,6 +1222,82 @@ type AssistCall struct {
 	ShotW int       `json:"shotW,omitempty"`
 	ShotH int       `json:"shotH,omitempty"`
 	Nonce string    `json:"nonce"`
+}
+
+// HelpReport is the agent→server half of a remote support session
+// (Report.Help, 1.0.67). It is sent with every report while a session is
+// active; the fields carry what the administrator asked for.
+type HelpReport struct {
+	// Sid is the session id the server gave the agent (HelpReply.Sid). It
+	// ties the agent's stream to the server-side session.
+	Sid string `json:"sid,omitempty"`
+	// Active is true while the session runs on the agent. The user may abort
+	// at any time — then Aborted is set and Active stays true until the
+	// server ends the session.
+	Active bool `json:"active"`
+	// Aborted: the user on the machine stopped the session (Esc / the local
+	// button). The agent stops sending the screen; the server closes the
+	// session and shows who aborted.
+	Aborted bool `json:"aborted,omitempty"`
+	// Screen: base64 JPEG of the screen, only when the server has ScreenOn
+	// set and the frame changed. Width/Height the JPEG was made at.
+	Screen  string `json:"screen,omitempty"`
+	ScreenW int    `json:"sw,omitempty"`
+	ScreenH int    `json:"sh,omitempty"`
+	// Chat: the messages of the session (from the user and from the admin)
+	// not yet delivered. New messages are appended; the server keeps its own
+	// copy and dedups by time+text.
+	Chat []ChatMsg `json:"chat,omitempty"`
+	// TermID / TermOut: the terminal session. TermID echoes the id of the
+	// command the admin sent; TermOut is the output (may be truncated).
+	TermID   string `json:"termId,omitempty"`
+	TermOut  string `json:"termOut,omitempty"`
+	TermDone bool   `json:"termDone,omitempty"`
+}
+
+// ChatMsg is one message of a remote support session chat.
+type ChatMsg struct {
+	From string    `json:"from"` // "user" or "admin"
+	Text string    `json:"text"`
+	Time time.Time `json:"time"`
+}
+
+// HelpReply is the server→agent half of a remote support session
+// (Reply.Help). It is built from the administrator's actions; the agent
+// applies it on the next report cycle.
+type HelpReply struct {
+	// Sid is the session id; empty means «no session» (end any running one).
+	Sid string `json:"sid,omitempty"`
+	// ScreenOn: the admin wants the live screen — the agent captures and
+	// sends a frame with every report until it is turned off or the session
+	// ends.
+	ScreenOn bool `json:"screen,omitempty"`
+	// Inputs: queued input events the admin sent (mouse / keyboard) for the
+	// agent to inject on this cycle.
+	Inputs []InputEvent `json:"inputs,omitempty"`
+	// TermID / TermInput: a terminal line the admin typed. The agent runs it
+	// and reports the output back in HelpReport.TermOut. Empty TermID with
+	// empty input ends the terminal.
+	TermID   string `json:"termId,omitempty"`
+	TermInput string `json:"termIn,omitempty"`
+	// Chat: a message the admin sent to the user.
+	Chat string `json:"chat,omitempty"`
+	// End: the admin closed the session — the agent stops sending the screen
+	// and clears the local session state.
+	End bool `json:"end,omitempty"`
+}
+
+// InputEvent is one remote input action (HelpReply.Inputs).
+type InputEvent struct {
+	// Kind: "move" (absolute coords), "down" (button), "up" (button),
+	// "wheel" (delta), "key" (named key down+up), "text" (type a string).
+	Kind   string `json:"kind"`
+	X      int    `json:"x,omitempty"`
+	Y      int    `json:"y,omitempty"`
+	Button int    `json:"button,omitempty"` // 0 left, 1 right, 2 middle
+	Wheel  int    `json:"wheel,omitempty"`
+	Key    string `json:"key,omitempty"`
+	Text   string `json:"text,omitempty"`
 }
 
 // StoreCert is a certificate with a private key from a Windows certificate

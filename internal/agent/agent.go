@@ -210,6 +210,9 @@ func Run(stop <-chan struct{}) error {
 	shortcutMain.Store(cfg.RelayPort > 0)
 	go shortcutLoop(stop, &shortcutMain)
 	as := newAssist(Dir()) // «позвать администратора»: приёмник на 127.0.0.1 (assist.go)
+	hm := newHelpManager() // remote support session (help.go, 1.0.67)
+	as.onAbort = hm.abort // the user can stop remote control from the call page
+	as.help = hm          // the worker registers and polls here
 	go as.Loop(stop)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
@@ -218,6 +221,7 @@ func Run(stop <-chan struct{}) error {
 	failures := 0
 	var pending []report.CommandResult // command results not yet delivered
 	var secLogOut *report.SecLogData   // the local security log requested by NetMonitor, not yet delivered
+	var pendingHelp *report.HelpReport // remote support session stream to send with this report (help.go)
 	link := LinkState{Version: version.Version, Started: time.Now()}
 	if prev := LoadLink(); prev != nil {
 		link.EverOK = prev.EverOK
@@ -295,6 +299,8 @@ func Run(stop <-chan struct{}) error {
 		rep.Relay = rl.state()
 		inst.attach(rep)
 		rep.InstallBatch = true // accepts a list of computers in one command (install.go)
+		rep.Help = pendingHelp // remote support session stream (help.go); cleared below
+		pendingHelp = nil
 		// logins of the local console from NetMonitor (consoleauth.go)
 		rep.ConsoleAuthOK, rep.ConsoleAuthRev = true, consoleAuthRev()
 		evs, evFiles := pendingConsoleEvents(time.Now())
@@ -341,6 +347,13 @@ func Run(stop <-chan struct{}) error {
 			}
 			lg.sent() // the logon history is in NetMonitor
 			as.sent() // the «позвать администратора» заявки are in NetMonitor
+			// remote support session (help.go): apply the server's reply
+			// (screen request, inputs, terminal, chat, end) and queue the
+			// stream for the next report.
+			pendingHelp = hm.apply(reply.Help)
+			if pendingHelp != nil && (pendingHelp.Screen != "" || pendingHelp.Active) {
+				quick = true // deliver the screen frame and terminal output right away
+			}
 			if fresh {
 				fresh = false
 				log.Printf("Сервер NetMonitor принял первый отчёт (клиент: %s). Сбор полных данных…", orNone(reply.Client))
@@ -490,6 +503,8 @@ func Run(stop <-chan struct{}) error {
 			wait = 2 * time.Second
 		} else if failures > 0 && interval > 30*time.Second {
 			wait = 30 * time.Second // retry sooner while the server is unreachable
+		} else if hm.active() {
+			wait = 2 * time.Second // a remote support session is running: keep the screen and input near-real-time
 		}
 		timer.Reset(wait)
 	}
