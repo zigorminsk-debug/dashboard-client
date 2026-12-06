@@ -67,7 +67,8 @@ input[type="tel"] { width: 100%; background: var(--bg2); color: var(--text); bor
     <div id="done" class="hidden">
       <div class="ok-box">Заявка отправлена <b id="at"></b>. Администратор получил уведомление — при необходимости вам покажут сообщение прямо на экране.</div>
       <p class="small">Ваш телефон: <b id="done-phone"></b>. Если ответа долго нет, позвоните администратору сами. Повторно позвать можно через несколько минут.</p>
-      <div class="row foot"><button class="btn" id="again">Позвать ещё раз</button></div>
+      <p class="small">Если администратор взял этот компьютер под дистанционное управление, можно в любой момент отменить доступ кнопкой ниже.</p>
+      <div class="row foot"><button class="btn" id="again">Позвать ещё раз</button> <button class="btn" id="abort">Отменить удалённое управление</button></div>
     </div>
   </div>
 </div>
@@ -145,6 +146,17 @@ input[type="tel"] { width: 100%; background: var(--bg2); color: var(--text); bor
   };
   document.getElementById('again').onclick = function () {
     location.href = '/';
+  };
+  document.getElementById('abort').onclick = function () {
+    var b = this;
+    b.disabled = true;
+    fetch('/abort', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NetMonitor-Assist': '1' }, body: '{}' })
+      .then(function () {
+        var e = document.getElementById('err');
+        e.textContent = 'Удалённое управление отменено — администратор больше не видит ваш экран и не может управлять компьютером.';
+        e.classList.remove('hidden');
+      })
+      .catch(function () { b.disabled = false; });
   };
 })();
 </script>

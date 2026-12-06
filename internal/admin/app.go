@@ -157,6 +157,13 @@ type App struct {
 	commands    []*PendingCommand
 	installs    map[string]*installJob // remote agent installations (install.go)
 
+	// helpSessions: active remote support sessions «help me please»
+	// (help.go, 1.0.67), keyed by agent ID. Each holds the control messages
+	// the agent picks up in Reply.Help (inputs, terminal, chat), the latest
+	// screen frame, the chat log and the audit trail. Consent is the user's
+	// active «позвать администратора» call.
+	helpSessions map[string]*helpSession
+
 	exeHashes exeHashCache // official SHA-256 of agent files per version (exehash.go)
 
 	lastBackup    time.Time
@@ -475,6 +482,7 @@ func (a *App) monitorLoop() {
 		var jobs, snmpJobs, zbxJobs, hwJobs []job
 		a.mu.Lock()
 		a.lastTick = now
+		a.helpPruneLocked(now) // drop ended remote support sessions (help.go)
 		s := a.data.Settings
 		seen := map[string]bool{}
 		i := 0

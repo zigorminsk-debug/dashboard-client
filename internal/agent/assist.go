@@ -77,6 +77,15 @@ type Assist struct {
 	dir  string
 	Wake chan struct{}
 
+	// onAbort stops a running remote support session when the user on the
+	// machine asks to end remote control (1.0.67, help.go). Set after
+	// construction; nil when the agent has no help manager.
+	onAbort func()
+
+	// help: the remote support session manager (help.go, 1.0.67). The
+	// user-session worker (NetMonitorAgent.exe help) registers and polls here.
+	help *helpManager
+
 	mu       sync.Mutex
 	ln       net.Listener // nil — не удалось занять ни один порт
 	port     int
@@ -229,6 +238,65 @@ func (a *Assist) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		a.apiStage(w, r)
 	case "POST /call":
 		a.apiCall(w, r)
+	case "POST /abort":
+		// the user stops a remote support session (1.0.67): the help
+		// manager marks it aborted; the agent stops sending the screen and
+		// the server closes the session when it sees Aborted.
+		if a.onAbort != nil {
+			a.onAbort()
+		}
+		consoleJSON(w, 200, map[string]string{"ok": "remote control stopped"})
+	case "POST /help/register":
+		// the user-session worker registers (1.0.67, help.go)
+		var req struct {
+			Sid string `json:"sid"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&req); err != nil || req.Sid == "" {
+			consoleJSON(w, 400, map[string]string{"error": "некорректный sid"})
+			return
+		}
+		if a.help != nil {			a.help.workerRegister(req.Sid)
+		}
+		consoleJSON(w, 200, map[string]bool{"ok": true})
+	case "GET /help/poll":
+		// the worker asks what to do next: capture, inputs, stop, clipboard
+		sid := r.URL.Query().Get("sid")
+		if a.help == nil || sid == "" {
+			consoleJSON(w, 200, map[string]interface{}{"stop": true})
+			return
+		}
+		capture, inputs, stop, clipSet, clipGet := a.help.workerPoll(sid)
+		consoleJSON(w, 200, map[string]interface{}{"capture": capture, "inputs": inputs, "stop": stop, "clipSet": clipSet, "clipGet": clipGet})
+	case "POST /help/frame":
+		// the worker pushes a captured screen frame
+		var f struct {
+			Sid    string `json:"sid"`
+			Screen string `json:"screen"`
+			W      int    `json:"w"`
+			H      int    `json:"h"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 5<<20)).Decode(&f); err != nil || f.Sid == "" {
+			consoleJSON(w, 400, map[string]string{"error": "некорректный кадр"})
+			return
+		}
+		if a.help != nil {
+			a.help.workerFrame(f.Sid, f.Screen, f.W, f.H)
+		}
+		consoleJSON(w, 200, map[string]bool{"ok": true})
+	case "POST /help/clipboard":
+		// the worker sends back the clipboard text it read
+		var c struct {
+			Sid  string `json:"sid"`
+			Text string `json:"text"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&c); err != nil || c.Sid == "" {
+			consoleJSON(w, 400, map[string]string{"error": "некорректный буфет обмена"})
+			return
+		}
+		if a.help != nil {
+			a.help.workerClipboard(c.Sid, c.Text)
+		}
+		consoleJSON(w, 200, map[string]bool{"ok": true})
 	default:
 		http.NotFound(w, r)
 	}

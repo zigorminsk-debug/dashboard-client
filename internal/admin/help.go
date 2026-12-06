@@ -1,0 +1,499 @@
+package admin
+
+// Remote support sessions «help me please» (1.0.67). The administrator connects
+// to a computer from the «Help me please» panel; the agent then sends its
+// screen, and the admin's mouse/keyboard, terminal lines and chat travel back
+// over the agent's existing report connection (Reply.Help / Report.Help) — the
+// same pinned TLS channel as reports and commands. No extra ports and no
+// third-party software.
+//
+// Consent: the user pressed «Позвать администратора»; while that call is active
+// the administrator may connect. The user can abort at any time from the call
+// page (agent assist /abort), and the session auto-ends when idle or when the
+// agent reports it stopped. Every action is written to the journal (audit).
+
+import (
+	"net/http"
+	"net/url"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+const (
+	helpSessionTimeout = 30 * time.Minute // end an idle session
+	helpEndGrace       = 2 * time.Minute  // keep an ended session briefly for the UI
+	helpScreenMaxB64   = 1 << 20          // max base64 screen frame kept in memory
+	helpInputQueueMax  = 200              // max queued input events
+	helpChatMax        = 100              // chat messages kept per session
+	helpTermMax        = 2000             // terminal line cap (chars)
+	helpTermOutMax     = 8000             // terminal output cap (chars, mirrors agent)
+	helpClipMax        = 16000            // clipboard text cap (chars, mirrors agent)
+)
+
+// helpSession is one remote support session for an agent.
+type helpSession struct {
+	Sid       string
+	AgentID   string
+	ClientID  string
+	StartedBy string
+	StartedAt time.Time
+	ScreenOn  bool
+	End       bool
+	EndAt     time.Time
+	AbortBy   string // "user" when the user on the machine stopped control
+
+	// control messages queued for the agent (drained into Reply.Help)
+	Inputs   []report.InputEvent
+	TermID   string
+	TermInput string
+	Chat     string
+
+	// latest from the agent
+	ScreenB64 string
+	ScreenW   int
+	ScreenH   int
+	ScreenAt  time.Time
+	TermOut   string
+	TermDone  bool
+	TermAt    time.Time
+	ChatLog   []report.ChatMsg
+
+	// clipboard: the admin may read (ClipGet) or write (ClipSet) the
+	// machine's clipboard; ClipOut carries the read-back text.
+	ClipSet   string
+	ClipGet   bool
+	ClipOut   string
+	ClipAt    time.Time
+
+	LastActivity time.Time
+}
+
+// helpFindCallLocked: the active «позвать администратора» alert for an agent.
+// The session can only start on an active call — that is the user's consent.
+func (a *App) helpFindCallLocked(agentID string) *Alert {
+	for _, al := range a.alerts {
+		if al.Active && al.AgentID == agentID && strings.HasPrefix(al.Key, "call:") {
+			return al
+		}
+	}
+	return nil
+}
+
+// helpStartLocked creates a session for an agent with an active call.
+// Returns the session id, or an error string.
+func (a *App) helpStartLocked(agentID, who string) (string, string) {
+	rec := a.agents[agentID]
+	if rec == nil {
+		return "", "агент не найден"
+	}
+	call := a.helpFindCallLocked(agentID)
+	if call == nil {
+		return "", "нет активной заявки «позвать администратора» на этом компьютере — пользователь должен сначала позвать администратора"
+	}
+	if rec.Report == nil || !rec.Report.CommandsEnabled {
+		return "", "удалённое управление недоступно на этом сервере (нужен агент NetMonitor с TLS и разрешенные удалённые команды)"
+	}
+	if a.helpSessions == nil {
+		a.helpSessions = map[string]*helpSession{}
+	}
+	if _, ok := a.helpSessions[agentID]; ok {
+		return a.helpSessions[agentID].Sid, "" // already connected
+	}
+	sid := newID()
+	hs := &helpSession{
+		Sid:        sid,
+		AgentID:    agentID,
+		ClientID:   rec.ClientID,
+		StartedBy:  who,
+		StartedAt:  time.Now(),
+		ScreenOn:   true, // the admin connects to see the screen
+		LastActivity: time.Now(),
+	}
+	a.helpSessions[agentID] = hs
+	a.logLocked("info", rec.ClientID, "Старт удалённого управления: "+rec.Hostname,
+		"Администратор "+who+" подключился к экрану компьютера (сессия помощи, согласие пользователя дано заявкой).")
+	return sid, ""
+}
+
+// helpEndLocked ends a session (admin action). Returns false if none.
+func (a *App) helpEndLocked(agentID, who string) bool {
+	hs := a.helpSessions[agentID]
+	if hs == nil || hs.End {
+		return false
+	}
+	hs.End = true
+	hs.EndAt = time.Now()
+	hs.ScreenOn = false
+	a.logLocked("info", hs.ClientID, "Окончание удалённого управления: "+a.agentTitle(a.agents[agentID]),
+		"Администратор "+who+" завершил сессию помощи.")
+	return true
+}
+
+// helpConsumeLocked builds Reply.Help for an agent from its session's queued
+// control messages. It drains the inputs and the terminal line, and reports
+// End when the session is over. Returns nil when there is no session.
+func (a *App) helpConsumeLocked(rec *AgentRec) *report.HelpReply {
+	hs := a.helpSessions[rec.ID]
+	if hs == nil {
+		return nil
+	}
+	hr := &report.HelpReply{Sid: hs.Sid, ScreenOn: hs.ScreenOn, End: hs.End}
+	if len(hs.Inputs) > 0 {
+		hr.Inputs = hs.Inputs
+		hs.Inputs = nil
+	}
+	if hs.TermID != "" {
+		hr.TermID = hs.TermID
+		hr.TermInput = hs.TermInput
+		hs.TermID, hs.TermInput = "", ""
+	}
+	if hs.Chat != "" {
+		hr.Chat = hs.Chat
+		hs.Chat = ""
+	}
+	if hs.ClipSet != "" {
+		hr.Clipboard = hs.ClipSet
+		hs.ClipSet = ""
+	}
+	if hs.ClipGet {
+		hr.ClipGet = true
+		hs.ClipGet = false
+	}
+	// drop sessions that ended and have been confirmed/aged out
+	if hs.End && !hs.ScreenOn && len(hs.Inputs) == 0 && hs.TermID == "" && hs.Chat == "" {
+		if !hs.EndAt.IsZero() && time.Since(hs.EndAt) > helpEndGrace {
+			delete(a.helpSessions, rec.ID)
+		}
+	}
+	return hr
+}
+
+// helpApplyReportLocked consumes Report.Help from an agent: the screen frame,
+// the abort, the chat and the terminal output. Updates the session state.
+func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now time.Time) {
+	hs := a.helpSessions[rec.ID]
+	if hs == nil {
+		return
+	}
+	hs.LastActivity = now
+	if hr.Screen != "" && len(hr.Screen) <= helpScreenMaxB64 {
+		hs.ScreenB64 = hr.Screen
+		hs.ScreenW = hr.ScreenW
+		hs.ScreenH = hr.ScreenH
+		hs.ScreenAt = now
+	}
+	if hr.Aborted && !hs.AbortBy {
+		hs.AbortBy = "user"
+		hs.End = true
+		hs.EndAt = now
+		hs.ScreenOn = false
+		a.logLocked("warning", hs.ClientID, "Сессия помощи прервана пользователем: "+rec.Hostname,
+			"Пользователь на компьютере отменил удалённое управление — администратор больше не видит экран и не управляет компьютером.")
+	}
+	for _, m := range hr.Chat {
+		hs.ChatLog = append(hs.ChatLog, m)
+		if len(hs.ChatLog) > helpChatMax {
+			hs.ChatLog = hs.ChatLog[len(hs.ChatLog)-helpChatMax:]
+		}
+	}
+	if hr.TermID != "" {
+		out := hr.TermOut
+		if len(out) > helpTermOutMax {
+			out = out[:helpTermOutMax] + "…"
+		}
+		hs.TermOut = out
+		hs.TermDone = hr.TermDone
+		hs.TermAt = now
+	}
+	if hr.Clipboard != "" {
+		out := hr.Clipboard
+		if len(out) > helpClipMax {
+			out = out[:helpClipMax] + "…"
+		}
+		hs.ClipOut = out
+		hs.ClipAt = now
+		a.logLocked("info", hs.ClientID, "Буфет обмена удалённого управления: "+rec.Hostname,
+			"Администратор получил содержимое буфета обмена компьютера ("+strconv.Itoa(len(out))+" символов).")
+	}
+	// auto-end an idle session
+	if !hs.End && now.Sub(hs.LastActivity) > helpSessionTimeout {
+		hs.End = true
+		hs.EndAt = now
+		a.logLocked("info", hs.ClientID, "Сессия помощи завершена по таймауту: "+rec.Hostname,
+			"Нет действий и экрана более 30 минут — сессия автоматически завершена.")
+	}
+}
+
+// helpScreenLocked returns the latest screen frame for the UI.
+func (a *App) helpScreenLocked(agentID string) (b64 string, w, h int, at time.Time, ok bool) {
+	hs := a.helpSessions[agentID]
+	if hs == nil || hs.ScreenB64 == "" {
+		return "", 0, 0, time.Time{}, false
+	}
+	return hs.ScreenB64, hs.ScreenW, hs.ScreenH, hs.ScreenAt, true
+}
+
+// helpStateLocked returns the session state for the UI (polled).
+func (a *App) helpStateLocked(agentID string) map[string]interface{} {
+	hs := a.helpSessions[agentID]
+	if hs == nil {
+		return nil
+	}
+	out := map[string]interface{}{
+		"sid":       hs.Sid,
+		"screenOn":  hs.ScreenOn,
+		"active":    !hs.End,
+		"aborted":   hs.AbortBy != "",
+		"termOut":   hs.TermOut,
+		"termDone":  hs.TermDone,
+		"chat":      hs.ChatLog,
+		"clipboard": hs.ClipOut,
+	}
+	if hs.ScreenW > 0 {
+		out["screenW"] = hs.ScreenW
+		out["screenH"] = hs.ScreenH
+		out["screenAt"] = hs.ScreenAt
+	}
+	if hs.EndAt.Unix() > 0 {
+		out["endedAt"] = hs.EndAt
+	}
+	return out
+}
+
+// ---- API handlers (called from apiRouter under /api/help/...) ----
+
+// apiHelp dispatches /api/help/... The sub path is the part after "/api/help/".
+func (a *App) apiHelp(w http.ResponseWriter, r *http.Request, sub string) {
+	if r.Header.Get("X-NM-Role") == "view" {
+		writeErr(w, 403, "недостаточно прав для удалённого управления")
+		return
+	}
+	who := whoUser(r)
+	parts := strings.Split(strings.Trim(sub, "/"), "/")
+	switch {
+	case len(parts) == 1 && parts[0] == "start" && r.Method == "POST":
+		var req struct {
+			AgentID string `json:"agentId"`
+		}
+		if err := readJSON(r, &req); err != nil || req.AgentID == "" {
+			writeErr(w, 400, "укажите agentId")
+			return
+		}
+		a.mu.Lock()
+		sid, errMsg := a.helpStartLocked(req.AgentID, who)
+		a.mu.Unlock()
+		if errMsg != "" {
+			writeErr(w, 400, errMsg)
+			return
+		}
+		writeJSON(w, map[string]string{"sid": sid})
+
+	case len(parts) >= 2:
+		agentID := parts[0]
+		a.mu.Lock()
+		switch {
+		case len(parts) == 2 && parts[1] == "state" && r.Method == "GET":
+			st := a.helpStateLocked(agentID)
+			a.mu.Unlock()
+			if st == nil {
+				writeErr(w, 404, "сессия помощи не найдена")
+				return
+			}
+			writeJSON(w, st)
+
+		case len(parts) == 2 && parts[1] == "screen" && r.Method == "GET":
+			b64, w0, h0, at, ok := a.helpScreenLocked(agentID)
+			a.mu.Unlock()
+			if !ok {
+				writeErr(w, 404, "экран ещё не получен")
+				return
+			}
+			writeJSON(w, map[string]interface{}{"screen": b64, "w": w0, "h": h0, "at": at})
+
+		case len(parts) == 2 && parts[1] == "screen" && r.Method == "POST":
+			var req struct {
+				On *bool `json:"on"`
+			}
+			if err := readJSON(r, &req); err != nil || req.On == nil {
+				a.mu.Unlock()
+				writeErr(w, 400, "укажите on")
+				return
+			}
+			hs := a.helpSessions[agentID]
+			if hs == nil {
+				a.mu.Unlock()
+				writeErr(w, 404, "сессия помощи не найдена")
+				return
+			}
+			hs.ScreenOn = *req.On
+			hs.LastActivity = time.Now()
+			a.mu.Unlock()
+			writeJSON(w, map[string]bool{"ok": true})
+
+		case len(parts) == 2 && parts[1] == "input" && r.Method == "POST":
+			var ev report.InputEvent
+			if err := readJSON(r, &ev); err != nil || ev.Kind == "" {
+				a.mu.Unlock()
+				writeErr(w, 400, "некорректное действие ввода")
+				return
+			}
+			hs := a.helpSessions[agentID]
+			if hs == nil || hs.End {
+				a.mu.Unlock()
+				writeErr(w, 404, "сессия помощи не найдена или завершена")
+				return
+			}
+			if len(hs.Inputs) >= helpInputQueueMax {
+				hs.Inputs = hs.Inputs[len(hs.Inputs)-helpInputQueueMax/2:]
+			}
+			hs.Inputs = append(hs.Inputs, ev)
+			hs.LastActivity = time.Now()
+			a.mu.Unlock()
+			writeJSON(w, map[string]bool{"ok": true})
+
+		case len(parts) == 2 && parts[1] == "term" && r.Method == "POST":
+			var req struct {
+				Line string `json:"line"`
+			}
+			if err := readJSON(r, &req); err != nil {
+				a.mu.Unlock()
+				writeErr(w, 400, "некорректная команда")
+				return
+			}
+			line := strings.TrimSpace(req.Line)
+			if len(line) > helpTermMax {
+				line = line[:helpTermMax]
+			}
+			hs := a.helpSessions[agentID]
+			if hs == nil || hs.End {
+				a.mu.Unlock()
+				writeErr(w, 404, "сессия помощи не найдена или завершена")
+				return
+			}
+			id := newID()
+			hs.TermID = id
+			hs.TermInput = line
+			hs.TermOut = ""
+			hs.TermDone = false
+			hs.LastActivity = time.Now()
+			rec := a.agents[agentID]
+			name := agentID
+			if rec != nil {
+				name = rec.Hostname
+			}
+			a.logLocked("info", hs.ClientID, "Команда терминала удалённого управления: "+name, line)
+			a.mu.Unlock()
+			writeJSON(w, map[string]string{"id": id})
+
+		case len(parts) == 2 && parts[1] == "chat" && r.Method == "POST":
+			var req struct {
+				Text string `json:"text"`
+			}
+			if err := readJSON(r, &req); err != nil {
+				a.mu.Unlock()
+				writeErr(w, 400, "некорректное сообщение")
+				return
+			}
+			text := trimRunes(strings.TrimSpace(req.Text), 1000)
+			if text == "" {
+				a.mu.Unlock()
+				writeErr(w, 400, "сообщение пусто")
+				return
+			}
+			hs := a.helpSessions[agentID]
+			if hs == nil || hs.End {
+				a.mu.Unlock()
+				writeErr(w, 404, "сессия помощи не найдена или завершена")
+				return
+			}
+			hs.Chat = text
+			hs.ChatLog = append(hs.ChatLog, report.ChatMsg{From: "admin", Text: text, Time: time.Now()})
+			if len(hs.ChatLog) > helpChatMax {
+				hs.ChatLog = hs.ChatLog[len(hs.ChatLog)-helpChatMax:]
+			}
+			hs.LastActivity = time.Now()
+			a.mu.Unlock()
+			writeJSON(w, map[string]bool{"ok": true})
+
+		case len(parts) == 2 && parts[1] == "clipboard" && r.Method == "POST":
+			// place text on the remote machine's clipboard (write)
+			var req struct {
+				Text string `json:"text"`
+			}
+			if err := readJSON(r, &req); err != nil {
+				a.mu.Unlock()
+				writeErr(w, 400, "некорректный буфет обмена")
+				return
+			}
+			text := trimRunes(req.Text, helpClipMax)
+			hs := a.helpSessions[agentID]
+			if hs == nil || hs.End {
+				a.mu.Unlock()
+				writeErr(w, 404, "сессия помощи не найдена или завершена")
+				return
+			}
+			hs.ClipSet = text
+			hs.LastActivity = time.Now()
+			a.logLocked("info", hs.ClientID, "Запись буфета обмена удалённого управления: "+agentID,
+				"Администратор поместил текст ("+strconv.Itoa(len(text))+" символов) в буфет обмена компьютера.")
+			a.mu.Unlock()
+			writeJSON(w, map[string]bool{"ok": true})
+
+		case len(parts) == 2 && parts[1] == "clipboard" && r.Method == "GET":
+			// read the remote machine's clipboard (request a read-back)
+			hs := a.helpSessions[agentID]
+			if hs == nil || hs.End {
+				a.mu.Unlock()
+				writeErr(w, 404, "сессия помощи не найдена или завершена")
+				return
+			}
+			hs.ClipGet = true
+			hs.LastActivity = time.Now()
+			a.logLocked("info", hs.ClientID, "Чтение буфета обмена удалённого управления: "+agentID,
+				"Администратор запросил содержимое буфета обмена компьютера.")
+			a.mu.Unlock()
+			writeJSON(w, map[string]bool{"ok": true})
+
+		case len(parts) == 2 && parts[1] == "end" && r.Method == "POST":
+			ok := a.helpEndLocked(agentID, who)
+			a.mu.Unlock()
+			if !ok {
+				writeErr(w, 404, "сессия помощи не найдена или уже завершена")
+				return
+			}
+			writeJSON(w, map[string]bool{"ok": true})
+
+		default:
+			a.mu.Unlock()
+			writeErr(w, 404, "неизвестный путь сессии помощи")
+		}
+	default:
+		writeErr(w, 404, "неизвестный путь сессии помощи")
+	}
+}
+
+// whoUser returns the acting administrator's name from the request (the server
+// sets X-NM-User for remote workstations; the local admin has no header).
+func whoUser(r *http.Request) string {
+	if u := r.Header.Get("X-NM-User"); u != "" {
+		if v, err := url.QueryUnescape(u); err == nil {
+			return v
+		}
+		return u
+	}
+	return localAdminName()
+}
+
+// helpPruneLocked drops ended sessions past the grace period. Called from the
+// monitor loop. a.mu held.
+func (a *App) helpPruneLocked(now time.Time) {
+	for id, hs := range a.helpSessions {
+		if hs.End && !hs.ScreenOn && len(hs.Inputs) == 0 && hs.TermID == "" && hs.Chat == "" &&
+			!hs.EndAt.IsZero() && now.Sub(hs.EndAt) > helpEndGrace {
+			delete(a.helpSessions, id)
+		}
+	}
+}

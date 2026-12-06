@@ -100,3 +100,23 @@ func wtsPtrString(p *uint16, max int) string {
 	}
 	return syscall.UTF16ToString(u)
 }
+
+// InteractiveSessionID returns the id of the first interactive session with a
+// logged-on user (console or RDP), or 0 when nobody is logged on. Used to
+// launch the remote support worker in the user's session (1.0.67).
+func InteractiveSessionID() uint32 {
+	ss, ok := Sessions()
+	if !ok {
+		return 0
+	}
+	for _, s := range ss {
+		if s.User == "" {
+			continue
+		}
+		switch s.State {
+		case "active", "connected", "disconnected", "connectquery":
+			return s.ID
+		}
+	}
+	return 0
+}
