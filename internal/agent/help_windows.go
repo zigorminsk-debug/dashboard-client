@@ -104,7 +104,6 @@ func captureHelpScreen() (string, int, int) {
 func scaleRGBA(src *image.RGBA, dstW, dstH int) *image.RGBA {
 	dst := image.NewRGBA(image.Rect(0, 0, dstW, dstH))
 	sb := src.Bounds()
-	db := dst.Bounds()
 	for y := 0; y < dstH; y++ {
 		sy := sb.Min.Y + y*sb.Dy()/dstH
 		for x := 0; x < dstW; x++ {

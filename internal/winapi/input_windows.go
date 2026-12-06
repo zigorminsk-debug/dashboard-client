@@ -18,9 +18,8 @@ import (
 )
 
 var (
-	procSendInput        = user32.NewProc("SendInput")
-	procGetSystemMetrics = user32.NewProc("GetSystemMetrics")
-	procVkKeyScanW       = user32.NewProc("VkKeyScanW")
+	procSendInput  = user32.NewProc("SendInput")
+	procVkKeyScanW = user32.NewProc("VkKeyScanW")
 )
 
 const (

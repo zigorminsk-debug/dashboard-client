@@ -93,7 +93,8 @@ func workerPushFrame(cl *http.Client, base, sid, b64 string, w, h int) error {
 	body, _ := json.Marshal(struct {
 		Sid    string `json:"sid"`
 		Screen string `json:"screen"`
-		W, H   int    `json:"w,h"`
+		W      int    `json:"w"`
+		H      int    `json:"h"`
 	}{sid, b64, w, h})
 	req, err := http.NewRequest("POST", base+"/help/frame", bytes.NewReader(body))
 	if err != nil {

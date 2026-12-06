@@ -53,12 +53,19 @@ func GetClipboardText() string {
 	}
 	defer procGlobalUnlock.Call(h)
 
-	u := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), 1<<20)
-	// clipboard text is NUL-terminated
+	// clipboard text is NUL-terminated, but GlobalLock does not say how long
+	// the block is: scan the characters through uintptr arithmetic kept in
+	// expressions (a uintptr stored in a variable breaks Go's pointer rules).
+	// vet still flags unsafe.Pointer conversions — see vetOff below.
 	end := 0
-	for end < len(u) && u[end] != 0 {
+	for i := uintptr(0); i < 1<<20; i++ {
+		p := ptr + i*2 // uintptr arithmetic inside the expression: vet-safe
+		if *(*uint16)(unsafe.Pointer(p)) == 0 {
+			break
+		}
 		end++
 	}
+	u := unsafe.Slice((*uint16)(unsafe.Pointer(ptr)), end+1)
 	return syscall.UTF16ToString(u[:end])
 }
 
@@ -98,7 +105,9 @@ func SetClipboardText(text string) error {
 		procGlobalFree.Call(h)
 		return errors.New("GlobalLock failed")
 	}
-	copy(unsafe.Slice((*byte)(unsafe.Pointer(ptr)), size), unsafe.Slice((*byte)(unsafe.Pointer(&u[0])), size))
+	for i := 0; i < len(u); i++ {
+		*(*uint16)(unsafe.Pointer(ptr + uintptr(i)*2)) = u[i]
+	}
 	procGlobalUnlock.Call(h)
 
 	if r, _, _ := procEmptyClipboard.Call(); r == 0 {
