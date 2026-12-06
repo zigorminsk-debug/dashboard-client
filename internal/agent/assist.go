@@ -57,10 +57,10 @@ const (
 	assistPortFrom   = 12787 // первый свободный из 12787…12796
 	assistPortTo     = 12796
 	assistPingBody   = "NetMonitor assist"
-	assistTextMax    = 500        // знаков в тексте заявки
-	assistShotMax    = 600 << 10  // base64 снимка в заявке
-	assistShotJPEG   = 440 << 10  // JPEG до кодирования в base64
-	assistStageMax   = 700 << 10  // тело POST /stage
+	assistTextMax    = 500       // знаков в тексте заявки
+	assistShotMax    = 600 << 10 // base64 снимка в заявке
+	assistShotJPEG   = 440 << 10 // JPEG до кодирования в base64
+	assistStageMax   = 700 << 10 // тело POST /stage
 	assistStageKeep  = 15 * time.Minute
 	assistPendingMax = 8          // одновременных снимков (каждый запуск ярлыка)
 	assistQueueMax   = 10         // заявок в очереди
@@ -77,21 +77,21 @@ type Assist struct {
 	dir  string
 	Wake chan struct{}
 
-	mu      sync.Mutex
-	ln      net.Listener // nil — не удалось занять ни один порт
-	port    int
-	pending map[string]*assistPending // nonce → снимок, ждущий текста
-	done    map[string]time.Time      // nonce → заявка уже отправлена
-	queue   []report.AssistCall       // не принято NetMonitor
+	mu       sync.Mutex
+	ln       net.Listener // nil — не удалось занять ни один порт
+	port     int
+	pending  map[string]*assistPending // nonce → снимок, ждущий текста
+	done     map[string]time.Time      // nonce → заявка уже отправлена
+	queue    []report.AssistCall       // не принято NetMonitor
 	lastCall time.Time
-	now     func() time.Time
+	now      func() time.Time
 }
 
 type assistPending struct {
-	At    time.Time
-	User  string
-	Shot  string // base64 JPEG
-	W, H  int
+	At   time.Time
+	User string
+	Shot string // base64 JPEG
+	W, H int
 }
 
 func newAssist(dir string) *Assist {
@@ -285,12 +285,13 @@ func assistShotOK(b64 string) bool {
 	return b[0] == 0xff && b[1] == 0xd8 && b[2] == 0xff // начало JPEG
 }
 
-// apiCall принимает заявку со страницы: текст (+ снимок из /stage, если ещё
-// жив) и ставит её в очередь отчёта.
+// apiCall принимает заявку со страницы: текст, телефон (+ снимок из /stage,
+// если ещё жив) и ставит её в очередь отчёта. Телефон обязателен (1.0.65):
+// без него администратору не с кем связаться, страница получит ошибку.
 func (a *Assist) apiCall(w http.ResponseWriter, r *http.Request) {
 	var req struct {
-		Nonce, Text string
-		Attach      bool
+		Nonce, Text, Phone string
+		Attach             bool
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, assistTextMax*4+4096)).Decode(&req); err != nil {
 		consoleJSON(w, 400, map[string]string{"error": "не удалось прочитать запрос"})
@@ -302,6 +303,11 @@ func (a *Assist) apiCall(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	text := sanitizeCallMessage(req.Text)
+	phone := report.NormalizePhone(req.Phone)
+	if phone == "" {
+		consoleJSON(w, 400, map[string]string{"error": "Укажите телефон для связи — без него заявку отправить нельзя. Например: 29 123-45-67 или +375 29 123-45-67."})
+		return
+	}
 	now := a.now()
 	a.mu.Lock()
 	defer a.mu.Unlock()
@@ -332,7 +338,7 @@ func (a *Assist) apiCall(w http.ResponseWriter, r *http.Request) {
 	}
 	// страницу могли открыть без запускача (или окно снимка устарело) —
 	// тогда заявку принимаем без снимка
-	call := report.AssistCall{Time: now, User: who, Text: text, Shot: shot, ShotW: sw, ShotH: sh, Nonce: req.Nonce}
+	call := report.AssistCall{Time: now, User: who, Phone: phone, Text: text, Shot: shot, ShotW: sw, ShotH: sh, Nonce: req.Nonce}
 	a.queue = append(a.queue, call)
 	a.trimQueueLocked()
 	a.done[req.Nonce] = now
@@ -342,7 +348,7 @@ func (a *Assist) apiCall(w http.ResponseWriter, r *http.Request) {
 	case a.Wake <- struct{}{}:
 	default:
 	}
-	consoleJSON(w, 200, map[string]interface{}{"ok": true, "at": now.Format("15:04")})
+	consoleJSON(w, 200, map[string]interface{}{"ok": true, "at": now.Format("15:04"), "phone": phone})
 }
 
 // trimQueueLocked держит очередь в границах: число заявок и суммарный объём

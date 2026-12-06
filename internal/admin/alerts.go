@@ -43,9 +43,11 @@ type Alert struct {
 	RemindAt *time.Time `json:"remindAt,omitempty"`
 	// CallUser, CallNonce, CallShot: the user, the dedup key and whether a
 	// screenshot is kept for this заявка (calls.go, GET …/calls/<nonce>/shot).
+	// CallPhone: телефон пользователя из заявки (1.0.65, международный формат).
 	CallUser  string `json:"callUser,omitempty"`
 	CallNonce string `json:"callNonce,omitempty"`
 	CallShot  bool   `json:"callShot,omitempty"`
+	CallPhone string `json:"callPhone,omitempty"`
 	// Escalation (oncall.go): the level reached and the personal chats that
 	// got messages (they also get «взял в работу» and the recovery).
 	Esc      int      `json:"esc,omitempty"`
@@ -65,6 +67,7 @@ var (
 	soundAlarm    = assets.AlarmSound()
 	soundWarning  = assets.WarningSound()
 	soundRecovery = assets.RecoverySound()
+	soundCall     = assets.CallSound() // заявка «позвать администратора» (1.0.65)
 )
 
 func (a *App) clientName(id string) string {
@@ -177,12 +180,17 @@ func (a *App) trimAlertsLocked() {
 	a.alerts = append(active, resolved...)
 }
 
-// Ack acknowledges an alert (id) or all alerts (id == "").
+// Ack acknowledges an alert (id) or all alerts (id == ""). «Подтвердить все»
+// не трогает заявки «позвать администратора» (1.0.65): их подтверждение —
+// «✅ Выполнено» (calls.go), молча прятать их из отдельной вкладки нельзя.
 func (a *App) Ack(id string) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for _, al := range a.alerts {
-		if al.Active && (id == "" || al.ID == id) {
+		if !al.Active || id == "" && strings.HasPrefix(al.Key, "call:") {
+			continue
+		}
+		if id == "" || al.ID == id {
 			if !al.Acked && al.TakenBy == "" {
 				a.escNotifyLocked(al, "✅ Подтверждено: "+html.EscapeString(trimRunes(al.Title, 150))+" — эскалация остановлена")
 			}
@@ -241,7 +249,10 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 		return
 	}
 	defer a.escalateLocked(al, time.Now()) // on-call: personal message (oncall.go)
-	al.Silent = quiet && !sound
+	call := strings.HasPrefix(al.Key, "call:")
+	// заявка «позвать администратора» — человек нажал кнопку сам: она никогда
+	// не «тихая» и звучит СВОИМ сигналом (1.0.65), даже в тихие часы
+	al.Silent = !call && quiet && !sound
 	if al.Severity == "critical" || s.NotifyWarnings {
 		if a.tray != nil {
 			kind := winapi.NotifyError
@@ -251,7 +262,9 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 			a.tray.Notify(trimRunes(al.Title, 63), trimRunes(al.Message, 255), kind)
 		}
 	}
-	if sound {
+	if call && s.SoundEnabled && !a.soundOff {
+		winapi.PlayWav(soundCall)
+	} else if sound {
 		if al.Severity == "critical" {
 			winapi.PlayWav(soundAlarm)
 			a.lastSound = time.Now()
@@ -265,6 +278,9 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 			icon = "🟡"
 		}
 		text := fmt.Sprintf("%s <b>%s</b>\n%s", icon, html.EscapeString(al.Title), html.EscapeString(al.Message))
+		if call && al.CallPhone != "" {
+			text += "\n📞 Телефон пользователя: " + html.EscapeString(al.CallPhone)
+		}
 		if c := a.findClient(al.ClientID); c != nil {
 			for _, ct := range c.Contacts {
 				if ct.Phone != "" {

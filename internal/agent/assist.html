@@ -24,7 +24,9 @@ h1 { font-size: 22px; margin: 0 0 6px; font-weight: 600; }
 label.f { display: block; margin: 10px 0 4px; color: var(--muted); font-size: 13px; }
 textarea { width: 100%; background: var(--bg2); color: var(--text); border: 1px solid var(--line);
   border-radius: 8px; padding: 10px 12px; font: inherit; resize: vertical; }
-textarea:focus { outline: none; border-color: var(--accent); }
+textarea:focus, input:focus { outline: none; border-color: var(--accent); }
+input[type="tel"] { width: 100%; background: var(--bg2); color: var(--text); border: 1px solid var(--line);
+  border-radius: 8px; padding: 10px 12px; font: inherit; }
 .check { display: flex; gap: 8px; align-items: center; margin: 12px 0 2px; }
 .check input { width: 17px; height: 17px; accent-color: var(--accent); }
 .row { display: flex; gap: 8px; align-items: center; justify-content: flex-end; margin-top: 14px; }
@@ -49,6 +51,9 @@ textarea:focus { outline: none; border-color: var(--accent); }
     <div id="form">
       <label class="f" for="text">Что случилось?</label>
       <textarea id="text" rows="5" maxlength="500" placeholder="Например: не печатает принтер, не открывается 1С, пропал интернет…"></textarea>
+      <label class="f" for="phone">Ваш телефон — администратор свяжется с вами, если нужно</label>
+      <input id="phone" type="tel" autocomplete="tel" maxlength="40" placeholder="+375 29 123-45-67 или 29 123-45-67">
+      <div class="small" id="phone-hint"></div>
       <div class="check" id="shot-row">
         <input type="checkbox" id="shot" checked>
         <span>Приложить снимок экрана<span id="shot-state"></span></span>
@@ -61,7 +66,7 @@ textarea:focus { outline: none; border-color: var(--accent); }
     </div>
     <div id="done" class="hidden">
       <div class="ok-box">Заявка отправлена <b id="at"></b>. Администратор получил уведомление — при необходимости вам покажут сообщение прямо на экране.</div>
-      <p class="small">Если ответа долго нет, позвоните администратору. Повторно позвать можно через несколько минут.</p>
+      <p class="small">Ваш телефон: <b id="done-phone"></b>. Если ответа долго нет, позвоните администратору сами. Повторно позвать можно через несколько минут.</p>
       <div class="row foot"><button class="btn" id="again">Позвать ещё раз</button></div>
     </div>
   </div>
@@ -73,6 +78,7 @@ textarea:focus { outline: none; border-color: var(--accent); }
   var ta = document.getElementById('text'), left = document.getElementById('left');
   if (!/^[0-9a-f]{8,64}$/.test(nonce)) {
     ta.disabled = true;
+    document.getElementById('phone').disabled = true;
     document.getElementById('send').disabled = true;
     var e = document.getElementById('err');
     e.textContent = 'Эта страница открывается ярлыком «Позвать администратора». Найдите его на рабочем столе или в меню «Пуск».';
@@ -82,6 +88,20 @@ textarea:focus { outline: none; border-color: var(--accent); }
   var upd = function () { left.textContent = ta.value.length + ' / 500'; };
   ta.addEventListener('input', upd); upd();
   ta.focus();
+  // телефон обязателен (1.0.65): подсказка с международным форматом по мере ввода
+  var ph = document.getElementById('phone'), hint = document.getElementById('phone-hint');
+  var norm = function (s) {
+    var d = (s || '').replace(/[^0-9]/g, ''), plus = /^\s*\+/.test(s || '');
+    if (d.length === 12 && d.indexOf('375') === 0 || d.length === 11 && d.indexOf('80') === 0 || d.length === 9 && !plus) {
+      if (d.length === 11) d = '375' + d.slice(2);
+      if (d.length === 9) d = '375' + d;
+      return '+375 ' + d.slice(3, 5) + ' ' + d.slice(5, 8) + '-' + d.slice(8, 10) + '-' + d.slice(10, 12);
+    }
+    return plus && d.length >= 7 && d.length <= 15 ? '+' + d : '';
+  };
+  ph.addEventListener('input', function () {
+    hint.textContent = ph.value.trim() ? (norm(ph.value) ? 'Отправится как: ' + norm(ph.value) : 'Введите номер: 9 цифр (29 123-45-67) или полностью, с «+»') : '';
+  });
   fetch('/info?n=' + encodeURIComponent(nonce), { headers: { 'X-NetMonitor-Assist': '1' } })
     .then(function (r) { return r.json(); })
     .then(function (d) {
@@ -104,19 +124,21 @@ textarea:focus { outline: none; border-color: var(--accent); }
     e.classList.remove('hidden');
   };
   document.getElementById('send').onclick = function () {
-    var b = this, text = ta.value.trim();
+    var b = this, text = ta.value.trim(), phone = ph.value.trim();
     document.getElementById('err').classList.add('hidden');
     if (!text) { ta.focus(); err('Опишите, что случилось — без текста заявку не отправить.'); return; }
+    if (!phone) { ph.focus(); err('Укажите ваш телефон — без него заявку отправить нельзя.'); return; }
     b.disabled = true;
     fetch('/call', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json', 'X-NetMonitor-Assist': '1' },
-      body: JSON.stringify({ nonce: nonce, text: text, attach: document.getElementById('shot').checked })
+      body: JSON.stringify({ nonce: nonce, text: text, phone: phone, attach: document.getElementById('shot').checked })
     }).then(function (r) {
       return r.json().then(function (d) { return { code: r.status, d: d }; });
     }).then(function (res) {
       if (res.code !== 200) { err(res.d && res.d.error || ('Код ' + res.code)); b.disabled = false; return; }
       document.getElementById('at').textContent = res.d.at || '';
+      document.getElementById('done-phone').textContent = res.d.phone || phone;
       document.getElementById('form').classList.add('hidden');
       document.getElementById('done').classList.remove('hidden');
     }).catch(function (e) { err('Служба агента не отвечает: ' + e); b.disabled = false; });

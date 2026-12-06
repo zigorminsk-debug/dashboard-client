@@ -262,13 +262,20 @@ function stateDot(st) { return `<span class="dot ${st === 'up' ? 'up' : st === '
 function renderShell() {
   const st = S.st; if (!st) return;
   $('#ver').textContent = 'версия ' + st.version;
-  const active = (st.alerts || []).filter(a => a.active);
+  // заявки «Позвать администратора» живут в отдельной вкладке «Help me please» (1.0.65)
+  const active = (st.alerts || []).filter(a => a.active && !isCallA(a));
   const crit = active.filter(a => a.severity === 'critical' && !a.acked);
   // «новых / всего»: the number in red only while something is not acknowledged
   const fresh = active.filter(a => !a.acked).length, na = $('#nav-alerts');
   na.textContent = active.length ? (fresh ? fresh + ' / ' + active.length : active.length) : '';
   na.className = 'count' + (fresh ? (active.some(a => !a.acked && a.severity === 'critical') ? '' : ' warn') : ' muted');
   na.title = `Новых (не подтверждены): ${fresh}\nВсего активных: ${active.length}`;
+  const calls = (st.alerts || []).filter(a => a.active && isCallA(a)), cfresh = calls.filter(a => !a.acked).length, nh = $('#nav-help');
+  if (nh) {
+    nh.textContent = calls.length ? (cfresh ? cfresh + ' / ' + calls.length : calls.length) : '';
+    nh.className = 'count' + (cfresh ? '' : ' muted');
+    nh.title = `Новых заявок «Позвать администратора»: ${cfresh}\nВсего активных заявок: ${calls.length}`;
+  }
   const ns = $('#nav-sec'); if (ns && typeof secAlerts === 'function') ns.textContent = secAlerts(st).length || '';
   const ag = st.agents || [];
   const ni = $('#nav-incidents'); if (ni) ni.textContent = st.incidents || '';
@@ -398,7 +405,7 @@ views.dash = {
       if (['paused', 'disabled'].includes(h.status.state)) return;
       hostsTotal++; if (h.status.state === 'up') hostsUp++; if (h.status.state === 'down') down++;
     }));
-    const active = (st.alerts || []).filter(a => a.active);
+    const active = (st.alerts || []).filter(a => a.active && !isCallA(a));
     const critNew = active.filter(a => a.severity === 'critical' && !a.acked).length;
     const critWork = active.filter(a => a.severity === 'critical' && a.acked).length;
     const warnN = active.length - critNew - critWork;
@@ -1465,6 +1472,7 @@ function alertHTML(a, opt) {
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
     <div>${alIcon(a)}</div>
     <div class="grow"><div class="t">${esc(a.title)}</div><div class="small">${esc(a.message)}</div>
+      ${isCall && a.callPhone ? `<div class="small">📞 <a href="tel:${esc(a.callPhone.replace(/[^+\\d]/g, ''))}" title="Позвонить пользователю">${esc(a.callPhone)}</a> <span class="copy" data-copy="${esc(a.callPhone)}" title="Копировать телефон">копировать</span></div>` : ''}
       <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${sn ? ' · <span class="badge work">⏰ отложено до ' + fmtTime(a.snoozeUntil) + '</span>' : a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
       ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
       ${help}
@@ -1989,6 +1997,9 @@ views.agent = {
 };
 
 // ---------------------------------------------------------------- alerts / agents / events
+// isCallA: заявка «позвать администратора» (calls.go, ключ call:…). С 1.0.65
+// она не показывается в «Тревогах» — у заявок отдельная вкладка «Help me please».
+const isCallA = a => (a.key || '').startsWith('call:');
 // «Тревоги» (1.0.43): the order «новые сбои → в работе → предупреждения», filters,
 // grouping by client, group actions; every alert carries what is needed to fix it.
 const AL_F = [['all', 'Все'], ['new', '🔴 Новые сбои'], ['work', '🟠 Сбои в работе'], ['warning', '🟡 Предупреждения'], ['unacked', 'Не подтверждены'], ['taken', '🛠 Взяты в работу'], ['snoozed', '⏰ Отложенные']];
@@ -2015,7 +2026,7 @@ views.alerts = {
     $('#al-sort').onchange = e => { this.sort = e.target.value; localStorage.setItem('nm-al-sort', this.sort); this.refresh(); };
     $('#al-grp').onchange = e => { this.group = e.target.checked; localStorage.setItem('nm-al-group', this.group ? '1' : ''); this.refresh(); };
     $('#ack-all2').onclick = async () => {
-      const n = (S.st?.alerts || []).filter(a => a.active && !a.acked).length;
+      const n = (S.st?.alerts || []).filter(a => a.active && !a.acked && !isCallA(a)).length;
       if (!n) { toast('Неподтверждённых тревог нет'); return; }
       if (await confirmBox(`Подтвердить все тревоги (${n})? Сирена и эскалация по ним остановятся.`, 'Подтвердить все')) act(() => api('POST', 'ack', { id: '' }), 'Подтверждено').then(poll);
     };
@@ -2029,8 +2040,9 @@ views.alerts = {
     return (a.title + ' ' + a.message + ' ' + cn + ' ' + (a.takenBy || '')).toLowerCase().includes(q);
   },
   refresh() {
+    // заявки «позвать администратора» здесь не показываются: вкладка «Help me please» (1.0.65)
     const al = S.st?.alerts || [];
-    const base = al.filter(a => a.active && this.match(a));
+    const base = al.filter(a => a.active && !isCallA(a) && this.match(a));
     const cnt = k => base.filter(AL_TEST[k]).length;
     $('#al-f').innerHTML = AL_F.map(([k, t]) => `<span class="chip ${this.f === k ? 'active' : ''}" data-f="${k}">${t}${k === 'all' || cnt(k) ? ' <b>' + cnt(k) + '</b>' : ''}</span>`).join('');
     $$('#al-f .chip').forEach(ch => ch.onclick = () => { this.f = ch.dataset.f; this.refresh(); });
@@ -2049,7 +2061,7 @@ views.alerts = {
         .map(([cid, list]) => { const cv = (S.st?.clients || []).find(c => c.id === cid);
           return `<div class="al-group"><h3>${cv ? `<a href="#/client/${esc(cid)}">${esc(cv.name)}</a>` : 'Без клиента'} <span class="muted small">${list.length}</span>${cv && cv.phone ? ` <a class="small" href="tel:${esc(cv.phone.replace(/[^+\d]/g, ''))}">📞 ${esc(cv.phone)}</a>` : ''}</h3>${list.map(one).join('')}</div>`; }).join('');
     } else body = active.map(one).join('');
-    const resolved = al.filter(a => !a.active && this.match(a)).slice(0, 40);
+    const resolved = al.filter(a => !a.active && !isCallA(a) && this.match(a)).slice(0, 40);
     setHTML($('#live'), `<div class="row" style="margin:4px 0 6px"><h3 class="grow" style="margin:0">Активные (${active.length}${active.length !== base.length ? ' из ' + base.length : ''})</h3>
         ${active.length ? `<label class="chk small"><input type="checkbox" id="al-all" ${active.length && active.every(a => this.sel.has(a.id)) ? 'checked' : ''}> отметить все показанные</label>` : ''}</div>
       ${body || `<div class="card muted">${base.length ? 'Под этот фильтр ничего не подходит' : 'Всё работает ✅'}</div>`}
@@ -2075,6 +2087,47 @@ views.alerts = {
       toast((k === 'ack' ? 'Подтверждено: ' : 'Взято в работу: ') + ok, 'ok');
       this.sel.clear(); poll();
     });
+  }
+};
+// «Help me please» (1.0.65): заявки «Позвать администратора» — отдельная вкладка
+// вместо общего списка «Тревоги»: группировка по организациям, телефон пользователя,
+// «✅ Выполнено»/«💬 Ответить на экране» как раньше; новая заявка — свой звук.
+const HM_F = [['all', 'Все'], ['new', '🆘 Новые'], ['work', '🛠 В работе'], ['done', '✅ Выполнены']];
+views.helpme = {
+  f: 'all',
+  mount() {
+    setView(`<div class="toolbar"><h1>Help me please</h1><span class="grow"></span><div class="chips" id="hm-f"></div></div><div id="live"></div>`);
+    this.refresh();
+  },
+  test(a) {
+    if (!isCallA(a)) return false;
+    if (this.f === 'new') return a.active && !a.acked && !a.takenBy;
+    if (this.f === 'work') return a.active && (a.acked || !!a.takenBy);
+    if (this.f === 'done') return !a.active;
+    return true;
+  },
+  refresh() {
+    const el = $('#hm-f'); if (!el) return;
+    const al = S.st?.alerts || [];
+    const cnt = k => { const keep = this.f; this.f = k; const n = al.filter(a => this.test(a)).length; this.f = keep; return n; };
+    el.innerHTML = HM_F.map(([k, t]) => `<span class="chip ${this.f === k ? 'active' : ''}" data-f="${k}">${t}${cnt(k) ? ' <b>' + cnt(k) + '</b>' : ''}</span>`).join('');
+    $$('#hm-f .chip').forEach(ch => ch.onclick = () => { this.f = ch.dataset.f; this.refresh(); });
+    const list = al.filter(a => this.test(a));
+    const cv = id => (S.st?.clients || []).find(c => c.id === id);
+    const groups = {};
+    list.forEach(a => (groups[a.clientId || ''] = groups[a.clientId || ''] || []).push(a));
+    // группировка по организациям: организация с самой свежей заявкой — сверху,
+    // внутри организации активные заявки раньше выполненных, свежие раньше давних
+    const body = Object.entries(groups)
+      .sort((x, y) => Math.max(...y[1].map(a => +new Date(a.since))) - Math.max(...x[1].map(a => +new Date(a.since))))
+      .map(([cid, g]) => {
+        const c = cv(cid);
+        const items = g.sort((x, y) => (Number(y.active) - Number(x.active)) || (new Date(y.since) - new Date(x.since)));
+        return `<div class="al-group"><h3>${c ? `<a href="#/client/${esc(cid)}">${esc(c.name)}</a>` : 'Без клиента'} <span class="muted small">${g.length}</span>${c && c.phone ? ` <a class="small" href="tel:${esc(c.phone.replace(/[^+\\d]/g, ''))}">📞 ${esc(c.phone)}</a>` : ''}</h3>${items.map(a => alertHTML(a)).join('')}</div>`;
+      }).join('');
+    setHTML($('#live'), `${body || '<div class="card muted">Заявок нет ✅ — пользователи ничего не прислали.</div>'}
+      <p class="small muted">Заявки приходят с ярлыка «Позвать администратора» на компьютерах пользователей: сообщение, снимок экрана и телефон (обязателен, приводится к международному формату). Новая заявка — свой звуковой сигнал «динь-дон» и счётчик в меню; в общий список «Тревоги» заявки не попадают. Проверить сигнал: Настройки → «Уведомления и звук» → «▶ Заявка».</p>`);
+    bindAlerts('#live');
   }
 };
 views.agents = {
@@ -2329,7 +2382,7 @@ views.settings = {
       ${sections.map(([title, fields, hint]) => `<div class="card section" id="set-${SETTINGS.findIndex(x => x[0] === title)}"><h2>${title}${here(title)}</h2>${hint ? `<p class="small muted set-hint">ℹ ${esc(hint)}</p>` : ''}<div class="grid2">${fields.map(([k, label, t]) => t === 'bool' || t === 'boolinv'
         ? `<label class="chk"><input type="checkbox" data-s="${k}" ${t === 'boolinv' ? 'data-inv="1"' : ''} ${(t === 'boolinv' ? !s[k] : s[k]) ? 'checked' : ''}> ${label}</label>`
         : `<label class="f"><span>${label}</span><input data-s="${k}" type="${t === 'number' ? 'number' : t === 'password' ? 'password' : t === 'time' ? 'time' : 'text'}" value="${esc(s[k] ?? '')}" ${t === 'password' ? 'autocomplete="new-password"' : ''}></label>`).join('')}</div>
-        ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" id="t-notify">Проверить уведомление</button></div>` : ''}
+        ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" data-snd="call" title="Сигнал новой заявки «Позвать администратора» (вкладка Help me please)">▶ Заявка</button><button class="btn sm" id="t-notify">Проверить уведомление</button></div>` : ''}
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
         ${title === 'Почта (SMTP)' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-mail">Отправить тестовое письмо</button><span class="small muted">Сохраните настройки перед проверкой. Письмо придёт на адрес из «Получателей по умолчанию».</span></div>` : ''}
         ${title === 'Резервная копия базы NetMonitor' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}

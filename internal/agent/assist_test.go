@@ -70,7 +70,7 @@ func TestAssistStageAndCall(t *testing.T) {
 		t.Fatalf("info: %d %s", w.Code, w.Body.String())
 	}
 	// заявка с текстом уходит в очередь вместе со снимком
-	w = assistDo(t, a, "POST", "/call", `{"nonce":"aaaaaaaaaaaaaaaa","text":"Не печатает принтер","attach":true}`, true)
+	w = assistDo(t, a, "POST", "/call", `{"nonce":"aaaaaaaaaaaaaaaa","text":"Не печатает принтер","phone":"291234567","attach":true}`, true)
 	if w.Code != 200 {
 		t.Fatalf("call: %d %s", w.Code, w.Body.String())
 	}
@@ -83,6 +83,12 @@ func TestAssistStageAndCall(t *testing.T) {
 	if c.Text != "Не печатает принтер" || c.User != "ДОМИНА\\иван" || c.ShotW != 800 || !assistShotOK(c.Shot) {
 		t.Errorf("заявка: text=%q user=%q w=%d shotOK=%v", c.Text, c.User, c.ShotW, assistShotOK(c.Shot))
 	}
+	if c.Phone != "+375 29 123-45-67" {
+		t.Errorf("телефон заявки не нормализован: %q", c.Phone)
+	}
+	if !strings.Contains(w.Body.String(), `"phone":"+375 29 123-45-67"`) {
+		t.Errorf("в ответе нет нормализованного телефона: %s", w.Body.String())
+	}
 	// сервер принял отчёт — очередь пуста и сохранена
 	a.sent()
 	a.mu.Lock()
@@ -94,7 +100,7 @@ func TestAssistStageAndCall(t *testing.T) {
 		t.Errorf("assist.json после доставки: %s", b)
 	}
 	// повтор по тому же номеру — заявка уже отправлена
-	w = assistDo(t, a, "POST", "/call", `{"nonce":"aaaaaaaaaaaaaaaa","text":"ещё раз"}`, true)
+	w = assistDo(t, a, "POST", "/call", `{"nonce":"aaaaaaaaaaaaaaaa","text":"ещё раз","phone":"291234567"}`, true)
 	if w.Code != 409 {
 		t.Errorf("повтор заявки: %d %s", w.Code, w.Body.String())
 	}
@@ -103,7 +109,7 @@ func TestAssistStageAndCall(t *testing.T) {
 func TestAssistTextAndCooldown(t *testing.T) {
 	a := newAssist(t.TempDir())
 	// управляющие знаки исчезают, длина ограничена
-	body, _ := json.Marshal(map[string]string{"nonce": strings.Repeat("1", 16), "text": strings.Repeat("слово ", 200) + "\r\nвтор\x01ая строка"})
+	body, _ := json.Marshal(map[string]string{"nonce": strings.Repeat("1", 16), "text": strings.Repeat("слово ", 200) + "\r\nвтор\x01ая строка", "phone": "80291234567"})
 	w := assistDo(t, a, "POST", "/call", string(body), true)
 	if w.Code != 200 {
 		t.Fatalf("call: %d %s", w.Code, w.Body.String())
@@ -122,12 +128,12 @@ func TestAssistTextAndCooldown(t *testing.T) {
 	}
 	a.sent() // как будто сервер принял
 	// пустой текст не принимается
-	w = assistDo(t, a, "POST", "/call", `{"nonce":"2222222222222222","text":"  "}`, true)
+	w = assistDo(t, a, "POST", "/call", `{"nonce":"2222222222222222","text":"  ","phone":"291234567"}`, true)
 	if w.Code != 400 {
 		t.Errorf("пустой текст: %d", w.Code)
 	}
 	// антиспам: вторая заявка подряд — слишком часто
-	w = assistDo(t, a, "POST", "/call", `{"nonce":"3333333333333333","text":"второй звонок"}`, true)
+	w = assistDo(t, a, "POST", "/call", `{"nonce":"3333333333333333","text":"второй звонок","phone":"291234567"}`, true)
 	if w.Code != 429 {
 		t.Errorf("антиспам не сработал: %d %s", w.Code, w.Body.String())
 	}
@@ -135,7 +141,7 @@ func TestAssistTextAndCooldown(t *testing.T) {
 	a.mu.Lock()
 	a.lastCall = a.now().Add(-assistCooldown - time.Second)
 	a.mu.Unlock()
-	body2, _ := json.Marshal(map[string]string{"nonce": strings.Repeat("3", 16), "text": "первая\nвторая\x07строка"})
+	body2, _ := json.Marshal(map[string]string{"nonce": strings.Repeat("3", 16), "text": "первая\nвторая\x07строка", "phone": "+375 29 123-45-67"})
 	w = assistDo(t, a, "POST", "/call", string(body2), true)
 	if w.Code != 200 {
 		t.Fatalf("после cooldown: %d %s", w.Code, w.Body.String())
@@ -146,7 +152,7 @@ func TestAssistTextAndCooldown(t *testing.T) {
 		t.Errorf("переводы строк: %q", rep.Calls[0].Text)
 	}
 	// нечисловой/короткий nonce не проходит
-	w = assistDo(t, a, "POST", "/call", `{"nonce":"zzzz","text":"х"}`, true)
+	w = assistDo(t, a, "POST", "/call", `{"nonce":"zzzz","text":"х","phone":"291234567"}`, true)
 	if w.Code != 400 {
 		t.Errorf("плохой nonce: %d", w.Code)
 	}
@@ -184,7 +190,7 @@ func TestAssistStageLimits(t *testing.T) {
 	a.lastCall = time.Time{}
 	a.now = func() time.Time { return time.Now().Add(assistStageKeep + time.Minute) }
 	a.mu.Unlock()
-	w = assistDo(t, a, "POST", "/call", `{"nonce":"0000000000000000","text":"без снимка","attach":true}`, true)
+	w = assistDo(t, a, "POST", "/call", `{"nonce":"0000000000000000","text":"без снимка","phone":"291234567","attach":true}`, true)
 	if w.Code != 200 {
 		t.Fatalf("call по устаревшему снимку: %d %s", w.Code, w.Body.String())
 	}
@@ -202,7 +208,7 @@ func TestAssistQueueTrim(t *testing.T) {
 		a.mu.Lock()
 		a.lastCall = time.Time{} // антиспам не мешает насыпать очередь
 		a.mu.Unlock()
-		w := assistDo(t, a, "POST", "/call", fmt.Sprintf(`{"nonce":"%016x","text":"заявка %d"}`, i, i), true)
+		w := assistDo(t, a, "POST", "/call", fmt.Sprintf(`{"nonce":"%016x","text":"заявка %d","phone":"291234567"}`, i, i), true)
 		if w.Code != 200 {
 			t.Fatalf("call %d: %d", i, w.Code)
 		}
@@ -241,6 +247,10 @@ func TestAssistServeHTTP(t *testing.T) {
 	w := assistDo(t, a, "GET", "/", "", false)
 	if w.Code != 200 || !bytes.Contains(w.Body.Bytes(), []byte("Позвать администратора")) {
 		t.Fatalf("страница: %d", w.Code)
+	}
+	// поле телефона обязательное (1.0.65)
+	if !bytes.Contains(w.Body.Bytes(), []byte(`id="phone"`)) {
+		t.Error("на странице заявки нет поля телефона")
 	}
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
 		t.Errorf("CSP: %q", csp)
@@ -333,5 +343,58 @@ func TestAssistShotOK(t *testing.T) {
 	}
 	if assistShotOK("AAAA") || assistShotOK("!") || assistShotOK("") {
 		t.Error("мусор принят как JPEG")
+	}
+}
+
+// Телефон в заявке обязателен (1.0.65): без телефона / с нераспознанным — отказ,
+// страница получает понятную ошибку; распознанные форматы нормализуются.
+func TestAssistCallPhone(t *testing.T) {
+	a := newAssist(t.TempDir())
+	post := func(body string) *httptest.ResponseRecorder {
+		return assistDo(t, a, "POST", "/call", body, true)
+	}
+	// без телефона — отказ
+	w := post(`{"nonce":"1111111111111111","text":"заявка без телефона"}`)
+	if w.Code != 400 || !strings.Contains(w.Body.String(), "Укажите телефон") {
+		t.Errorf("без телефона: %d %s", w.Code, w.Body.String())
+	}
+	// нераспознанный телефон — отказ
+	w = post(`{"nonce":"1111111111111111","text":"заявка","phone":"12345"}`)
+	if w.Code != 400 {
+		t.Errorf("плохой телефон: %d %s", w.Code, w.Body.String())
+	}
+	// ошибкой заявка не считается: cooldown не запущен, очередь пуста
+	a.mu.Lock()
+	if len(a.queue) != 0 || !a.lastCall.IsZero() {
+		t.Errorf("отказ занял очередь или cooldown: %d %v", len(a.queue), a.lastCall)
+	}
+	a.mu.Unlock()
+	// местный номер → международный формат
+	w = post(`{"nonce":"1111111111111111","text":"принтер висит","phone":"291234567"}`)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "+375 29 123-45-67") {
+		t.Errorf("местный номер: %d %s", w.Code, w.Body.String())
+	}
+	a.sent()
+	a.mu.Lock()
+	a.lastCall = time.Time{} // антиспам не мешает следующей проверке
+	a.mu.Unlock()
+	// межгород 80… и полный +375…
+	for _, tc := range []struct{ body, want string }{
+		{`{"nonce":"2222222222222222","text":"два","phone":"80291234567"}`, "+375 29 123-45-67"},
+		{`{"nonce":"3333333333333333","text":"три","phone":"+375 44 777-88-99"}`, "+375 44 777-88-99"},
+	} {
+		a.mu.Lock()
+		a.lastCall = time.Time{}
+		a.mu.Unlock()
+		w = post(tc.body)
+		if w.Code != 200 {
+			t.Fatalf("%s: %d %s", tc.body, w.Code, w.Body.String())
+		}
+		var rep report.Report
+		a.attach(&rep)
+		if len(rep.Calls) != 1 || rep.Calls[0].Phone != tc.want {
+			t.Errorf("phone=%q, want %q", rep.Calls[len(rep.Calls)-1].Phone, tc.want)
+		}
+		a.sent()
 	}
 }

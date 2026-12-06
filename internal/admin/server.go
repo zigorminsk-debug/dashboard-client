@@ -378,6 +378,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 			winapi.PlayWav(soundWarning)
 		case "recovery":
 			winapi.PlayWav(soundRecovery)
+		case "call":
+			winapi.PlayWav(soundCall) // сигнал заявки «позвать администратора» (1.0.65)
 		default:
 			winapi.PlayWav(soundAlarm)
 		}

@@ -1203,7 +1203,8 @@ type ConsoleEvent struct {
 // server shows the заявка once.
 type AssistCall struct {
 	Time  time.Time `json:"time"`
-	User  string    `json:"user,omitempty"` // Windows account of the session
+	User  string    `json:"user,omitempty"`  // Windows account of the session
+	Phone string    `json:"phone,omitempty"` // телефон пользователя в международном формате (1.0.65, report.NormalizePhone)
 	Text  string    `json:"text,omitempty"`
 	Shot  string    `json:"shot,omitempty"` // base64 JPEG
 	ShotW int       `json:"shotW,omitempty"`

@@ -712,7 +712,11 @@ func (a *App) remoteLoop() {
 						}
 						a.tray.Notify(trimRunes(al.Title, 63), trimRunes(al.Message, 255), kind)
 					}
-					if sound && al.Severity == "critical" {
+					// заявка «позвать администратора» звучит СВОИМ сигналом (1.0.65),
+					// даже в тихие часы: человек нажал кнопку — пропустить нельзя
+					if strings.HasPrefix(al.Key, "call:") && s.SoundEnabled && !a.soundOff {
+						winapi.PlayWav(soundCall)
+					} else if sound && al.Severity == "critical" {
 						winapi.PlayWav(soundAlarm)
 						a.lastSound = now
 					} else if sound && s.SoundOnWarning {
@@ -909,9 +913,17 @@ func (a *App) apiLocal(w http.ResponseWriter, r *http.Request, sub string) {
 		a.applyAutostart()
 		writeJSON(w, map[string]bool{"ok": true})
 	case sub == "test/sound" && r.Method == "POST":
-		winapi.PlayWav(soundAlarm)
-		if a.tray != nil {
-			a.tray.Notify("Проверка уведомлений", "Так будет выглядеть сообщение о сбое", winapi.NotifyError)
+		var req struct {
+			Kind string `json:"kind"`
+		}
+		readJSON(r, &req)
+		if req.Kind == "call" {
+			winapi.PlayWav(soundCall) // сигнал заявки «позвать администратора» (1.0.65)
+		} else {
+			winapi.PlayWav(soundAlarm)
+			if a.tray != nil {
+				a.tray.Notify("Проверка уведомлений", "Так будет выглядеть сообщение о сбое", winapi.NotifyError)
+			}
 		}
 		writeJSON(w, map[string]bool{"ok": true})
 	case sub == "quit" && r.Method == "POST":

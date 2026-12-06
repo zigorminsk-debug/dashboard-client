@@ -345,3 +345,10 @@ func WarningSound() []byte {
 func RecoverySound() []byte {
 	return wav([]tone{{523, 120}, {659, 120}, {784, 220}}, 0.6)
 }
+
+// CallSound is a doorbell-like «динь-дон» for «позвать администратора»
+// requests: its own tone, unmistakable against the siren (alarm), the double
+// beep (warning) and the rising chime (recovery).
+func CallSound() []byte {
+	return wav([]tone{{988, 220}, {0, 100}, {659, 380}}, 0.8)
+}
