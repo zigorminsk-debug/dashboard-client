@@ -37,8 +37,14 @@ type Settings struct {
 	PublicAddress string `json:"publicAddress"` // address agents use to reach this PC (white IP / Radmin IP)
 
 	DefaultInterval int `json:"defaultInterval"` // seconds
-	DefaultTimeout  int `json:"defaultTimeout"`  // milliseconds
-	FailThreshold   int `json:"failThreshold"`
+	// LastVersion: the version of the program at its previous run. When it
+	// differs from the current one, the program was updated (manually with
+	// the setup installer, or by a release without the update-grace snapshot)
+	// — the first run of the new version pauses the signals like the snapshot
+	// does (grace.go, 1.0.67).
+	LastVersion    string `json:"lastVersion,omitempty"`
+	DefaultTimeout int    `json:"defaultTimeout"` // milliseconds
+	FailThreshold  int    `json:"failThreshold"`
 
 	SoundEnabled    bool   `json:"soundEnabled"`
 	SoundOnWarning  bool   `json:"soundOnWarning"`
