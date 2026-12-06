@@ -649,6 +649,8 @@ func (a *App) conn() *remoteConn {
 func (a *App) remoteLoop() {
 	first := true
 	failures := 0
+	var downSince time.Time
+	downNotified := false
 	for {
 		ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 		var st struct {
@@ -675,13 +677,21 @@ func (a *App) remoteLoop() {
 			if a.rcState.Connected || first {
 				log.Printf("сервер NetMonitor недоступен: %v", err)
 			}
-			if failures == 3 && a.tray != nil { // ~12 s without the server
-				a.tray.Notify("Нет связи с сервером NetMonitor", trimRunes(err.Error(), 200), winapi.NotifyError)
+			// 1.0.66: обновление сервера (перезапуск) кладёт связь на ~минуту —
+			// уведомления «нет связи» и звук сыпались при каждом обновлении.
+			// Теперь трей и звук — только когда сервера нет НЕПРЕРЫВНО 5 минут
+			// (remoteLossNotifyAfter); возврат связи остаётся заметным («Связь
+			// восстановлена»), красная пилюля в интерфейсе — как раньше.
+			if failures == 1 {
+				downSince, downNotified = now, false
 			}
-			if failures == 15 && a.soundAllowedLocked("") { // ~1 min: tell the administrator out loud
-				winapi.PlayWav(soundWarning)
+			if !downNotified && now.Sub(downSince) >= remoteLossNotifyAfter {
+				downNotified = true
+				if a.soundAllowedLocked("") {
+					winapi.PlayWav(soundWarning)
+				}
 				if a.tray != nil {
-					a.tray.Notify("Сервер NetMonitor недоступен уже минуту", "Тревоги о сбоях клиентов сейчас не приходят на это рабочее место", winapi.NotifyError)
+					a.tray.Notify("Сервер NetMonitor недоступен "+humanDuration(now.Sub(downSince)), trimRunes(err.Error(), 200), winapi.NotifyError)
 				}
 			}
 			a.rcState.Connected = false
@@ -691,6 +701,7 @@ func (a *App) remoteLoop() {
 				a.tray.Notify("Связь с сервером восстановлена", rc.info.base.Host, winapi.NotifyInfo)
 			}
 			failures = 0
+			downSince, downNotified = time.Time{}, false
 			if who != nil {
 				a.rcState = *who
 			}

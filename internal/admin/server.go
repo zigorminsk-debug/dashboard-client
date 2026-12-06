@@ -220,6 +220,11 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiPause(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "regenkey" && m == "POST":
 		a.apiRegenKey(w, seg[1])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "msg" && m == "POST":
+		// 💬 Сообщение пользователям клиента (message.go): окно с текстом на
+		// всех компьютерах с агентом. Маршрута не было — обработчик отвечал
+		// «not found» (1.0.66)
+		a.apiClientMessage(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "hosts" && seg[2] == "agent" && m == "POST":
 		a.apiHostAgent(w, r, seg[1])
 	case p == "check" && m == "POST":

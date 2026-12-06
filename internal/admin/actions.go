@@ -386,6 +386,11 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 		}
 		arg = fmt.Sprintf("%d|%s", timeout, text) // the normalized form in the journal
 	}
+	if action == "update-agent" {
+		// агент перезапустится для установки новой версии: пауза тревоги
+		// «агент не выходит на связь» до его следующего отчёта (grace.go, 1.0.66)
+		rec.UpdateGrace = time.Now().Add(updateGraceMax)
+	}
 	if strings.HasPrefix(action, "wu-") {
 		if err := wuCheckArg(rec, action, arg); err != nil {
 			return nil, nil, err

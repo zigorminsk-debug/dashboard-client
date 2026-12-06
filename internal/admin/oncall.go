@@ -312,6 +312,9 @@ func (a *App) escWanted(al *Alert, s Settings) bool {
 
 // escalateLocked advances the escalation of one alert (a.mu held).
 func (a *App) escalateLocked(al *Alert, now time.Time) {
+	if a.notificationsMutedLocked(now, al.Key) {
+		return // пауза сигналов после обновления (grace.go, 1.0.66)
+	}
 	s := a.data.Settings
 	if !a.escWanted(al, s) {
 		return

@@ -14,13 +14,17 @@ import (
 
 // AgentRec is a client server running NetMonitor Agent.
 type AgentRec struct {
-	ID            string         `json:"id"`
-	Hostname      string         `json:"hostname"`
-	ClientID      string         `json:"clientId"`
-	ViaGlobalKey  bool           `json:"viaGlobalKey"`
-	RemoteAddr    string         `json:"remoteAddr"`
-	FirstSeen     time.Time      `json:"firstSeen"`
-	LastSeen      time.Time      `json:"lastSeen"`
+	ID           string    `json:"id"`
+	Hostname     string    `json:"hostname"`
+	ClientID     string    `json:"clientId"`
+	ViaGlobalKey bool      `json:"viaGlobalKey"`
+	RemoteAddr   string    `json:"remoteAddr"`
+	FirstSeen    time.Time `json:"firstSeen"`
+	LastSeen     time.Time `json:"lastSeen"`
+	// UpdateGrace: пауза тревоги «агент не выходит на связь» после команды
+	// «⬆ Обновить» (grace.go, 1.0.66): агент перезапускается для установки
+	// новой версии — не тревожим до его следующего отчёта (≤ 5 мин).
+	UpdateGrace   time.Time      `json:"-"`
 	LastEventTime time.Time      `json:"lastEventTime"`
 	RuleEventTime time.Time      `json:"ruleEventTime,omitempty"` // cursor of the important-event rules
 	Report        *report.Report `json:"report"`
@@ -228,6 +232,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	rec.Hostname = host
 	rec.RemoteAddr = remote
 	rec.LastSeen = now
+	rec.UpdateGrace = time.Time{} // агент на связи — пауза «обновляется» больше не нужна
 	if r.Partial && rec.Report != nil {
 		keepHeavy(r, rec.Report)
 	}
@@ -632,6 +637,9 @@ func (a *App) checkAgentsOfflineLocked() {
 			continue
 		}
 		if time.Since(rec.LastSeen) > limit && !wuRebooting(rec, time.Now()) {
+			if rec.UpdateGrace.After(time.Now()) {
+				continue // агент обновляется по команде «⬆ Обновить» (grace.go, 1.0.66)
+			}
 			why := "Сервер выключен, завис или пропала связь."
 			if rec.Report != nil && rec.Report.Partial {
 				// only the quick report of `check` / the installer arrived:
