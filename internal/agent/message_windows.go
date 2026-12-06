@@ -13,11 +13,32 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
-// MsgTitle is the title of the message box.
+// MsgTitle is the fallback title of the message box; clientTitle() (1.0.67)
+// prepends the client / server name when it is known.
 const MsgTitle = "NetMonitor"
+
+// msgClient: имя клиента/сервера из ответа NetMonitor (Reply.Client) —
+// заголовок окна сообщения «Сообщение администратора · <клиент>».
+var msgClient = ""
+
+// SetMsgClient tells the message box who the administrator speaks for
+// (the client name from the reply, 1.0.67).
+func SetMsgClient(name string) { msgClient = strings.TrimSpace(name) }
+
+// msgTitle returns the window title: «Сообщение администратора» + the
+// client / server name, когда он известен (просьба владельца: окно должно
+// приходить от администратора, а не от «NetMonitor»).
+func msgTitle() string {
+	if msgClient != "" {
+		return "Сообщение администратора · " + msgClient
+	}
+	return "Сообщение администратора"
+}
 
 // messageToUsers shows the text in every interactive session (console, RDP;
 // disconnected sessions included — the user sees it after reconnecting).
+// The title of the box is «Сообщение администратора» (1.0.67): пользователи
+// видят, кто говорит с ними, а не «NetMonitor» (просьба владельца).
 func messageToUsers(arg string) (string, error) {
 	timeout, text, err := parseMsgArg(arg)
 	if err != nil {
@@ -34,7 +55,7 @@ func messageToUsers(arg string) (string, error) {
 		default:
 			continue
 		}
-		if err := winapi.SendMessage(s.ID, MsgTitle, text, timeout); err != nil {
+		if err := winapi.SendMessage(s.ID, msgTitle(), text, timeout); err != nil {
 			errs = append(errs, s.User+": "+err.Error())
 			continue
 		}

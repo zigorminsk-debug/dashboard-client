@@ -3207,7 +3207,7 @@ const msgArg = (sec, text) => sec + '|' + text;
 // page) — the text, the auto-close time; the result comes with the command.
 function msgModal(agent, onDone) {
   modal(`<h2>💬 Сообщение пользователям «${esc(agent.hostname || '')}»</h2>
-    <p class="small muted">Появится окно с текстом в каждом сеансе вошедшего пользователя — за компьютером и в RDP. Выполняет только показ текста, ничего не запускает.</p>
+    <p class="small muted">Появится окно «Сообщение администратора» с текстом в каждом сеансе вошедшего пользователя — за компьютером и в RDP. Только серверы: на компьютерах пользователей плашки не показываются (1.0.67). Выполняет только показ текста, ничего не запускает.</p>
     <label class="f"><span>Текст сообщения (до 1000 знаков)</span><textarea id="mm-text" rows="4" maxlength="1000" placeholder="Например: В 18:00 сервер будет перезагружен. Сохраните документы."></textarea></label>
     <label class="f"><span>Закрыть само</span><select id="mm-time"><option value="300">через 5 минут</option><option value="60">через 1 минуту</option><option value="1800">через 30 минут</option><option value="0">только кнопкой «ОК»</option></select></label>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="mm-no">Отмена</button><button class="btn primary" id="mm-ok">Показать</button></div>`);
@@ -3250,7 +3250,7 @@ async function updateAllAgents() {
 // client card): one text — the server queues the command for every agent.
 function msgModalClient(c) {
   modal(`<h2>💬 Сообщение пользователям «${esc(c.name)}»</h2>
-    <p class="small muted">Появится окно с текстом на всех компьютерах клиента, где установлен агент, — в каждом сеансе вошедшего пользователя. Показывается только текст, ничего не запускается.</p>
+    <p class="small muted">Появится окно «Сообщение администратора» с текстом на серверах клиента, где установлен агент, — в каждом сеансе вошедшего пользователя (1.0.67: на компьютеры пользователей плашки не выводятся). Показывается только текст, ничего не запускается.</p>
     <label class="f"><span>Текст сообщения (до 1000 знаков)</span><textarea id="mm-text" rows="4" maxlength="1000" placeholder="Например: Сегодня в 19:00 будет отключён интернет на 10 минут."></textarea></label>
     <label class="f"><span>Закрыть само</span><select id="mm-time"><option value="300">через 5 минут</option><option value="60">через 1 минуту</option><option value="1800">через 30 минут</option><option value="0">только кнопкой «ОК»</option></select></label>
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="mm-no">Отмена</button><button class="btn primary" id="mm-ok">Показать</button></div>`);
@@ -3361,7 +3361,7 @@ function agentExtras(a, r, verdicts) {
         ${r.rdp && !r.rdp.nla ? `<button class="btn sm" data-cmd="rdp-nla-on" title="Включить проверку учётных данных на уровне сети (NLA) в RDP: подбор пароля станет невозможен до входа. Старые клиенты (Windows XP/7 без обновлений) подключаться не смогут">🔑 Включить NLA в RDP</button>` : ''}
         ${r.antivirus && r.antivirus.name && (!r.antivirus.enabled || !r.antivirus.realTime) ? `<button class="btn sm" data-cmd="av-on" title="Включить защиту Microsoft Defender в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $false); если служба остановлена — запустить. Откажет, если защитой управляет политика или другой антивирус">🛡 Включить защиту</button>` : ''}
         ${r.antivirus && r.antivirus.name ? `<button class="btn sm" data-cmd="av-update" title="Обновить базы Microsoft Defender (Update-MpSignature), обычно 1–2 минуты">⬇ Обновить базы</button><button class="btn sm" data-cmd="av-scan" title="Запустить быструю проверку Microsoft Defender — в фоне, отчёт агента не задерживается">🔍 Быстрая проверка</button>` : ''}
-        ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>` : ''}
+        ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP). Только серверы — на ПК пользователей плашки не выводятся (1.0.67)">💬 Сообщение пользователям</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
