@@ -12,8 +12,8 @@ package winapi
 
 import (
 	"errors"
-	"unicode/utf16"
 	"syscall"
+	"unicode/utf16"
 	"unsafe"
 )
 
