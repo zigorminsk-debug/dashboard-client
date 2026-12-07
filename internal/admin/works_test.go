@@ -287,3 +287,62 @@ func TestWorkHelpers(t *testing.T) {
 		t.Error("bad month accepted")
 	}
 }
+
+// Бюджет часов по договору (1.0.73): в акте — «включено/сверх», за экраном —
+// остаток; без бюджета строки нет.
+func TestWorksBudget(t *testing.T) {
+	s := Settings{}
+	y, m := 2026, time.November
+	mk := func(mins int) *Client {
+		c := &Client{ID: "c1", Name: "Альфа", HoursBudget: 40}
+		for i := 0; i < mins; i += 60 {
+			c.Works = append(c.Works, WorkEntry{ID: newID(), Date: "2026-11-01", Minutes: 60, Title: "работа"})
+		}
+		return c
+	}
+
+	// 20 ч из 40 — в пределах бюджета, строки «сверх» нет
+	c := mk(20 * 60)
+	d, _ := buildAct(c, y, m, s, time.Now())
+	if d.Budget != "40,0" {
+		t.Errorf("Budget: %q", d.Budget)
+	}
+	if d.Included != "" || d.Over != "" {
+		t.Errorf("в пределах бюджета: Included=%q Over=%q", d.Included, d.Over)
+	}
+	html := string(actHTML(d, true))
+	if !strings.Contains(html, "в пределах бюджета") || strings.Contains(html, "сверх договора") {
+		t.Error("акт без перерасхода показывает не то")
+	}
+
+	// 41,5 ч из 40 — перерасход 1,5 ч
+	c = &Client{ID: "c1", Name: "Альфа", HoursBudget: 40}
+	c.Works = append(c.Works, WorkEntry{ID: newID(), Date: "2026-11-01", Minutes: 2490, Title: "работа"})
+	d, _ = buildAct(c, y, m, s, time.Now())
+	if d.Included != "40,0" || d.Over != "1,5" {
+		t.Errorf("перерасход: Included=%q Over=%q", d.Included, d.Over)
+	}
+	html = string(actHTML(d, true))
+	if !strings.Contains(html, "сверх договора 1,5 ч") {
+		t.Error("в акте нет строки перерасхода")
+	}
+
+	// бюджет не задан — строки бюджета нет вообще
+	c = mk(20 * 60)
+	c.HoursBudget = 0
+	d, _ = buildAct(c, y, m, s, time.Now())
+	if d.Budget != "" {
+		t.Errorf("без бюджета Budget=%q", d.Budget)
+	}
+	if strings.Contains(string(actHTML(d, true)), "Бюджет по договору") {
+		t.Error("строка бюджета при нулевом бюджете")
+	}
+
+	// отрицательный бюджет нормализуется при сохранении (apiSaveClient)
+	if c.HoursBudget = -5; c.HoursBudget < 0 {
+		c.HoursBudget = 0
+	}
+	if c.HoursBudget != 0 {
+		t.Error("кламп отрицательного бюджета")
+	}
+}

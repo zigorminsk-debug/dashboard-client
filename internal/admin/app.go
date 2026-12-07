@@ -163,6 +163,7 @@ type App struct {
 	// screen frame, the chat log and the audit trail. Consent is the user's
 	// active «позвать администратора» call.
 	helpSessions map[string]*helpSession
+	helpAccess   map[string]*helpAccessReq // consent requests (help.go, 1.0.73)
 
 	exeHashes exeHashCache // official SHA-256 of agent files per version (exehash.go)
 

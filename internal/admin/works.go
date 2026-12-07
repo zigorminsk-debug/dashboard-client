@@ -283,6 +283,11 @@ type actData struct {
 	Rate                                                            string
 	Total                                                           string
 	NoRate                                                          bool
+	// Бюджет часов по договору (1.0.73): Hours — «40», Included — «35,5»
+	// (выполнено в пределах бюджета), Over — «1» (сверх бюджета) или пусто.
+	Budget   string
+	Included string
+	Over     string
 }
 
 var actTmpl = template.Must(template.New("act").Parse(`<!doctype html>
@@ -321,6 +326,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.num{text-a
 <tr class="sum"><td colspan="3">Итого за {{.MonthName}}</td><td class="num">{{.Hours}}</td></tr></table>
 <p class="total">Выполнено работ: {{.Count}}. Затрачено времени: {{.HoursHuman}}{{if .Rate}} ({{.Hours}} ч × {{.Rate}} руб./ч){{end}}.</p>
 {{if .Rate}}<p class="total">Итого к оплате: <b>{{.Total}} руб.</b></p>{{else}}<p class="total">Итого к оплате: <b>{{.Hours}} ч</b> работы{{if .NoRate}} (стоимость — по условиям договора){{end}}.</p>{{end}}
+{{if .Budget}}<p class="total">Бюджет по договору: <b>{{.Budget}} ч</b> в месяц. Выполнено {{.Hours}} ч{{if .Over}} — <b>включено {{.Included}} ч, сверх договора {{.Over}} ч</b> (сверх — по ставке или условиям договора){{else}} — в пределах бюджета{{end}}.</p>{{end}}
 <div class="signs"><div>Исполнитель<br><br>_________________ / ______________________<div class="muted small">подпись, Ф.И.О.</div></div>
 <div>Заказчик<br><br>_________________ / ______________________<div class="muted small">подпись, Ф.И.О.</div></div></div>
 <p class="note">Акт сформирован в NetMonitor по журналу работ за период. {{.Version}}</p>
@@ -355,6 +361,13 @@ func buildAct(c *Client, y int, m time.Month, s Settings, now time.Time) (*actDa
 		d.Total = fmtMoney(float64(total) / 60 * c.Rate)
 	} else {
 		d.NoRate = true
+	}
+	if c.HoursBudget > 0 {
+		d.Budget = strings.Replace(fmt.Sprintf("%.1f", c.HoursBudget), ".", ",", 1)
+		if used := float64(total) / 60; used > c.HoursBudget {
+			d.Included = strings.Replace(fmt.Sprintf("%.1f", c.HoursBudget), ".", ",", 1)
+			d.Over = fmtHoursDec(total - int(c.HoursBudget*60))
+		}
 	}
 	for _, ww := range works {
 		src := workSourceNames[ww.Source]

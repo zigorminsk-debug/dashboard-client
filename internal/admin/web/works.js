@@ -30,6 +30,16 @@ function worksTab(c, editable) {
   const total = works.reduce((s, w) => s + (+w.minutes || 0), 0);
   const rate = +c.rate || 0;
   const money = rate ? ` · <b>${wkMoney(total / 60 * rate)} руб.</b> по ставке ${wkMoney(rate)} руб./ч` : '';
+  // бюджет часов по договору (1.0.73): остаток, приближение к лимиту и перерасход
+  const budget = +c.hoursBudget || 0;
+  let budgetHtml = '';
+  if (budget > 0) {
+    const dec = v => v.toFixed(1).replace('.', ',');
+    const used = total / 60, left = budget - used, pct = Math.round(used / budget * 100);
+    const cls = used > budget ? 'err' : used >= budget * 0.8 ? 'warn' : '';
+    const tail = left >= 0 ? `осталось <b>${wkHours(Math.max(0, Math.round(left * 60)))}</b>` : `перерасход <b style="color:var(--err)">+${wkHours(Math.round(-left * 60))}</b> сверх договора`;
+    budgetHtml = ` · <span class="badge ${cls}" title="Часов в месяц по договору — поле в «Редактировании» клиента. Свыше 80% — предупреждение, перерасход — красный.">бюджет: ${dec(Math.min(used, budget))} из ${dec(budget)} ч (${pct}%) · ${tail}</span>`;
+  }
   let rows = works.map(w => `<tr>
     <td class="mono">${wkDate(w.date)}</td>
     <td>${esc(w.title).replace(/\n/g, '<br>')}</td>
@@ -43,7 +53,7 @@ function worksTab(c, editable) {
       <span class="mono">${iso}</span>
       <button class="btn sm" data-wk-month="${wkNext(iso)}" title="Следующий месяц">›</button></div>
     <div class="row" style="margin:10px 0 4px">
-      <span class="small">Работ: <b>${works.length}</b> · времени: <b>${wkHours(total)}</b>${money}</span>
+      <span class="small">Работ: <b>${works.length}</b> · времени: <b>${wkHours(total)}</b>${money}${budgetHtml}</span>
       <span class="grow"></span>
       ${editable ? `<button class="btn sm primary" id="wk-add">＋ Добавить работу</button>` : ''}
       <button class="btn sm" id="wk-act" title="Печатный «Акт выполненных работ» за выбранный месяц (Печать / сохранить в PDF, отправить по почте)">🧾 Акт за месяц</button></div>

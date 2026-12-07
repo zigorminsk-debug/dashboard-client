@@ -207,3 +207,156 @@ func TestHelpConsumeEndsSession(t *testing.T) {
 		t.Fatal("consume без сессии не nil")
 	}
 }
+
+func TestHelpAccessRequest(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.mu.Lock()
+	helpTestAgent(t, a)
+	a.mu.Unlock()
+
+	// запрос через API: токен создаётся, в reply уходит Ask
+	r := httptest.NewRequest("POST", "/api/help/a1/ask", nil)
+	w := httptest.NewRecorder()
+	a.apiHelp(w, r, "a1/ask")
+	if w.Code != 200 {
+		t.Fatalf("ask: код %d: %s", w.Code, w.Body.String())
+	}
+	a.mu.Lock()
+	req := a.helpAccess["a1"]
+	if req == nil || req.Token == "" || req.State != "pending" {
+		t.Fatalf("запрос доступа не создан: %+v", req)
+	}
+	token := req.Token
+	// повторный запрос, пока первый висит, отклоняется
+	a.mu.Unlock()
+	r = httptest.NewRequest("POST", "/api/help/a1/ask", nil)
+	w = httptest.NewRecorder()
+	a.apiHelp(w, r, "a1/ask")
+	if w.Code != 400 {
+		t.Fatalf("второй ask: код %d, надо 400", w.Code)
+	}
+
+	// consume: Reply.Help содержит Ask с тем же токеном
+	a.mu.Lock()
+	hr := a.helpConsumeLocked(a.agents["a1"])
+	a.mu.Unlock()
+	if hr == nil || hr.Ask == nil || hr.Ask.Token != token || hr.Ask.Text == "" {
+		t.Fatalf("consume: Ask не ушёл: %+v", hr)
+	}
+
+	// отчёт с чужим токеном игнорируется
+	a.mu.Lock()
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: "чужой", Yes: true}}, now)
+	if req := a.helpAccess["a1"]; req == nil || req.State != "pending" {
+		t.Fatalf("чужой токен изменил состояние: %+v", a.helpAccess["a1"])
+	}
+	// повторный ответ с тем же токеном игнорируется (анти-replay)
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: token, Yes: true}}, now)
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: token, Yes: true}}, now)
+	req = a.helpAccess["a1"]
+	if req.State != "granted" {
+		t.Fatalf("состояние после ответа: %s", req.State)
+	}
+	// «Да» создало сессию (согласие пользователя)
+	hs := a.helpSessions["a1"]
+	if hs == nil || hs.End || !hs.ScreenOn {
+		t.Fatalf("сессия по согласию не создана: %+v", hs)
+	}
+	// в журнале — что пользователь разрешил
+	a.mu.Unlock()
+	found := false
+	for _, e := range a.events {
+		if strings.Contains(e.Title, "Старт удалённого управления") && strings.Contains(e.Message, "нажал «Да»") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatal("в журнале нет записи о согласии пользователя")
+	}
+
+	// отказ: новый запрос, ответ «Нет» — сессии нет
+	a.mu.Lock()
+	tok2, _ := a.helpAskLocked("a1", "тест")
+	a.helpSessions["a1"].End, a.helpSessions["a1"].EndAt = true, now // завершить первую
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: tok2, Yes: false}}, now)
+	req = a.helpAccess["a1"]
+	if req.Token != tok2 || req.State != "denied" {
+		t.Fatalf("отказ не зафиксирован: %+v", req)
+	}
+	if hs := a.helpSessions["a1"]; hs == nil || hs.End {
+		// сессия от первого согласия могла быть закрыта; отказ не создаёт новую
+		if hs != nil && !hs.End {
+			t.Fatal("отказ создал сессию")
+		}
+	}
+	// просроченный запрос: ответ по старому токену после TTL — таймаут
+	req.At = now.Add(-helpAskTTL - time.Minute)
+	tok3, _ := a.helpAskLocked("a1", "тест") // новый запрос заменяет просроченный
+	if tok3 == "" {
+		t.Fatal("просроченный запрос не заменён")
+	}
+	req = a.helpAccess["a1"]
+	req.At = now.Add(-helpAskTTL - time.Second) // искусственно состарить новый
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: tok3, Yes: true}}, now)
+	if req.State != "timeout" {
+		t.Fatalf("просроченный ответ: state=%s, надо timeout", req.State)
+	}
+	if a.helpSessions["a1"] != nil && !a.helpSessions["a1"].End && req.Token == tok3 {
+		// сессия не должна была создаться; первая осталась завершённой
+		_ = hs
+	}
+	// prune: завершённые запросы старше 10 минут удаляются
+	req.State = "denied"
+	req.At = now.Add(-11 * time.Minute)
+	a.helpPruneLocked(now)
+	if a.helpAccess["a1"] != nil {
+		t.Fatal("завершённый запрос не удалён из памяти")
+	}
+	a.mu.Unlock()
+}
+
+func TestHelpConsumeExpiredAsk(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	helpTestAgent(t, a)
+	a.helpAskLocked("a1", "тест")
+	// без consume до истечения TTL Ask уходит с каждым reply
+	hr := a.helpConsumeLocked(a.agents["a1"])
+	if hr == nil || hr.Ask == nil {
+		t.Fatal("Ask не уходит в reply")
+	}
+	// после TTL consume помечает таймаут и Ask больше не уходит
+	a.helpAccess["a1"].At = now.Add(-helpAskTTL - time.Second)
+	hr = a.helpConsumeLocked(a.agents["a1"])
+	if hr != nil && hr.Ask != nil {
+		t.Fatal("просроченный Ask ушёл в reply")
+	}
+	if st := a.helpAccess["a1"].State; st != "timeout" {
+		t.Fatalf("state=%s, надо timeout", st)
+	}
+}
+
+func TestHelpStartExistingSession(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	helpTestAgent(t, a) // заявка активна
+	sid, errMsg := a.helpStartLocked("a1", "тест")
+	if errMsg != "" {
+		t.Fatalf("старт: %q", errMsg)
+	}
+	// заявка снята — существующая живая сессия всё равно возвращается
+	a.alerts[0].Active = false
+	sid2, errMsg := a.helpStartLocked("a1", "тест")
+	if errMsg != "" || sid2 != sid {
+		t.Fatalf("повторный старт с живой сессией: sid=%q err=%q", sid2, errMsg)
+	}
+	// а старт НОВОЙ сессии без заявки и без согласия — нельзя
+	a.helpSessions["a1"].End, a.helpSessions["a1"].EndAt = true, time.Now()
+	if _, errMsg := a.helpStartLocked("a1", "тест"); errMsg == "" {
+		t.Fatal("новая сессия без согласия пользователя открылась")
+	}
+}

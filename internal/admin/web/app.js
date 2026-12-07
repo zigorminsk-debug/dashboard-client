@@ -213,6 +213,7 @@ function closeModal() { $('#modal').classList.add('hidden'); $('.modal-box').cla
 const UI_ACTIONS = {
   close: () => closeModal(),
   radar: () => { if (typeof Radar !== 'undefined') Radar.show(); }, // radar.js: const Radar
+  board: () => { if (typeof Board !== 'undefined') Board.show(); }, // board.js: const Board
   oncall: () => { location.hash = '#/oncall'; },
   focard: () => setTimeout(() => { const c = $('#fo-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 300),
   cucard: () => { if (location.hash === '#/security/console') { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); } else location.hash = '#/security/console'; },
@@ -399,6 +400,7 @@ views.dash = {
         </div>
         <select id="dsort" style="width:auto" title="Порядок карточек">${[['state', 'Сначала проблемы'], ['name', 'По названию'], ['prio', 'По приоритету'], ['probs', 'По числу проблем']].map(([v, t]) => `<option value="${v}" ${(S.dsort || 'state') === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
         <button class="btn radar-btn" data-ui="radar" title="Радар на весь экран: основные серверы клиентов, цвет — проблемы за сервером, наведите мышь — список проблем (клавиша R)">◎ Радар</button>
+        <button class="btn" data-ui="board" title="Табло на весь экран: плитки клиентов цветом состояния — повесить на телевизор в офисе (клавиша B)">▤ Табло</button>
         <button class="btn" id="chk-all" title="Проверить все узлы сейчас">⟳ Проверить</button>
         <a class="btn primary" href="#/new">＋ Клиент</a>
       </div><div id="live"></div>`);
@@ -1705,7 +1707,7 @@ views.edit = {
           <label class="f"><span>Приоритет</span><select data-k="priority">${[['normal', 'Обычный'], ['high', 'Высокий'], ['vip', 'VIP']].map(([v, t]) => `<option value="${v}" ${c.priority === v ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
           ${f('address', 'Адрес', 'г. Минск, ул. ..., офис ...')}${f('workHours', 'Режим работы', 'пн-пт 9:00-18:00')}${f('tags', 'Теги', 'бухгалтерия, 1С')}
           ${f('contract', 'Договор обслуживания', '№ 12/2025 от ...')}${f('sla', 'SLA / время реакции', '2 часа')}${f('externalIp', 'Внешний IP офиса')}
-          ${f('rate', 'Ставка за час (для акта, необязательно)', '35', 'number')}</div>
+          ${f('rate', 'Ставка за час (для акта, необязательно)', '35', 'number')}${f('hoursBudget', 'Часов в месяц по договору (для «Учёта времени», необязательно)', '40', 'number')}</div>
       </div>
       <div class="card section"><h2>Контактные лица</h2><div id="contacts"></div><button class="btn sm" id="add-contact">＋ Контакт</button></div>
       <div class="card section"><h2>Узлы для мониторинга (серверы, роутеры…)</h2>
@@ -2045,6 +2047,7 @@ views.agent = {
     $('main').scrollTop = sc;
     bindAlerts('#view');
     bindAgentCommands(a);
+    if ($('#ag-ask')) $('#ag-ask').onclick = () => helpAskModal(a.id, a.hostname); // 1.0.73: доступ по запросу
     bindHV(a, () => this.refresh());
     const wm = () => watchModal(a, d, () => this.refresh());
     if ($('#ag-watch')) $('#ag-watch').onclick = wm;
@@ -3325,6 +3328,45 @@ function msgModalClient(c) {
     } catch (e) { $('#mm-ok').disabled = false; toast(e.message, 'err'); }
   };
 }
+// helpAskModal: запрос согласия пользователя на удалённое управление (1.0.73).
+// Администратор не ждёт заявки «Позвать администратора»: на экране пользователя
+// появляется окно «Разрешить?» (Да/Нет, 2 минуты); «Да» открывает панель
+// управления, «Нет»/таймаут — отказ, запросить можно снова.
+async function helpAskModal(agentId, name) {
+  if (HELP) { toast('Уже открыта панель удалённого управления — закройте её сначала', 'warn'); return; }
+  let token = '';
+  try {
+    const r = await api('POST', `help/${encodeURIComponent(agentId)}/ask`, {});
+    token = r.token || '';
+  } catch (e) { toast(e.message, 'err'); return; }
+  modal(`<h2>🔓 Запрос доступа: <span class="mono">${esc(name)}</span></h2>
+    <p class="small muted">На экране пользователя (за компьютером и в RDP) появится окно «Разрешить?» с кнопками «Да» и «Нет», закроется само через 2 минуты. Пока пользователь не ответил, экран и управление недоступны.</p>
+    <p id="ha-state" class="small">⏳ Ожидание ответа пользователя…</p>
+    <div class="row" style="justify-content:flex-end"><button class="btn" id="ha-close">Отмена</button></div>`);
+  $('#ha-close').onclick = closeModal;
+  const t0 = Date.now();
+  const timer = setInterval(async () => {
+    if ($('#modal').classList.contains('hidden') || !token) { clearInterval(timer); return; }
+    if (Date.now() - t0 > 170000) { clearInterval(timer); return; } // сервер сам закроет запрос
+    let st;
+    try { st = await api('GET', `help/${encodeURIComponent(agentId)}/access`); } catch (e) { return; }
+    if (!st || st.token !== token) return;
+    if (st.state === 'granted') {
+      clearInterval(timer);
+      closeModal();
+      toast('Пользователь разрешил доступ — открываю управление', 'ok');
+      helpStart(agentId);
+    } else if (st.state === 'denied') {
+      clearInterval(timer);
+      $('#ha-state').innerHTML = '<b style="color:var(--err)">Пользователь отказал в доступе.</b> Окно закрыто; запросить снова можно в любой момент кнопкой «🔓 Запросить доступ».';
+      $('#ha-close').textContent = 'Закрыть';
+    } else if (st.state === 'timeout') {
+      clearInterval(timer);
+      $('#ha-state').innerHTML = '<b>Нет ответа за 2 минуты</b> — пользователь не нажал кнопку (ушёл от компьютера или не увидел окно). Можно запросить снова.';
+      $('#ha-close').textContent = 'Закрыть';
+    }
+  }, 2000);
+}
 // helpStart: открыть панель удалённого управления компьютером из заявки
 // «Help me please» (1.0.67). Подключается к экрану, даёт мышь/клавиатуру,
 // терминал и чат — всё по существующему защищённому каналу агента, как
@@ -3585,7 +3627,8 @@ function agentExtras(a, r, verdicts) {
         ${r.rdp && !r.rdp.nla ? `<button class="btn sm" data-cmd="rdp-nla-on" title="Включить проверку учётных данных на уровне сети (NLA) в RDP: подбор пароля станет невозможен до входа. Старые клиенты (Windows XP/7 без обновлений) подключаться не смогут">🔑 Включить NLA в RDP</button>` : ''}
         ${r.antivirus && r.antivirus.name && (!r.antivirus.enabled || !r.antivirus.realTime) ? `<button class="btn sm" data-cmd="av-on" title="Включить защиту Microsoft Defender в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $false); если служба остановлена — запустить. Откажет, если защитой управляет политика или другой антивирус">🛡 Включить защиту</button>` : ''}
         ${r.antivirus && r.antivirus.name ? `<button class="btn sm" data-cmd="av-update" title="Обновить базы Microsoft Defender (Update-MpSignature), обычно 1–2 минуты">⬇ Обновить базы</button><button class="btn sm" data-cmd="av-scan" title="Запустить быструю проверку Microsoft Defender — в фоне, отчёт агента не задерживается">🔍 Быстрая проверка</button>` : ''}
-        ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>` : ''}
+        ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>
+        <button class="btn sm primary" id="ag-ask" title="Запросить согласие пользователя на удалённое управление: на его экране появится окно «Разрешить?» (1.0.73). После «Да» откроется панель управления">🔓 Запросить доступ</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}

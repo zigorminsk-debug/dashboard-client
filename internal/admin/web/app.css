@@ -635,3 +635,34 @@ table td, table th, .metric b, .tile b, .hi-ag-tiles b, .num { font-variant-nume
   .bulkbar { flex-wrap: wrap; }
 }
 @media print { .menu-btn, .dirty-bar { display: none !important; } }
+
+/* ---------------------------------------------------------------- board
+   Табло (1.0.73): полноэкранные плитки клиентов для телевизора в офисе. */
+body.board-open { overflow: hidden; }
+#board { position: fixed; inset: 0; z-index: 70; background: var(--bg, #0f1620); color: var(--text); display: flex; flex-direction: column; padding: 18px 24px; }
+#board.hidden { display: none; }
+.bd-head { display: flex; align-items: baseline; gap: 18px; margin-bottom: 14px; }
+.bd-title { font-size: 20px; font-weight: 700; color: var(--text); display: flex; align-items: center; gap: 10px; }
+.bd-title img { width: 26px; height: 26px; }
+.bd-clock { font-size: 26px; font-weight: 600; color: var(--text); opacity: .9; }
+.bd-hint { margin-left: auto; font-size: 13px; color: var(--idle); }
+.bd-grid { flex: 1; display: grid; grid-template-columns: repeat(auto-fill, minmax(240px, 1fr)); gap: 14px; align-content: start; overflow: auto; }
+.bd-tile { border-radius: 14px; padding: 16px 18px; border: 2px solid var(--line); background: var(--card); cursor: pointer; min-height: 110px; }
+.bd-tile:hover { filter: brightness(1.08); }
+.bd-state { font-size: 13px; font-weight: 700; text-transform: uppercase; letter-spacing: .4px; margin-bottom: 6px; }
+.bd-name { font-size: 19px; font-weight: 700; line-height: 1.25; }
+.bd-nums { margin-top: 8px; font-size: 13px; color: var(--idle); }
+.bd-nums b { color: var(--text); }
+.bd-warn-num { color: var(--warn) !important; }
+.bd-vip { display: inline-block; margin-left: 8px; padding: 1px 7px; border-radius: 8px; background: var(--info); color: #fff; font-size: 11px; }
+.bd-empty { color: var(--idle); font-size: 18px; padding: 40px; text-align: center; }
+.bd-tile.err { border-color: var(--err); background: color-mix(in srgb, var(--err) 14%, var(--card)); }
+.bd-tile.err .bd-state { color: var(--err); }
+.bd-tile.work { border-color: var(--work, var(--warn)); background: color-mix(in srgb, var(--work, var(--warn)) 12%, var(--card)); }
+.bd-tile.work .bd-state { color: var(--work, var(--warn)); }
+.bd-tile.warn { border-color: var(--warn); background: color-mix(in srgb, var(--warn) 10%, var(--card)); }
+.bd-tile.warn .bd-state { color: var(--warn); }
+.bd-tile.ok { border-color: var(--ok); }
+.bd-tile.ok .bd-state { color: var(--ok); }
+.bd-tile.unknown .bd-state, .bd-tile.paused .bd-state { color: var(--idle); }
+.bd-tile.paused { opacity: .75; }

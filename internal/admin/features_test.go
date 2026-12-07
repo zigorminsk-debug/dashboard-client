@@ -635,7 +635,10 @@ func TestMonthlyReport(t *testing.T) {
 	h := &Host{ID: "h1", Name: "Сервер 1С", Kind: "server", Address: "10.0.0.2", Enabled: true}
 	a.data.Clients = []*Client{{ID: "c", Name: "Клиент <A>", Hosts: []*Host{h}}}
 	now := time.Now()
-	for i := 0; i < 100; i++ {
+	// ascending order (oldest first): History.Add ignores points «in the past»
+	// once a newer bucket exists, so a descending loop loses everything that
+	// falls before local midnight — the test broke right after 00:00.
+	for i := 99; i >= 0; i-- {
 		a.history.Add("host:h1:up", now.Add(-time.Duration(i)*time.Minute), map[bool]float64{true: 1, false: 0}[i != 5])
 	}
 	a.mu.Lock()

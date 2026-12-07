@@ -1256,6 +1256,9 @@ type HelpReport struct {
 	// Clipboard: the current clipboard text when the admin asked for it
 	// (HelpReply.ClipGet). Only set on a get request; cleared afterwards.
 	Clipboard string `json:"clipboard,omitempty"`
+	// Access: the user's answer to the consent question (HelpReply.Ask,
+	// 1.0.73). Sent once per token; Yes is true only on an explicit «Да».
+	Access *HelpAccess `json:"access,omitempty"`
 }
 
 // ChatMsg is one message of a remote support session chat.
@@ -1263,6 +1266,22 @@ type ChatMsg struct {
 	From string    `json:"from"` // "user" or "admin"
 	Text string    `json:"text"`
 	Time time.Time `json:"time"`
+}
+
+// HelpAsk is the administrator's request for the user's consent to remote
+// control (1.0.73): the agent shows a Yes/No box in the user session; the
+// answer comes back in HelpReport.Access. Token ties the answer to the
+// request — a stale or repeated answer does not grant anything.
+type HelpAsk struct {
+	Token string `json:"token"`
+	Text  string `json:"text,omitempty"`
+}
+
+// HelpAccess is the user's answer to HelpAsk: Yes is true only on an explicit
+// «Да»; a timeout or «Нет» is Yes=false.
+type HelpAccess struct {
+	Token string `json:"token"`
+	Yes   bool   `json:"yes"`
 }
 
 // HelpReply is the server→agent half of a remote support session
@@ -1281,7 +1300,7 @@ type HelpReply struct {
 	// TermID / TermInput: a terminal line the admin typed. The agent runs it
 	// and reports the output back in HelpReport.TermOut. Empty TermID with
 	// empty input ends the terminal.
-	TermID   string `json:"termId,omitempty"`
+	TermID    string `json:"termId,omitempty"`
 	TermInput string `json:"termIn,omitempty"`
 	// Chat: a message the admin sent to the user.
 	Chat string `json:"chat,omitempty"`
@@ -1291,6 +1310,11 @@ type HelpReply struct {
 	// ClipGet: the admin wants the remote clipboard text back — the agent
 	// reads it and returns it in HelpReport.Clipboard.
 	ClipGet bool `json:"clipGet,omitempty"`
+	// Ask: the administrator asks the user's consent to remote control
+	// (1.0.73) — the agent shows a Yes/No box in the user session and reports
+	// the answer in HelpReport.Access. The ask works without an active
+	// session (that is its purpose) and only once per token.
+	Ask *HelpAsk `json:"ask,omitempty"`
 	// End: the admin closed the session — the agent stops sending the screen
 	// and clears the local session state.
 	End bool `json:"end,omitempty"`

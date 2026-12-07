@@ -163,6 +163,7 @@ function hotkeysHelp() {
   modal(`<h2>⌨ Горячие клавиши</h2><table class="nosort"><tr><th>Клавиша</th><th>Что делает</th></tr>
     <tr><td><b>Ctrl+K</b> или <b>/</b></td><td>Поиск по всему: клиенты, узлы, серверы, IP, вошедшие пользователи, телефоны, тревоги, настройки</td></tr>
     <tr><td><b>A</b></td><td>Тревоги</td></tr><tr><td><b>O</b></td><td>Обзор</td></tr><tr><td><b>R</b></td><td>Радар на весь экран</td></tr>
+    <tr><td><b>B</b></td><td>Табло на весь экран (для телевизора в офисе)</td></tr>
     <tr><td><b>Esc</b></td><td>Закрыть окно</td></tr><tr><td><b>?</b></td><td>Эта подсказка</td></tr></table>
     <p class="small muted">Клавиши работают, когда курсор не в поле ввода; русская раскладка тоже подходит (Ф, Щ, К).</p>
     <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">Закрыть</button></div>`);
