@@ -3473,8 +3473,10 @@ let HELP = null; // active pane state { agentId, gen, sid, screenW, screenH, tim
 function frameStaleText(H) {
   if (!H || !H.screenOn) return '';
   const now = Date.now();
-  if (H.frameAt) return now - H.frameAt > 60000 ? 'кадры не приходят больше минуты — проверьте связь с компьютером' : '';
-  return now - H.started > 30000 ? 'кадры не приходят: агент старше 1.0.67 (обновите) или нет активного сеанса на компьютере' : '';
+  // коротко: подробная причина живёт в строке диагностики под экраном (#hp-diag),
+  // длинный текст в бейдже смял заголовок панели (1.0.83)
+  if (H.frameAt) return now - H.frameAt > 60000 ? 'кадры не приходят' : '';
+  return now - H.started > 30000 ? 'кадры не приходят' : '';
 }
 async function helpStart(agentId) {
   if (HELP) { toast('Уже открыта панель удалённого управления — закройте её сначала', 'warn'); return; }
@@ -3569,7 +3571,8 @@ async function helpStart(agentId) {
       // 1.0.82: диагностика воркера — «ничего не работает» теперь называет причину
       const dg = $('#hp-diag');
       if (dg) {
-        if (st.workerErr) { dg.textContent = '⚠ воркер: ' + st.workerErr; dg.style.color = 'var(--warn)'; }
+        if (st.worker === undefined) { dg.textContent = '⚠ сервер NetMonitor старше 1.0.82 — точной диагностики нет. Обновите сервер; причина обычно — нет активного сеанса на компьютере (подробно: журнал агента)'; dg.style.color = 'var(--warn)'; }
+        else if (st.workerErr) { dg.textContent = '⚠ воркер: ' + st.workerErr; dg.style.color = 'var(--warn)'; }
         else if (!st.worker) { dg.textContent = '⚠ воркер управления не отвечает — кадры не появятся (подробности в журнале агента)'; dg.style.color = 'var(--warn)'; }
         else { dg.textContent = `воркер: сеанс ${st.workerSid || '?'}${st.workerWho ? ' · ' + st.workerWho : ''}`; dg.style.color = ''; }
       }
