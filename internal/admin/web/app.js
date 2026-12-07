@@ -1587,7 +1587,7 @@ function alertHTML(a, opt) {
   const isCall = (a.key || '').startsWith('call:');
   const cag = isCall ? callAgent(a) : null; // агент заявки: свой или подобранный (1.0.77)
   const afix = alertFix(a);
-  return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}${isCall ? ' call' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
+  return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}${isCall ? ' call' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''} data-al="${esc(a.id)}">
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
     <div>${alIcon(a)}</div>
     <div class="grow"><div class="t">${esc(a.title)}</div><div class="small">${esc(a.message)}</div>
@@ -1595,7 +1595,7 @@ function alertHTML(a, opt) {
       <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${sn ? ' · <span class="badge work">⏰ отложено до ' + fmtTime(a.snoozeUntil) + '</span>' : a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
       ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
       ${help}
-      ${shotURL ? `<a class="call-shot" href="${esc(shotURL)}" target="_blank" rel="noopener" title="Открыть снимок экрана целиком"><img src="${esc(shotURL)}" loading="lazy" alt="Снимок экрана пользователя"></a>` : ''}
+      ${shotURL ? `<a class="call-shot" href="${esc(shotURL)}" target="_blank" rel="noopener" title="Открыть снимок экрана целиком"><img src="${esc(shotURL)}" loading="lazy" alt="Снимок экрана пользователя" style="${shotStyle(shotURL)}"></a>` : ''}
       ${a.diag ? diagSummary(a.diag, a.hostId) : ''}
       ${rb}
       ${afix ? `<div class="row" style="margin-top:6px">${afix}</div>` : ''}
@@ -4360,16 +4360,25 @@ function scrollInfo() {
   let best = null, bestTop = 0;
   // кандидаты кэшируются на одну отрисовку экрана: без кэша поиск блоков
   // на каждый кадр прокрутки подтормаживал скролл на больших экранах
-  if (!v.__scan || v.__scanVer !== S.viewVer) { v.__scanVer = S.viewVer; v.__scan = [...v.querySelectorAll('.card,.alert,.tile,table,h1,h2,.toolbar')]; }
+  if (!v.__scan || v.__scanVer !== S.viewVer) { v.__scanVer = S.viewVer; v.__scan = [...v.querySelectorAll('.card,.alert,.tile,.ccard,table,h1,h2,.toolbar')]; }
   v.__scan.forEach(el => {
     const t = el.getBoundingClientRect().top - vtop;
-    if (t <= y + 8 && t >= bestTop) { best = el; bestTop = t; }
+    // строго больше: при одинаковых top берём внешний блок (идёт раньше) —
+    // он устойчивее и для него есть якорь data-al / data-id
+    if (t <= y + 8 && (best === null || t > bestTop)) { best = el; bestTop = t; }
   });
   if (!best) return null;
-  return { key: openKey(best, v), pkey: best.parentElement ? openKey(best.parentElement, v) : null, off: y - bestTop };
+  // плашки тревог и карточки клиентов якорим по их id, а не по номеру в
+  // списке (1.0.79): новый сбой сверху или пересортировка не уводят возврат
+  // на чужую плашку
+  let key = openKey(best, v);
+  if (best.dataset && best.dataset.al) key = 'al:' + best.dataset.al;
+  else if (best.dataset && best.classList.contains('ccard') && best.dataset.id) key = 'cl:' + best.dataset.id;
+  return { key, pkey: best.parentElement ? openKey(best.parentElement, v) : null, off: y - bestTop };
 }
-function restoreAnchor() {
-  const m = $('main'), v = $('#view'), a = S.scrollAnchor;
+function restoreAnchor(a) {
+  const m = $('main'), v = $('#view');
+  a = a || S.scrollAnchor;
   if (!m || !v || !a || !a.key) return;
   const el = elemByKey(v, a.key) || (a.pkey ? elemByKey(v, a.pkey) : null);
   if (!el) return;
@@ -4381,10 +4390,29 @@ function restoreAnchor() {
   }
 }
 function elemByKey(root, key) {
+  // устойчивые якоря (1.0.79): плашка тревоги и карточка клиента ищутся по
+  // своему id — они переживают пересортировку списка
+  if (key.startsWith('al:')) return root.querySelector('.alert[data-al="' + CSS.escape(key.slice(3)) + '"]');
+  if (key.startsWith('cl:')) return root.querySelector('.ccard[data-id="' + CSS.escape(key.slice(3)) + '"]');
   let el = root;
   for (const i of (key || '').split('/')) { if (!key) return null; el = el.children[+i]; if (!el) return null; }
   return el;
 }
+// снимки экрана в заявках: запоминаем размер каждой картинки при первой
+// загрузке и резервируем место стилем aspect-ratio — при каждом обновлении
+// (innerHTML каждые 3 с) картинка больше не «прыгает», раздвигая список
+const SHOT_DIMS = {};
+function learnShotDims(url, img) { if (img && img.naturalWidth && img.naturalHeight) SHOT_DIMS[url] = { w: img.naturalWidth, h: img.naturalHeight }; }
+function shotStyle(url) {
+  const d = SHOT_DIMS[url]; if (!d) return '';
+  const ar = d.w / d.h, w = Math.round(Math.min(d.w, 240 * ar));
+  return `aspect-ratio:${ar.toFixed(3)};width:min(100%,${w}px)`;
+}
+// load у img не всплывает — ловим на захвате
+document.addEventListener('load', e => {
+  const t = e.target;
+  if (t && t.tagName === 'IMG' && t.parentElement && t.parentElement.classList.contains('call-shot')) learnShotDims(t.getAttribute('src'), t);
+}, true);
 function watchScroll() {
   const m = $('main'); if (!m || m.__sc) return; m.__sc = 1;
   let raf = 0;
@@ -4393,11 +4421,15 @@ function watchScroll() {
     raf = requestAnimationFrame(() => { raf = 0; if (!S.freezeScroll) S.scrollAnchor = scrollInfo(); });
   }, { passive: true });
 }
-// перерисовать текущий экран, сохранив место прокрутки и раскрытые списки
+// перерисовать текущий экран, сохранив место прокрутки и раскрытые списки.
+// Якорь читаем ДО перерисовки и возвращаем ПОСЛЕ каждой, включая периодические
+// (1.0.79): раньше возврат был только после полной перерисовки страницы
+// (setView), а списки, обновляющиеся через setHTML каждые 3 с, прыгали вверх.
 async function refreshKeep(view) {
+  const a0 = S.scrollAnchor;
   S.viewWritten = false;
   await view.refresh();
-  if (S.viewWritten && S.gen) restoreAnchor();
+  if (S.gen) restoreAnchor(a0);
 }
 async function poll() {
   if (polling) return;
