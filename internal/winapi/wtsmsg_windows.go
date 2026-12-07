@@ -23,7 +23,16 @@ const (
 	mbTopmost       = 0x00040000
 	sendMsgStyle    = mbIconWarning | mbSystemModal | mbSetForeground | mbTopmost
 
+	// The consent question (AskMessage, 1.0.73): Yes/No buttons.
+	mbYesNo     = 0x00000004
+	askMsgStyle = sendMsgStyle | mbYesNo
+
 	sendMsgMaxWchars = 1024 // the box reads only this much of the text
+
+	// MessageBox responses of WTSSendMessageW (bWait = TRUE).
+	idYes   = 6
+	idNo    = 7
+	idClose = 8
 )
 
 // SendMessage shows a message box in the user session sessionID. timeoutSec
@@ -46,6 +55,36 @@ func SendMessage(sessionID uint32, title, text string, timeoutSec int) error {
 		return errors.New("не удалось показать сообщение" + sendMsgErr(callErr))
 	}
 	return nil
+}
+
+// AskMessage shows a Yes/No box in the session of a logged-on user and waits
+// for the answer (the consent question of remote control, 1.0.73). yes is
+// true ONLY on an explicit «Да»; «Нет», closing the box or the timeout give
+// yes=false with answered=true or answered=false (timeout). The call blocks
+// until the user answers or the timeout expires — run it in a goroutine.
+func AskMessage(sessionID uint32, title, text string, timeoutSec int) (yes, answered bool, err error) {
+	if wtsapi32.Load() != nil {
+		return false, false, errors.New("wtsapi32.dll недоступна")
+	}
+	t := sendMsgString(title)
+	m := sendMsgString(text)
+	var resp uint32
+	r, _, callErr := procWTSSendMessageW.Call(0, uintptr(sessionID), // 0 = WTS_CURRENT_SERVER_HANDLE
+		uintptr(unsafe.Pointer(&t[0])), uintptr(len(t)*2),
+		uintptr(unsafe.Pointer(&m[0])), uintptr(len(m)*2),
+		uintptr(askMsgStyle), uintptr(timeout(timeoutSec)),
+		uintptr(unsafe.Pointer(&resp)), 1) // bWait = TRUE: wait for the answer
+	if r == 0 {
+		return false, false, errors.New("не удалось показать сообщение" + sendMsgErr(callErr))
+	}
+	switch resp {
+	case idYes:
+		return true, true, nil
+	case idNo, idClose:
+		return false, true, nil
+	}
+	// timeout: the box closed itself without an answer
+	return false, false, nil
 }
 
 // sendMsgString encodes a string for WTSSendMessageW: UTF-16, NUL-terminated,
@@ -78,4 +117,3 @@ func sendMsgErr(err error) string {
 	}
 	return ": " + err.Error()
 }
-

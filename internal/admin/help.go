@@ -31,8 +31,26 @@ const (
 	helpTermMax        = 2000             // terminal line cap (chars)
 	helpTermOutMax     = 8000             // terminal output cap (chars, mirrors agent)
 	helpClipMax        = 16000            // clipboard text cap (chars, mirrors agent)
+
+	helpAskTTL     = 150 * time.Second // consent request lifetime (the agent waits 120 s)
+	helpAskTextMax = 300               // consent question text cap (chars)
 )
 
+// helpAccessReq is one consent request (1.0.73): the administrator asks the
+// user for remote control — the agent shows a Yes/No box; the answer comes
+// with the next report. Consent for the session: an explicit «Да» creates the
+// session (the same consent as the «позвать администратора» call, just asked
+// by the administrator instead of the user).
+type helpAccessReq struct {
+	Token    string
+	AgentID  string
+	ClientID string
+	At       time.Time
+	State    string // pending, granted, denied, timeout
+}
+
+// helpFindCallLocked: the active «позвать администратора» alert for an agent.
+// The session can only start on an active call — that is the user's consent.
 // helpSession is one remote support session for an agent.
 type helpSession struct {
 	Sid       string
@@ -83,24 +101,26 @@ func (a *App) helpFindCallLocked(agentID string) *Alert {
 }
 
 // helpStartLocked creates a session for an agent with an active call.
-// Returns the session id, or an error string.
+// Returns the session id, or an error string. An existing live session is
+// returned as is — the connect button works for both consent paths (call and
+// access request).
 func (a *App) helpStartLocked(agentID, who string) (string, string) {
 	rec := a.agents[agentID]
 	if rec == nil {
 		return "", "агент не найден"
 	}
-	call := a.helpFindCallLocked(agentID)
-	if call == nil {
-		return "", "нет активной заявки «позвать администратора» на этом компьютере — пользователь должен сначала позвать администратора"
+	if hs := a.helpSessions[agentID]; hs != nil && !hs.End {
+		return hs.Sid, "" // already connected
 	}
 	if rec.Report == nil || !rec.Report.CommandsEnabled {
 		return "", "удалённое управление недоступно на этом сервере (нужен агент NetMonitor с TLS и разрешенные удалённые команды)"
 	}
+	call := a.helpFindCallLocked(agentID)
+	if call == nil {
+		return "", "нет активной заявки «позвать администратора» и нет согласия пользователя — отправьте «Запросить доступ» на странице агента"
+	}
 	if a.helpSessions == nil {
 		a.helpSessions = map[string]*helpSession{}
-	}
-	if _, ok := a.helpSessions[agentID]; ok {
-		return a.helpSessions[agentID].Sid, "" // already connected
 	}
 	sid := newID()
 	hs := &helpSession{
@@ -116,6 +136,89 @@ func (a *App) helpStartLocked(agentID, who string) (string, string) {
 	a.logLocked("info", rec.ClientID, "Старт удалённого управления: "+rec.Hostname,
 		"Администратор "+who+" подключился к экрану компьютера (сессия помощи, согласие пользователя дано заявкой).")
 	return sid, ""
+}
+
+// helpAskLocked creates a consent request: the administrator asks the user for
+// remote control. One pending request per agent; needs CommandsEnabled.
+func (a *App) helpAskLocked(agentID, who string) (string, string) {
+	rec := a.agents[agentID]
+	if rec == nil {
+		return "", "агент не найден"
+	}
+	if rec.Report == nil || !rec.Report.CommandsEnabled {
+		return "", "удалённое управление недоступно на этом сервере (нужен агент NetMonitor с TLS и разрешенные удалённые команды)"
+	}
+	if a.helpAccess == nil {
+		a.helpAccess = map[string]*helpAccessReq{}
+	}
+	if req := a.helpAccess[agentID]; req != nil && req.State == "pending" && time.Since(req.At) <= helpAskTTL {
+		return req.Token, "запрос уже отправлен — окно «Разрешить?» на экране пользователя, подождите ответа"
+	}
+	token := newID()
+	a.helpAccess[agentID] = &helpAccessReq{
+		Token:    token,
+		AgentID:  agentID,
+		ClientID: rec.ClientID,
+		At:       time.Now(),
+		State:    "pending",
+	}
+	a.logLocked("info", rec.ClientID, "Запрос доступа к компьютеру: "+rec.Hostname,
+		"Администратор "+who+" запросил удалённый доступ — на экране пользователя окно «Разрешить?» (2 минуты на ответ).")
+	return token, ""
+}
+
+// helpStartByConsentLocked creates a session with the user's explicit consent
+// from an access request (no «позвать администратора» call needed).
+func (a *App) helpStartByConsentLocked(rec *AgentRec, who string) string {
+	if rec == nil || rec.Report == nil || !rec.Report.CommandsEnabled {
+		return ""
+	}
+	if hs := a.helpSessions[rec.ID]; hs != nil && !hs.End {
+		return hs.Sid
+	}
+	if a.helpSessions == nil {
+		a.helpSessions = map[string]*helpSession{}
+	}
+	sid := newID()
+	a.helpSessions[rec.ID] = &helpSession{
+		Sid:          sid,
+		AgentID:      rec.ID,
+		ClientID:     rec.ClientID,
+		StartedBy:    who,
+		StartedAt:    time.Now(),
+		ScreenOn:     true,
+		LastActivity: time.Now(),
+	}
+	a.logLocked("info", rec.ClientID, "Старт удалённого управления: "+rec.Hostname,
+		"Пользователь нажал «Да» в окне запроса доступа — администратору открыт экран и управление (согласие дано с компьютера пользователя).")
+	return sid
+}
+
+// helpApplyAccessLocked applies the user's answer to a consent request. The
+// token must match the pending request: a stale, replayed or foreign answer
+// does nothing.
+func (a *App) helpApplyAccessLocked(rec *AgentRec, acc *report.HelpAccess, now time.Time) {
+	if acc == nil || rec == nil {
+		return
+	}
+	req := a.helpAccess[rec.ID]
+	if req == nil || req.State != "pending" || req.Token != acc.Token {
+		return // чужой/повторный/устаревший ответ
+	}
+	if now.Sub(req.At) > helpAskTTL {
+		req.State = "timeout"
+		a.logLocked("warning", req.ClientID, "Нет ответа на запрос доступа: "+rec.Hostname,
+			"Пользователь не ответил на окно «Разрешить?» за 2 минуты — запрос отменён. Администратор может запросить доступ снова.")
+		return
+	}
+	if acc.Yes {
+		req.State = "granted"
+		a.helpStartByConsentLocked(rec, "пользователь (запрос доступа)")
+		return
+	}
+	req.State = "denied"
+	a.logLocked("warning", req.ClientID, "Пользователь отказал в доступе: "+rec.Hostname,
+		"Пользователь нажал «Нет» в окне запроса доступа — удалённое управление не началось. Администратор может запросить снова, когда пользователь будет готов.")
 }
 
 // helpEndLocked ends a session (admin action). Returns false if none.
@@ -134,12 +237,33 @@ func (a *App) helpEndLocked(agentID, who string) bool {
 
 // helpConsumeLocked builds Reply.Help for an agent from its session's queued
 // control messages. It drains the inputs and the terminal line, and reports
-// End when the session is over. Returns nil when there is no session.
+// End when the session is over. A pending consent request is attached even
+// without a session (1.0.73) — the ask works before any session exists.
+// Returns nil when there is no session and no ask.
 func (a *App) helpConsumeLocked(rec *AgentRec) *report.HelpReply {
-	hs := a.helpSessions[rec.ID]
-	if hs == nil {
-		return nil
+	var hr *report.HelpReply
+	if hs := a.helpSessions[rec.ID]; hs != nil {
+		hr = a.helpConsumeSessionLocked(rec, hs)
 	}
+	// the consent request rides along (fresh pending only; a stale one is
+	// finalized once so the UI sees «нет ответа»)
+	if req := a.helpAccess[rec.ID]; req != nil && req.State == "pending" {
+		if time.Since(req.At) <= helpAskTTL {
+			if hr == nil {
+				hr = &report.HelpReply{}
+			}
+			hr.Ask = &report.HelpAsk{Token: req.Token, Text: "Администратор запрашивает доступ к вашему компьютеру. Разрешить?"}
+		} else {
+			req.State = "timeout"
+			a.logLocked("warning", req.ClientID, "Нет ответа на запрос доступа: "+rec.Hostname,
+				"Пользователь не ответил на окно «Разрешить?» за 2 минуты — запрос отменён. Администратор может запросить доступ снова.")
+		}
+	}
+	return hr
+}
+
+// helpConsumeSessionLocked builds the session part of Reply.Help.
+func (a *App) helpConsumeSessionLocked(rec *AgentRec, hs *helpSession) *report.HelpReply {
 	hr := &report.HelpReply{Sid: hs.Sid, ScreenOn: hs.ScreenOn, End: hs.End}
 	if len(hs.Inputs) > 0 {
 		hr.Inputs = hs.Inputs
@@ -173,7 +297,12 @@ func (a *App) helpConsumeLocked(rec *AgentRec) *report.HelpReply {
 
 // helpApplyReportLocked consumes Report.Help from an agent: the screen frame,
 // the abort, the chat and the terminal output. Updates the session state.
+// The consent answer (Access) is applied even when the session does not exist
+// — the answer arrives before the session is created.
 func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now time.Time) {
+	if hr.Access != nil {
+		a.helpApplyAccessLocked(rec, hr.Access, now)
+	}
 	hs := a.helpSessions[rec.ID]
 	if hs == nil {
 		return
@@ -466,6 +595,32 @@ func (a *App) apiHelp(w http.ResponseWriter, r *http.Request, sub string) {
 			}
 			writeJSON(w, map[string]bool{"ok": true})
 
+		case len(parts) == 2 && parts[1] == "ask" && r.Method == "POST":
+			// consent request: the user gets a Yes/No box on their screen
+			token, errMsg := a.helpAskLocked(agentID, who)
+			a.mu.Unlock()
+			if errMsg != "" {
+				writeErr(w, 400, errMsg)
+				return
+			}
+			writeJSON(w, map[string]string{"token": token})
+
+		case len(parts) == 2 && parts[1] == "access" && r.Method == "GET":
+			// the consent request state for the UI (polled)
+			var out map[string]interface{}
+			if req := a.helpAccess[agentID]; req != nil {
+				out = map[string]interface{}{"state": req.State, "token": req.Token, "at": req.At}
+				if hs := a.helpSessions[agentID]; hs != nil && req.State == "granted" {
+					out["sid"] = hs.Sid
+				}
+			}
+			a.mu.Unlock()
+			if out == nil {
+				writeErr(w, 404, "запросов доступа не было")
+				return
+			}
+			writeJSON(w, out)
+
 		default:
 			a.mu.Unlock()
 			writeErr(w, 404, "неизвестный путь сессии помощи")
@@ -487,13 +642,19 @@ func whoUser(r *http.Request) string {
 	return localAdminName()
 }
 
-// helpPruneLocked drops ended sessions past the grace period. Called from the
+// helpPruneLocked drops ended sessions past the grace period and finalized
+// consent requests (the UI may poll the answer for a while). Called from the
 // monitor loop. a.mu held.
 func (a *App) helpPruneLocked(now time.Time) {
 	for id, hs := range a.helpSessions {
 		if hs.End && !hs.ScreenOn && len(hs.Inputs) == 0 && hs.TermID == "" && hs.Chat == "" &&
 			!hs.EndAt.IsZero() && now.Sub(hs.EndAt) > helpEndGrace {
 			delete(a.helpSessions, id)
+		}
+	}
+	for id, req := range a.helpAccess {
+		if req.State != "pending" && now.Sub(req.At) > 10*time.Minute {
+			delete(a.helpAccess, id)
 		}
 	}
 }

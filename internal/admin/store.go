@@ -384,11 +384,14 @@ type Client struct {
 	// Deadlines: licences, contracts, warranties… with reminders (deadlines.go)
 	Deadlines []Deadline `json:"deadlines,omitempty"`
 	// Works: журнал работ для «Учёта времени» и акта (works.go, 1.0.49);
-	// Rate: ставка за час работ — если задана, в акте считается стоимость.
-	Works     []WorkEntry `json:"works,omitempty"`
-	Rate      float64     `json:"rate,omitempty"`
-	CreatedAt time.Time   `json:"createdAt"`
-	UpdatedAt time.Time   `json:"updatedAt"`
+	// Rate: ставка за час работ — если задана, в акте считается стоимость;
+	// HoursBudget: часов в месяц по договору (1.0.73) — вкладка «Учёт времени»
+	// показывает остаток и перерасход, в акте — строка «включено/сверх».
+	Works       []WorkEntry `json:"works,omitempty"`
+	Rate        float64     `json:"rate,omitempty"`
+	HoursBudget float64     `json:"hoursBudget,omitempty"`
+	CreatedAt   time.Time   `json:"createdAt"`
+	UpdatedAt   time.Time   `json:"updatedAt"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual

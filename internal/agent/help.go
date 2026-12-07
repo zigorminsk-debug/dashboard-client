@@ -18,6 +18,7 @@ package agent
 import (
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -26,12 +27,13 @@ import (
 )
 
 const (
-	helpScreenMaxW  = 1600          // screen frame width cap (matches assistJpeg)
-	helpTermOutMax  = 8000          // terminal output cap (chars)
-	helpTermTimeout = 30 * time.Second // terminal command timeout
+	helpScreenMaxW  = 1600                   // screen frame width cap (matches assistJpeg)
+	helpTermOutMax  = 8000                   // terminal output cap (chars)
+	helpTermTimeout = 30 * time.Second       // terminal command timeout
 	helpWorkerPoll  = 700 * time.Millisecond // worker poll interval
-	helpClipMax     = 16000 // clipboard text cap (chars)
-	helpWorkerDead  = 5 * time.Second // relaunch the worker when it is silent this long
+	helpClipMax     = 16000                  // clipboard text cap (chars)
+	helpWorkerDead  = 5 * time.Second        // relaunch the worker when it is silent this long
+	helpAskTextMax  = 300                    // consent question text cap (chars)
 )
 
 // helpManager keeps the state of the running session and turns a server reply
@@ -42,21 +44,37 @@ const (
 type helpManager struct {
 	mu   sync.Mutex
 	sess *helpSession
+
+	// consent ask (1.0.73) lives on the manager: it works without an active
+	// session (that is its purpose). askToken — the question on screen now;
+	// askDoneToken — answered (replay guard); askDone/askYes — the answer
+	// waiting to go out with the next report.
+	askToken     string
+	askDoneToken string
+	askDone      bool
+	askYes       bool
 }
 
 type helpSession struct {
-	sid        string
-	screenOn   bool
-	end        bool
-	aborted    bool
+	sid         string
+	screenOn    bool
+	end         bool
+	aborted     bool
 	workerStart bool
+
+	// consent ask (1.0.73): the server's HelpAsk (Ask* fields) is shown to the
+	// user as a Yes/No box; the answer (askDoneToken/askYes) goes out once.
+	askToken     string // token currently being asked (not answered yet)
+	askDoneToken string // token already answered (guards replays)
+	askDone      bool
+	askYes       bool
 
 	pendingInputs []report.InputEvent // inputs from the admin, not yet picked by the worker
 
 	// latest frame from the worker (included in the next report, then cleared)
-	frame    string
-	frameW   int
-	frameH   int
+	frame  string
+	frameW int
+	frameH int
 
 	termID   string
 	termOut  string
@@ -72,8 +90,8 @@ type helpSession struct {
 	// lastWorkerSeen is the last poll/register/frame from it. The user may
 	// log off and another user log in (a new session): the service relaunches
 	// the worker when the session changes or the worker goes silent.
-	workerSession     uint32
-	lastWorkerSeen    time.Time
+	workerSession  uint32
+	lastWorkerSeen time.Time
 }
 
 func newHelpManager() *helpManager {
@@ -99,14 +117,23 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 	if hr == nil {
 		h.mu.Lock()
 		h.sess = nil
+		askDone, askYes, askTokenOut := h.askTakeLocked()
 		h.mu.Unlock()
+		if askDone {
+			return &report.HelpReport{Active: false, Access: &report.HelpAccess{Token: askTokenOut, Yes: askYes}}
+		}
 		return nil
 	}
 	if hr.End || hr.Sid == "" {
 		h.mu.Lock()
 		h.sess = nil
+		askToken := h.askNewLocked(hr.Ask)
+		askDone, askYes, askTokenOut := h.askTakeLocked()
 		h.mu.Unlock()
-		return &report.HelpReport{Active: false}
+		if askToken != "" {
+			go h.runAsk(askToken, askText(hr.Ask))
+		}
+		return &report.HelpReport{Active: false, Access: h.accessRep(askDone, askYes, askTokenOut)}
 	}
 
 	var runTerm, runTermInput string
@@ -114,6 +141,7 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 	var launchSid string
 	var clipSet string
 	var clipGet bool
+	var askToken string
 	h.mu.Lock()
 	if h.sess == nil || h.sess.sid != hr.Sid {
 		h.sess = &helpSession{sid: hr.Sid}
@@ -140,9 +168,13 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 		h.sess.workerStart = true
 		launchSid = h.sess.sid
 	}
+	askToken = h.askNewLocked(hr.Ask)
 	h.mu.Unlock()
 
 	// Slow, outside the lock.
+	if askToken != "" {
+		go h.runAsk(askToken, askText(hr.Ask))
+	}
 	if runTerm != "" {
 		out, done := runHelpCmd(runTermInput)
 		h.mu.Lock()
@@ -185,7 +217,81 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 		rep.Clipboard = h.sess.clipOut
 		h.sess.clipOut = ""
 	}
+	if askDone, askYes, askToken := h.askTakeLocked(); askDone {
+		rep.Access = &report.HelpAccess{Token: askToken, Yes: askYes}
+	}
 	return rep
+}
+
+// ---- consent ask (1.0.73) ----
+
+// askText returns the question text the agent will show (server-sent, capped;
+// an empty server text falls back to the standard wording).
+func askText(ask *report.HelpAsk) string {
+	t := ""
+	if ask != nil {
+		t = strings.TrimSpace(ask.Text)
+	}
+	if t == "" {
+		t = "Администратор запрашивает доступ к вашему компьютеру. Разрешить?"
+	}
+	if r := []rune(t); len(r) > helpAskTextMax {
+		t = string(r[:helpAskTextMax])
+	}
+	return t
+}
+
+// askNewLocked accepts a new consent question: returns its token when it must
+// be asked now. One question at a time; a repeated or already answered token
+// is ignored (the server re-sends the pending ask with every reply).
+func (h *helpManager) askNewLocked(ask *report.HelpAsk) string {
+	if ask == nil || ask.Token == "" {
+		return ""
+	}
+	if ask.Token == h.askToken || ask.Token == h.askDoneToken || h.askToken != "" {
+		return ""
+	}
+	h.askToken = ask.Token
+	return ask.Token
+}
+
+// askTakeLocked returns and clears the ready answer (it goes out once).
+func (h *helpManager) askTakeLocked() (done, yes bool, token string) {
+	if !h.askDone {
+		return false, false, ""
+	}
+	h.askDone = false
+	return true, h.askYes, h.askDoneToken
+}
+
+// accessRep builds the Access part of the fast-path report.
+func (h *helpManager) accessRep(done, yes bool, token string) *report.HelpAccess {
+	if !done {
+		return nil
+	}
+	return &report.HelpAccess{Token: token, Yes: yes}
+}
+
+// runAsk shows the Yes/No box to the user (blocking — a goroutine) and stores
+// the answer. Only an explicit «Да» or «Нет» counts; the timeout clears the
+// pending question so the administrator can ask again (the server expires the
+// request itself).
+func (h *helpManager) runAsk(token, text string) {
+	answered, yes := askUsersAccess(text)
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.askToken == token {
+		h.askToken = "" // the box is gone either way
+	}
+	if !answered {
+		return // no answer: the server expires the request; nothing to send
+	}
+	if h.askDoneToken == token {
+		return // already answered
+	}
+	h.askDoneToken = token
+	h.askDone = true
+	h.askYes = yes
 }
 
 // launchWorker starts NetMonitorAgent.exe help <sid> in the user's interactive

@@ -1349,6 +1349,9 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		if c.Rate < 0 {
 			c.Rate = 0
 		}
+		if c.HoursBudget < 0 {
+			c.HoursBudget = 0
+		}
 		*old = c
 		// reset schedule so that changes take effect immediately
 		for _, h := range c.Hosts {
