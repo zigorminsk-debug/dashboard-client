@@ -1526,6 +1526,14 @@ function alertFix(a) {
   }
   return '';
 }
+// alertCanAsk: можно ли показать на тревоге кнопку «Запросить доступ» (1.0.76) —
+// тот же поток согласия «Разрешить?», что и кнопкой на странице агента (1.0.73).
+// Нужен свой агент с TLS и включёнными удалёнными командами (zabbix-опрос,
+// выключенные команды — нет: окно согласия агент показать не сможет).
+function alertCanAsk(a) {
+  const ag = (S.st?.agents || []).find(x => x.id === a.agentId);
+  return ag && !ag.source && ag.commandsEnabled;
+}
 function alertHTML(a, opt) {
   opt = opt && typeof opt === 'object' ? opt : {};
   const tg = alertTarget(a);
@@ -1558,6 +1566,7 @@ function alertHTML(a, opt) {
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
     ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
+    ${a.active && !isCall && alertCanAsk(a) ? `<button class="btn sm" data-help-ask="${esc(a.agentId)}" title="Удалённое управление как AnyDesk (1.0.73): на экране этого компьютера появится окно «Разрешить?» — после «Да» откроется панель управления: экран, мышь, клавиатура, терминал, чат. Без сторонних программ">🔓 Запросить доступ</button>` : ''}
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
@@ -1667,6 +1676,7 @@ function bindAlerts(root) {
   });
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
   $$(root + ' [data-help-start]').forEach(b => b.onclick = e => { e.stopPropagation(); helpStart(b.dataset.helpStart); });
+  $$(root + ' [data-help-ask]').forEach(b => b.onclick = e => { e.stopPropagation(); const ag = (S.st?.agents || []).find(x => x.id === b.dataset.helpAsk); helpAskModal(b.dataset.helpAsk, ag ? (ag.hostname || ag.id) : b.dataset.helpAsk); }); // 1.0.76: запрос доступа прямо из тревоги
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' [data-afix]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах» страницы сервера').then(poll); });
