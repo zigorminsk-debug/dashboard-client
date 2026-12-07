@@ -1534,6 +1534,20 @@ function alertCanAsk(a) {
   const ag = (S.st?.agents || []).find(x => x.id === a.agentId);
   return ag && !ag.source && ag.commandsEnabled;
 }
+// callAgent: агент заявки «позвать администратора» (1.0.77). Обычно он приходит
+// вместе с заявкой (agentId); если привязки нет — подбираем сами: единственный
+// свой агент клиента либо агент с именем компьютера из тревоги. Не нашли —
+// кнопки подключения не будет (подключаться вслепую нельзя).
+function callAgent(a) {
+  const ags = (S.st?.agents || []);
+  if (a.agentId) return ags.find(x => x.id === a.agentId) || null;
+  const own = clientAgents(a.clientId || '').filter(x => !x.source && !x.viaRelay);
+  if (own.length === 1) return own[0];
+  const cv = (S.st?.clients || []).find(c => c.id === a.clientId);
+  const host = cv && a.hostId ? (cv.hosts || []).find(h => h.id === a.hostId) : null;
+  if (host) return own.find(x => (x.hostname || '').toLowerCase() === (host.name || '').toLowerCase()) || null;
+  return null;
+}
 function alertHTML(a, opt) {
   opt = opt && typeof opt === 'object' ? opt : {};
   const tg = alertTarget(a);
@@ -1549,6 +1563,7 @@ function alertHTML(a, opt) {
   const rb = a.active && typeof runbookHTML === 'function' ? runbookHTML(a) : '';
   const shotURL = a.callShot && a.agentId && a.callNonce ? '/api/agents/' + encodeURIComponent(a.agentId) + '/calls/' + encodeURIComponent(a.callNonce) + '/shot' : '';
   const isCall = (a.key || '').startsWith('call:');
+  const cag = isCall ? callAgent(a) : null; // агент заявки: свой или подобранный (1.0.77)
   const afix = alertFix(a);
   return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}${isCall ? ' call' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
@@ -1571,7 +1586,7 @@ function alertHTML(a, opt) {
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
     ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
-    ${isCall && a.active && a.agentId ? `<button class="btn sm primary" data-help-start="${esc(a.agentId)}" title="Подключиться к экрану этого компьютера и управлять им (как AnyDesk) — пользователь дал согласие, отправляя заявку. Без сторонних программ.">🖥 Подключиться</button>` : ''}
+    ${isCall && a.active && cag ? `<button class="btn sm primary" data-help-start="${esc(cag.id)}" title="Подключиться к экрану этого компьютера и управлять им (как AnyDesk) — пользователь дал согласие, отправляя заявку. Без сторонних программ.">🖥 Подключиться</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
     ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
     ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
@@ -3567,7 +3582,7 @@ async function helpStart(agentId) {
     $('#hp-text').value = '';
   };
   $('#hp-text').addEventListener('keydown', e => { if (e.key === 'Enter') $('#hp-type').click(); });
-  $('[data-hp-key]').forEach(b => b.onclick = () => {
+  $$('#modal [data-hp-key]').forEach(b => b.onclick = () => {
     api('POST', `help/${encodeURIComponent(A)}/input`, { kind: 'key', key: b.dataset.hpKey }).catch(() => {});
   });
   $('#hp-chat-send').onclick = () => {
@@ -3577,12 +3592,12 @@ async function helpStart(agentId) {
     $('#hp-chat').value = '';
   };
   $('#hp-clip-get').onclick = () => {
-    api('GET', `help/${encodeURIComponent(A)}/clipboard`).then(() => toast('Запрос на чтение буфета отправлен', 'ok')).catch(e => toast(e.message, 'err'));
+    api('GET', `help/${encodeURIComponent(A)}/clipboard`).then(() => toast('Запрос на чтение буфера обмена отправлен', 'ok')).catch(e => toast(e.message, 'err'));
   };
   $('#hp-clip-set').onclick = () => {
     const t = $('#hp-clip').value;
     if (!t) return;
-    api('POST', `help/${encodeURIComponent(A)}/clipboard`, { text: t }).then(() => { toast('Текст отправлен в буфет компьютера', 'ok'); $('#hp-clip').value = ''; }).catch(e => toast(e.message, 'err'));
+    api('POST', `help/${encodeURIComponent(A)}/clipboard`, { text: t }).then(() => { toast('Текст отправлен в буфер обмена компьютера', 'ok'); $('#hp-clip').value = ''; }).catch(e => toast(e.message, 'err'));
   };
   $('#hp-clip').addEventListener('keydown', e => { if (e.key === 'Enter') $('#hp-clip-set').click(); });
 
