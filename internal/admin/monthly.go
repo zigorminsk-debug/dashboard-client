@@ -82,12 +82,29 @@ type reportClient struct {
 	Databases     []reportDB
 	Hardware      []reportHW
 	Devices       []reportDev
-	Agents        []string
-	TotalDown     time.Duration
-	AvgUptime     float64
-	HasUptime     bool
-	Critical      int
-	Warnings      int
+	// Работы месяца («Учёт времени») и регламент (1.0.74): отчёт клиенту
+	// видит не только проблемы, но и что было сделано и по каким правилам.
+	Works     []reportWork
+	WorkHours string
+	Recurring []reportRecurring
+	Agents    []string
+	TotalDown time.Duration
+	AvgUptime float64
+	HasUptime bool
+	Critical  int
+	Warnings  int
+}
+
+// reportWork is one row of «Выполненные работы» in the monthly report.
+type reportWork struct {
+	Date, Title, Source, Hours string
+}
+
+// reportRecurring is one row of «Регламент» in the monthly report: the rule,
+// its period and when it was last done (with the current status).
+type reportRecurring struct {
+	Title, Every, Last, State string
+	Overdue                   string
 }
 
 type reportBackup struct {
@@ -288,7 +305,49 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 		}
 	}
 	rc.Devices = a.reportDevicesLocked(c, from, end)
+	a.reportWorksAndRecurringLocked(c, from, end, &rc, now)
 	return rc
+}
+
+// reportWorksAndRecurringLocked fills «Выполненные работы» (the work log of
+// the period — works.go) and «Регламент» (the current status of the client's
+// recurring rules — recurring.go) for the monthly report.
+func (a *App) reportWorksAndRecurringLocked(c *Client, from, to time.Time, rc *reportClient, now time.Time) {
+	total := 0
+	works := worksOfMonth(c, from.Year(), from.Month())
+	for _, w := range works {
+		total += w.Minutes
+		rc.Works = append(rc.Works, reportWork{
+			Date:   ruDate(w.Date),
+			Title:  w.Title,
+			Source: workSourceNames[w.Source],
+			Hours:  fmtHoursDec(w.Minutes),
+		})
+	}
+	if len(works) > 0 {
+		rc.WorkHours = fmtHours(total)
+	}
+	for _, t := range c.Recurring {
+		rr := reportRecurring{
+			Title: t.Title,
+			Every: pluralEveryDays(t.EveryDays),
+			State: recurringStatus(t, now),
+			Last:  "не выполнялось",
+		}
+		if d, ok := parseDate(t.LastDone); ok {
+			rr.Last = ruDate(t.LastDone) + " (" + pluralDays(int(now.Sub(d).Hours()/24)) + " назад)"
+		}
+		if rr.State == "overdue" {
+			rr.Overdue = overdueSince(t, now)
+			rr.State = "overdue"
+		}
+		rc.Recurring = append(rc.Recurring, rr)
+	}
+}
+
+// pluralEveryDays: «раз в 30 дн.», «раз в 7 дн.».
+func pluralEveryDays(n int) string {
+	return "раз в " + strconv.Itoa(n) + " дн."
 }
 
 // reportDevicesLocked: the UPSes and printers of the client for the report —
@@ -414,6 +473,15 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 {{if .Databases}}<h3>Базы данных</h3>
 <table><tr><th>Сервер</th><th>База</th><th class="n">Размер</th><th class="n">Рост за период</th><th>Полная копия</th></tr>
 {{range .Databases}}<tr><td>{{.Agent}}</td><td>{{.Name}}</td><td class="n">{{gb .SizeMB}}</td><td class="n">{{if .GrowthMB}}{{gb .GrowthMB}}{{else}}—{{end}}</td><td>{{.LastFull}}</td></tr>{{end}}</table>{{end}}
+{{if .Works}}<h3>Выполненные работы{{if .WorkHours}} — всего {{.WorkHours}}{{end}}</h3>
+<table><tr><th style="width:90px">Дата</th><th>Что сделано</th><th style="width:110px">Источник</th><th style="width:70px">Часы</th></tr>
+{{range .Works}}<tr><td>{{.Date}}</td><td>{{.Title}}</td><td>{{.Source}}</td><td class="n">{{.Hours}}</td></tr>{{end}}</table>
+<p class="small muted">Из журнала работ NetMonitor («Учёт времени»); полный список и «Акт выполненных работ» — по запросу.</p>{{end}}
+{{if .Recurring}}<h3>Регламент</h3>
+<table><tr><th>Правило</th><th>Периодичность</th><th>Последний раз</th><th>Состояние</th></tr>
+{{range .Recurring}}<tr><td>{{.Title}}</td><td>{{.Every}}</td><td>{{.Last}}</td>
+<td class="{{if eq .State "ok"}}good{{else if eq .State "overdue"}}bad{{else}}warn{{end}}">{{if eq .State "ok"}}в графике{{else if eq .State "overdue"}}просрочено{{if .Overdue}} ({{.Overdue}}){{end}}{{else}}не выполнялось{{end}}</td></tr>{{end}}</table>
+<p class="small muted">Регламент — повторяющиеся обязанности по договору (проверка копий, ревизии, смена паролей); статус на дату отчёта.</p>{{end}}
 <h3>Журнал инцидентов</h3>
 {{if .Incidents}}<table><tr><th>Начало</th><th>Окончание</th><th class="n">Длительность</th><th>Событие</th></tr>
 {{range .Incidents}}<tr><td>{{.Start}}</td><td>{{.End}}</td><td class="n">{{.Duration}}</td>

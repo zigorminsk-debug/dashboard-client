@@ -45,8 +45,9 @@ type WorkEntry struct {
 
 // workSourceNames: подпись источника в интерфейсе.
 var workSourceNames = map[string]string{
-	"incident": "инцидент",
-	"call":     "заявка",
+	"incident":  "инцидент",
+	"call":      "заявка",
+	"recurring": "регламент",
 }
 
 const (

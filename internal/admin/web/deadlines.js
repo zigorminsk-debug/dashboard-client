@@ -125,6 +125,7 @@ views.deadlines = {
       <div class="card">${dlTable(items, !this.client) || (all.length ? `<div class="muted">В ближайшие ${this.days} дней ничего не истекает 🎉</div>` : `<div class="muted">Сроков пока нет.</div><p class="small muted">Нажмите «＋ Добавить» и внесите лицензии (1С, антивирус, Windows Server CAL, Microsoft 365), договоры с провайдером, гарантию серверов и ИБП, оплату хостинга. SSL-сертификаты и домены появятся здесь сами — укажите их в карточке клиента (поля «Сертификаты» и «Домены»).</p>`)}
       ${later ? `<div class="small muted" style="margin-top:8px">Ещё ${later} — позже; выберите «Все», чтобы увидеть.</div>` : ''}</div>`;
     dlBind('#live', all, () => this.refresh());
+    if (typeof recurringOverdueBlock === 'function') recurringOverdueBlock().then(html => { if (html && S.view === 'deadlines' && $('#live')) { $('#live').insertAdjacentHTML('beforeend', html); } });
     if (typeof fitTables === 'function') fitTables();
   }
 };
