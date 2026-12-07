@@ -1534,19 +1534,41 @@ function alertCanAsk(a) {
   const ag = (S.st?.agents || []).find(x => x.id === a.agentId);
   return ag && !ag.source && ag.commandsEnabled;
 }
-// callAgent: агент заявки «позвать администратора» (1.0.77). Обычно он приходит
-// вместе с заявкой (agentId); если привязки нет — подбираем сами: единственный
-// свой агент клиента либо агент с именем компьютера из тревоги. Не нашли —
-// кнопки подключения не будет (подключаться вслепую нельзя).
+// callAgent: агент заявки «позвать администратора» (1.0.77, укреплено в 1.0.78).
+// Обычно он приходит вместе с заявкой (agentId). Если привязки нет или агент не
+// найден в списке — подбираем сами, по убыванию уверенности: имя компьютера из
+// названия заявки («Позвать администратора: Клиент / SRV-HV01», FQDN у агента не
+// мешает), явная привязка узла к агенту (узел → «Через агента»), имя узла из
+// тревоги, единственный свой агент клиента. Не нашли — кнопки не будет
+// (подключаться вслепую нельзя); zabbix-агенты не подключаются вовсе.
 function callAgent(a) {
-  const ags = (S.st?.agents || []);
-  if (a.agentId) return ags.find(x => x.id === a.agentId) || null;
-  const own = clientAgents(a.clientId || '').filter(x => !x.source && !x.viaRelay);
-  if (own.length === 1) return own[0];
+  const all = (S.st?.agents || []);
+  if (a.agentId) {
+    const byId = all.find(x => x.id === a.agentId);
+    if (byId && !byId.source) return byId;
+  }
+  const ags = all.filter(x => !x.source && !x.viaRelay);
+  const own = ags.filter(x => !a.clientId || x.clientId === a.clientId);
+  const hn = x => (x.hostname || '').toLowerCase();
+  const base = s => (s || '').toLowerCase().split('.')[0];
+  // имя компьютера из названия заявки: «Позвать администратора: Клиент / SRV-HV01»,
+  // у агента без клиента — «Позвать администратора: SRV-HV01»
+  const t = (a.title || '').replace(/^Позвать администратора:\s*/, '');
+  const slash = t.lastIndexOf(' / ');
+  const want = (slash > 0 ? t.slice(slash + 3) : t).trim().toLowerCase();
+  const eq = n => own.find(x => hn(x) === n) || own.find(x => hn(x) && base(hn(x)) === base(n)) || null;
+  let hit = null;
+  if (want) {
+    // название называет zabbix-агент — подключать не к чему, чужой не подбираем
+    if (all.find(x => x.source && (hn(x) === want || base(hn(x)) === base(want)))) return null;
+    hit = eq(want);
+  }
   const cv = (S.st?.clients || []).find(c => c.id === a.clientId);
   const host = cv && a.hostId ? (cv.hosts || []).find(h => h.id === a.hostId) : null;
-  if (host) return own.find(x => (x.hostname || '').toLowerCase() === (host.name || '').toLowerCase()) || null;
-  return null;
+  if (!hit && host && host.agent) hit = eq((host.agent || '').toLowerCase());
+  if (!hit && host) hit = eq((host.name || '').toLowerCase());
+  if (!hit && own.length === 1) hit = own[0];
+  return hit || null;
 }
 function alertHTML(a, opt) {
   opt = opt && typeof opt === 'object' ? opt : {};
