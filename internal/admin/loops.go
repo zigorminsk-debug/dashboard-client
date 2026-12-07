@@ -28,6 +28,7 @@ func (a *App) minuteLoop() {
 			a.dailyCheck(now)
 			a.dataBackupCheck(now)
 			a.extPortsCheck(now) // внешние порты клиентов: раз в час по одному
+			a.mailCheck(now)     // почта клиентов (SPF/DMARC/DNSBL): раз в час по одному
 			if now.Sub(lastHistSave) >= 10*time.Minute {
 				if err := a.history.Save(a.historyPath()); err != nil {
 					log.Printf("history: %v", err)

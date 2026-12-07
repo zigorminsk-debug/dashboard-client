@@ -109,8 +109,10 @@ type App struct {
 	// extScans: результаты проверки внешних портов клиентов (portscan.go,
 	// 1.0.50) — по ID клиента; extTick: когда в последний раз автопроверка
 	// брала клиента (раз в час, раз в неделю по клиенту).
-	extScans map[string]*ExtScanResult
-	extTick  time.Time
+	extScans  map[string]*ExtScanResult
+	mailScans map[string]*MailScanResult // почта и репутация (mailscan.go, 1.0.75)
+	mailTick  time.Time
+	extTick   time.Time
 
 	status   map[string]*HostStatus // by host ID
 	alerts   []*Alert

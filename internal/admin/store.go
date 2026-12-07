@@ -420,6 +420,9 @@ type dataFile struct {
 	// ExtPorts: результаты проверки внешних портов клиентов (portscan.go,
 	// 1.0.50) — по ID клиента.
 	ExtPorts map[string]*ExtScanResult `json:"extPorts,omitempty"`
+	// MailScans: результаты проверки почты клиентов (mailscan.go, 1.0.75):
+	// SPF/DMARC/DKIM доменов и DNSBL внешнего IP.
+	MailScans map[string]*MailScanResult `json:"mailScans,omitempty"`
 	// Rules: автодействия по правилам (rules.go, п.11 плана).
 	Rules []*Rule `json:"rules,omitempty"`
 }
@@ -545,6 +548,9 @@ func loadData(dir string) (*dataFile, error) {
 		d.Version = dataVersion
 	} else {
 		return nil, err
+	}
+	if d.MailScans == nil {
+		d.MailScans = map[string]*MailScanResult{}
 	}
 	if d.ExtPorts == nil {
 		d.ExtPorts = map[string]*ExtScanResult{}

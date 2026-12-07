@@ -476,6 +476,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiRecurring(w, r, seg)
 	case p == "portscan" && (m == "GET" || m == "POST"):
 		a.apiPortScan(w, r)
+	case p == "mailscan" && (m == "GET" || m == "POST"):
+		a.apiMailScan(w, r)
+	case p == "audit/reveal" && m == "POST":
+		a.apiRevealAudit(w, r)
 	case seg[0] == "rules":
 		a.apiRules(w, r, seg)
 	case p == "deadlines.ics" && m == "GET":
@@ -1100,7 +1104,7 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 	writeJSON(w, map[string]interface{}{"client": c, "hosts": hosts, "agents": agents, "events": events,
 		"incidents": incidents, "expiry": a.clientExpiryLocked(id),
 		"deadlines": a.calendarLocked(id, time.Now()), "maintenance": maint, "maintActive": desc,
-		"extscan": a.extScans[id]})
+		"extscan": a.extScans[id], "mailscan": a.mailScans[id]})
 }
 
 func (a *App) openIncidentCountLocked() int {
