@@ -404,3 +404,35 @@ func TestHelpFrameDropLog(t *testing.T) {
 	}
 	a.mu.Unlock()
 }
+
+// TestHelpWorkerDiag (1.0.82): диагностика воркера доходит до /state — панель
+// показывает «воркер: сеанс N (пользователь)» или причину вместо молчания.
+func TestHelpWorkerDiag(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	helpTestAgent(t, a)
+	sid, errMsg := a.helpStartLocked("a1", "тест")
+	if errMsg != "" {
+		t.Fatalf("старт: %s", errMsg)
+	}
+	now := time.Now()
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid,
+		Worker: true, WorkerSid: 2, WorkerWho: "DOM\\ivanov"}, now)
+	st := a.helpStateLocked("a1", now)
+	if st["worker"] != true || st["workerSid"] != uint32(2) || st["workerWho"] != "DOM\\ivanov" {
+		t.Fatalf("воркер не виден: %v", st)
+	}
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, WorkerErr: "воркер молчит — перезапуск"}, now)
+	if st := a.helpStateLocked("a1", now); st["workerErr"] != "воркер молчит — перезапуск" {
+		t.Fatalf("workerErr потерян: %v", st["workerErr"])
+	}
+	// воркер перестал отвечать: отчёт без Worker → через 10 с он «мертв»
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid}, now.Add(20*time.Second))
+	if st := a.helpStateLocked("a1", now.Add(20*time.Second)); st["worker"] != false {
+		t.Fatalf("воркер не помечен мёртвым после 20 с: %v", st["worker"])
+	}
+	if st := a.helpStateLocked("a1", now.Add(20*time.Second)); st["workerErr"] != "воркер молчит — перезапуск" {
+		t.Fatalf("последняя ошибка должна оставаться: %v", st["workerErr"])
+	}
+	a.mu.Unlock()
+}

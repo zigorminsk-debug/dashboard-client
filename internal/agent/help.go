@@ -16,6 +16,7 @@ package agent
 // at any time (the local button) and the agent stops the stream.
 
 import (
+	"fmt"
 	"log"
 	"os"
 	"strings"
@@ -100,7 +101,13 @@ type helpSession struct {
 	// log off and another user log in (a new session): the service relaunches
 	// the worker when the session changes or the worker goes silent.
 	workerSession  uint32
+	workerWho      string // пользователь этого сеанса (1.0.82, для диагностики)
 	lastWorkerSeen time.Time
+
+	// lastErr (1.0.82): последняя проблема запуска/перезапуска воркера
+	// (лимит: раз в минуту) — уходит в отчёт, панель показывает её сразу.
+	lastErr   string
+	lastErrAt time.Time
 }
 
 func newHelpManager() *helpManager {
@@ -212,6 +219,10 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	rep := &report.HelpReport{Sid: h.sess.sid, Active: true, Aborted: h.sess.aborted}
+	rep.Worker = time.Since(h.sess.lastWorkerSeen) <= 6*time.Second
+	rep.WorkerSid = h.sess.workerSession
+	rep.WorkerWho = h.sess.workerWho
+	rep.WorkerErr = h.sess.lastErr
 	if h.sess.screenOn && h.sess.frame != "" {
 		rep.Screen = h.sess.frame
 		rep.ScreenW = h.sess.frameW
@@ -337,17 +348,26 @@ func (h *helpManager) launchWorker(sid string) {
 	}
 	sid0, who := h.targetSession()
 	if sid0 == 0 {
-		logf("Помощь: никто не вошёл в систему — удалённое управление невозможно (нет сеанса пользователя)")
+		h.mu.Lock()
+		if h.sess != nil && h.sess.sid == sid {
+			h.setErrLocked("никто не вошёл в систему — нет активного сеанса пользователя, показывать нечего")
+		}
+		h.mu.Unlock()
 		h.clearLaunching(sid)
 		return
 	}
 	logf("Помощь: воркер удалённого управления в сеансе %d%s", sid0, map[bool]string{true: " (" + who + ")", false: ""}[who != ""])
 	h.mu.Lock()
 	h.sess.workerSession = sid0
+	h.sess.workerWho = who
 	h.sess.lastWorkerSeen = time.Now()
 	h.mu.Unlock()
 	if err := winapi.LaunchInSession(sid0, exe, []string{"help", sid}); err != nil {
-		logf("Помощь: не удалось запустить воркер в сеансе %d: %v", sid0, err)
+		h.mu.Lock()
+		if h.sess != nil && h.sess.sid == sid {
+			h.setErrLocked(fmt.Sprintf("не удалось запустить воркер в сеансе %d: %v", sid0, err))
+		}
+		h.mu.Unlock()
 		h.clearLaunching(sid)
 		return
 	}
@@ -380,17 +400,45 @@ func (h *helpManager) ensureWorker() {
 	sess := h.sess.workerSession
 	lastSeen := h.sess.lastWorkerSeen
 	h.mu.Unlock()
-	cur, _ := h.targetSession()
-	dead := cur == 0 || cur != sess || now.Sub(lastSeen) > helpWorkerDead
-	if !dead {
+	ss, _ := winapi.Sessions()
+	silent := now.Sub(lastSeen) > helpWorkerDead
+	gone := workerSessionGone(ss, sess)
+	if !silent && !gone {
 		return
 	}
-	// relaunch for the current session; keep workerStart true so the watchdog
-	// retries until the new worker registers and polls.
-	logf("Помощь: перезапуск воркера удалённого управления (сеанс изменился или воркер молчит)")
+	h.mu.Lock()
+	if h.sess == nil || h.sess.sid != sid || h.sess.launching {
+		h.mu.Unlock()
+		return
+	}
+	if silent {
+		h.setErrLocked("воркер не отвечает — перезапуск")
+	}
 	h.sess.launching = true
 	h.mu.Unlock()
+	// relaunch; keep workerStart true so the watchdog retries until the new
+	// worker registers and polls. The target is chosen fresh by launchWorker:
+	// the session of the user who called, else the freshest active one.
+	logf("Помощь: перезапуск воркера удалённого управления (воркер молчит или его сеанс закончился)")
 	h.doLaunch(sid)
+}
+
+// workerSessionGone (1.0.82): the worker's OWN session has no logged-on user
+// anymore (it disconnected or logged off) or disappeared. 1.0.81 compared the
+// worker's session with PickSession's current choice instead — and with two
+// sessions on the machine the «freshest active» pick flips between report
+// cycles (IdleSec changes), so the worker was relaunched every cycle and
+// never captured a frame («экран…» навсегда при живой сессии).
+func workerSessionGone(ss []winapi.Session, sess uint32) bool {
+	if sess == 0 {
+		return true
+	}
+	for _, s := range ss {
+		if s.ID == sess {
+			return s.User == "" || s.State == "disconnected" || s.State == "down" || s.State == "reset"
+		}
+	}
+	return true // the session disappeared
 }
 
 // doLaunch starts the worker process — once (1.0.81): ensureWorker skips the
@@ -426,6 +474,7 @@ func (h *helpManager) workerRegister(sid string) {
 		h.sess = &helpSession{sid: sid}
 	}
 	h.sess.lastWorkerSeen = time.Now()
+	h.sess.lastErr = "" // воркер запустился — прежние ошибки запуска устарели
 }
 
 // workerPoll returns what the worker should do now: whether to capture a frame,
@@ -481,6 +530,17 @@ func (h *helpManager) workerClipboard(sid, text string) {
 		text = text[:helpClipMax]
 	}
 	h.sess.clipOut = text
+}
+
+// setErrLocked records a worker problem for the report/pane (rate-limited to
+// one entry per minute so a failing loop does not spam).
+func (h *helpManager) setErrLocked(text string) {
+	if !h.sess.lastErrAt.IsZero() && time.Since(h.sess.lastErrAt) < time.Minute {
+		return
+	}
+	h.sess.lastErr = text
+	h.sess.lastErrAt = time.Now()
+	logf("Помощь: %s", text)
 }
 
 // logf is a small wrapper so the package does not import "log" everywhere.

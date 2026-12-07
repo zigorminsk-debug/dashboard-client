@@ -1248,6 +1248,16 @@ type HelpReport struct {
 	// not yet delivered. New messages are appended; the server keeps its own
 	// copy and dedups by time+text.
 	Chat []ChatMsg `json:"chat,omitempty"`
+	// Worker (1.0.82): the user-session worker was seen recently — it is
+	// capturing the screen and injecting input. WorkerSid/WorkerWho: the
+	// Windows session it runs in and the user of that session. An active
+	// session with Worker=false means no frames will arrive.
+	Worker    bool   `json:"worker,omitempty"`
+	WorkerSid uint32 `json:"wsid,omitempty"`
+	WorkerWho string `json:"wwho,omitempty"`
+	// WorkerErr (1.0.82): the last launch/relaunch problem of the worker
+	// (rate-limited), empty when the worker is fine.
+	WorkerErr string `json:"werr,omitempty"`
 	// TermID / TermOut: the terminal session. TermID echoes the id of the
 	// command the admin sent; TermOut is the output (may be truncated).
 	TermID   string `json:"termId,omitempty"`

@@ -73,13 +73,21 @@ type helpSession struct {
 	// latest from the agent
 	DropLoggedAt time.Time // last «кадр отброшен» journal entry (rate limit)
 	ScreenB64    string
-	ScreenW      int
-	ScreenH      int
-	ScreenAt     time.Time
-	TermOut      string
-	TermDone     bool
-	TermAt       time.Time
-	ChatLog      []report.ChatMsg
+	// worker diagnostics (1.0.82): the agent reports whether its user-session
+	// worker is alive, which Windows session it runs in, and the last launch
+	// problem — the pane shows this instead of a silent «экран…».
+	Worker    bool
+	WorkerSid uint32
+	WorkerWho string
+	WorkerErr string
+	WorkerAt  time.Time
+	ScreenW   int
+	ScreenH   int
+	ScreenAt  time.Time
+	TermOut   string
+	TermDone  bool
+	TermAt    time.Time
+	ChatLog   []report.ChatMsg
 
 	// clipboard: the admin may read (ClipGet) or write (ClipSet) the
 	// machine's clipboard; ClipOut carries the read-back text.
@@ -310,6 +318,15 @@ func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now ti
 		return
 	}
 	hs.LastActivity = now
+	if hr.Worker {
+		hs.Worker = true
+		hs.WorkerSid = hr.WorkerSid
+		hs.WorkerWho = hr.WorkerWho
+		hs.WorkerAt = now
+	}
+	if hr.WorkerErr != "" {
+		hs.WorkerErr = hr.WorkerErr
+	}
 	if hr.Screen != "" && len(hr.Screen) <= helpScreenMaxB64 {
 		hs.ScreenB64 = hr.Screen
 		hs.ScreenW = hr.ScreenW
@@ -379,7 +396,7 @@ func (a *App) helpScreenLocked(agentID string) (b64 string, w, h int, at time.Ti
 }
 
 // helpStateLocked returns the session state for the UI (polled).
-func (a *App) helpStateLocked(agentID string) map[string]interface{} {
+func (a *App) helpStateLocked(agentID string, now time.Time) map[string]interface{} {
 	hs := a.helpSessions[agentID]
 	if hs == nil {
 		return nil
@@ -398,6 +415,19 @@ func (a *App) helpStateLocked(agentID string) map[string]interface{} {
 		out["screenW"] = hs.ScreenW
 		out["screenH"] = hs.ScreenH
 		out["screenAt"] = hs.ScreenAt
+	}
+	// воркер: свежесть проверяем по времени последнего отчёта с Worker
+	if worker := hs.Worker && now.Sub(hs.WorkerAt) <= 10*time.Second; worker {
+		out["worker"] = true
+		out["workerSid"] = hs.WorkerSid
+		if hs.WorkerWho != "" {
+			out["workerWho"] = hs.WorkerWho
+		}
+	} else {
+		out["worker"] = false
+	}
+	if hs.WorkerErr != "" {
+		out["workerErr"] = hs.WorkerErr
 	}
 	if hs.EndAt.Unix() > 0 {
 		out["endedAt"] = hs.EndAt
@@ -438,7 +468,7 @@ func (a *App) apiHelp(w http.ResponseWriter, r *http.Request, sub string) {
 		a.mu.Lock()
 		switch {
 		case len(parts) == 2 && parts[1] == "state" && r.Method == "GET":
-			st := a.helpStateLocked(agentID)
+			st := a.helpStateLocked(agentID, time.Now())
 			a.mu.Unlock()
 			if st == nil {
 				writeErr(w, 404, "сессия помощи не найдена")
