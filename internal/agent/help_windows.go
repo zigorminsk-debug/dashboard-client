@@ -12,7 +12,7 @@ import (
 	"context"
 	"encoding/base64"
 	"image"
-	"image/png"
+	"image/jpeg"
 	"os/exec"
 	"strings"
 	"syscall"
@@ -70,10 +70,16 @@ func runHelpCmd(line string) (string, bool) {
 }
 
 // captureHelpScreen takes a screenshot of the interactive desktop and returns
-// it as a base64 PNG plus the frame dimensions. It reuses captureScreen (GDI,
+// it as a base64 JPEG plus the frame dimensions. It reuses captureScreen (GDI,
 // all monitors); width is capped (helpScreenMaxW) to keep the payload small.
 // Must be called from the user's session (the worker runs there), otherwise
 // the screenshot is empty.
+//
+// 1.0.80: JPEG вместо PNG. PNG кадра рабочего стола 1600px — это 1,5–3 МБ,
+// в base64 ещё больше: сервер молча отбрасывал всё, что не влезло в лимит
+// (helpScreenMaxB64), и «экран» в панели оставался пустым навсегда. JPEG с
+// лесенкой качества (как снимки заявок, assistJpeg) укладывается в лимит
+// всегда, а панель и так трактует кадр как JPEG (data:image/jpeg).
 func captureHelpScreen() (string, int, int) {
 	img, err := captureScreen()
 	if err != nil || img == nil {
@@ -93,12 +99,23 @@ func captureHelpScreen() (string, int, int) {
 		img = scaleRGBA(img, helpScreenMaxW, nh)
 		w, h = helpScreenMaxW, nh
 	}
-	var buf bytes.Buffer
-	if err := png.Encode(&buf, img); err != nil {
-		return "", 0, 0
+	var last []byte
+	for _, q := range []int{70, 50, 35} {
+		var buf bytes.Buffer
+		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: q}); err != nil {
+			return "", 0, 0
+		}
+		last = buf.Bytes()
+		if len(last) <= helpFrameMaxJ {
+			break
+		}
 	}
-	return base64.StdEncoding.EncodeToString(buf.Bytes()), w, h
+	return base64.StdEncoding.EncodeToString(last), w, h
 }
+
+// helpFrameMaxJ: сырой JPEG кадра (до base64) должен гарантированно влезать в
+// helpScreenMaxB64 сервера после удлинения base64 (×4/3): 550 КБ → ~735 КБ.
+const helpFrameMaxJ = 550 << 10
 
 // scaleRGBA returns a nearest-neighbour downscale of img to dstW x dstH.
 func scaleRGBA(src *image.RGBA, dstW, dstH int) *image.RGBA {
