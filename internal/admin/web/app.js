@@ -3549,7 +3549,7 @@ async function helpStart(agentId) {
         img.classList.remove('hidden');
         const ph = $('#hp-ph'); if (ph) ph.classList.add('hidden');
         const info = $('#hp-info');
-        if (info) info.textContent = `размер ${sc.w}×${sc.h} · щёлкните по экрану, чтобы кликнуть`;
+        if (info) info.textContent = `размер ${sc.w}×${sc.h} · щёлкните по экрану — клик, потяните мышью — перенос указателя`;
       }
     } catch (e) { /* no frame yet */ }
     // state

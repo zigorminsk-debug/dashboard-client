@@ -209,10 +209,11 @@ func Run(stop <-chan struct{}) error {
 	var shortcutMain atomic.Bool     // shortcuts of the console for the administrators (shortcuts.go)
 	shortcutMain.Store(cfg.RelayPort > 0)
 	go shortcutLoop(stop, &shortcutMain)
-	as := newAssist(Dir()) // «позвать администратора»: приёмник на 127.0.0.1 (assist.go)
-	hm := newHelpManager() // remote support session (help.go, 1.0.67)
-	as.onAbort = hm.abort // the user can stop remote control from the call page
-	as.help = hm          // the worker registers and polls here
+	as := newAssist(Dir())              // «позвать администратора»: приёмник на 127.0.0.1 (assist.go)
+	hm := newHelpManager()              // remote support session (help.go, 1.0.67)
+	hm.callSession = as.lastCallSession // 1.0.81: воркер — в сеансе позвавшего
+	as.onAbort = hm.abort               // the user can stop remote control from the call page
+	as.help = hm                        // the worker registers and polls here
 	go as.Loop(stop)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
@@ -299,7 +300,7 @@ func Run(stop <-chan struct{}) error {
 		rep.Relay = rl.state()
 		inst.attach(rep)
 		rep.InstallBatch = true // accepts a list of computers in one command (install.go)
-		rep.Help = pendingHelp // remote support session stream (help.go); cleared below
+		rep.Help = pendingHelp  // remote support session stream (help.go); cleared below
 		pendingHelp = nil
 		// logins of the local console from NetMonitor (consoleauth.go)
 		rep.ConsoleAuthOK, rep.ConsoleAuthRev = true, consoleAuthRev()

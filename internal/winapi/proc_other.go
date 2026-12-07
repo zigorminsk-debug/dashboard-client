@@ -10,3 +10,6 @@ var errNoSessionLaunch = errors.New("запуск в сеансе пользов
 func LaunchInSession(sessionID uint32, exe string, args []string) error {
 	return errNoSessionLaunch
 }
+
+// ProcessIdToSessionId: only Windows has sessions.
+func ProcessIdToSessionId(pid uint32) uint32 { return 0 }

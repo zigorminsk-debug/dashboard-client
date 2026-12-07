@@ -20,6 +20,62 @@ type Session struct {
 	IdleSec   int64 // without keyboard and mouse input; 0 — unknown
 }
 
+// PickSession chooses the session for the remote support worker (help.go,
+// 1.0.81). callSid is the session the «позвать администратора» launcher ran
+// in — the user who called is there; 0 when unknown. Preference order:
+// the calling session (while it still has a user and is live), then among
+// the active user sessions the one with the freshest keyboard/mouse input
+// (IdleSec), then any live user session, then (last resort, the 1.0.67
+// behavior) a disconnected session with a user. Returns 0 when nobody is
+// logged on.
+//
+// 1.0.67–1.0.80 took the FIRST user session in any state — on an RDP server
+// that was often a DISCONNECTED console session: the worker captured one
+// frozen frame and injected input where nobody could see it («это просто
+// снимок, управление не работает»).
+func PickSession(ss []Session, callSid uint32) uint32 {
+	live := func(s Session) bool {
+		if s.User == "" {
+			return false
+		}
+		switch s.State {
+		case "active", "connected", "connectquery":
+			return true
+		}
+		return false
+	}
+	if callSid != 0 {
+		for _, s := range ss {
+			if s.ID == callSid && live(s) {
+				return s.ID
+			}
+		}
+	}
+	best, bestIdle, found := uint32(0), int64(0), false
+	for _, s := range ss {
+		if s.State != "active" || s.User == "" {
+			continue
+		}
+		if !found || s.IdleSec < bestIdle {
+			best, bestIdle, found = s.ID, s.IdleSec, true
+		}
+	}
+	if found {
+		return best
+	}
+	for _, s := range ss {
+		if live(s) {
+			return s.ID
+		}
+	}
+	for _, s := range ss {
+		if s.User != "" && s.State == "disconnected" {
+			return s.ID
+		}
+	}
+	return 0
+}
+
 // wtsStates: WTS_CONNECTSTATE_CLASS.
 var wtsStates = []string{"active", "connected", "connectquery", "shadow", "disconnected", "idle", "listen", "reset", "down", "init"}
 
