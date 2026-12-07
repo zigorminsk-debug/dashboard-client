@@ -3503,6 +3503,7 @@ async function helpStart(agentId) {
         <div class="help-screen-ph" id="hp-ph">экран…</div>
         <img id="hp-img" class="hidden" alt="Экран компьютера">
         <div class="small muted" id="hp-info">щёлкните по экрану, чтобы кликнуть в этой точке (масштаб учтён автоматически)</div>
+        <div class="small" id="hp-diag" style="min-height:16px"></div>
       </div>
       <div class="help-side">
         <div class="help-box">
@@ -3565,6 +3566,13 @@ async function helpStart(agentId) {
       setStatus(st.screenOn ? 'экран он, управление' : 'просмотр', st.screenOn ? 'taken' : 'work');
       const stale = frameStaleText(H); // 1.0.80: не молчать, когда кадры не идут
       if (stale) setStatus(stale, 'warn');
+      // 1.0.82: диагностика воркера — «ничего не работает» теперь называет причину
+      const dg = $('#hp-diag');
+      if (dg) {
+        if (st.workerErr) { dg.textContent = '⚠ воркер: ' + st.workerErr; dg.style.color = 'var(--warn)'; }
+        else if (!st.worker) { dg.textContent = '⚠ воркер управления не отвечает — кадры не появятся (подробности в журнале агента)'; dg.style.color = 'var(--warn)'; }
+        else { dg.textContent = `воркер: сеанс ${st.workerSid || '?'}${st.workerWho ? ' · ' + st.workerWho : ''}`; dg.style.color = ''; }
+      }
     } catch (e) { setStatus('нет связи', 'warn'); }
   }
 

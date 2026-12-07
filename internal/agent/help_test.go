@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
 // TestHelpCallSession (1.0.81): заявка запоминает сеанс позвавшего — воркер
@@ -107,5 +108,49 @@ func TestHelpStreamLoop(t *testing.T) {
 	_ = hm.apply(&report.HelpReply{Sid: "s1", End: true})
 	if _, _, stop := helpPoll(t, a, "s1"); !stop {
 		t.Fatal("воркер не остановлен в конце сессии")
+	}
+}
+
+// TestWorkerSessionGone (1.0.82): воркер перезапускается только когда ЕГО
+// сеанс мёртв или молчит. Регресс 1.0.81: ensureWorker сравнивал сеанс воркера
+// с «самым свежим» по PickSession — при двух сеансах выбор мигал между циклами
+// отчёта, воркер перезапускался каждые ~2 с и ни разу не успевал снять кадр.
+func TestWorkerSessionGone(t *testing.T) {
+	consoleOff := winapi.Session{ID: 0, User: "DOM\\admin", State: "disconnected"}
+	rdpA := winapi.Session{ID: 2, User: "DOM\\ivanov", State: "active", IdleSec: 10}
+	rdpB := winapi.Session{ID: 3, User: "DOM\\petrov", State: "active", IdleSec: 5000}
+	if workerSessionGone([]winapi.Session{rdpA, rdpB}, 2) {
+		t.Fatal("живой сеанс воркера посчитан мёртвым (перехват «свежести»)")
+	}
+	if !workerSessionGone([]winapi.Session{consoleOff, rdpB}, 0) {
+		t.Fatal("отсоединённый сеанс воркера посчитан живым")
+	}
+	if !workerSessionGone([]winapi.Session{rdpA}, 9) {
+		t.Fatal("несуществующий сеанс посчитан живым")
+	}
+	if !workerSessionGone([]winapi.Session{rdpA}, 0) {
+		t.Fatal("сеанс 0 посчитан живым")
+	}
+}
+
+// TestHelpWorkerErrRateLimited: ошибка запуска пишется раз в минуту, панель
+// видит её в отчёте.
+func TestHelpWorkerErrRateLimited(t *testing.T) {
+	hm := newHelpManager()
+	hm.apply(&report.HelpReply{Sid: "s1", ScreenOn: true})
+	hm.mu.Lock()
+	hm.setErrLocked("ошибка А")
+	hm.setErrLocked("ошибка Б")
+	err1 := hm.sess.lastErr
+	hm.mu.Unlock()
+	if err1 != "ошибка А" {
+		t.Fatalf("первая ошибка потеряна: %q", err1)
+	}
+	rep := hm.apply(&report.HelpReply{Sid: "s1", ScreenOn: true})
+	if rep == nil || rep.WorkerErr != "ошибка А" {
+		t.Fatalf("ошибка не ушла в отчёт: %+v", rep)
+	}
+	if rep.Worker {
+		t.Fatal("воркер ещё не регистрировался, но Worker=true")
 	}
 }
