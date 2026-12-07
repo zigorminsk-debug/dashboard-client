@@ -7,7 +7,7 @@
 // (/api/works/report) и письмо с ним (/api/works/email).
 // Server side: internal/admin/works.go, Client.Works, Client.Rate.
 const WK_MONTHS = ['Январь', 'Февраль', 'Март', 'Апрель', 'Май', 'Июнь', 'Июль', 'Август', 'Сентябрь', 'Октябрь', 'Ноябрь', 'Декабрь'];
-const WK_SRC = { '': '', incident: 'инцидент', call: 'заявка' };
+const WK_SRC = { '': '', incident: 'инцидент', call: 'заявка', recurring: 'регламент' };
 
 function wkMonthISO(d) { return d.getFullYear() + '-' + pad(d.getMonth() + 1); }
 function wkMonthName(iso) { const [y, m] = iso.split('-'); return WK_MONTHS[+m - 1] + ' ' + y; }
@@ -59,8 +59,10 @@ function worksTab(c, editable) {
       <button class="btn sm" id="wk-act" title="Печатный «Акт выполненных работ» за выбранный месяц (Печать / сохранить в PDF, отправить по почте)">🧾 Акт за месяц</button></div>
     <div style="margin-top:6px">${works.length ? `<table><thead><tr><th style="width:90px">Дата</th><th>Что сделано</th><th style="width:70px">Часы</th><th style="width:90px">Источник</th><th></th></tr></thead><tbody>${rows}</tbody></table>`
       : `<div class="muted">За этот месяц работ нет. Добавьте работу вручную или кнопкой «⏱» на карточке тревоги — дата, длительность и описание подставятся из инцидента.</div>`}</div>
-    <p class="small muted" style="margin-bottom:0">В акт попадают работы выбранного месяца. Ставка за час — в карточке клиента («Редактировать»); без неё в акте только часы. Организация-исполнитель в шапке акта — Настройки → «Учёт времени и акт».</p></div>`;
+    <p class="small muted" style="margin-bottom:0">В акт попадают работы выбранного месяца. Ставка за час — в карточке клиента («Редактировать»); без неё в акте только часы. Организация-исполнитель в шапке акта — Настройки → «Учёт времени и акт».</p></div>
+    ${typeof recurringCard === 'function' ? recurringCard(c, editable) : ''}`;
   const bind = refresh => {
+    if (typeof recurringBind === 'function') recurringBind(c, editable, refresh);
     $$('#wk-card [data-wk-month]').forEach(b => b.onclick = () => { views.client.worksMonth = b.dataset.wkMonth; refresh(); });
     const add = $('#wk-add');
     if (add) add.onclick = () => worksModal(c.id, null, refresh);

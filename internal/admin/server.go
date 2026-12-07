@@ -472,6 +472,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiInventoryEmail(w, r)
 	case seg[0] == "works":
 		a.apiWorks(w, r, seg)
+	case seg[0] == "recurring":
+		a.apiRecurring(w, r, seg)
 	case p == "portscan" && (m == "GET" || m == "POST"):
 		a.apiPortScan(w, r)
 	case seg[0] == "rules":
@@ -1346,6 +1348,7 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		c.Paused, c.PausedUntil = old.Paused, old.PausedUntil
 		c.Deadlines = old.Deadlines // edited in «Сроки», not in the client form
 		c.Works = old.Works         // edited in «Учёт времени», not in the client form
+		c.Recurring = old.Recurring // edited in «Учёт времени» → «Регламент», not in the client form
 		if c.Rate < 0 {
 			c.Rate = 0
 		}

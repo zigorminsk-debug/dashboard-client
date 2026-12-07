@@ -386,12 +386,16 @@ type Client struct {
 	// Works: журнал работ для «Учёта времени» и акта (works.go, 1.0.49);
 	// Rate: ставка за час работ — если задана, в акте считается стоимость;
 	// HoursBudget: часов в месяц по договору (1.0.73) — вкладка «Учёт времени»
-	// показывает остаток и перерасход, в акте — строка «включено/сверх».
-	Works       []WorkEntry `json:"works,omitempty"`
-	Rate        float64     `json:"rate,omitempty"`
-	HoursBudget float64     `json:"hoursBudget,omitempty"`
-	CreatedAt   time.Time   `json:"createdAt"`
-	UpdatedAt   time.Time   `json:"updatedAt"`
+	// показывает остаток и перерасход, в акте — строка «включено/сверх»;
+	// Recurring: регламентные работы (recurring.go, 1.0.74) — «проверить
+	// восстановление из бэкапа раз в месяц»; просроченные видны на «Сроках»
+	// и в отчёте клиенту.
+	Works       []WorkEntry     `json:"works,omitempty"`
+	Rate        float64         `json:"rate,omitempty"`
+	HoursBudget float64         `json:"hoursBudget,omitempty"`
+	Recurring   []RecurringTask `json:"recurring,omitempty"`
+	CreatedAt   time.Time       `json:"createdAt"`
+	UpdatedAt   time.Time       `json:"updatedAt"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual

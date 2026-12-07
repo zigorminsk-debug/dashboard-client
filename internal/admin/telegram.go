@@ -565,6 +565,9 @@ func (a *App) statusText(daily bool) string {
 		if lines := a.deadlineDailyLinesLocked(now); len(lines) > 0 {
 			b.WriteString("\n📅 Сроки на неделю: " + html.EscapeString(strings.Join(lines, "; ")))
 		}
+		if lines := a.recurringDailyLinesLocked(now); len(lines) > 0 {
+			b.WriteString("\n⏱ Регламент: " + html.EscapeString(strings.Join(lines, "; ")))
+		}
 		if a.soundOff {
 			b.WriteString("\n🔇 Звук на ПК выключен")
 		}
