@@ -52,6 +52,7 @@ func helpPoll(t *testing.T, a *Assist, sid string) (capture bool, inputs []repor
 func TestHelpStreamLoop(t *testing.T) {
 	a := newAssist(t.TempDir())
 	hm := newHelpManager()
+	hm.launch = func(string) {} // тест не порождает реальный процесс
 	a.help = hm
 
 	// сервер активирует сессию: агент отвечает Active, воркер регистрируется

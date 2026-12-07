@@ -50,6 +50,9 @@ type helpManager struct {
 	// staged call). Wired in agent.go; nil when not wired.
 	callSession func() uint32
 
+	// launch starts the worker process; nil — the real launchWorker in a
+	// goroutine. Stubbed in tests so they never spawn a real process.
+	launch func(sid string)
 	// consent ask (1.0.73) lives on the manager: it works without an active
 	// session (that is its purpose). askToken — the question on screen now;
 	// askDoneToken — answered (replay guard); askDone/askYes — the answer
@@ -66,6 +69,7 @@ type helpSession struct {
 	end         bool
 	aborted     bool
 	workerStart bool
+	launching   bool // воркер уже запускается (1.0.81: без двойного запуска)
 
 	// consent ask (1.0.73): the server's HelpAsk (Ask* fields) is shown to the
 	// user as a Yes/No box; the answer (askDoneToken/askYes) goes out once.
@@ -172,6 +176,7 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 	if h.sess.screenOn && !h.sess.workerStart {
 		h.sess.workerStart = true
 		launchSid = h.sess.sid
+		h.sess.launching = true
 	}
 	askToken = h.askNewLocked(hr.Ask)
 	h.mu.Unlock()
@@ -200,7 +205,7 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 		h.mu.Unlock()
 	}
 	if launchSid != "" {
-		go h.launchWorker(launchSid)
+		h.doLaunch(launchSid)
 	}
 	h.ensureWorker()
 
@@ -333,6 +338,7 @@ func (h *helpManager) launchWorker(sid string) {
 	sid0, who := h.targetSession()
 	if sid0 == 0 {
 		logf("Помощь: никто не вошёл в систему — удалённое управление невозможно (нет сеанса пользователя)")
+		h.clearLaunching(sid)
 		return
 	}
 	logf("Помощь: воркер удалённого управления в сеансе %d%s", sid0, map[bool]string{true: " (" + who + ")", false: ""}[who != ""])
@@ -342,6 +348,19 @@ func (h *helpManager) launchWorker(sid string) {
 	h.mu.Unlock()
 	if err := winapi.LaunchInSession(sid0, exe, []string{"help", sid}); err != nil {
 		logf("Помощь: не удалось запустить воркер в сеансе %d: %v", sid0, err)
+		h.clearLaunching(sid)
+		return
+	}
+	h.clearLaunching(sid)
+}
+
+// clearLaunching unmarks the launch-in-flight flag (a no-op when the session
+// ended or was replaced meanwhile).
+func (h *helpManager) clearLaunching(sid string) {
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sess != nil && h.sess.sid == sid {
+		h.sess.launching = false
 	}
 }
 
@@ -352,7 +371,7 @@ func (h *helpManager) launchWorker(sid string) {
 // screen and injects input into the new session.
 func (h *helpManager) ensureWorker() {
 	h.mu.Lock()
-	if h.sess == nil || !h.sess.screenOn || h.sess.end || !h.sess.workerStart {
+	if h.sess == nil || !h.sess.screenOn || h.sess.end || !h.sess.workerStart || h.sess.launching {
 		h.mu.Unlock()
 		return
 	}
@@ -369,6 +388,19 @@ func (h *helpManager) ensureWorker() {
 	// relaunch for the current session; keep workerStart true so the watchdog
 	// retries until the new worker registers and polls.
 	logf("Помощь: перезапуск воркера удалённого управления (сеанс изменился или воркер молчит)")
+	h.sess.launching = true
+	h.mu.Unlock()
+	h.doLaunch(sid)
+}
+
+// doLaunch starts the worker process — once (1.0.81): ensureWorker skips the
+// session while launching, so the first apply and the watchdog never spawn
+// two workers racing for the same inputs and frames.
+func (h *helpManager) doLaunch(sid string) {
+	if h.launch != nil {
+		h.launch(sid)
+		return
+	}
 	go h.launchWorker(sid)
 }
 
