@@ -75,6 +75,10 @@ function copy(text) {
   }
 }
 document.addEventListener('click', e => {
+  const rv = e.target.closest && e.target.closest('[data-reveal]');
+  if (rv) { // аудит просмотра секретов (1.0.75): кто и что раскрыл
+    api('POST', 'audit/reveal', { what: rv.dataset.reveal, clientId: rv.dataset.revealClient || '' }).catch(() => { });
+  }
   const c = e.target.closest('[data-copy]');
   if (c) { e.stopPropagation(); e.preventDefault(); copy(c.getAttribute('data-copy')); }
 });
@@ -670,8 +674,8 @@ views.client = {
       c.instructions ? `<div class="card cl-instr"><h2>⚡ Что делать при сбое</h2><div class="instr">${esc(c.instructions)}</div></div>` : '',
       hasContacts ? `<div class="card"><h2>Контакты</h2>${contacts}</div>` : '',
       info ? `<div class="card"><h2>Сведения</h2><div class="kv">${info}</div></div>` : '',
-      c.remoteAccess ? `<div class="card"><h2>Удалённый доступ</h2><div class="pre mono small">${esc(c.remoteAccess)}</div><button class="btn sm" style="margin-top:8px" data-copy="${esc(c.remoteAccess)}">Копировать</button></div>` : '',
-      c.secrets ? `<div class="card"><h2>Учётные данные</h2><div id="sec" class="pre mono small">••••••••</div><div class="row" style="margin-top:8px"><button class="btn sm" id="sec-show">Показать</button><button class="btn sm" data-copy="${esc(c.secrets)}">Копировать</button></div></div>` : '',
+      c.remoteAccess ? `<div class="card"><h2>Удалённый доступ</h2><div class="pre mono small">${esc(c.remoteAccess)}</div><button class="btn sm" style="margin-top:8px" data-copy="${esc(c.remoteAccess)}" data-reveal="Удалённый доступ клиента (копирование)" data-reveal-client="${esc(c.id)}">Копировать</button></div>` : '',
+      c.secrets ? `<div class="card"><h2>Учётные данные</h2><div id="sec" class="pre mono small">••••••••</div><div class="row" style="margin-top:8px"><button class="btn sm" id="sec-show" data-reveal="Учётные данные клиента" data-reveal-client="${esc(c.id)}">Показать</button><button class="btn sm" data-copy="${esc(c.secrets)}" data-reveal="Учётные данные клиента (копирование)" data-reveal-client="${esc(c.id)}">Копировать</button></div></div>` : '',
       c.notes ? `<div class="card"><h2>Заметки</h2><div class="pre">${esc(c.notes)}</div></div>` : '',
     ].filter(Boolean);
     const missing = [!hasContacts && 'контакты', !info && 'сведения'].filter(Boolean);
@@ -717,7 +721,7 @@ views.client = {
     $$('#modal [data-m]').forEach(b => b.onclick = () => { closeModal(); act(() => api('POST', `clients/${c.id}/pause`, { paused: true, minutes: +b.dataset.m }), 'Включён режим обслуживания').then(() => this.refresh(true)); });
   },
   renderLive() {
-    const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive, extscan } = this.d;
+    const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive, extscan, mailscan } = this.d;
     const cv = (S.st?.clients || []).find(x => x.id === c.id);
     const s = cv ? clientState(cv) : 'unknown';
     setHTML($('#cl-title'), `<span class="dot ${stDot(s)}"></span> ${esc(c.name)} ${c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий приоритет</span>' : ''}`);
@@ -733,6 +737,7 @@ views.client = {
       if (typeof deadlinesCard === 'function') html += deadlinesCard(c.id, deadlines);
       html += expiryCard(expiry);
       html += extPortsCard(c, extscan);
+      html += mailCard(c, mailscan);
       if (maintenance?.length) html += `<div class="card"><h2>Плановые окна обслуживания</h2><div class="small">${maintenance.map(esc).join('<br>')}</div></div>`;
     } else if (this.tab === 'map') {
       html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name, ($('#cl-live')?.clientWidth || 600) - 34)}</div>`;
@@ -773,6 +778,12 @@ views.client = {
       es.disabled = true; es.textContent = 'Проверяем… (до 30 с)';
       try { await api('POST', 'portscan', { id: c.id }); await this.refresh(true); }
       catch (e) { toast(e.message, 'err'); es.disabled = false; es.textContent = '🔓 Проверить сейчас'; }
+    };
+    const ms = $('#mail-rescan');
+    if (ms) ms.onclick = async () => {
+      ms.disabled = true; ms.textContent = 'Проверяем… (до 15 с)';
+      try { await api('POST', 'mailscan', { id: c.id }); await this.refresh(true); }
+      catch (e) { toast(e.message, 'err'); ms.disabled = false; ms.textContent = '✉ Проверить сейчас'; }
     };
     bindAlerts('#cl-live');
     bindAgentRows('#cl-live');
@@ -1092,7 +1103,7 @@ function hostInfo(h) {
     ${kv('Тип', (KINDS[h.kind] || KINDS.other)[1])}${kv('Модель', h.model)}${kv('Подключение', CONN[h.conn] + (isVpnConn(h) ? ': ' + vpnTitle(h.vpn) : h.conn === 'agent' ? ' — ' + (h.agent || 'любой агент клиента') : ''))}
     ${kv(h.conn === 'agent' ? 'IP в локальной сети' : 'Белый IP / DNS', h.address, true)}${isVpnConn(h) ? kv('IP в сети VPN', h.vpnIp, true) + kv('VPN-адаптер', h.vpnAdapter) + kv('Сеть VPN', h.vpnNetwork) : ''}${kv('Последняя проверка', h.status.viaLabel)}
     ${kv('TCP-порты', h.tcpPorts)}${kv('HTTP', h.httpUrl)}${kv('Логин', h.login, true)}${kv('Пароль', h.password ? '••••••' : '')}
-  </div>${h.password ? `<button class="btn sm" style="margin-top:8px" data-copy="${esc(h.password)}">Копировать пароль</button>` : ''}
+  </div>${h.password ? `<button class="btn sm" style="margin-top:8px" data-copy="${esc(h.password)}" data-reveal="Пароль узла «${esc(h.name || h.address)}»" data-reveal-client="${esc(c ? c.id : '')}">Копировать пароль</button>` : ''}
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
   ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>${agentFixBtn(h.status)}${agentAltBtn(h.status, h.id)}` : ''}
   ${hostAgentHTML(h)}
@@ -2963,6 +2974,41 @@ function extPortsCard(c, scan) {
     ${!hasIP ? `<div class="small muted" style="margin-bottom:6px">Внешний IP офиса не задан: «Редактировать» → «Внешний IP офиса». Отсканированный список портов:</div>` : ''}
     ${body}
     <p class="small muted" style="margin:8px 0 0">Список портов фиксированный (типовые службы Windows, MikroTik, СУБД). Проверяет сам NetMonitor, раз в неделю повторяет автоматически; открытые снаружи опасные порты — тревога «предупреждение».</p></div>`;
+}
+
+// mailCard: «Почта и репутация» (1.0.75) — SPF/DMARC/DKIM доменов клиента и
+// DNSBL внешнего IP; механика как у «Внешних портов».
+function mailCard(c, scan) {
+  const hasDomains = !!(c.domains || '').trim();
+  const hasIP = !!(c.externalIp || '').trim();
+  if (!hasDomains && !hasIP && !scan) return '';
+  let body = '';
+  if (!scan) {
+    body = `<div class="muted small">Проверка ещё не выполнялась. NetMonitor проверит по DNS: SPF, DMARC и DKIM доменов клиента, MX-записи и чёрные списки (DNSBL) внешнего IP офиса. Сторонние сервисы не используются — только DNS-запросы.</div>`;
+  } else {
+    const badge = chk => {
+      if (chk.found && chk.bad) return '<span class="badge err" title="Есть проблема">есть проблема</span>';
+      if (chk.bad) return '<span class="badge err">есть проблема</span>';
+      if (chk.ok) return '<span class="badge" style="color:var(--ok)">ок</span>';
+      if (chk.found) return '<span class="badge">найдено</span>';
+      return '<span class="badge warn" title="Проверьте настройку">не настроено</span>';
+    };
+    const dom = (scan.domains || []).map(d => `<tr><td class="mono">${esc(d.domain)}</td>
+      <td>${badge(d.spf)}<div class="small muted">${esc(d.spf.note || '')}</div></td>
+      <td>${badge(d.dmarc)}<div class="small muted">${esc(d.dmarc.note || '')}</div></td>
+      <td>${badge(d.dkim)}<div class="small muted">${esc(d.dkim.note || '')}</div></td>
+      <td class="small muted">${(d.mx || []).map(esc).join('<br>') || '—'}</td></tr>`).join('');
+    const bl = (scan.dnsbl || []);
+    body = `<div class="small" style="margin-bottom:6px">Проверено ${fmtTime(scan.at, true)} (${dur((Date.now() - new Date(scan.at)) / 1000)} назад${scan.source === 'auto' ? ', автоматически' : ''})${scan.ip ? ` · IP <span class="mono">${esc(scan.ip)}</span>` : ''} · ${scan.durationMs < 1000 ? '<1' : Math.round(scan.durationMs / 1000)} с</div>
+      ${dom ? `<table><thead><tr><th style="width:130px">Домен</th><th>SPF</th><th>DMARC</th><th>DKIM</th><th>MX</th></tr></thead><tbody>${dom}</tbody></table>` : '<div class="muted small">Домены не заданы.</div>'}
+      ${bl.length ? `<div class="small warnc" style="margin-top:6px">IP в чёрных списках: ${bl.map(b => '<b>' + esc(b.name) + '</b>').join(', ')} — письма с этого адреса часто не доходят. Проверьте, не скомпрометирован ли сервер, и запросите удаление.</div>`
+        : scan.ip ? '<div class="okc small">IP не в чёрных списках.</div>' : '<div class="small muted">DNSBL не проверялся: нет внешнего IP офиса.</div>'}`;
+  }
+  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Почта и репутация</h2>
+    ${hasDomains || hasIP ? `<button class="btn sm" id="mail-rescan">✉ Проверить сейчас</button>` : ''}</div>
+    ${!hasDomains ? `<div class="small muted" style="margin-bottom:6px">Домены не заданы: «Редактировать» → «Домены (почта, сайт)» — через запятую, до 3 (по ним проверяются SPF/DMARC/DKIM).${hasIP ? '' : ' Внешний IP офиса — для проверки чёрных списков.'}</div>` : ''}
+    ${body}
+    <p class="small muted" style="margin:8px 0 0">DKIM проверяется по типовым селекторам (google, default, selector1/2, mail, k1, s1, dkim) — со своим селектором он может быть настроен. Проверяет сам NetMonitor, раз в неделю повторяет автоматически; проблемы — тревога «предупреждение».</p></div>`;
 }
 
 // Network colours: every router (or any host other devices depend on) starts its own
