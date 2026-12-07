@@ -16,6 +16,7 @@ import (
 	"os/exec"
 	"strings"
 	"syscall"
+	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
@@ -83,6 +84,10 @@ func runHelpCmd(line string) (string, bool) {
 func captureHelpScreen() (string, int, int) {
 	img, err := captureScreen()
 	if err != nil || img == nil {
+		if time.Since(captureFailAt) > time.Minute {
+			captureFailAt = time.Now()
+			logf("Помощь: снять экран не удалось: %v", err)
+		}
 		return "", 0, 0
 	}
 	b := img.Bounds()
@@ -116,6 +121,9 @@ func captureHelpScreen() (string, int, int) {
 // helpFrameMaxJ: сырой JPEG кадра (до base64) должен гарантированно влезать в
 // helpScreenMaxB64 сервера после удлинения base64 (×4/3): 550 КБ → ~735 КБ.
 const helpFrameMaxJ = 550 << 10
+
+// captureFailAt: last «снять экран не удалось» log entry (rate limit).
+var captureFailAt time.Time
 
 // scaleRGBA returns a nearest-neighbour downscale of img to dstW x dstH.
 func scaleRGBA(src *image.RGBA, dstW, dstH int) *image.RGBA {

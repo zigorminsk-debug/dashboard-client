@@ -45,6 +45,11 @@ type helpManager struct {
 	mu   sync.Mutex
 	sess *helpSession
 
+	// callSession (1.0.81): returns the session of the user who called
+	// «позвать администратора» last (the assist launcher reports it with the
+	// staged call). Wired in agent.go; nil when not wired.
+	callSession func() uint32
+
 	// consent ask (1.0.73) lives on the manager: it works without an active
 	// session (that is its purpose). askToken — the question on screen now;
 	// askDoneToken — answered (replay guard); askDone/askYes — the answer
@@ -294,6 +299,29 @@ func (h *helpManager) runAsk(token, text string) {
 	h.askYes = yes
 }
 
+// targetSession (1.0.81): where to run the worker — the session of the user
+// who called (from the assist launcher), else the freshest active user
+// session. 1.0.67–1.0.80 took the first user session in any state, and on an
+// RDP server that was often a DISCONNECTED console session: the worker
+// captured one frozen frame and injected input nobody could see.
+func (h *helpManager) targetSession() (uint32, string) {
+	call := uint32(0)
+	if h.callSession != nil {
+		call = h.callSession()
+	}
+	ss, ok := winapi.Sessions()
+	if !ok {
+		return winapi.InteractiveSessionID(), ""
+	}
+	sid := winapi.PickSession(ss, call)
+	for _, s := range ss {
+		if s.ID == sid {
+			return sid, s.User
+		}
+	}
+	return sid, ""
+}
+
 // launchWorker starts NetMonitorAgent.exe help <sid> in the user's interactive
 // session. The worker captures the screen and injects the input there.
 func (h *helpManager) launchWorker(sid string) {
@@ -302,11 +330,12 @@ func (h *helpManager) launchWorker(sid string) {
 		logf("Помощь: путь к агенту не найден: %v", err)
 		return
 	}
-	sid0 := winapi.InteractiveSessionID()
+	sid0, who := h.targetSession()
 	if sid0 == 0 {
 		logf("Помощь: никто не вошёл в систему — удалённое управление невозможно (нет сеанса пользователя)")
 		return
 	}
+	logf("Помощь: воркер удалённого управления в сеансе %d%s", sid0, map[bool]string{true: " (" + who + ")", false: ""}[who != ""])
 	h.mu.Lock()
 	h.sess.workerSession = sid0
 	h.sess.lastWorkerSeen = time.Now()
@@ -332,7 +361,7 @@ func (h *helpManager) ensureWorker() {
 	sess := h.sess.workerSession
 	lastSeen := h.sess.lastWorkerSeen
 	h.mu.Unlock()
-	cur := winapi.InteractiveSessionID()
+	cur, _ := h.targetSession()
 	dead := cur == 0 || cur != sess || now.Sub(lastSeen) > helpWorkerDead
 	if !dead {
 		return

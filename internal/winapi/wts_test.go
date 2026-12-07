@@ -59,3 +59,44 @@ func TestTidySessions(t *testing.T) {
 		t.Fatal("state")
 	}
 }
+
+// TestPickSession (1.0.81): выбор сеанса для воркера удалённого управления.
+// Регресс 1.0.67–1.0.80: бралась ПЕРВАЯ сессия с пользователем в любом
+// состоянии — на RDP-сервере это часто отсоединённая консоль: воркер снимал
+// один замёрзший кадр и вводил туда, где никто не видит.
+func TestPickSession(t *testing.T) {
+	consoleOff := Session{ID: 0, User: "DOM\\admin", Station: "Console", State: "disconnected"}
+	rdpLive := Session{ID: 2, User: "DOM\\ivanov", Station: "RDP-Tcp#0", State: "active", IdleSec: 30}
+	rdpOld := Session{ID: 3, User: "DOM\\petrov", Station: "RDP-Tcp#1", State: "active", IdleSec: 3600}
+	listen := Session{ID: 5, State: "listen"} // без пользователя
+
+	// отсоединённая консоль + активный RDP → активный RDP, а не консоль
+	if got := PickSession([]Session{listen, consoleOff, rdpLive}, 0); got != 2 {
+		t.Fatalf("активный RDP: сеанс %d, ждём 2", got)
+	}
+	// сеанс позвавшего побеждает, даже если он не первый
+	if got := PickSession([]Session{rdpLive, rdpOld}, 3); got != 3 {
+		t.Fatalf("сеанс позвавшего: сеанс %d, ждём 3", got)
+	}
+	// сеанс позвавшего отсоединился → берём живой активный, НЕ отсоединённый
+	if got := PickSession([]Session{consoleOff, rdpLive}, 0); got != 2 {
+		t.Fatalf("после отсоединения: сеанс %d, ждём 2", got)
+	}
+	// два активных → где свежее движение мыши/клавиатуры
+	if got := PickSession([]Session{rdpOld, rdpLive}, 0); got != 2 {
+		t.Fatalf("свежий ввод: сеанс %d, ждём 2", got)
+	}
+	// нет активных, но есть подключённый
+	conn := Session{ID: 4, User: "DOM\\sidorov", State: "connectquery"}
+	if got := PickSession([]Session{listen, conn}, 0); got != 4 {
+		t.Fatalf("подключённый: сеанс %d, ждём 4", got)
+	}
+	// все отсоединены — последний резерв (старое поведение)
+	if got := PickSession([]Session{listen, consoleOff}, 0); got != 0 {
+		t.Fatalf("отсоединённая консоль: сеанс %d, ждём 0", got)
+	}
+	// никого нет
+	if got := PickSession(nil, 0); got != 0 {
+		t.Fatalf("пусто: сеанс %d, ждём 0", got)
+	}
+}

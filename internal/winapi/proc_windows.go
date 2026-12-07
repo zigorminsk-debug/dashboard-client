@@ -19,21 +19,36 @@ import (
 
 var procWTSCreateProcessW = wtsapi32.NewProc("WTSCreateProcessW")
 
+var procProcessIdToSessionId = kernel32.NewProc("ProcessIdToSessionId")
+
+// ProcessIdToSessionId returns the session this process runs in (0 on failure).
+// The «позвать администратора» launcher reports its session with the staged
+// call (assist.go, 1.0.81) — the remote support worker must run where the
+// user who called is, not in any first session.
+func ProcessIdToSessionId(pid uint32) uint32 {
+	var sid uint32
+	r, _, _ := procProcessIdToSessionId.Call(uintptr(pid), uintptr(unsafe.Pointer(&sid)))
+	if r == 0 {
+		return 0
+	}
+	return sid
+}
+
 // startupInfoW mirrors Windows STARTUPINFOW.
 type startupInfoW struct {
-	Cb           uint32
-	Reserved     uint32
-	Desktop      *uint16
-	Title        *uint16
-	X, Y         int32
-	XSize, YSize int32
-	XCountChars  int32
-	YCountChars  int32
-	FillAttribute uint32
-	Flags        uint32
-	ShowWindow   uint16
-	Reserved2    uint16
-	Reserved3    [6]byte
+	Cb                       uint32
+	Reserved                 uint32
+	Desktop                  *uint16
+	Title                    *uint16
+	X, Y                     int32
+	XSize, YSize             int32
+	XCountChars              int32
+	YCountChars              int32
+	FillAttribute            uint32
+	Flags                    uint32
+	ShowWindow               uint16
+	Reserved2                uint16
+	Reserved3                [6]byte
 	StdInput, StdOut, StdErr uintptr
 }
 
@@ -74,11 +89,11 @@ func LaunchInSession(sessionID uint32, exe string, args []string) error {
 	var pi processInfo
 
 	r, _, callErr := procWTSCreateProcessW.Call(
-		0,                            // hWndServer = NULL (local)
-		uintptr(sessionID),           // dwSessionId
-		uintptr(unsafe.Pointer(exePtr)),   // lpApplicationName
-		uintptr(unsafe.Pointer(&cmdPtr)),  // lpCommandLine
-		0, 0,                         // lpProcessAttributes, lpThreadAttributes
+		0,                                // hWndServer = NULL (local)
+		uintptr(sessionID),               // dwSessionId
+		uintptr(unsafe.Pointer(exePtr)),  // lpApplicationName
+		uintptr(unsafe.Pointer(&cmdPtr)), // lpCommandLine
+		0, 0,                             // lpProcessAttributes, lpThreadAttributes
 		0x00000200|0x00000008,        // CREATE_NEW_PROCESS_GROUP | DETACHED_PROCESS
 		0,                            // lpEnvironment
 		0,                            // lpCurrentDirectory

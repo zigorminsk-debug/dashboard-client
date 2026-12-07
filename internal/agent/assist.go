@@ -93,7 +93,18 @@ type Assist struct {
 	done     map[string]time.Time      // nonce → заявка уже отправлена
 	queue    []report.AssistCall       // не принято NetMonitor
 	lastCall time.Time
-	now      func() time.Time
+	// lastCallSid: сеанс, из которого позвали последний раз (1.0.81). Воркер
+	// удалённого управления запускается в этом сеансе — у позвавшего.
+	lastCallSid uint32
+	now         func() time.Time
+}
+
+// lastCallSession returns the session of the user who called last (0 when
+// unknown — the page was opened without the launcher, or no calls yet).
+func (a *Assist) lastCallSession() uint32 {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	return a.lastCallSid
 }
 
 type assistPending struct {
@@ -101,6 +112,7 @@ type assistPending struct {
 	User string
 	Shot string // base64 JPEG
 	W, H int
+	Sid  uint32 // сеанс запускача (1.0.81): где позвал — там и управление
 }
 
 func newAssist(dir string) *Assist {
@@ -255,7 +267,8 @@ func (a *Assist) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			consoleJSON(w, 400, map[string]string{"error": "некорректный sid"})
 			return
 		}
-		if a.help != nil {			a.help.workerRegister(req.Sid)
+		if a.help != nil {
+			a.help.workerRegister(req.Sid)
 		}
 		consoleJSON(w, 200, map[string]bool{"ok": true})
 	case "GET /help/poll":
@@ -307,6 +320,7 @@ func (a *Assist) apiStage(w http.ResponseWriter, r *http.Request) {
 	var req struct {
 		Nonce, User, Shot string
 		W, H              int
+		Sid               uint32
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, assistStageMax+1)).Decode(&req); err != nil {
 		consoleJSON(w, 400, map[string]string{"error": "не удалось прочитать запрос"})
@@ -340,7 +354,7 @@ func (a *Assist) apiStage(w http.ResponseWriter, r *http.Request) {
 		}
 		delete(a.pending, oldest)
 	}
-	a.pending[req.Nonce] = &assistPending{At: now, User: req.User, Shot: req.Shot, W: req.W, H: req.H}
+	a.pending[req.Nonce] = &assistPending{At: now, User: req.User, Shot: req.Shot, W: req.W, H: req.H, Sid: req.Sid}
 	consoleJSON(w, 200, map[string]bool{"ok": true})
 }
 
@@ -399,6 +413,7 @@ func (a *Assist) apiCall(w http.ResponseWriter, r *http.Request) {
 	shot, sw, sh, who := "", 0, 0, ""
 	if p != nil {
 		who = p.User
+		a.lastCallSid = p.Sid // сеанс позвавшего (1.0.81)
 		if req.Attach && p.Shot != "" {
 			shot, sw, sh = p.Shot, p.W, p.H
 		}
