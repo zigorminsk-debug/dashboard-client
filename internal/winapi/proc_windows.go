@@ -71,6 +71,9 @@ func quoteArg(s string) string {
 // LaunchInSession runs exe with args in the given session. The process is
 // detached and not waited for.
 func LaunchInSession(sessionID uint32, exe string, args []string) error {
+	if err := procWTSCreateProcessW.Find(); err != nil {
+		return fmt.Errorf("WTSCreateProcessW недоступна в этой системе: %w", err)
+	}
 	if wtsapi32.Load() != nil {
 		return errors.New("wtsapi32.dll недоступна")
 	}
