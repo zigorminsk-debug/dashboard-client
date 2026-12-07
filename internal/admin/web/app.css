@@ -165,6 +165,9 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--card
 .empty { text-align: center; padding: 50px 20px; color: var(--muted); }
 .empty .big { font-size: 46px; opacity: .5; }
 .modal { position: fixed; inset: 0; background: rgba(0,0,0,.5); display: flex; align-items: center; justify-content: center; z-index: 50; }
+/* 1.0.80: общий класс скрытия — раньше не было, и пустой <img> экрана
+   в панели управления рисовался как «битая картинка» с подписью alt */
+.hidden { display: none !important; }
 .modal.hidden { display: none; }
 .modal-box { background: var(--card); border: 1px solid var(--line); border-radius: 12px; width: min(560px, 92vw); max-height: 90vh; overflow: auto; padding: 18px 20px; box-shadow: 0 10px 40px rgba(0,0,0,.4); }
 #toasts { position: fixed; right: 18px; bottom: 18px; display: flex; flex-direction: column; gap: 8px; z-index: 60; }

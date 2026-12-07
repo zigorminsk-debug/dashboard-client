@@ -3467,6 +3467,15 @@ async function helpAskModal(agentId, name) {
 // заявку; может отменить доступ со своей стороны.
 let HELP = null; // active pane state { agentId, gen, sid, screenW, screenH, timer }
 
+// frameStaleText (1.0.80): кадры экрана не приходят, хотя сессия жива — раньше
+// панель молчала на «экран…» навсегда. Честный статус: агент старше 1.0.67
+// (поток экрана не умеет) или кадры прервались.
+function frameStaleText(H) {
+  if (!H || !H.screenOn) return '';
+  const now = Date.now();
+  if (H.frameAt) return now - H.frameAt > 60000 ? 'кадры не приходят больше минуты — проверьте связь с компьютером' : '';
+  return now - H.started > 30000 ? 'кадры не приходят: агент старше 1.0.67 (обновите) или нет активного сеанса на компьютере' : '';
+}
 async function helpStart(agentId) {
   if (HELP) { toast('Уже открыта панель удалённого управления — закройте её сначала', 'warn'); return; }
   let sid = '';
@@ -3477,7 +3486,8 @@ async function helpStart(agentId) {
   const ag = (S.st?.agents || []).find(x => x.id === agentId);
   const name = ag ? (ag.hostname || ag.id) : agentId;
   const gen = ++S.gen;
-  HELP = { agentId, gen, sid, screenW: 0, screenH: 0, screenAt: 0 };
+  HELP = { agentId, gen, sid, screenW: 0, screenH: 0, screenAt: 0, started: Date.now(), frameAt: 0, screenOn: true };
+  const tooOld = ag && ag.version && verLess(ag.version, '1.0.67');
   modal(`<div class="help-pane">
     <div class="help-bar">
       <h2>🖥 Удалённое управление: <span class="mono">${esc(name)}</span></h2>
@@ -3487,6 +3497,7 @@ async function helpStart(agentId) {
       <button class="btn sm" id="hp-end" title="Завершить сессию: администратор больше не видит экран и не управляет компьютером">⏹ Завершить</button>
       <button class="btn sm" id="hp-close">✕</button>
     </div>
+      ${tooOld ? `<div class="banner" id="hp-warn"><span>⚠ Агент ${esc(ag.version)} старше 1.0.67 — поток экрана ещё не умеет. Нажмите «⬆ Обновить агент» на странице этого компьютера, дождитесь перезапуска агента и подключитесь снова.</span></div>` : ''}
     <div class="help-grid">
       <div class="help-screen">
         <div class="help-screen-ph" id="hp-ph">экран…</div>
@@ -3507,10 +3518,10 @@ async function helpStart(agentId) {
           </div>
         </div>
         <div class="help-box">
-          <div class="help-h">Буфет обмена</div>
+          <div class="help-h">Буфер обмена</div>
           <div class="row"><button class="btn sm" id="hp-clip-get" title="Скопировать содержимое буфета обмена компьютера">📥 Скопировать с компьютера</button>
           <span class="small muted" id="hp-clip-info">—</span></div>
-          <div class="row" style="margin-top:6px"><input class="search" id="hp-clip" placeholder="текст для буфета компьютера" autocomplete="off"><button class="btn sm" id="hp-clip-set">📤 Поместить в буфет</button></div>
+          <div class="row" style="margin-top:6px"><input class="search" id="hp-clip" placeholder="текст для буфера обмена компьютера" autocomplete="off"><button class="btn sm" id="hp-clip-set">📤 Поместить в буфет</button></div>
         </div>
         <div class="help-box">
           <div class="help-h">Сообщения пользователю</div>
@@ -3532,7 +3543,7 @@ async function helpStart(agentId) {
       const sc = await api('GET', `help/${encodeURIComponent(A)}/screen`);
       if (HELP !== H || S.gen !== gen) return;
       if (sc && sc.screen && sc.at !== H.screenAt) {
-        H.screenAt = sc.at; H.screenW = sc.w; H.screenH = sc.h;
+        H.screenAt = sc.at; H.screenW = sc.w; H.screenH = sc.h; H.frameAt = Date.now();
         const img = $('#hp-img');
         img.src = 'data:image/jpeg;base64,' + sc.screen;
         img.classList.remove('hidden');
@@ -3549,8 +3560,11 @@ async function helpStart(agentId) {
       if (st.aborted) { setStatus('пользователь отменил доступ', 'warn'); stop(); return; }
       if (st.termOut !== undefined && st.termOut) { $('#hp-term').textContent = st.termOut; }
       if (st.termDone) { $('#hp-term').textContent += '\n[готово]'; }
-      if (st.clipboard !== undefined && st.clipboard) { $('#hp-clip-info').textContent = 'буфет: ' + st.clipboard; }
+      if (st.clipboard !== undefined && st.clipboard) { $('#hp-clip-info').textContent = 'буфер: ' + st.clipboard; }
+      H.screenOn = st.screenOn;
       setStatus(st.screenOn ? 'экран он, управление' : 'просмотр', st.screenOn ? 'taken' : 'work');
+      const stale = frameStaleText(H); // 1.0.80: не молчать, когда кадры не идут
+      if (stale) setStatus(stale, 'warn');
     } catch (e) { setStatus('нет связи', 'warn'); }
   }
 

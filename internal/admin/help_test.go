@@ -360,3 +360,47 @@ func TestHelpStartExistingSession(t *testing.T) {
 		t.Fatal("новая сессия без согласия пользователя открылась")
 	}
 }
+
+// TestHelpFrameDropLog (1.0.80): кадр больше лимита раньше отбрасывался молча —
+// «экран» в панели пуст навсегда и никто не знал почему. Теперь в журнале есть
+// запись «Кадр экрана отброшен», но раз в 5 минут (лимит на спам).
+func TestHelpFrameDropLog(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	helpTestAgent(t, a)
+	sid, _ := a.helpStartLocked("a1", "тест")
+	now := time.Now()
+	big := strings.Repeat("z", helpScreenMaxB64+1000)
+	dropN := func() int {
+		n := 0
+		for _, ev := range a.events {
+			if strings.Contains(ev.Title, "Кадр экрана отброшен") {
+				n++
+			}
+		}
+		return n
+	}
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, Screen: big, ScreenW: 1600, ScreenH: 900}, now)
+	if a.helpSessions["a1"].ScreenB64 != "" {
+		t.Fatal("слишком большой кадр сохранён")
+	}
+	if n := dropN(); n != 1 {
+		t.Fatalf("записей в журнале о кадре: %d, ждём 1", n)
+	}
+	// повторный кадр через минуту — вторая запись не появляется
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, Screen: big, ScreenW: 1600, ScreenH: 900}, now.Add(time.Minute))
+	if n := dropN(); n != 1 {
+		t.Fatalf("после повтора записей: %d, ждём 1 (лимит 5 минут)", n)
+	}
+	// через 6 минут — появляется
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, Screen: big, ScreenW: 1600, ScreenH: 900}, now.Add(6*time.Minute))
+	if n := dropN(); n != 2 {
+		t.Fatalf("через 6 минут записей: %d, ждём 2", n)
+	}
+	// маленький кадр сохраняется как был
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, Screen: "okframe", ScreenW: 160, ScreenH: 90}, now.Add(6*time.Minute))
+	if a.helpSessions["a1"].ScreenB64 != "okframe" {
+		t.Fatal("маленький кадр не сохранён")
+	}
+	a.mu.Unlock()
+}

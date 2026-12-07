@@ -13,6 +13,7 @@ package admin
 // agent reports it stopped. Every action is written to the journal (audit).
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 	"strconv"
@@ -70,14 +71,15 @@ type helpSession struct {
 	Chat      string
 
 	// latest from the agent
-	ScreenB64 string
-	ScreenW   int
-	ScreenH   int
-	ScreenAt  time.Time
-	TermOut   string
-	TermDone  bool
-	TermAt    time.Time
-	ChatLog   []report.ChatMsg
+	DropLoggedAt time.Time // last «кадр отброшен» journal entry (rate limit)
+	ScreenB64    string
+	ScreenW      int
+	ScreenH      int
+	ScreenAt     time.Time
+	TermOut      string
+	TermDone     bool
+	TermAt       time.Time
+	ChatLog      []report.ChatMsg
 
 	// clipboard: the admin may read (ClipGet) or write (ClipSet) the
 	// machine's clipboard; ClipOut carries the read-back text.
@@ -313,6 +315,17 @@ func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now ti
 		hs.ScreenW = hr.ScreenW
 		hs.ScreenH = hr.ScreenH
 		hs.ScreenAt = now
+	} else if hr.Screen != "" && now.Sub(hs.DropLoggedAt) > 5*time.Minute {
+		// кадр не влез в лимит — раньше молча отбрасывали и «экран» в панели
+		// оставался пустым навсегда (1.0.80): пишем в журнал раз в 5 минут
+		hs.DropLoggedAt = now
+		dim := ""
+		if hr.ScreenW > 0 && hr.ScreenH > 0 {
+			dim = fmt.Sprintf("%dx%d, ", hr.ScreenW, hr.ScreenH)
+		}
+		a.logLocked("warning", hs.ClientID, "Кадр экрана отброшен: "+rec.Hostname,
+			"Кадр "+dim+"полученный от агента, больше лимита "+strconv.Itoa(helpScreenMaxB64/1024)+" КБ и не будет показан. "+
+				"Обновите агента: с 1.0.80 агент сжимает кадры в JPEG и укладывается в лимит.")
 	}
 	if hr.Aborted && hs.AbortBy == "" {
 		hs.AbortBy = "user"
