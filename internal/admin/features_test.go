@@ -1157,8 +1157,9 @@ func TestSpoolerCleanPanel(t *testing.T) {
 	}
 }
 
-// «⬇ Установить RustDesk» (1.0.90): команда в белом списке, сервер подставляет
-// в arg ссылку из Настроек; без ссылки или с не-http — отказ. Кнопка в панели.
+// «⬇ Установить RustDesk» (1.0.90): команда в белом списке, сервер собирает
+// arg «url|server|key» из Настроек (url пуст = официальный MSI с сайта
+// разработчика), не-http ссылка — отказ. Кнопка и поля в панели.
 func TestRustdeskInstallCommand(t *testing.T) {
 	a := newTestApp(t)
 	if _, ok := allowedCommands["rustdesk-install"]; !ok {
@@ -1166,20 +1167,27 @@ func TestRustdeskInstallCommand(t *testing.T) {
 	}
 	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1", Report: &report.Report{CommandsEnabled: true}}
 	a.agents["ag1"] = rec
-	if _, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil); err == nil {
-		t.Fatal("без ссылки в Настройках должна быть ошибка")
+	// пустые Настройки: url пуст — официальный MSI, server/key пусты
+	cl, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil)
+	if err != nil {
+		t.Fatalf("с официальным MSI по умолчанию команда должна проходить: %v", err)
+	}
+	if cl.Arg != "||" {
+		t.Fatalf("arg = %q (ожидалось «||»)", cl.Arg)
 	}
 	a.data.Settings.RustDeskMSIURL = "ftp://srv/x.msi"
 	if _, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil); err == nil {
 		t.Fatal("не-http ссылка должна быть отклонена")
 	}
-	a.data.Settings.RustDeskMSIURL = "https://srv/rustdesk-1.4.5-x86_64.msi"
-	cl, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil)
+	a.data.Settings.RustDeskMSIURL = ""
+	a.data.Settings.RustDeskServer = "26.1.2.3"
+	a.data.Settings.RustDeskKey = "abc+/def="
+	cl, _, err = a.queueLocked("ag1", "rustdesk-install", "", nil)
 	if err != nil {
 		t.Fatal(err)
 	}
-	if cl.Arg != "https://srv/rustdesk-1.4.5-x86_64.msi" {
-		t.Fatalf("arg = %q (ссылка из Настроек)", cl.Arg)
+	if cl.Arg != "|26.1.2.3|abc+/def=" {
+		t.Fatalf("arg = %q (url|server|key из Настроек)", cl.Arg)
 	}
 	js, err := os.ReadFile("web/app.js")
 	if err != nil {

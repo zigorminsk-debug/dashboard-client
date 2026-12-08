@@ -4,3 +4,5 @@
 *.exe
 /installer/Output/
 /.tmp/
+/installer/rustdesk.msi
+/installer/rustdesk-cfg.issinc

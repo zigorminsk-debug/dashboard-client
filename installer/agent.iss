@@ -1,10 +1,23 @@
-﻿; NetMonitor Agent — установщик агента для серверов клиентов (Inno Setup 6)
+; NetMonitor Agent — установщик агента для серверов клиентов (Inno Setup 6)
 ; Тихая установка:
 ;   NetMonitorAgent-Setup.exe /VERYSILENT /SERVER=https://26.1.2.3:8766 /KEY=ключ [/FP=отпечаток] [/COMMANDS=1]
 ;   /COMMANDS=1 разрешает удалённые команды администратора (перезапуск службы, очистка временных файлов,
 ;   перезагрузка), /COMMANDS=0 запрещает. Без параметра при обновлении сохраняется прежняя настройка.
 #ifndef AppVersion
   #define AppVersion "0.0.0"
+#endif
+; RustDesk (1.0.90+): опция «Установить RustDesk» на странице установки. MSI
+; качает сборка на GitHub с сайта разработчика (rustdesk/rustdesk 1.4.5), а
+; адрес сервера и ключ из Настроек панели приходят в installer/rustdesk-cfg.issinc.
+; Без этих файлов установщик собирается как раньше — без опции RustDesk.
+#if FileExists(AddBackslash(SourcePath) + "rustdesk-cfg.issinc")
+  #include "rustdesk-cfg.issinc"
+#endif
+#ifndef RDeskServer
+  #define RDeskServer ""
+#endif
+#ifndef RDeskKey
+  #define RDeskKey ""
 #endif
 
 [Setup]
@@ -42,11 +55,20 @@ ArchitecturesInstallIn64BitMode=x64compatible
 Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
+[Tasks]
+#if FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
+Name: "rustdesk"; Description: "Установить RustDesk — удалённый доступ для администратора (корпоративный сервер)"; GroupDescription: "Дополнительно:"; Flags: unchecked
+#endif
+
 [Files]
 ; Windows 10 / Server 2016 и новее
 Source: "..\dist\NetMonitorAgent.exe"; DestDir: "{app}"; DestName: "NetMonitorAgent.exe"; Flags: ignoreversion; Check: IsModernWindows
 ; Windows 7 / 8.1 / Server 2008 R2 / 2012 / 2012 R2
 Source: "..\dist\NetMonitorAgent-legacy.exe"; DestDir: "{app}"; DestName: "NetMonitorAgent.exe"; Flags: ignoreversion; Check: not IsModernWindows
+; RustDesk: официальный MSI с сайта разработчика (скачивает сборка на GitHub)
+#if FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
+Source: "rustdesk.msi"; DestDir: "{tmp}"; DestName: "rustdesk.msi"; Flags: ignoreversion; Tasks: rustdesk
+#endif
 
 [Dirs]
 Name: "{commonappdata}\NetMonitorAgent"
@@ -62,6 +84,10 @@ Name: "{commonappdata}\NetMonitorAgent"
 ; (команда install и каждый запуск службы) дополнительно сбрасывает владельца и права файлов внутри.
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NetMonitorAgent"" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F"; Flags: runhidden waituntilterminated; StatusMsg: "Защита папки данных агента..."
 Filename: "{app}\NetMonitorAgent.exe"; Parameters: "{code:InstallParams}"; Flags: runhidden waituntilterminated; StatusMsg: "Установка и запуск службы NetMonitor Agent..."
+; RustDesk: тихая установка MSI, затем конфиг корпоративного сервера (WriteRustDeskCfg)
+#if FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
+Filename: "msiexec"; Parameters: "/i ""{tmp}\rustdesk.msi"" /qn /norestart"; Flags: runhidden waituntilterminated; Tasks: rustdesk; StatusMsg: "Установка RustDesk..."
+#endif
 
 [UninstallRun]
 Filename: "{app}\NetMonitorAgent.exe"; Parameters: "uninstall"; Flags: runhidden waituntilterminated; RunOnceId: "RemoveAgentService"
@@ -355,6 +381,50 @@ begin
   end;
 end;
 
+// WriteRustDeskCfg (1.0.90+): после установки RustDesk (галка на странице
+// установки) записывает адрес сервера и ключ из Настроек панели (defines
+// сборки — installer/rustdesk-cfg.issinc) в RustDesk.toml и перезапускает
+// службу — клиент сразу ходит на корпоративный сервер.
+procedure WriteRustDeskCfg;
+var
+  Path, T, NM: String;
+  Lines: TStringList;
+  I, P, R: Integer;
+begin
+  if (RDeskServer = '') and (RDeskKey = '') then Exit;
+  Path := ExpandConstant('{commonappdata}\RustDesk\RustDesk.toml');
+  ForceDirectories(ExpandConstant('{commonappdata}\RustDesk'));
+  Lines := TStringList.Create;
+  try
+    if FileExists(Path) then
+    begin
+      Lines.LoadFromFile(Path);
+      for I := Lines.Count - 1 downto 0 do
+      begin
+        T := Trim(Lines[I]);
+        P := Pos('=', T);
+        NM := T;
+        if P > 0 then NM := Trim(Copy(T, 1, P - 1));
+        if (NM = 'custom-rendezvous-server') or (NM = 'relay-server') or (NM = 'key') then
+          Lines.Delete(I);
+      end;
+    end;
+    if RDeskServer <> '' then
+    begin
+      Lines.Add('custom-rendezvous-server = ''' + RDeskServer + '''');
+      Lines.Add('relay-server = ''' + RDeskServer + '''');
+    end;
+    if RDeskKey <> '' then
+      Lines.Add('key = ''' + RDeskKey + '''');
+    Lines.SaveToFile(Path);
+  finally
+    Lines.Free;
+  end;
+  Exec(ExpandConstant('{sys}\sc.exe'), 'stop RustDesk', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Sleep(1500);
+  Exec(ExpandConstant('{sys}\sc.exe'), 'start RustDesk', '', SW_HIDE, ewWaitUntilTerminated, R);
+end;
+
 // After installation (the [Run] entry has installed and started the service)
 // check the connection right away: before 1.0.17 a wrong address or a closed
 // port showed up only as «the agent does not appear in NetMonitor».
@@ -362,6 +432,12 @@ procedure CurStepChanged(CurStep: TSetupStep);
 var
   R: Integer;
 begin
+  if CurStep = ssPostInstall then
+  begin
+#if FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
+    if WizardIsTaskSelected('rustdesk') then WriteRustDeskCfg;
+#endif
+  end;
   if (CurStep = ssPostInstall) and (not WizardSilent) then
   begin
     WizardForm.StatusLabel.Caption := 'Проверка связи с NetMonitor...';

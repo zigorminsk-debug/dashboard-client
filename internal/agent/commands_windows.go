@@ -193,7 +193,13 @@ func tempDirs() []string {
 // сервера и установить молча (1.0.90, кнопка «⬇ Установить RustDesk»).
 // Коды msiexec 0 и 3010 (нужна перезагрузка) — успех; после установки
 // принудительно обновляются тяжёлые данные, ID появится в «Системе».
-func rustdeskInstall(url string, col *Collector) (string, error) {
+// rustdeskDefaultURL: официальный MSI с сайта разработчика (релиз 1.4.5).
+const rustdeskDefaultURL = "https://github.com/rustdesk/rustdesk/releases/download/1.4.5/rustdesk-1.4.5-x86_64.msi"
+
+func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
+	if strings.TrimSpace(url) == "" {
+		url = rustdeskDefaultURL
+	}
 	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
 		return "", fmt.Errorf("нужна ссылка http(s) на MSI")
 	}
@@ -239,8 +245,22 @@ func rustdeskInstall(url string, col *Collector) (string, error) {
 			}
 		}
 	}
+	cfgNote := ""
+	if server != "" || key != "" {
+		// конфиг корпоративного сервера — до перезапуска службы, чтобы
+		// RustDesk подхватил его при старте
+		cfgPath := filepath.Join(os.Getenv("ProgramData"), "RustDesk", "RustDesk.toml")
+		if err := mergeRustDeskConfig(cfgPath, server, key); err != nil {
+			cfgNote = "; конфиг сервера НЕ записан: " + err.Error()
+		} else {
+			exec.Command("sc.exe", "stop", "RustDesk").Run()
+			time.Sleep(1500 * time.Millisecond)
+			exec.Command("sc.exe", "start", "RustDesk").Run()
+			cfgNote = "; конфиг корпоративного сервера записан, служба перезапущена"
+		}
+	}
 	if col != nil {
 		col.ForceHeavy() // RustDesk.toml собирается в тяжёлом сборе — ID сразу в следующем отчёте
 	}
-	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d. Служба RustDesk: %s. ID появится в «Системе» в ближайшем отчёте.", float64(n)/(1<<20), code, svc), nil
+	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d. Служба RustDesk: %s%s. ID появится в «Системе» в ближайшем отчёте.", float64(n)/(1<<20), code, svc, cfgNote), nil
 }

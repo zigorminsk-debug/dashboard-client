@@ -136,6 +136,46 @@ jobs:
             choco install innosetup -y --no-progress
           }
 
+      # RustDesk (1.0.90+): официальный MSI с сайта разработчика + адрес сервера
+      # и ключ из Настроек панели (data.json) — установщик агента предложит
+      # опцию «Установить RustDesk» и запишет конфиг. Ошибки не валят сборку:
+      # без файлов agent.iss собирается как раньше, без опции. Значения
+      # сервера/ключа в лог не печатаются.
+      - name: "RustDesk: MSI с сайта разработчика и конфиг из Настроек"
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Continue'
+          $msi = 'https://github.com/rustdesk/rustdesk/releases/download/1.4.5/rustdesk-1.4.5-x86_64.msi'
+          $server = ''; $key = ''
+          $paths = @()
+          if ($env:APPDATA) { $paths += (Join-Path $env:APPDATA 'NetMonitor\data.json') }
+          Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { $paths += (Join-Path $_.FullName 'AppData\Roaming\NetMonitor\data.json') }
+          foreach ($p in $paths) {
+            if (Test-Path -LiteralPath $p) {
+              try {
+                $dj = Get-Content -LiteralPath $p -Raw | ConvertFrom-Json
+                $s = "$($dj.settings.rustdeskServer)".Trim()
+                $k = "$($dj.settings.rustdeskKey)".Trim()
+                $u = "$($dj.settings.rustdeskMsiUrl)".Trim()
+                if ($s) { $server = $s }
+                if ($k) { $key = $k }
+                if ($u) { $msi = $u }
+                break
+              } catch { }
+            }
+          }
+          try {
+            Invoke-WebRequest -Uri $msi -OutFile 'installer\rustdesk.msi' -UseBasicParsing -TimeoutSec 600
+            $len = (Get-Item 'installer\rustdesk.msi').Length
+            if ($len -lt 1MB) { Remove-Item 'installer\rustdesk.msi' -Force; Write-Host 'RustDesk MSI: скачано подозрительно мало — пропущен' }
+            else { Write-Host "RustDesk MSI скачан: $len байт" }
+          } catch {
+            Write-Host "RustDesk MSI не скачался (установщик соберётся без опции): $($_.Exception.Message)"
+            if (Test-Path 'installer\rustdesk.msi') { Remove-Item 'installer\rustdesk.msi' -Force }
+          }
+          $inc = "#define RDeskServer '" + $server.Replace("'", "''") + "'`n#define RDeskKey '" + $key.Replace("'", "''") + "'`n"
+          Set-Content -Path 'installer\rustdesk-cfg.issinc' -Value $inc -Encoding ascii
+
       - name: Сборка установщиков setup.exe
         shell: pwsh
         run: |

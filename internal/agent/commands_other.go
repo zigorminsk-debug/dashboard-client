@@ -10,7 +10,7 @@ var errNotWindows = errors.New("команда поддерживается то
 
 func serviceAction(action, name string) (string, error) { return "", errNotWindows }
 func spoolerClean() (string, error)                     { return "", errNotWindows }
-func rustdeskInstall(url string, col *Collector) (string, error) {
+func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 	return "", errNotWindows
 }
 func threatHeal() (string, error)        { return "", errNotWindows }

@@ -375,14 +375,13 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 		return nil, nil, fmt.Errorf("недопустимая команда")
 	}
 	if action == "rustdesk-install" {
-		// ссылка на MSI задаётся один раз в Настройках — из неё берётся arg
-		arg = strings.TrimSpace(a.data.Settings.RustDeskMSIURL)
-		if arg == "" {
-			return nil, nil, fmt.Errorf("задайте ссылку на MSI RustDesk: Настройки → «Подключение агентов»")
-		}
-		if !strings.HasPrefix(arg, "http://") && !strings.HasPrefix(arg, "https://") {
+		// payload arg: «url|server|key» — ссылка (пусто = официальный MSI с
+		// сайта разработчика), адрес корпоративного сервера и ключ из Настроек
+		u := strings.TrimSpace(a.data.Settings.RustDeskMSIURL)
+		if u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 			return nil, nil, fmt.Errorf("ссылка на MSI должна начинаться с http:// или https://")
 		}
+		arg = u + "|" + strings.TrimSpace(a.data.Settings.RustDeskServer) + "|" + strings.TrimSpace(a.data.Settings.RustDeskKey)
 	}
 	if strings.HasPrefix(action, "service-") && !cmdServiceRe.MatchString(arg) {
 		return nil, nil, fmt.Errorf("неверное имя службы")
