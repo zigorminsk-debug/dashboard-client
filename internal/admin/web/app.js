@@ -1620,6 +1620,8 @@ function alertHTML(a, opt) {
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
     ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
+    ${isCall && a.active && cag && cag.rustdeskId ? `<a class="btn sm" href="rustdesk://${esc(cag.rustdeskId)}" title="Открыть RustDesk и подключиться к ${esc(cag.hostname || '')} (ID ${esc(cag.rustdeskId)}) — программа должна быть установлена на этом компьютере">🟩 RustDesk</a>` : ''}
+    ${isCall && a.active && cag && cag.anydeskId ? `<a class="btn sm" href="anydesk://${esc(cag.anydeskId)}" title="Открыть AnyDesk и подключиться к ${esc(cag.hostname || '')} (ID ${esc(cag.anydeskId)})">🔴 AnyDesk</a>` : ''}
     ${isCall && a.active && cag ? `<button class="btn sm primary" data-help-start="${esc(cag.id)}" data-help-call="${esc(a.id)}" title="Подключиться к экрану этого компьютера и управлять им (как AnyDesk) — пользователь дал согласие, отправляя заявку. Без сторонних программ.">🖥 Подключиться</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
     ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
@@ -2091,7 +2093,7 @@ views.agent = {
         <div>
           ${sessCard(r, a, sm)}
           ${logonsCard(r, sm)}
-          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${rdpKv(r.rdp)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
+          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${rdpKv(r.rdp)}${remoteKv(r)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
@@ -3361,6 +3363,12 @@ function rdpKv(rdp) {
   const kv = (k, v) => v ? `<div>${k}</div><div>${v}</div>` : ''; // как в соседних функциях: значение содержит разметку, esc не нужен (1.0.59)
   const port = rdp.port && rdp.port !== 3389 ? ':' + rdp.port : '';
   return kv('RDP', rdp.enabled ? `включён${port} · ${rdp.nla ? 'NLA ✓' : '<span style="color:var(--warn)">NLA выключен ⚠</span>'}` : `выключен${port}`);
+}
+// remoteKv: ID удалённого доступа из отчёта агента (1.0.90) — ссылка открывает
+// установленную на рабочем месте администратора программу подключения.
+function remoteKv(r) {
+  const row = (k, v, scheme) => v ? `<div>${k}</div><div><a href="${scheme}://${esc(v)}" title="Открыть в программе подключения — она должна быть установлена на этом компьютере">${esc(v)}</a> <span class="copy" data-copy="${esc(v)}" title="Копировать ID">копировать</span></div>` : '';
+  return row('RustDesk ID', r.rustdeskId, 'rustdesk') + row('AnyDesk ID', r.anydeskId, 'anydesk');
 }
 function osLifeKv(o) {
   if (!o) return '';

@@ -1157,6 +1157,33 @@ func TestSpoolerCleanPanel(t *testing.T) {
 	}
 }
 
+// ID удалённого доступа (1.0.90): из отчёта агента — в сводку (кнопки
+// заявки «позвать администратора») и в «Систему» кликабельными ссылками.
+func TestRemoteAccessIDs(t *testing.T) {
+	a := newTestApp(t)
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1", Report: &report.Report{RustDeskID: "123456789", AnyDeskID: "987654321"}}
+	a.agents["ag1"] = rec
+	s := a.summarizeAgent(rec, a.data.Settings)
+	if s.RustDeskID != "123456789" || s.AnyDeskID != "987654321" {
+		t.Fatalf("summary: rust=%q any=%q", s.RustDeskID, s.AnyDeskID)
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`function remoteKv(`,
+		`href="${scheme}://${esc(v)}"`,
+		`href="rustdesk://${esc(cag.rustdeskId)}"`,
+		`href="anydesk://${esc(cag.anydeskId)}"`,
+		`${remoteKv(r)}`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
 // «🧹 Лечение угрозы»: команда в белых списках очереди и правил, кнопка
 // с подтверждением на тревогах процессных угроз и пункт автодействий.
 func TestThreatHealPanel(t *testing.T) {

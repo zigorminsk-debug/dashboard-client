@@ -119,10 +119,15 @@ type Report struct {
 	VPNs          []VPNAddr  `json:"vpns,omitempty"` // VPN adapters of the server
 	Antivirus     *Antivirus `json:"antivirus,omitempty"`
 	RDP           *RdpStatus `json:"rdp,omitempty"`
-	TopProcs      []Process  `json:"topProcs"`
-	Temps         []float64  `json:"temps,omitempty"`
-	CollectedAt   time.Time  `json:"collectedAt"`
-	Errors        []string   `json:"errors,omitempty"`
+	// RustDeskID, AnyDeskID: the remote access IDs found on the computer
+	// (agent 1.0.90) — «Система» shows them as links that open the
+	// administrator's program of connection (rustdesk://, anydesk://).
+	RustDeskID  string    `json:"rustdeskId,omitempty"`
+	AnyDeskID   string    `json:"anydeskId,omitempty"`
+	TopProcs    []Process `json:"topProcs"`
+	Temps       []float64 `json:"temps,omitempty"`
+	CollectedAt time.Time `json:"collectedAt"`
+	Errors      []string  `json:"errors,omitempty"`
 	// Partial: a quick report without the heavy part (OS, S.M.A.R.T., event
 	// log, services, backups, Hyper-V) — the first report of a newly
 	// installed agent (1.0.17+) and the installer's connection check. The
