@@ -47,11 +47,6 @@ type helpManager struct {
 	mu   sync.Mutex
 	sess *helpSession
 
-	// callSession (1.0.81): returns the session of the user who called
-	// «позвать администратора» last (the assist launcher reports it with the
-	// staged call). Wired in agent.go; nil when not wired.
-	callSession func() uint32
-
 	// launch starts the worker process; nil — the real launchWorker in a
 	// goroutine. Stubbed in tests so they never spawn a real process.
 	launch func(sid string)
@@ -63,15 +58,19 @@ type helpManager struct {
 	askDoneToken string
 	askDone      bool
 	askYes       bool
+	askSession   uint32
+	askUser      string
 }
 
 type helpSession struct {
-	sid         string
-	screenOn    bool
-	end         bool
-	aborted     bool
-	workerStart bool
-	launching   bool // воркер уже запускается (1.0.81: без двойного запуска)
+	sid             string
+	screenOn        bool
+	end             bool
+	aborted         bool
+	workerStart     bool
+	targetUser      string
+	targetSessionID uint32
+	launching       bool // воркер уже запускается (1.0.81: без двойного запуска)
 
 	// consent ask (1.0.73): the server's HelpAsk (Ask* fields) is shown to the
 	// user as a Yes/No box; the answer (askDoneToken/askYes) goes out once.
@@ -151,9 +150,10 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 		h.mu.Lock()
 		h.sess = nil
 		askDone, askYes, askTokenOut := h.askTakeLocked()
+		access := h.accessRep(askDone, askYes, askTokenOut)
 		h.mu.Unlock()
 		if askDone {
-			return &report.HelpReport{Active: false, Access: &report.HelpAccess{Token: askTokenOut, Yes: askYes}}
+			return &report.HelpReport{Active: false, Access: access}
 		}
 		return nil
 	}
@@ -162,11 +162,12 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 		h.sess = nil
 		askToken := h.askNewLocked(hr.Ask)
 		askDone, askYes, askTokenOut := h.askTakeLocked()
+		access := h.accessRep(askDone, askYes, askTokenOut)
 		h.mu.Unlock()
 		if askToken != "" {
 			go h.runAsk(askToken, askText(hr.Ask))
 		}
-		return &report.HelpReport{Active: false, Access: h.accessRep(askDone, askYes, askTokenOut)}
+		return &report.HelpReport{Active: false, Access: access}
 	}
 
 	var runTerm, runTermInput string
@@ -177,7 +178,13 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 	var askToken string
 	h.mu.Lock()
 	if h.sess == nil || h.sess.sid != hr.Sid {
-		h.sess = &helpSession{sid: hr.Sid}
+		h.sess = &helpSession{sid: hr.Sid, targetUser: hr.TargetUser, targetSessionID: hr.TargetSession}
+	} else if hr.TargetUser != "" && h.sess.targetUser != "" && hr.TargetUser != h.sess.targetUser {
+		// The server changed the consented user for the same sid (call
+		// switched or a reused call id): forget the previous target so the
+		// worker cannot keep controlling the old account's desktop.
+		h.sess.targetUser, h.sess.targetSessionID = hr.TargetUser, hr.TargetSession
+		h.sess.workerStart = false
 	}
 	h.sess.screenOn = hr.ScreenOn
 	if len(hr.Inputs) > 0 {
@@ -256,7 +263,7 @@ func (h *helpManager) apply(hr *report.HelpReply) *report.HelpReport {
 		h.sess.clipOut = ""
 	}
 	if askDone, askYes, askToken := h.askTakeLocked(); askDone {
-		rep.Access = &report.HelpAccess{Token: askToken, Yes: askYes}
+		rep.Access = h.accessRep(askDone, askYes, askToken)
 	}
 	return rep
 }
@@ -307,7 +314,7 @@ func (h *helpManager) accessRep(done, yes bool, token string) *report.HelpAccess
 	if !done {
 		return nil
 	}
-	return &report.HelpAccess{Token: token, Yes: yes}
+	return &report.HelpAccess{Token: token, Yes: yes, SessionID: h.askSession, User: h.askUser}
 }
 
 // runAsk shows the Yes/No box to the user (blocking — a goroutine) and stores
@@ -315,7 +322,7 @@ func (h *helpManager) accessRep(done, yes bool, token string) *report.HelpAccess
 // pending question so the administrator can ask again (the server expires the
 // request itself).
 func (h *helpManager) runAsk(token, text string) {
-	answered, yes := askUsersAccess(text)
+	answered, yes, session, user := askUsersAccess(text)
 	h.mu.Lock()
 	defer h.mu.Unlock()
 	if h.askToken == token {
@@ -330,29 +337,31 @@ func (h *helpManager) runAsk(token, text string) {
 	h.askDoneToken = token
 	h.askDone = true
 	h.askYes = yes
+	h.askSession = session
+	h.askUser = user
 }
 
-// targetSession (1.0.81): where to run the worker — the session of the user
-// who called (from the assist launcher), else the freshest active user
-// session. 1.0.67–1.0.80 took the first user session in any state, and on an
-// RDP server that was often a DISCONNECTED console session: the worker
-// captured one frozen frame and injected input nobody could see.
+// targetSession resolves the consented user/session without falling back to
+// a different user. It also rejects an ID that was reused by another account.
 func (h *helpManager) targetSession() (uint32, string) {
-	call := uint32(0)
-	if h.callSession != nil {
-		call = h.callSession()
+	h.mu.Lock()
+	if h.sess == nil {
+		h.mu.Unlock()
+		return 0, ""
 	}
+	user, requested := h.sess.targetUser, h.sess.targetSessionID
+	h.mu.Unlock()
 	ss, ok := winapi.Sessions()
 	if !ok {
-		return winapi.InteractiveSessionID(), ""
+		return 0, ""
 	}
-	sid := winapi.PickSession(ss, call)
+	sid := winapi.PickConsentedSession(ss, user, requested)
 	for _, s := range ss {
-		if s.ID == sid {
+		if s.ID == sid && sid != 0 {
 			return sid, s.User
 		}
 	}
-	return sid, ""
+	return 0, ""
 }
 
 // launchWorker starts NetMonitorAgent.exe help <sid> in the user's interactive
@@ -367,7 +376,7 @@ func (h *helpManager) launchWorker(sid string) {
 	if sid0 == 0 {
 		h.mu.Lock()
 		if h.sess != nil && h.sess.sid == sid {
-			h.setErrLocked("никто не вошёл в систему — нет активного сеанса пользователя, показывать нечего")
+			h.setErrLocked("сеанс пользователя, давшего согласие, не найден или неоднозначен — создайте новую заявку из нужного сеанса")
 		}
 		h.mu.Unlock()
 		h.clearLaunching(sid)
@@ -375,6 +384,10 @@ func (h *helpManager) launchWorker(sid string) {
 	}
 	logf("Помощь: воркер удалённого управления в сеансе %d%s", sid0, map[bool]string{true: " (" + who + ")", false: ""}[who != ""])
 	h.mu.Lock()
+	if h.sess == nil || h.sess.sid != sid || h.sess.end {
+		h.mu.Unlock()
+		return
+	}
 	h.sess.workerSession = sid0
 	h.sess.workerWho = who
 	h.sess.lastWorkerSeen = time.Now()
@@ -435,7 +448,7 @@ func (h *helpManager) ensureWorker() {
 	h.mu.Unlock()
 	// relaunch; keep workerStart true so the watchdog retries until the new
 	// worker registers and polls. The target is chosen fresh by launchWorker:
-	// the session of the user who called, else the freshest active one.
+	// only the session of the user who gave consent — never a fallback.
 	logf("Помощь: перезапуск воркера удалённого управления (воркер молчит или его сеанс закончился)")
 	h.doLaunch(sid)
 }
@@ -484,14 +497,15 @@ func (h *helpManager) abort() {
 // ---- local worker endpoints (the worker calls them over 127.0.0.1) ----
 
 // workerRegister records that the worker for a sid is up.
-func (h *helpManager) workerRegister(sid string) {
+func (h *helpManager) workerRegister(sid string) bool {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.sess == nil || h.sess.sid != sid {
-		h.sess = &helpSession{sid: sid}
+	if h.sess == nil || h.sess.sid != sid || h.sess.end || h.sess.targetUser == "" {
+		return false // stale worker must never replace a newer consented session
 	}
 	h.sess.lastWorkerSeen = time.Now()
-	h.sess.lastErr = "" // воркер запустился — прежние ошибки запуска устарели
+	h.sess.lastErr = ""
+	return true
 }
 
 // workerPoll returns what the worker should do now: whether to capture a frame,
@@ -499,7 +513,7 @@ func (h *helpManager) workerRegister(sid string) {
 func (h *helpManager) workerPoll(sid string) (capture bool, inputs []report.InputEvent, stop bool, clipSet string, clipGet bool) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
-	if h.sess == nil || h.sess.sid != sid {
+	if h.sess == nil || h.sess.sid != sid || h.sess.targetUser == "" {
 		return false, nil, true, "", false
 	}
 	capture = h.sess.screenOn && !h.sess.end

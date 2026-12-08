@@ -236,6 +236,8 @@ type Report struct {
 	// (optionally with a screenshot from the launcher), not yet accepted
 	// by NetMonitor.
 	Calls []AssistCall `json:"calls,omitempty"`
+	// HelpTargetOK: the agent enforces the consented user/session for help.
+	HelpTargetOK bool `json:"helpTargetOk,omitempty"`
 	// SessionsOK: this agent reports Sessions (an empty list means nobody).
 	SessionsOK bool `json:"sessionsOk,omitempty"`
 	// WinUpdate: Windows Update — missing updates, the last installation and
@@ -1214,14 +1216,15 @@ type ConsoleEvent struct {
 // the dedup key: the report can be delivered again after a lost reply, the
 // server shows the заявка once.
 type AssistCall struct {
-	Time  time.Time `json:"time"`
-	User  string    `json:"user,omitempty"`  // Windows account of the session
-	Phone string    `json:"phone,omitempty"` // телефон пользователя в международном формате (1.0.65, report.NormalizePhone)
-	Text  string    `json:"text,omitempty"`
-	Shot  string    `json:"shot,omitempty"` // base64 JPEG
-	ShotW int       `json:"shotW,omitempty"`
-	ShotH int       `json:"shotH,omitempty"`
-	Nonce string    `json:"nonce"`
+	Time      time.Time `json:"time"`
+	User      string    `json:"user,omitempty"`  // Windows account of the session
+	Phone     string    `json:"phone,omitempty"` // телефон пользователя в международном формате (1.0.65, report.NormalizePhone)
+	Text      string    `json:"text,omitempty"`
+	Shot      string    `json:"shot,omitempty"` // base64 JPEG
+	ShotW     int       `json:"shotW,omitempty"`
+	ShotH     int       `json:"shotH,omitempty"`
+	Nonce     string    `json:"nonce"`
+	SessionID uint32    `json:"sessionId,omitempty"` // interactive session that sent the call
 }
 
 // HelpReport is the agent→server half of a remote support session
@@ -1290,8 +1293,10 @@ type HelpAsk struct {
 // HelpAccess is the user's answer to HelpAsk: Yes is true only on an explicit
 // «Да»; a timeout or «Нет» is Yes=false.
 type HelpAccess struct {
-	Token string `json:"token"`
-	Yes   bool   `json:"yes"`
+	Token     string `json:"token"`
+	Yes       bool   `json:"yes"`
+	SessionID uint32 `json:"sessionId,omitempty"`
+	User      string `json:"user,omitempty"`
 }
 
 // HelpReply is the server→agent half of a remote support session
@@ -1300,6 +1305,9 @@ type HelpAccess struct {
 type HelpReply struct {
 	// Sid is the session id; empty means «no session» (end any running one).
 	Sid string `json:"sid,omitempty"`
+	// Target is the user/session that gave consent; no fallback to another user.
+	TargetUser    string `json:"targetUser,omitempty"`
+	TargetSession uint32 `json:"targetSession,omitempty"`
 	// ScreenOn: the admin wants the live screen — the agent captures and
 	// sends a frame with every report until it is turned off or the session
 	// ends.

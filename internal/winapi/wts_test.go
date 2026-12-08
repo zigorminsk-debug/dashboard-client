@@ -100,3 +100,36 @@ func TestPickSession(t *testing.T) {
 		t.Fatalf("пусто: сеанс %d, ждём 0", got)
 	}
 }
+
+// TestPickConsentedSession: помощь подключается только к пользователю и
+// сеансу, которые дали согласие. Без SID — только если live-сеанс у этого
+// имени ровно один; иначе (нет SID/имени, неоднозначность, переиспользованный
+// SID другим пользователем, чужая живая сессия) — отказ без выбора.
+func TestPickConsentedSession(t *testing.T) {
+	ivan := Session{ID: 8, User: `HARVEST\z_igor`, State: "active"}
+	other := Session{ID: 9, User: `HARVEST\o.danilevich`, State: "active"}
+	ivan2 := Session{ID: 11, User: `HARVEST\z_igor`, State: "active"}
+	listen := Session{ID: 0, State: "listen"}
+	off := Session{ID: 7, User: `HARVEST\z_igor`, State: "disconnected"}
+	cases := []struct {
+		name string
+		ss   []Session
+		user string
+		sid  uint32
+		want uint32
+	}{
+		{"точный SID и имя", []Session{listen, other, ivan}, `HARVEST\z_igor`, 8, 8},
+		{"SID переиспользован чужим пользователем", []Session{other}, `HARVEST\z_igor`, 8, 0},
+		{"имя есть, SID нет, ровно один live", []Session{other, ivan}, `HARVEST\z_igor`, 0, 8},
+		{"имя есть, SID нет, два live — неоднозначно", []Session{ivan, ivan2}, `HARVEST\z_igor`, 0, 0},
+		{"без имени и без SID — нельзя выбирать наугад", []Session{ivan, other}, "", 0, 0},
+		{"имени нет в живых сеансах", []Session{other}, `HARVEST\z_igor`, 0, 0},
+		{"только отсоединённый сеанс — не берём", []Session{off}, `HARVEST\z_igor`, 7, 0},
+		{"SID совпал, но сеанс уже не live", []Session{off}, `HARVEST\z_igor`, 7, 0},
+	}
+	for _, c := range cases {
+		if got := PickConsentedSession(c.ss, c.user, c.sid); got != c.want {
+			t.Errorf("%s: got %d, want %d", c.name, got, c.want)
+		}
+	}
+}

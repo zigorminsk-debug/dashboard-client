@@ -28,6 +28,28 @@ func TestHelpCallSession(t *testing.T) {
 	if got := a.lastCallSession(); got != 7 {
 		t.Fatalf("сеанс позвавшего: %d, ждём 7", got)
 	}
+	// сама заявка в очереди отчёта должна нести SID — сервер сохраняет его
+	// в тревоге и выбирает сеанс только по нему
+	a.mu.Lock()
+	var calls []report.AssistCall
+	calls = append(calls, a.queue...)
+	a.mu.Unlock()
+	if len(calls) != 1 || calls[0].SessionID != 7 {
+		t.Fatalf("заявка в отчёте без SID: %+v", calls)
+	}
+}
+
+// TestHelpStageSIDMissing: заявка без sid от launch-скрипта (старый агент) не
+// должна уходить с нулевым SID, из-за которого сервер выбирал бы сеанс
+// наугад. Здесь проверяется только то, что клиент /call отклоняет заявку,
+// не привязанную к staging.
+func TestHelpStageSIDMissing(t *testing.T) {
+	a := newAssist(t.TempDir())
+	// /call без предварительного /stage (нет nonce) — отказ
+	w := assistDo(t, a, "POST", "/call", `{"nonce":"","text":"x","phone":""}`, true)
+	if w.Code == 200 {
+		t.Fatalf("пустой nonce принят: %s", w.Body.String())
+	}
 }
 
 // helpPoll parses the worker's poll answer.
@@ -57,7 +79,7 @@ func TestHelpStreamLoop(t *testing.T) {
 	a.help = hm
 
 	// сервер активирует сессию: агент отвечает Active, воркер регистрируется
-	rep := hm.apply(&report.HelpReply{Sid: "s1", ScreenOn: true})
+	rep := hm.apply(&report.HelpReply{Sid: "s1", TargetUser: `DOM\ivanov`, ScreenOn: true})
 	if rep == nil || !rep.Active {
 		t.Fatal("сессия не активирована")
 	}
@@ -152,5 +174,142 @@ func TestHelpWorkerErrRateLimited(t *testing.T) {
 	}
 	if rep.Worker {
 		t.Fatal("воркер ещё не регистрировался, но Worker=true")
+	}
+}
+
+// TestHelpTargetBinding: воркеру нельзя оставить чужой сеанс, если сервер
+// сменил пользователя для той же сессии помощи, и нельзя запустить воркер
+// по устаревшему SID после переключения заявки.
+func TestHelpTargetBinding(t *testing.T) {
+	hm := newHelpManager()
+	hm.launch = func(string) {}
+
+	// 1. Ответ старого воркера без цели отклоняется.
+	if hm.workerRegister("old") {
+		t.Fatal("зарегистрировался воркер без привязанной цели")
+	}
+
+	// 2. Сессия с целью: воркер работает.
+	_ = hm.apply(&report.HelpReply{Sid: "s1", TargetUser: `HARVEST\z_igor`, TargetSession: 8, ScreenOn: true})
+	if !hm.workerRegister("s1") {
+		t.Fatal("воркер не зарегистрировался в своей сессии")
+	}
+	if _, _, stop, _, _ := hm.workerPoll("s1"); stop {
+		t.Fatal("воркеру приказано остановиться посреди сессии")
+	}
+
+	// 3. Тот же sid, но сервер назвал другого пользователя (заявка
+	// переключилась или SID переиспользован): старая цель забывается.
+	_ = hm.apply(&report.HelpReply{Sid: "s1", TargetUser: `HARVEST\o.danilevich`, TargetSession: 9, ScreenOn: true})
+	if !hm.workerRegister("s1") {
+		t.Fatal("новый воркер не зарегистрировался после смены цели")
+	}
+	if _, _, stop, _, _ := hm.workerPoll("s1"); stop {
+		t.Fatal("новый воркер получил stop сразу после смены цели")
+	}
+
+	// 4. SID другой (пока сервер не подтвердил цель) — регистрация чужого
+	// воркера невозможна.
+	if hm.workerRegister("s1-old") {
+		t.Fatal("зарегистрировался воркер с неизвестным sid")
+	}
+
+	// 5. Пустая цель (ответ без TargetUser, например старый сервер) —
+	// регистрация и опрос запрещены: fail-closed.
+	hm.mu.Lock()
+	hm.sess = &helpSession{sid: "s2"}
+	hm.mu.Unlock()
+	if hm.workerRegister("s2") {
+		t.Fatal("воркер зарегистрировался без имени пользователя")
+	}
+	if _, _, stop, _, _ := hm.workerPoll("s2"); !stop {
+		t.Fatal("воркер без цели не получил stop")
+	}
+
+	// 6. Конец сессии: регистрация больше не проходит.
+	_ = hm.apply(&report.HelpReply{Sid: "s1", End: true})
+	if hm.workerRegister("s1") {
+		t.Fatal("воркер зарегистрировался после окончания сессии")
+	}
+}
+
+// TestStagePairOK: заявка принимается только с парой «SID ↔ пользователь»,
+// которая реально есть в живых сеансах. SID, переиспользованный другим
+// пользователем, и выдуманная пара отклоняются; без SID проверки нет.
+func TestStagePairOK(t *testing.T) {
+	ss := []winapi.Session{
+		{ID: 8, User: `HARVEST\z_igor`, State: "active"},
+		{ID: 9, User: `HARVEST\o.danilevich`, State: "active"},
+	}
+	if !stagePairOK(ss, 8, `HARVEST\z_igor`) {
+		t.Fatal("верная пара отклонена")
+	}
+	if !stagePairOK(ss, 8, `harvest\Z_IGOR`) {
+		t.Fatal("регистр имени должен игнорироваться")
+	}
+	if stagePairOK(ss, 8, `HARVEST\o.danilevich`) {
+		t.Fatal("чужой пользователь на SID 8 прошёл")
+	}
+	if stagePairOK(ss, 99, `HARVEST\z_igor`) {
+		t.Fatal("несуществующий SID прошёл")
+	}
+	if stagePairOK(ss, 0, `HARVEST\z_igor`) {
+		t.Fatal("SID 0 не должен проходить проверку пары")
+	}
+	if stagePairOK(ss, 8, "") {
+		t.Fatal("пустой пользователь прошёл")
+	}
+}
+
+// TestAssistStageRejectsMismatchedPair: служба отклоняет /stage с парой,
+// которой нет в живых сеансах (подделанный или устаревший SID), и пускает
+// корректную пару; assistPost несёт текст ошибки службы наружу.
+func TestAssistStageRejectsMismatchedPair(t *testing.T) {
+	old := stageSessions
+	stageSessions = func() ([]winapi.Session, bool) {
+		return []winapi.Session{{ID: 8, User: `HARVEST\z_igor`, State: "active"}}, true
+	}
+	defer func() { stageSessions = old }()
+
+	a := newAssist(t.TempDir())
+	// чужой пользователь на чужом SID — отказ
+	w := assistDo(t, a, "POST", "/stage",
+		`{"nonce":"aaaaaaaaaaaaaaaa","user":"HARVEST\\o.danilevich","shot":"","w":0,"h":0,"sid":8}`, true)
+	if w.Code != 400 {
+		t.Fatalf("подделанная пара: код %d, ждём 400: %s", w.Code, w.Body.String())
+	}
+	// корректная пара — принята
+	w = assistDo(t, a, "POST", "/stage",
+		`{"nonce":"bbbbbbbbbbbbbbbb","user":"HARVEST\\z_igor","shot":"","w":0,"h":0,"sid":8}`, true)
+	if w.Code != 200 {
+		t.Fatalf("верная пара: код %d: %s", w.Code, w.Body.String())
+	}
+	// sid=0 (старый запускач) — проверки нет, заявка проходит
+	w = assistDo(t, a, "POST", "/stage",
+		`{"nonce":"cccccccccccccccc","user":"HARVEST\\z_igor","shot":"","w":0,"h":0,"sid":0}`, true)
+	if w.Code != 200 {
+		t.Fatalf("sid=0: код %d: %s", w.Code, w.Body.String())
+	}
+	// WTS недоступен — проверки нет (fail-open здесь, запуск всё равно
+	// fail-closed по PickConsentedSession)
+	stageSessions = func() ([]winapi.Session, bool) { return nil, false }
+	w = assistDo(t, a, "POST", "/stage",
+		`{"nonce":"dddddddddddddddd","user":"HARVEST\\kto_to","shot":"","w":0,"h":0,"sid":77}`, true)
+	if w.Code != 200 {
+		t.Fatalf("WTS недоступен: код %d: %s", w.Code, w.Body.String())
+	}
+}
+
+// TestAssistErrText: текст ошибки службы доходит до запускача (иначе пользователь
+// видит только «код 400» без причины).
+func TestAssistErrText(t *testing.T) {
+	if got := assistErrText([]byte(`{"error":"сеанс не совпадает"}`)); got != "сеанс не совпадает" {
+		t.Fatalf("JSON error: %q", got)
+	}
+	if got := assistErrText([]byte("  внутренняя ошибка  ")); got != "внутренняя ошибка" {
+		t.Fatalf("plain text: %q", got)
+	}
+	if got := assistErrText(nil); got != "" {
+		t.Fatalf("пусто: %q", got)
 	}
 }

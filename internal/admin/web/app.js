@@ -1615,7 +1615,7 @@ function alertHTML(a, opt) {
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
     ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
-    ${isCall && a.active && cag ? `<button class="btn sm primary" data-help-start="${esc(cag.id)}" title="Подключиться к экрану этого компьютера и управлять им (как AnyDesk) — пользователь дал согласие, отправляя заявку. Без сторонних программ.">🖥 Подключиться</button>` : ''}
+    ${isCall && a.active && cag ? `<button class="btn sm primary" data-help-start="${esc(cag.id)}" data-help-call="${esc(a.id)}" title="Подключиться к экрану этого компьютера и управлять им (как AnyDesk) — пользователь дал согласие, отправляя заявку. Без сторонних программ.">🖥 Подключиться</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
     ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
     ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
@@ -1719,7 +1719,7 @@ function bindAlerts(root) {
     if (ag) msgModal(ag); else toast('Агент не найден — откройте страницу компьютера', 'err');
   });
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
-  $$(root + ' [data-help-start]').forEach(b => b.onclick = e => { e.stopPropagation(); helpStart(b.dataset.helpStart); });
+  $$(root + ' [data-help-start]').forEach(b => b.onclick = e => { e.stopPropagation(); helpStart(b.dataset.helpStart, b.dataset.helpCall); });
   $$(root + ' [data-help-ask]').forEach(b => b.onclick = e => { e.stopPropagation(); const ag = (S.st?.agents || []).find(x => x.id === b.dataset.helpAsk); helpAskModal(b.dataset.helpAsk, ag ? (ag.hostname || ag.id) : b.dataset.helpAsk); }); // 1.0.76: запрос доступа прямо из тревоги
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
@@ -3455,7 +3455,10 @@ async function helpAskModal(agentId, name) {
       clearInterval(timer);
       closeModal();
       toast('Пользователь разрешил доступ — открываю управление', 'ok');
-      helpStart(agentId);
+      // Direct consent is bound to the session that answered the box. Pass
+      // the call id from the server so help/start reopens exactly that
+      // consented session instead of guessing a caller.
+      helpStart(agentId, st.callId || '');
     } else if (st.state === 'denied') {
       clearInterval(timer);
       $('#ha-state').innerHTML = '<b style="color:var(--err)">Пользователь отказал в доступе.</b> Окно закрыто; запросить снова можно в любой момент кнопкой «🔓 Запросить доступ».';
@@ -3485,11 +3488,11 @@ function frameStaleText(H) {
   if (H.frameAt) return now - H.frameAt > 60000 ? 'кадры не приходят' : '';
   return now - H.started > 30000 ? 'кадры не приходят' : '';
 }
-async function helpStart(agentId) {
+async function helpStart(agentId, callId = "") {
   if (HELP) { toast('Уже открыта панель удалённого управления — закройте её сначала', 'warn'); return; }
   let sid = '';
   try {
-    const r = await api('POST', 'help/start', { agentId });
+    const r = await api('POST', 'help/start', { agentId, callId });
     sid = r.sid || '';
   } catch (e) { toast(e.message, 'err'); return; }
   const ag = (S.st?.agents || []).find(x => x.id === agentId);
