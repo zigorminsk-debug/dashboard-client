@@ -327,6 +327,10 @@ func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now ti
 	}
 	if hr.WorkerErr != "" {
 		hs.WorkerErr = hr.WorkerErr
+	} else if hr.Worker {
+		// Once the agent reports a responding worker without an error, do not
+		// keep showing an earlier launch failure indefinitely.
+		hs.WorkerErr = ""
 	}
 	if hr.Screen != "" && len(hr.Screen) <= helpScreenMaxB64 {
 		hs.ScreenB64 = hr.Screen

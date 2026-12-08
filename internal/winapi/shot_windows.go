@@ -60,6 +60,14 @@ func metrics(n uintptr) int {
 	return int(m)
 }
 
+func restoreSelectedBitmap(dc, old uintptr) error {
+	r, _, err := procSelectObject.Call(dc, old)
+	if r == 0 || r == ^uintptr(0) {
+		return fmt.Errorf("SelectObject: не удалось восстановить исходный растр: %v", err)
+	}
+	return nil
+}
+
 // CaptureScreen returns the image of the virtual screen (all monitors). In a
 // session without a desktop (e.g. the RDP window is closed) Windows returns
 // an empty picture — not an error.
@@ -84,13 +92,26 @@ func CaptureScreen() (*image.RGBA, error) {
 		return nil, errors.New("CreateCompatibleBitmap: нет растра")
 	}
 	defer procDeleteObject.Call(bmp)
-	if old, _, _ := procSelectObject.Call(mem, bmp); old == 0 {
+	old, _, _ := procSelectObject.Call(mem, bmp)
+	if old == 0 || old == ^uintptr(0) {
 		return nil, errors.New("SelectObject: растр не выбран")
 	}
+	selected := true
+	defer func() {
+		if selected {
+			procSelectObject.Call(mem, old)
+		}
+	}()
 	if r, _, callErr := procBitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), hdc,
 		uintptr(metrics(smXVirtual)), uintptr(metrics(smYVirtual)), srccopy); r == 0 {
 		return nil, fmt.Errorf("BitBlt: %v", callErr)
 	}
+	// GetDIBits requires that bmp is not selected into a device context.
+	// Restore the original bitmap before reading or deleting this one.
+	if err := restoreSelectedBitmap(mem, old); err != nil {
+		return nil, err
+	}
+	selected = false
 	bi := bitmapInfo{Header: bitmapInfoHeader{
 		Size:        uint32(unsafe.Sizeof(bitmapInfoHeader{})),
 		Width:       int32(w),

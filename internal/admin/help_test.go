@@ -439,5 +439,15 @@ func TestHelpWorkerDiag(t *testing.T) {
 	if st := a.helpStateLocked("a1", now.Add(20*time.Second)); st["workerErr"] != "воркер молчит — перезапуск" {
 		t.Fatalf("последняя ошибка должна оставаться: %v", st["workerErr"])
 	}
+	// Новый нормальный отчёт очищает устаревшую ошибку, но не скрывает
+	// ошибку, которая явно присутствует в текущем отчёте.
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, Worker: true, WorkerSid: 2, WorkerErr: "ошибка запуска"}, now.Add(21*time.Second))
+	if st := a.helpStateLocked("a1", now.Add(21*time.Second)); st["workerErr"] != "ошибка запуска" {
+		t.Fatalf("текущая ошибка потеряна: %v", st)
+	}
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, Worker: true, WorkerSid: 2}, now.Add(22*time.Second))
+	if st := a.helpStateLocked("a1", now.Add(22*time.Second)); st["workerErr"] != nil || st["worker"] != true {
+		t.Fatalf("устаревшая ошибка не очищена: %v", st)
+	}
 	a.mu.Unlock()
 }
