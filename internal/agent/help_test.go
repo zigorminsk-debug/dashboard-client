@@ -13,6 +13,14 @@ import (
 // сессии (на RDP-сервере часто отсоединённая консоль: кадр замирал, ввод
 // пропадал).
 func TestHelpCallSession(t *testing.T) {
+	// This test stages a synthetic (user, sid) pair; the live-session check
+	// would reject it on Windows CI, so stub the source (as on non-Windows).
+	oldSessions := stageSessions
+	stageSessions = func() ([]winapi.Session, bool) {
+		return []winapi.Session{{ID: 7, User: `ДОМ\иван`, State: "active"}}, true
+	}
+	defer func() { stageSessions = oldSessions }()
+
 	a := newAssist(t.TempDir())
 	w := assistDo(t, a, "POST", "/stage", `{"nonce":"aaaaaaaaaaaaaaaa","user":"ДОМ\\иван","shot":"","w":0,"h":0,"sid":7}`, true)
 	if w.Code != 200 {
