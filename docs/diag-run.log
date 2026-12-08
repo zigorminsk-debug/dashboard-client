@@ -2,7 +2,3 @@ script started
 system section done
 candidates: 3
 api section done
-PUT docs/diag-run.log: OK
-PUT docs/diag-report.md: OK
-script finished
-(report also committed above)
