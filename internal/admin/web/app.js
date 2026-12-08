@@ -210,7 +210,14 @@ document.addEventListener('mouseover', e => {
   }
 }, true);
 function modal(html) { $('#modal-body').innerHTML = html; $('#modal').classList.remove('hidden'); }
-function closeModal() { $('#modal').classList.add('hidden'); $('.modal-box').classList.remove('wide'); }
+function closeModal() {
+  $('#modal').classList.add('hidden');
+  const box = $('.modal-box');
+  box.classList.remove('wide', 'help-window', 'help-max');
+  // Native resize writes inline width and height. Do not leak them to other dialogs.
+  box.style.removeProperty('width');
+  box.style.removeProperty('height');
+}
 // Audit A-03: the interface runs under Content-Security-Policy script-src
 // 'self' — no inline handlers (onclick="…") in the templates. An element names
 // its action in data-ui; one listener runs it.
@@ -3496,9 +3503,11 @@ async function helpStart(agentId) {
       <span class="grow"></span>
       <span class="badge" id="hp-status">подключение…</span>
       <button class="btn sm" id="hp-refresh" title="Обновить экран">🔄</button>
+      <button class="btn sm" id="hp-size" aria-pressed="false" title="Развернуть окно удалённого управления">⛶ Развернуть</button>
       <button class="btn sm" id="hp-end" title="Завершить сессию: администратор больше не видит экран и не управляет компьютером">⏹ Завершить</button>
       <button class="btn sm" id="hp-close">✕</button>
     </div>
+    <div class="small muted help-resize-hint">Размер окна: потяните за правый нижний угол или нажмите «Развернуть».</div>
       ${tooOld ? `<div class="banner" id="hp-warn"><span>⚠ Агент ${esc(ag.version)} старше 1.0.67 — поток экрана ещё не умеет. Нажмите «⬆ Обновить агент» на странице этого компьютера, дождитесь перезапуска агента и подключитесь снова.</span></div>` : ''}
     <div class="help-grid">
       <div class="help-screen">
@@ -3522,9 +3531,9 @@ async function helpStart(agentId) {
         </div>
         <div class="help-box">
           <div class="help-h">Буфер обмена</div>
-          <div class="row"><button class="btn sm" id="hp-clip-get" title="Скопировать содержимое буфета обмена компьютера">📥 Скопировать с компьютера</button>
+          <div class="row"><button class="btn sm" id="hp-clip-get" title="Скопировать содержимое буфера обмена компьютера">📥 Скопировать с компьютера</button>
           <span class="small muted" id="hp-clip-info">—</span></div>
-          <div class="row" style="margin-top:6px"><input class="search" id="hp-clip" placeholder="текст для буфера обмена компьютера" autocomplete="off"><button class="btn sm" id="hp-clip-set">📤 Поместить в буфет</button></div>
+          <div class="row" style="margin-top:6px"><input class="search" id="hp-clip" placeholder="текст для буфера обмена компьютера" autocomplete="off"><button class="btn sm" id="hp-clip-set">📤 Поместить в буфер</button></div>
         </div>
         <div class="help-box">
           <div class="help-h">Сообщения пользователю</div>
@@ -3534,8 +3543,16 @@ async function helpStart(agentId) {
       </div>
     </div>
   </div>`);
-  $('.modal-box').classList.add('wide');
+  const helpBox = $('.modal-box');
+  helpBox.classList.add('help-window');
   const H = HELP, A = H.agentId;
+  $('#hp-size').onclick = () => {
+    const expanded = helpBox.classList.toggle('help-max');
+    const button = $('#hp-size');
+    button.setAttribute('aria-pressed', String(expanded));
+    button.textContent = expanded ? '❐ Восстановить' : '⛶ Развернуть';
+    button.title = expanded ? 'Восстановить размер окна' : 'Развернуть окно удалённого управления';
+  };
 
   function setStatus(t, cls) { const e = $('#hp-status'); if (e) { e.textContent = t; e.className = 'badge ' + (cls || ''); } }
 

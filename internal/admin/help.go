@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
@@ -361,7 +362,11 @@ func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now ti
 	if hr.TermID != "" {
 		out := hr.TermOut
 		if len(out) > helpTermOutMax {
-			out = out[:helpTermOutMax] + "…"
+			n := helpTermOutMax
+			for n > 0 && !utf8.RuneStart(out[n]) {
+				n--
+			}
+			out = out[:n] + "…"
 		}
 		hs.TermOut = out
 		hs.TermDone = hr.TermDone

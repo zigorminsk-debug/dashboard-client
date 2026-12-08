@@ -43,8 +43,8 @@ func injectInput(ev report.InputEvent) {
 }
 
 // runHelpCmd runs one terminal line the administrator typed and returns the
-// (capped) output. The command runs through cmd.exe in the user's session —
-// the same context the screen is captured from. Every run is audit-logged on
+// (capped) output. The command runs through cmd.exe in the agent service's
+// security context, not in the interactive screen worker. Every run is audit-logged on
 // the server side; consent comes from the active «позвать администратора»
 // call. The command line is length-capped; the output is truncated.
 func runHelpCmd(line string) (string, bool) {
@@ -63,11 +63,7 @@ func runHelpCmd(line string) (string, bool) {
 	if err != nil && len(out) == 0 {
 		return "Ошибка: " + err.Error(), true
 	}
-	s := strings.TrimRight(string(out), "\r\n")
-	if len(s) > helpTermOutMax {
-		s = s[:helpTermOutMax] + "…"
-	}
-	return s, true
+	return formatHelpTermOutput(out), true
 }
 
 // captureHelpScreen takes a screenshot of the interactive desktop and returns

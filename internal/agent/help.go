@@ -22,6 +22,7 @@ import (
 	"strings"
 	"sync"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
@@ -108,6 +109,22 @@ type helpSession struct {
 	// (лимит: раз в минуту) — уходит в отчёт, панель показывает её сразу.
 	lastErr   string
 	lastErrAt time.Time
+}
+
+// formatHelpTermOutput decodes common Russian Windows console code pages,
+// preserving valid UTF-8, and avoids cutting a UTF-8 character at the limit.
+// Other code pages and mixed encodings on the same line cannot be inferred
+// reliably from raw output.
+func formatHelpTermOutput(out []byte) string {
+	s := strings.TrimRight(string(fixEncoding(out)), "\r\n")
+	if len(s) > helpTermOutMax {
+		n := helpTermOutMax
+		for n > 0 && !utf8.RuneStart(s[n]) {
+			n--
+		}
+		s = s[:n] + "…"
+	}
+	return s
 }
 
 func newHelpManager() *helpManager {

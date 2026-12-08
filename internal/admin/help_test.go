@@ -148,6 +148,11 @@ func TestHelpCaps(t *testing.T) {
 	if got := len(a.helpSessions["a1"].TermOut); got != helpTermOutMax+3 || !strings.HasSuffix(a.helpSessions["a1"].TermOut, "…") {
 		t.Fatalf("вывод терминала: %d байт", got)
 	}
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, TermID: "t2",
+		TermOut: strings.Repeat("x", helpTermOutMax-1) + "Ё" + " tail", TermDone: true}, now)
+	if got := a.helpSessions["a1"].TermOut; !utf8.ValidString(got) || got != strings.Repeat("x", helpTermOutMax-1)+"…" {
+		t.Fatalf("терминал обрезан посреди символа: %q", got[len(got)-8:])
+	}
 	a.mu.Unlock()
 }
 
