@@ -7,7 +7,7 @@ name: diag-server
 on:
   workflow_dispatch:
   push:
-    branches: [main, arena/af4db423-dashboard-client]
+    branches: [main]
     paths: [docs/diag-trigger.txt]
 
 concurrency:
