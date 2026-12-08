@@ -343,6 +343,7 @@ var allowedCommands = map[string]string{
 	"av-on":           "Включить защиту антивируса (Defender)",
 	"av-update":       "Обновить базы антивируса (Defender)",
 	"av-scan":         "Быстрая проверка антивируса (Defender, фоном)",
+	"threat-heal":     "Лечение угрозы (процессы, карантин, автозагрузка)",
 	"wol":             "Включить компьютер по сети (WOL)",
 }
 

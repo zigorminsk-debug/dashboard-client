@@ -1157,6 +1157,31 @@ func TestSpoolerCleanPanel(t *testing.T) {
 	}
 }
 
+// «🧹 Лечение угрозы»: команда в белых списках очереди и правил, кнопка
+// с подтверждением на тревогах процессных угроз и пункт автодействий.
+func TestThreatHealPanel(t *testing.T) {
+	if _, ok := allowedCommands["threat-heal"]; !ok {
+		t.Fatal("allowedCommands: threat-heal missing")
+	}
+	if _, ok := ruleCommands["threat-heal"]; !ok {
+		t.Fatal("ruleCommands: threat-heal missing")
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`'threat-heal': 'Лечение угрозы'`,
+		`['threat-heal', 'Лечение угрозы']`,
+		`/:threat:(miner|pool|hotcpu|masq|scan|syn|spam|peers|flood)(?::|$)/`,
+		`b.dataset.afix === 'threat-heal'`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
 // WOL на вкладке «Устройства»: команда уходит агенту сети, который видел
 // устройство; без MAC и без агента на связи — отказ с объяснением (1.0.51).
 func TestLanWol(t *testing.T) {

@@ -1523,6 +1523,11 @@ function alertFix(a) {
   if (!a.active || !a.agentId) return '';
   const ag = (S.st?.agents || []).find(x => x.id === a.agentId);
   if (!ag || ag.source || !ag.commandsEnabled) return '';
+  // процессные угрозы (майнеры, боты, маскировка): кнопка лечения (1.0.90).
+  // Ключи состояний: miner:, pool:, hotcpu:, masq:, scan:, syn:, spam:, peers:, flood.
+  if (/:threat:(miner|pool|hotcpu|masq|scan|syn|spam|peers|flood)(?::|$)/.test(a.key || '')) {
+    return btn('threat-heal', '🧹 Лечить', 'Лечение угрозы на этом сервере: завершить процессы (с проверкой пути), переместить их файлы в карантин, снять автозагрузку и запустить скан антивируса. Нужен агент 1.0.90+; если угроза вернётся — тревога «лечение не помогло»');
+  }
   const m = (a.key || '').match(/:(rdp-nla|av-sig|av)$/);
   if (!m) return '';
   const btn = (action, label, title) => `<button class="btn sm" data-afix="${action}" data-afix-ag="${esc(a.agentId)}" title="${esc(title)}">${label}</button>`;
@@ -1723,7 +1728,11 @@ function bindAlerts(root) {
   $$(root + ' [data-help-ask]').forEach(b => b.onclick = e => { e.stopPropagation(); const ag = (S.st?.agents || []).find(x => x.id === b.dataset.helpAsk); helpAskModal(b.dataset.helpAsk, ag ? (ag.hostname || ag.id) : b.dataset.helpAsk); }); // 1.0.76: запрос доступа прямо из тревоги
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
-  $$(root + ' [data-afix]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах» страницы сервера').then(poll); });
+  $$(root + ' [data-afix]').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); e.preventDefault();
+    if (b.dataset.afix === 'threat-heal' && !(await confirmBox('Завершить процессы угроз, переместить их файлы в карантин и снять автозагрузку? Если угроза вернётся, придёт тревога «лечение не помогло».', '🧹 Лечить'))) return;
+    act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах» страницы сервера').then(poll);
+  });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {
     if (e.target.closest('a,button,details,summary,input,textarea,select,[data-copy]') || getSelection().toString()) return;
@@ -2319,6 +2328,7 @@ const RULE_ACTIONS = [
   ['wu-scan', 'Проверка обновлений Windows'],
   ['msg', 'Сообщение пользователям на экран'],
   ['av-update', 'Обновление баз антивируса'],
+  ['threat-heal', 'Лечение угрозы'],
 ];
 const RULE_SEVS = [['', 'Любая'], ['warning', 'Предупреждение или сбой'], ['critical', 'Только сбои']];
 function ruleActionText(r) {
@@ -2371,7 +2381,7 @@ function ruleEdit(r, done) {
   const argWrap = () => {
     const a = $('#ru-action').value;
     const w = $('#ru-arg-wrap');
-    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan', 'av-update'].includes(a) ? 'none' : '';
+    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan', 'av-update', 'threat-heal'].includes(a) ? 'none' : '';
     w.querySelector('span').textContent = a === 'msg' ? 'Текст сообщения пользователям (до 400 знаков)' : 'Имя службы';
   };
   argWrap();
@@ -3360,7 +3370,7 @@ function osLifeKv(o) {
 }
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', 'spooler-clean': 'Очистка очереди печати', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка' };
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'threat-heal': 'Лечение угрозы' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;
 // msgModal: the on-screen message for the users of one agent (💬 on the agent

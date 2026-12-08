@@ -413,6 +413,10 @@ type procKey struct {
 type threatState struct {
 	Started time.Time           `json:"started"`
 	Seen    map[string][2]int64 `json:"seen"` // lower(path or name) -> first, last (unix)
+	// Healed: lower(path) -> unix of the last «Лечение угрозы» (threat-heal).
+	// If the same file runs again within a day, update() raises one
+	// «healfail» event — the treatment did not help (1.0.90).
+	Healed map[string]int64 `json:"healed,omitempty"`
 }
 
 type threatMonitor struct {
@@ -761,6 +765,31 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 	sortFindings(found)
 	t.states = found
 
+	// a treated threat (threat-heal) that runs again: one event per
+	// treatment — «лечение не помогло», then the record is dropped
+	for _, f := range found {
+		if f.Path == "" {
+			continue
+		}
+		lp := strings.ToLower(f.Path)
+		h, ok := t.st.Healed[lp]
+		if !ok {
+			continue
+		}
+		if nowU-h < 120 {
+			continue // the treatment may still be running
+		}
+		delete(t.st.Healed, lp)
+		if nowU-h > 24*3600 {
+			continue // too old to blame the treatment
+		}
+		t.addEvent(report.ThreatFinding{Key: "healfail:" + shortHash(lp, strconv.FormatInt(h, 10)),
+			Kind: "healfail", Sev: "critical",
+			Title:  "угроза вернулась после лечения: " + f.Proc,
+			Detail: fmt.Sprintf("Программа %s снова работает — обработка командой «Лечение угрозы» (%d мин назад) не помогла. Проверьте файл другим антивирусом, изолируйте сервер и смените пароли.", orDashA(f.Path), (nowU-h)/60),
+			PID:    f.PID, Proc: f.Proc, Path: f.Path, Cmd: f.Cmd, Event: true, Time: now.UTC()}, now)
+	}
+
 	// top processes
 	sort.Slice(procs, func(i, j int) bool { return procs[i].CPU > procs[j].CPU })
 	for _, p := range procs {
@@ -839,6 +868,11 @@ func (t *threatMonitor) addEvent(f report.ThreatFinding, now time.Time) {
 }
 
 func (t *threatMonitor) pruneSeen(nowU int64) {
+	for k, v := range t.st.Healed {
+		if nowU-v > 24*3600 {
+			delete(t.st.Healed, k)
+		}
+	}
 	for k, v := range t.st.Seen {
 		if nowU-v[1] > 30*86400 {
 			delete(t.st.Seen, k)
@@ -870,6 +904,33 @@ func (t *threatMonitor) findings() []report.ThreatFinding {
 		out = out[:50]
 	}
 	return out
+}
+
+// healTargets: the current findings that point at a running process — what
+// «Лечение угрозы» treats. The caller holds secMonitor.mu.
+func (t *threatMonitor) healTargets() []report.ThreatFinding {
+	var out []report.ThreatFinding
+	for _, f := range t.states {
+		if f.PID > 0 && f.Path != "" && !f.Event {
+			out = append(out, f)
+		}
+	}
+	return out
+}
+
+// markHealed: the paths just treated — if one of them runs again within a
+// day, update() raises a one-shot «healfail». Caller holds secMonitor.mu.
+func (t *threatMonitor) markHealed(paths []string) {
+	if t.st.Healed == nil {
+		t.st.Healed = map[string]int64{}
+	}
+	nowU := time.Now().Unix()
+	for _, p := range paths {
+		if p = strings.ToLower(p); p != "" {
+			t.st.Healed[p] = nowU
+		}
+	}
+	t.save()
 }
 
 var backupSvcRe = regexp.MustCompile(`(?i)(veeam|backup|acronis|sql|mysql|postgres|oracle|1c|vss|volume shadow|теневого копирования|архивац|резервн|wbengine|msexchange|exchange|sophos|kaspersky|касперск|avp|eset|defender|windefend|symantec|mcafee|bitdefender|drweb|dr\.web|sentinel|crowdstrike|arcserve|commvault|backupexec|bacula|cobian|zabbix|memtas|mepocs|sophos|vmware tools|hyper-v)`)

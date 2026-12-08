@@ -190,6 +190,7 @@ func Run(stop <-chan struct{}) error {
 	meter := newNetMeter()
 	go meter.Loop(stop)
 	sec := newSecMonitor()
+	secMon = sec
 	go sec.Loop(stop)
 	wu := newWUMonitor(Dir()) // Windows Update (winupdate.go)
 	wuMon = wu

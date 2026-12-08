@@ -208,3 +208,18 @@ func TestNormalizeMAC(t *testing.T) {
 		t.Errorf("wolSend bad mac: %v", err)
 	}
 }
+
+// threat-heal должна быть известной командой (не «неизвестная команда»).
+// На Windows команда завершает процессы и перемещает файлы — не запускаем.
+func TestThreatHealDispatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("команда обрабатывает реальные процессы и файлы")
+	}
+	res := Execute(report.Command{ID: "th", Action: "threat-heal"}, nil)
+	if strings.Contains(res.Output, "неизвестная команда") {
+		t.Fatalf("threat-heal не распознана: %+v", res)
+	}
+	if res.OK || !strings.Contains(res.Output, "только в Windows") {
+		t.Fatalf("threat-heal вне Windows: %+v", res)
+	}
+}

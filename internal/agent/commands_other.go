@@ -10,6 +10,7 @@ var errNotWindows = errors.New("команда поддерживается то
 
 func serviceAction(action, name string) (string, error) { return "", errNotWindows }
 func spoolerClean() (string, error)                     { return "", errNotWindows }
+func threatHeal() (string, error)                       { return "", errNotWindows }
 func reboot(cancel bool) (string, error)                { return "", errNotWindows }
 func flushDNS() (string, error)                         { return "", errNotWindows }
 func rdpOn() (string, error)                            { return "", errNotWindows }
