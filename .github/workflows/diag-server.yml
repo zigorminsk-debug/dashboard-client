@@ -58,10 +58,18 @@ jobs:
           $out.Add('**API сервера (только чтение)**')
           $out.Add('')
           $out.Add('```')
-          $data = Join-Path $env:APPDATA 'NetMonitor'
-          if (-not (Test-Path $data)) { $out.Add('Папка не найдена: ' + $data) }
+          # data.json ищем во всех профилях пользователей (раннер-служба видит
+          # свой %APPDATA%, а сервер работает от учётки пользователя)
+          $cands = @()
+          $cands += (Join-Path $env:APPDATA 'NetMonitor\data.json')
+          Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object {
+            $cands += (Join-Path $_.FullName 'AppData\Roaming\NetMonitor\data.json')
+          }
+          $dataFile = $cands | Where-Object { Test-Path $_ } | Sort-Object { (Get-Item $_).LastWriteTime } -Descending | Select-Object -First 1
+          if ($dataFile) { $out.Add('data.json: ' + $dataFile) } else { $out.Add('data.json не найден ни в одном профиле (' + $cands.Count + ' путей проверено)') }
           try {
-            $dj = Get-Content (Join-Path $data 'data.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+            if (-not $dataFile) { throw 'data.json не найден' }
+            $dj = Get-Content $dataFile -Raw -ErrorAction Stop | ConvertFrom-Json
             $tok = $dj.settings.guiToken
             if (-not $tok) { throw 'guiToken в data.json не найден' }
             $port = 8765
