@@ -19,6 +19,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
@@ -54,15 +55,18 @@ type helpAccessReq struct {
 // The session can only start on an active call — that is the user's consent.
 // helpSession is one remote support session for an agent.
 type helpSession struct {
-	Sid       string
-	AgentID   string
-	ClientID  string
-	StartedBy string
-	StartedAt time.Time
-	ScreenOn  bool
-	End       bool
-	EndAt     time.Time
-	AbortBy   string // "user" when the user on the machine stopped control
+	Sid           string
+	AgentID       string
+	ClientID      string
+	StartedBy     string
+	StartedAt     time.Time
+	CallID        string
+	TargetUser    string
+	TargetSession uint32
+	ScreenOn      bool
+	End           bool
+	EndAt         time.Time
+	AbortBy       string // "user" when the user on the machine stopped control
 
 	// control messages queued for the agent (drained into Reply.Help)
 	Inputs    []report.InputEvent
@@ -99,52 +103,76 @@ type helpSession struct {
 	LastActivity time.Time
 }
 
-// helpFindCallLocked: the active «позвать администратора» alert for an agent.
-// The session can only start on an active call — that is the user's consent.
-func (a *App) helpFindCallLocked(agentID string) *Alert {
+// helpFindCallLocked resolves the specific active request chosen by the UI.
+// Without an ID, exactly one call must exist; never guess between callers.
+func (a *App) helpFindCallLocked(agentID, alertID string) *Alert {
+	var found *Alert
 	for _, al := range a.alerts {
-		if al.Active && al.AgentID == agentID && strings.HasPrefix(al.Key, "call:") {
-			return al
+		if !al.Active || al.AgentID != agentID || !strings.HasPrefix(al.Key, "call:") {
+			continue
 		}
+		if alertID != "" {
+			if al.ID == alertID {
+				return al
+			}
+			continue
+		}
+		if found != nil {
+			return nil
+		}
+		found = al
 	}
-	return nil
+	return found
 }
 
-// helpStartLocked creates a session for an agent with an active call.
-// Returns the session id, or an error string. An existing live session is
-// returned as is — the connect button works for both consent paths (call and
-// access request).
-func (a *App) helpStartLocked(agentID, who string) (string, string) {
+// helpStartLocked starts (or reopens) a session for a specific call.
+func (a *App) helpStartLocked(agentID, who string, selectedCall ...string) (string, string) {
 	rec := a.agents[agentID]
 	if rec == nil {
 		return "", "агент не найден"
 	}
-	if hs := a.helpSessions[agentID]; hs != nil && !hs.End {
-		return hs.Sid, "" // already connected
-	}
 	if rec.Report == nil || !rec.Report.CommandsEnabled {
-		return "", "удалённое управление недоступно на этом сервере (нужен агент NetMonitor с TLS и разрешенные удалённые команды)"
+		return "", "удалённое управление недоступно: нужны TLS и разрешённые удалённые команды"
 	}
-	call := a.helpFindCallLocked(agentID)
+	if !rec.Report.HelpTargetOK {
+		return "", "обновите агент: эта версия не умеет безопасно выбирать сеанс пользователя"
+	}
+	callID := ""
+	if len(selectedCall) > 0 {
+		callID = selectedCall[0]
+	}
+	if hs := a.helpSessions[agentID]; hs != nil && !hs.End {
+		if callID == "" && hs.CallID != "" {
+			return "", "откройте активную заявку и обновите страницу, чтобы подтвердить нужного пользователя"
+		}
+		if callID != "" && hs.CallID != callID {
+			return "", "уже открыта другая сессия помощи; завершите её перед подключением к этой заявке"
+		}
+		return hs.Sid, ""
+	}
+	call := a.helpFindCallLocked(agentID, callID)
 	if call == nil {
-		return "", "нет активной заявки «позвать администратора» и нет согласия пользователя — отправьте «Запросить доступ» на странице агента"
+		if callID != "" {
+			return "", "заявка уже закрыта или не найдена — подключитесь из активной заявки этого агента"
+		}
+		return "", "заявка не найдена или их несколько — подключитесь из конкретной активной заявки этого агента"
+	}
+	if strings.TrimSpace(call.CallUser) == "" {
+		return "", "в заявке не указан пользователь — создайте новую заявку из нужного сеанса"
 	}
 	if a.helpSessions == nil {
 		a.helpSessions = map[string]*helpSession{}
 	}
 	sid := newID()
 	hs := &helpSession{
-		Sid:          sid,
-		AgentID:      agentID,
-		ClientID:     rec.ClientID,
-		StartedBy:    who,
-		StartedAt:    time.Now(),
-		ScreenOn:     true, // the admin connects to see the screen
+		Sid: sid, AgentID: agentID, ClientID: rec.ClientID,
+		StartedBy: who, StartedAt: time.Now(), ScreenOn: true,
+		CallID: call.ID, TargetUser: call.CallUser, TargetSession: call.CallSession,
 		LastActivity: time.Now(),
 	}
 	a.helpSessions[agentID] = hs
 	a.logLocked("info", rec.ClientID, "Старт удалённого управления: "+rec.Hostname,
-		"Администратор "+who+" подключился к экрану компьютера (сессия помощи, согласие пользователя дано заявкой).")
+		"Администратор "+who+" подключился по заявке пользователя "+call.CallUser+".")
 	return sid, ""
 }
 
@@ -157,6 +185,9 @@ func (a *App) helpAskLocked(agentID, who string) (string, string) {
 	}
 	if rec.Report == nil || !rec.Report.CommandsEnabled {
 		return "", "удалённое управление недоступно на этом сервере (нужен агент NetMonitor с TLS и разрешенные удалённые команды)"
+	}
+	if !rec.Report.HelpTargetOK {
+		return "", "обновите агент: эта версия не умеет безопасно выбирать сеанс пользователя"
 	}
 	if a.helpAccess == nil {
 		a.helpAccess = map[string]*helpAccessReq{}
@@ -179,11 +210,17 @@ func (a *App) helpAskLocked(agentID, who string) (string, string) {
 
 // helpStartByConsentLocked creates a session with the user's explicit consent
 // from an access request (no «позвать администратора» call needed).
-func (a *App) helpStartByConsentLocked(rec *AgentRec, who string) string {
-	if rec == nil || rec.Report == nil || !rec.Report.CommandsEnabled {
+func (a *App) helpStartByConsentLocked(rec *AgentRec, who, user string, session uint32) string {
+	if rec == nil || rec.Report == nil || !rec.Report.CommandsEnabled || !rec.Report.HelpTargetOK || strings.TrimSpace(user) == "" || session == 0 {
 		return ""
 	}
 	if hs := a.helpSessions[rec.ID]; hs != nil && !hs.End {
+		// A live session for another user must never be handed to this
+		// consent answer — the admin has to end it and start from the
+		// consented session explicitly.
+		if hs.TargetSession != session || !strings.EqualFold(hs.TargetUser, user) {
+			return ""
+		}
 		return hs.Sid
 	}
 	if a.helpSessions == nil {
@@ -191,13 +228,15 @@ func (a *App) helpStartByConsentLocked(rec *AgentRec, who string) string {
 	}
 	sid := newID()
 	a.helpSessions[rec.ID] = &helpSession{
-		Sid:          sid,
-		AgentID:      rec.ID,
-		ClientID:     rec.ClientID,
-		StartedBy:    who,
-		StartedAt:    time.Now(),
-		ScreenOn:     true,
-		LastActivity: time.Now(),
+		Sid:           sid,
+		AgentID:       rec.ID,
+		ClientID:      rec.ClientID,
+		StartedBy:     who,
+		StartedAt:     time.Now(),
+		TargetUser:    user,
+		TargetSession: session,
+		ScreenOn:      true,
+		LastActivity:  time.Now(),
 	}
 	a.logLocked("info", rec.ClientID, "Старт удалённого управления: "+rec.Hostname,
 		"Пользователь нажал «Да» в окне запроса доступа — администратору открыт экран и управление (согласие дано с компьютера пользователя).")
@@ -222,8 +261,13 @@ func (a *App) helpApplyAccessLocked(rec *AgentRec, acc *report.HelpAccess, now t
 		return
 	}
 	if acc.Yes {
+		user := trimRunes(sanitizeCallLine(acc.User), 100)
+		if a.helpStartByConsentLocked(rec, "пользователь (запрос доступа)", user, acc.SessionID) == "" {
+			req.State = "denied"
+			a.logLocked("warning", req.ClientID, "Доступ не открыт: "+rec.Hostname, "Не удалось подтвердить сеанс пользователя; отправьте запрос снова.")
+			return
+		}
 		req.State = "granted"
-		a.helpStartByConsentLocked(rec, "пользователь (запрос доступа)")
 		return
 	}
 	req.State = "denied"
@@ -274,7 +318,7 @@ func (a *App) helpConsumeLocked(rec *AgentRec) *report.HelpReply {
 
 // helpConsumeSessionLocked builds the session part of Reply.Help.
 func (a *App) helpConsumeSessionLocked(rec *AgentRec, hs *helpSession) *report.HelpReply {
-	hr := &report.HelpReply{Sid: hs.Sid, ScreenOn: hs.ScreenOn, End: hs.End}
+	hr := &report.HelpReply{Sid: hs.Sid, TargetUser: hs.TargetUser, TargetSession: hs.TargetSession, ScreenOn: hs.ScreenOn, End: hs.End}
 	if len(hs.Inputs) > 0 {
 		hr.Inputs = hs.Inputs
 		hs.Inputs = nil
@@ -326,6 +370,10 @@ func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now ti
 	}
 	if hr.WorkerErr != "" {
 		hs.WorkerErr = hr.WorkerErr
+	} else if hr.Worker {
+		// Once the agent reports a responding worker without an error, do not
+		// keep showing an earlier launch failure indefinitely.
+		hs.WorkerErr = ""
 	}
 	if hr.Screen != "" && len(hr.Screen) <= helpScreenMaxB64 {
 		hs.ScreenB64 = hr.Screen
@@ -361,7 +409,11 @@ func (a *App) helpApplyReportLocked(rec *AgentRec, hr *report.HelpReport, now ti
 	if hr.TermID != "" {
 		out := hr.TermOut
 		if len(out) > helpTermOutMax {
-			out = out[:helpTermOutMax] + "…"
+			n := helpTermOutMax
+			for n > 0 && !utf8.RuneStart(out[n]) {
+				n--
+			}
+			out = out[:n] + "…"
 		}
 		hs.TermOut = out
 		hs.TermDone = hr.TermDone
@@ -449,13 +501,14 @@ func (a *App) apiHelp(w http.ResponseWriter, r *http.Request, sub string) {
 	case len(parts) == 1 && parts[0] == "start" && r.Method == "POST":
 		var req struct {
 			AgentID string `json:"agentId"`
+			CallID  string `json:"callId"`
 		}
 		if err := readJSON(r, &req); err != nil || req.AgentID == "" {
 			writeErr(w, 400, "укажите agentId")
 			return
 		}
 		a.mu.Lock()
-		sid, errMsg := a.helpStartLocked(req.AgentID, who)
+		sid, errMsg := a.helpStartLocked(req.AgentID, who, req.CallID)
 		a.mu.Unlock()
 		if errMsg != "" {
 			writeErr(w, 400, errMsg)
@@ -655,6 +708,9 @@ func (a *App) apiHelp(w http.ResponseWriter, r *http.Request, sub string) {
 				out = map[string]interface{}{"state": req.State, "token": req.Token, "at": req.At}
 				if hs := a.helpSessions[agentID]; hs != nil && req.State == "granted" {
 					out["sid"] = hs.Sid
+					// the session bound to this consent answer — the UI
+					// must open it, never guess another call/agent
+					out["callId"] = hs.CallID
 				}
 			}
 			a.mu.Unlock()

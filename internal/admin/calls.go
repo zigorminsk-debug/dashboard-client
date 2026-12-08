@@ -91,6 +91,7 @@ func (a *App) assistCallsLocked(rec *AgentRec, calls []report.AssistCall, now ti
 		for _, al := range a.alerts {
 			if al.Key == key2 {
 				al.CallUser, al.CallNonce, al.CallShot, al.CallPhone = user, nonce, shot != "", phone
+				al.CallSession = c.SessionID
 				break
 			}
 		}

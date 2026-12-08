@@ -322,27 +322,30 @@ type CommandLog struct {
 }
 
 var allowedCommands = map[string]string{
-	"service-restart": "Перезапуск службы",
-	"service-start":   "Запуск службы",
-	"service-stop":    "Остановка службы",
-	"clean-temp":      "Очистка временных файлов",
-	"reboot":          "Перезагрузка сервера (через 2 минуты)",
-	"reboot-cancel":   "Отмена перезагрузки",
-	"flush-dns":       "Сброс кэша DNS",
-	"refresh":         "Обновление данных",
-	"update-agent":    "Обновление агента",
-	"install-agent":   "Установка агента на компьютер сети",
-	"wu-scan":         "Проверка обновлений Windows",
-	"wu-install":      "Установка обновлений Windows",
-	"wu-cancel":       "Отмена установки обновлений Windows",
-	"sw-scan":         "Опись установленных программ",
-	"msg":             "Сообщение пользователям на экран",
-	"rdp-on":          "Включить удалённый рабочий стол (RDP)",
-	"rdp-nla-on":      "Включить проверку NLA в RDP",
-	"av-on":           "Включить защиту антивируса (Defender)",
-	"av-update":       "Обновить базы антивируса (Defender)",
-	"av-scan":         "Быстрая проверка антивируса (Defender, фоном)",
-	"wol":             "Включить компьютер по сети (WOL)",
+	"service-restart":  "Перезапуск службы",
+	"service-start":    "Запуск службы",
+	"service-stop":     "Остановка службы",
+	"clean-temp":       "Очистка временных файлов",
+	"spooler-clean":    "Очистка очереди печати",
+	"rustdesk-install": "Установка RustDesk (удалённый доступ)",
+	"reboot":           "Перезагрузка сервера (через 2 минуты)",
+	"reboot-cancel":    "Отмена перезагрузки",
+	"flush-dns":        "Сброс кэша DNS",
+	"refresh":          "Обновление данных",
+	"update-agent":     "Обновление агента",
+	"install-agent":    "Установка агента на компьютер сети",
+	"wu-scan":          "Проверка обновлений Windows",
+	"wu-install":       "Установка обновлений Windows",
+	"wu-cancel":        "Отмена установки обновлений Windows",
+	"sw-scan":          "Опись установленных программ",
+	"msg":              "Сообщение пользователям на экран",
+	"rdp-on":           "Включить удалённый рабочий стол (RDP)",
+	"rdp-nla-on":       "Включить проверку NLA в RDP",
+	"av-on":            "Включить защиту антивируса (Defender)",
+	"av-update":        "Обновить базы антивируса (Defender)",
+	"av-scan":          "Быстрая проверка антивируса (Defender, фоном)",
+	"threat-heal":      "Лечение угрозы (процессы, карантин, автозагрузка)",
+	"wol":              "Включить компьютер по сети (WOL)",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
@@ -370,6 +373,16 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 	title, ok := allowedCommands[action]
 	if !ok {
 		return nil, nil, fmt.Errorf("недопустимая команда")
+	}
+	if action == "rustdesk-install" {
+		// ссылка на MSI задаётся один раз в Настройках — из неё берётся arg
+		arg = strings.TrimSpace(a.data.Settings.RustDeskMSIURL)
+		if arg == "" {
+			return nil, nil, fmt.Errorf("задайте ссылку на MSI RustDesk: Настройки → «Подключение агентов»")
+		}
+		if !strings.HasPrefix(arg, "http://") && !strings.HasPrefix(arg, "https://") {
+			return nil, nil, fmt.Errorf("ссылка на MSI должна начинаться с http:// или https://")
+		}
 	}
 	if strings.HasPrefix(action, "service-") && !cmdServiceRe.MatchString(arg) {
 		return nil, nil, fmt.Errorf("неверное имя службы")

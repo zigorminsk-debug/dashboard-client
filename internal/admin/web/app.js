@@ -210,7 +210,14 @@ document.addEventListener('mouseover', e => {
   }
 }, true);
 function modal(html) { $('#modal-body').innerHTML = html; $('#modal').classList.remove('hidden'); }
-function closeModal() { $('#modal').classList.add('hidden'); $('.modal-box').classList.remove('wide'); }
+function closeModal() {
+  $('#modal').classList.add('hidden');
+  const box = $('.modal-box');
+  box.classList.remove('wide', 'help-window', 'help-max');
+  // Native resize writes inline width and height. Do not leak them to other dialogs.
+  box.style.removeProperty('width');
+  box.style.removeProperty('height');
+}
 // Audit A-03: the interface runs under Content-Security-Policy script-src
 // 'self' — no inline handlers (onclick="…") in the templates. An element names
 // its action in data-ui; one listener runs it.
@@ -1516,6 +1523,11 @@ function alertFix(a) {
   if (!a.active || !a.agentId) return '';
   const ag = (S.st?.agents || []).find(x => x.id === a.agentId);
   if (!ag || ag.source || !ag.commandsEnabled) return '';
+  // процессные угрозы (майнеры, боты, маскировка): кнопка лечения (1.0.90).
+  // Ключи состояний: miner:, pool:, hotcpu:, masq:, scan:, syn:, spam:, peers:, flood.
+  if (/:threat:(miner|pool|hotcpu|masq|scan|syn|spam|peers|flood)(?::|$)/.test(a.key || '')) {
+    return btn('threat-heal', '🧹 Лечить', 'Лечение угрозы на этом сервере: завершить процессы (с проверкой пути), переместить их файлы в карантин, снять автозагрузку и запустить скан антивируса. Нужен агент 1.0.90+; если угроза вернётся — тревога «лечение не помогло»');
+  }
   const m = (a.key || '').match(/:(rdp-nla|av-sig|av)$/);
   if (!m) return '';
   const btn = (action, label, title) => `<button class="btn sm" data-afix="${action}" data-afix-ag="${esc(a.agentId)}" title="${esc(title)}">${label}</button>`;
@@ -1608,7 +1620,9 @@ function alertHTML(a, opt) {
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
     ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
-    ${isCall && a.active && cag ? `<button class="btn sm primary" data-help-start="${esc(cag.id)}" title="Подключиться к экрану этого компьютера и управлять им (как AnyDesk) — пользователь дал согласие, отправляя заявку. Без сторонних программ.">🖥 Подключиться</button>` : ''}
+    ${isCall && a.active && cag && cag.rustdeskId ? `<a class="btn sm" href="rustdesk://${esc(cag.rustdeskId)}" title="Открыть RustDesk и подключиться к ${esc(cag.hostname || '')} (ID ${esc(cag.rustdeskId)}) — программа должна быть установлена на этом компьютере">🟩 RustDesk</a>` : ''}
+    ${isCall && a.active && cag && cag.anydeskId ? `<a class="btn sm" href="anydesk://${esc(cag.anydeskId)}" title="Открыть AnyDesk и подключиться к ${esc(cag.hostname || '')} (ID ${esc(cag.anydeskId)})">🔴 AnyDesk</a>` : ''}
+    ${isCall && a.active && cag ? `<button class="btn sm primary" data-help-start="${esc(cag.id)}" data-help-call="${esc(a.id)}" title="Подключиться к экрану этого компьютера и управлять им (как AnyDesk) — пользователь дал согласие, отправляя заявку. Без сторонних программ.">🖥 Подключиться</button>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
     ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
     ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
@@ -1712,11 +1726,15 @@ function bindAlerts(root) {
     if (ag) msgModal(ag); else toast('Агент не найден — откройте страницу компьютера', 'err');
   });
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
-  $$(root + ' [data-help-start]').forEach(b => b.onclick = e => { e.stopPropagation(); helpStart(b.dataset.helpStart); });
+  $$(root + ' [data-help-start]').forEach(b => b.onclick = e => { e.stopPropagation(); helpStart(b.dataset.helpStart, b.dataset.helpCall); });
   $$(root + ' [data-help-ask]').forEach(b => b.onclick = e => { e.stopPropagation(); const ag = (S.st?.agents || []).find(x => x.id === b.dataset.helpAsk); helpAskModal(b.dataset.helpAsk, ag ? (ag.hostname || ag.id) : b.dataset.helpAsk); }); // 1.0.76: запрос доступа прямо из тревоги
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
-  $$(root + ' [data-afix]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах» страницы сервера').then(poll); });
+  $$(root + ' [data-afix]').forEach(b => b.onclick = async e => {
+    e.stopPropagation(); e.preventDefault();
+    if (b.dataset.afix === 'threat-heal' && !(await confirmBox('Завершить процессы угроз, переместить их файлы в карантин и снять автозагрузку? Если угроза вернётся, придёт тревога «лечение не помогло».', '🧹 Лечить'))) return;
+    act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах» страницы сервера').then(poll);
+  });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {
     if (e.target.closest('a,button,details,summary,input,textarea,select,[data-copy]') || getSelection().toString()) return;
@@ -2075,7 +2093,7 @@ views.agent = {
         <div>
           ${sessCard(r, a, sm)}
           ${logonsCard(r, sm)}
-          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${rdpKv(r.rdp)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
+          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${rdpKv(r.rdp)}${remoteKv(r)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
@@ -2312,6 +2330,7 @@ const RULE_ACTIONS = [
   ['wu-scan', 'Проверка обновлений Windows'],
   ['msg', 'Сообщение пользователям на экран'],
   ['av-update', 'Обновление баз антивируса'],
+  ['threat-heal', 'Лечение угрозы'],
 ];
 const RULE_SEVS = [['', 'Любая'], ['warning', 'Предупреждение или сбой'], ['critical', 'Только сбои']];
 function ruleActionText(r) {
@@ -2364,7 +2383,7 @@ function ruleEdit(r, done) {
   const argWrap = () => {
     const a = $('#ru-action').value;
     const w = $('#ru-arg-wrap');
-    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan', 'av-update'].includes(a) ? 'none' : '';
+    w.style.display = ['clean-temp', 'flush-dns', 'refresh', 'sw-scan', 'wu-scan', 'av-update', 'threat-heal'].includes(a) ? 'none' : '';
     w.querySelector('span').textContent = a === 'msg' ? 'Текст сообщения пользователям (до 400 знаков)' : 'Имя службы';
   };
   argWrap();
@@ -2450,6 +2469,7 @@ const SETTINGS = [
     ['agentInterval', 'Интервал отчётов агентов, с', 'number'],
     ['agentOfflineMin', 'Тревога, если агент сервера молчит дольше, мин', 'number'],
     ['pcStaleDays', 'Рабочий компьютер давно не на связи, дней (отметка в «Инвентаризации», без тревоги)', 'number'],
+    ['rustdeskMsiUrl', 'Ссылка на корпоративный MSI RustDesk — по ней агент ставит RustDesk кнопкой «⬇ Установить RustDesk» на странице агента (пусто — кнопка скрыта)', 'text'],
   ], 'Установка агента — страница «Агенты» или карточка клиента → «Агент мониторинга» (там же массовая установка по сети). Логины и пароли локальной консоли главных агентов — меню «🛡 Безопасность» → «🔑 Вход в консоль агентов».'],
   ['Пороги серверов: диски, ЦП, память, службы', [
     ['diskWarnPct', 'Предупреждение: свободно на диске меньше, %', 'number'],
@@ -3345,6 +3365,12 @@ function rdpKv(rdp) {
   const port = rdp.port && rdp.port !== 3389 ? ':' + rdp.port : '';
   return kv('RDP', rdp.enabled ? `включён${port} · ${rdp.nla ? 'NLA ✓' : '<span style="color:var(--warn)">NLA выключен ⚠</span>'}` : `выключен${port}`);
 }
+// remoteKv: ID удалённого доступа из отчёта агента (1.0.90) — ссылка открывает
+// установленную на рабочем месте администратора программу подключения.
+function remoteKv(r) {
+  const row = (k, v, scheme) => v ? `<div>${k}</div><div><a href="${scheme}://${esc(v)}" title="Открыть в программе подключения — она должна быть установлена на этом компьютере">${esc(v)}</a> <span class="copy" data-copy="${esc(v)}" title="Копировать ID">копировать</span></div>` : '';
+  return row('RustDesk ID', r.rustdeskId, 'rustdesk') + row('AnyDesk ID', r.anydeskId, 'anydesk');
+}
 function osLifeKv(o) {
   if (!o) return '';
   const d = o.end ? new Date(o.end + 'T00:00').toLocaleDateString('ru-RU') : '';
@@ -3352,8 +3378,8 @@ function osLifeKv(o) {
   return `<div>Поддержка ОС</div><div>${t}${o.action ? `<div class="small muted">${esc(o.action)}</div>` : ''}</div>`;
 }
 // ---------------------------------------------------------------- agent extras
-const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка' };
+const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', 'spooler-clean': 'Очистка очереди печати', 'rustdesk-install': 'Установить RustDesk', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'threat-heal': 'Лечение угрозы' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;
 // msgModal: the on-screen message for the users of one agent (💬 on the agent
@@ -3448,7 +3474,10 @@ async function helpAskModal(agentId, name) {
       clearInterval(timer);
       closeModal();
       toast('Пользователь разрешил доступ — открываю управление', 'ok');
-      helpStart(agentId);
+      // Direct consent is bound to the session that answered the box. Pass
+      // the call id from the server so help/start reopens exactly that
+      // consented session instead of guessing a caller.
+      helpStart(agentId, st.callId || '');
     } else if (st.state === 'denied') {
       clearInterval(timer);
       $('#ha-state').innerHTML = '<b style="color:var(--err)">Пользователь отказал в доступе.</b> Окно закрыто; запросить снова можно в любой момент кнопкой «🔓 Запросить доступ».';
@@ -3478,11 +3507,11 @@ function frameStaleText(H) {
   if (H.frameAt) return now - H.frameAt > 60000 ? 'кадры не приходят' : '';
   return now - H.started > 30000 ? 'кадры не приходят' : '';
 }
-async function helpStart(agentId) {
+async function helpStart(agentId, callId = "") {
   if (HELP) { toast('Уже открыта панель удалённого управления — закройте её сначала', 'warn'); return; }
   let sid = '';
   try {
-    const r = await api('POST', 'help/start', { agentId });
+    const r = await api('POST', 'help/start', { agentId, callId });
     sid = r.sid || '';
   } catch (e) { toast(e.message, 'err'); return; }
   const ag = (S.st?.agents || []).find(x => x.id === agentId);
@@ -3496,9 +3525,11 @@ async function helpStart(agentId) {
       <span class="grow"></span>
       <span class="badge" id="hp-status">подключение…</span>
       <button class="btn sm" id="hp-refresh" title="Обновить экран">🔄</button>
+      <button class="btn sm" id="hp-size" aria-pressed="false" title="Развернуть окно удалённого управления">⛶ Развернуть</button>
       <button class="btn sm" id="hp-end" title="Завершить сессию: администратор больше не видит экран и не управляет компьютером">⏹ Завершить</button>
       <button class="btn sm" id="hp-close">✕</button>
     </div>
+    <div class="small muted help-resize-hint">Размер окна: потяните за правый нижний угол или нажмите «Развернуть».</div>
       ${tooOld ? `<div class="banner" id="hp-warn"><span>⚠ Агент ${esc(ag.version)} старше 1.0.67 — поток экрана ещё не умеет. Нажмите «⬆ Обновить агент» на странице этого компьютера, дождитесь перезапуска агента и подключитесь снова.</span></div>` : ''}
     <div class="help-grid">
       <div class="help-screen">
@@ -3522,9 +3553,9 @@ async function helpStart(agentId) {
         </div>
         <div class="help-box">
           <div class="help-h">Буфер обмена</div>
-          <div class="row"><button class="btn sm" id="hp-clip-get" title="Скопировать содержимое буфета обмена компьютера">📥 Скопировать с компьютера</button>
+          <div class="row"><button class="btn sm" id="hp-clip-get" title="Скопировать содержимое буфера обмена компьютера">📥 Скопировать с компьютера</button>
           <span class="small muted" id="hp-clip-info">—</span></div>
-          <div class="row" style="margin-top:6px"><input class="search" id="hp-clip" placeholder="текст для буфера обмена компьютера" autocomplete="off"><button class="btn sm" id="hp-clip-set">📤 Поместить в буфет</button></div>
+          <div class="row" style="margin-top:6px"><input class="search" id="hp-clip" placeholder="текст для буфера обмена компьютера" autocomplete="off"><button class="btn sm" id="hp-clip-set">📤 Поместить в буфер</button></div>
         </div>
         <div class="help-box">
           <div class="help-h">Сообщения пользователю</div>
@@ -3534,8 +3565,16 @@ async function helpStart(agentId) {
       </div>
     </div>
   </div>`);
-  $('.modal-box').classList.add('wide');
+  const helpBox = $('.modal-box');
+  helpBox.classList.add('help-window');
   const H = HELP, A = H.agentId;
+  $('#hp-size').onclick = () => {
+    const expanded = helpBox.classList.toggle('help-max');
+    const button = $('#hp-size');
+    button.setAttribute('aria-pressed', String(expanded));
+    button.textContent = expanded ? '❐ Восстановить' : '⛶ Развернуть';
+    button.title = expanded ? 'Восстановить размер окна' : 'Развернуть окно удалённого управления';
+  };
 
   function setStatus(t, cls) { const e = $('#hp-status'); if (e) { e.textContent = t; e.className = 'badge ' + (cls || ''); } }
 
@@ -3748,6 +3787,8 @@ function agentExtras(a, r, verdicts) {
         ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>
         <button class="btn sm primary" id="ag-ask" title="Запросить согласие пользователя на удалённое управление: на его экране появится окно «Разрешить?» (1.0.73). После «Да» откроется панель управления">🔓 Запросить доступ</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
+        <button class="btn sm" data-cmd="spooler-clean" title="Если печать встала: остановить диспетчер печати, удалить файлы из C:\Windows\System32\spool\PRINTERS и запустить службу заново. В выводе команды — сколько файлов удалено и состояние Spooler (нужен агент 1.0.90+)">🖨 Очистить очередь печати</button>
+        ${S.st?.settings?.rustdeskMsiUrl ? `<button class="btn sm" data-cmd="rustdesk-install" title="Скачать корпоративный MSI RustDesk по ссылке из Настроек и установить молча (тихая установка msiexec). После установки ID RustDesk появится в карточке «Система». Ссылка задаётся в Настройки → «Подключение агентов» (нужен агент 1.0.90+)">⬇ Установить RustDesk</button>` : ''}
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}

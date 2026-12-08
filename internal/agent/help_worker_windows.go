@@ -37,6 +37,7 @@ func RunHelpWorker(sid string, out io.Writer) error {
 		return fmt.Errorf("не удалось зарегистрировать воркер помощи: %w", err)
 	}
 
+	sendErr := sendErrFactory(cl, base, sid)
 	t := time.NewTicker(helpWorkerPoll)
 	defer t.Stop()
 	for {
@@ -53,14 +54,38 @@ func RunHelpWorker(sid string, out io.Writer) error {
 			_ = workerPushClipboard(cl, base, sid, winapi.GetClipboardText())
 		}
 		if capture {
-			if b64, w, h := captureHelpScreen(); b64 != "" {
-				_ = workerPushFrame(cl, base, sid, b64, w, h)
+			b64, w, h, capErr := captureHelpScreen()
+			if capErr != nil {
+				// The panel must name the reason frames are not coming:
+				// send the capture failure to the service (rate-limited).
+				sendErr(capErr)
+			} else if err := workerPushFrame(cl, base, sid, b64, w, h); err != nil {
+				sendErr(fmt.Errorf("кадр не отправился: %w", err))
 			}
 		}
 		if stop {
 			return nil
 		}
 		<-t.C
+	}
+}
+
+// sendErr reports a worker-side problem to the service so the panel shows
+// it under the screen. The same text is re-sent at most every
+// workerErrRepeat; a changed text goes out immediately.
+func sendErrFactory(cl *http.Client, base, sid string) func(error) {
+	var lastText string
+	var lastAt time.Time
+	return func(err error) {
+		if err == nil {
+			return
+		}
+		now := time.Now()
+		if !workerErrDue(lastText, lastAt, now, err.Error()) {
+			return
+		}
+		lastText, lastAt = err.Error(), now
+		_ = workerPostErr(cl, base, sid, lastText)
 	}
 }
 
@@ -106,7 +131,34 @@ func workerPushFrame(cl *http.Client, base, sid, b64 string, w, h int) error {
 	if err != nil {
 		return err
 	}
-	resp.Body.Close()
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
+		if msg := assistErrText(b); msg != "" {
+			return fmt.Errorf("код %d: %s", resp.StatusCode, msg)
+		}
+		return fmt.Errorf("код %d", resp.StatusCode)
+	}
+	return nil
+}
+
+// workerPostErr sends a worker-side problem to the service (/help/err).
+func workerPostErr(cl *http.Client, base, sid, msg string) error {
+	body, _ := json.Marshal(struct {
+		Sid string `json:"sid"`
+		Err string `json:"err"`
+	}{sid, msg})
+	req, err := http.NewRequest("POST", base+"/help/err", bytes.NewReader(body))
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set(assistHeader, "1")
+	resp, err := cl.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
 	return nil
 }
 

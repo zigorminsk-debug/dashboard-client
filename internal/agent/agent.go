@@ -190,6 +190,7 @@ func Run(stop <-chan struct{}) error {
 	meter := newNetMeter()
 	go meter.Loop(stop)
 	sec := newSecMonitor()
+	secMon = sec
 	go sec.Loop(stop)
 	wu := newWUMonitor(Dir()) // Windows Update (winupdate.go)
 	wuMon = wu
@@ -209,11 +210,10 @@ func Run(stop <-chan struct{}) error {
 	var shortcutMain atomic.Bool     // shortcuts of the console for the administrators (shortcuts.go)
 	shortcutMain.Store(cfg.RelayPort > 0)
 	go shortcutLoop(stop, &shortcutMain)
-	as := newAssist(Dir())              // «позвать администратора»: приёмник на 127.0.0.1 (assist.go)
-	hm := newHelpManager()              // remote support session (help.go, 1.0.67)
-	hm.callSession = as.lastCallSession // 1.0.81: воркер — в сеансе позвавшего
-	as.onAbort = hm.abort               // the user can stop remote control from the call page
-	as.help = hm                        // the worker registers and polls here
+	as := newAssist(Dir()) // «позвать администратора»: приёмник на 127.0.0.1 (assist.go)
+	hm := newHelpManager() // remote support session (help.go, 1.0.67)
+	as.onAbort = hm.abort  // the user can stop remote control from the call page
+	as.help = hm           // the worker registers and polls here
 	go as.Loop(stop)
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
@@ -282,6 +282,7 @@ func Run(stop <-chan struct{}) error {
 			rep = col.Collect(time.Duration(cfg.HeavyMin)*time.Minute, cfg.Name)
 		}
 		rep.CommandsEnabled = cfg.CommandsAllowed()
+		rep.HelpTargetOK = true
 		rep.DataDir = dataDirReport(time.Now())
 		rep.ExeSHA256 = selfHash()
 		rep.CommandResults = pending

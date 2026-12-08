@@ -600,6 +600,11 @@ type agentSummary struct {
 	// Users: who is logged on to the computer now (agents 1.0.47+): the
 	// active sessions first, a disconnected one marked « (отключён)»
 	Users []string `json:"users,omitempty"`
+	// RustDeskID / AnyDeskID: the remote access IDs of the computer
+	// (agents 1.0.90) — the «Позвать администратора» card dials them with
+	// one click (rustdesk://, anydesk://).
+	RustDeskID string `json:"rustdeskId,omitempty"`
+	AnyDeskID  string `json:"anydeskId,omitempty"`
 }
 
 // groupAgentsLocked sets Parent of the records that are not NetMonitor Agents
@@ -712,6 +717,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		}
 		v.ChecksTodo = !r.ChecksSet && r.Source == "" && time.Since(r.FirstSeen) < 72*time.Hour
 		v.Users = sessionUsers(rep.Sessions, v.Online)
+		v.RustDeskID, v.AnyDeskID = rep.RustDeskID, rep.AnyDeskID
 		for _, d := range rep.Disks {
 			if d.FreePct < v.DiskMinPct {
 				v.DiskMinPct, v.DiskMin = d.FreePct, d.Mount

@@ -147,24 +147,25 @@ begin
   if WasInstalled then
     ChecksPage.SubCaptionLabel.Caption := 'Агент уже был установлен: если оставить все галочки, сохранится выбор, сделанный в NetMonitor. ' +
       'Снятые здесь галочки заменят его.';
-  SetArrayLength(CheckID, 16);
+  SetArrayLength(CheckID, 17);
   CheckID[0] := 'disks';    ChecksPage.Add('Место на дисках — мало места, прогноз заполнения');
   CheckID[1] := 'smart';    ChecksPage.Add('Здоровье дисков — S.M.A.R.T., Storage Spaces, перегрев');
   CheckID[2] := 'load';     ChecksPage.Add('Загрузка ЦП и памяти');
   CheckID[3] := 'services'; ChecksPage.Add('Службы Windows — остановленные и падающие (список — на следующей странице)');
-  CheckID[4] := 'apps';     ChecksPage.Add('1С и SQL — службы, базы, журналы, бэкапы SQL, память rphost');
+  CheckID[4] := 'apps';     ChecksPage.Add('1С и SQL — службы, базы, журналы, память rphost');
   CheckID[5] := 'events';   ChecksPage.Add('Журнал событий — BSOD, внезапные перезагрузки, ошибки дисков, сбои программ');
   CheckID[6] := 'backups';  ChecksPage.Add('Резервные копии — папки с копиями, Windows Server Backup, Veeam');
-  CheckID[7] := 'av';       ChecksPage.Add('Антивирус — защита выключена');
-  CheckID[8] := 'updates';  ChecksPage.Add('Обновления Windows — давно не устанавливались, Центр обновления не работает');
-  CheckID[9] := 'software'; ChecksPage.Add('Программы и активация — запрещённые программы (AnyDesk, TeamViewer…), Windows или Office не активированы');
-  CheckID[10] := 'security'; ChecksPage.Add('Безопасность — подбор паролей, новые администраторы, шифровальщики');
-  CheckID[11] := 'threats';  ChecksPage.Add('Вредоносные программы и аномалии — майнеры, шифровальщики, DDoS-боты, необычная нагрузка и трафик');
-  CheckID[12] := 'hyperv';  ChecksPage.Add('Hyper-V — виртуальные машины');
-  CheckID[13] := 'ups';     ChecksPage.Add('ИБП по USB — работа от батареи, замена батареи');
-  CheckID[14] := 'isp';     ChecksPage.Add('Качество интернета — потери и обрывы канала');
-  CheckID[15] := 'offline'; ChecksPage.Add('Агент на связи — тревога, если агент перестал присылать отчёты');
-  for I := 0 to 15 do
+  CheckID[7] := 'sqlbackup'; ChecksPage.Add('Свежесть копий SQL — полная резервная копия базы MS SQL не старше порога из NetMonitor (дней)');
+  CheckID[8] := 'av';       ChecksPage.Add('Антивирус — защита выключена');
+  CheckID[9] := 'updates';  ChecksPage.Add('Обновления Windows — давно не устанавливались, Центр обновления не работает');
+  CheckID[10] := 'software'; ChecksPage.Add('Программы и активация — запрещённые программы (AnyDesk, TeamViewer…), Windows или Office не активированы');
+  CheckID[11] := 'security'; ChecksPage.Add('Безопасность — подбор паролей, новые администраторы, шифровальщики');
+  CheckID[12] := 'threats';  ChecksPage.Add('Вредоносные программы и аномалии — майнеры, шифровальщики, DDoS-боты, необычная нагрузка и трафик');
+  CheckID[13] := 'hyperv';  ChecksPage.Add('Hyper-V — виртуальные машины');
+  CheckID[14] := 'ups';     ChecksPage.Add('ИБП по USB — работа от батареи, замена батареи');
+  CheckID[15] := 'isp';     ChecksPage.Add('Качество интернета — потери и обрывы канала');
+  CheckID[16] := 'offline'; ChecksPage.Add('Агент на связи — тревога, если агент перестал присылать отчёты');
+  for I := 0 to 16 do
     ChecksPage.Values[I] := True;
 
   SvcPage := CreateInputOptionPage(ChecksPage.ID,

@@ -85,6 +85,24 @@ if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) {
 
 # RDP: включён ли удалённый рабочий стол и NLA (1.0.51)
 try { $rd = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction Stop; $rt = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication,PortNumber -ErrorAction Stop; O 'RDP' @{deny=$rd.fDenyTSConnections; nla=$rt.UserAuthentication; port=$rt.PortNumber} } catch {}
+# ---- remote access IDs (1.0.90): RustDesk (config) and AnyDesk — the panel
+# shows them in «Система» as links that open the administrator's program
+$id = ''
+foreach ($f in @("$env:ProgramData\RustDesk\RustDesk.toml", "$env:APPDATA\RustDesk\RustDesk.toml")) {
+  if (Test-Path -LiteralPath $f) { $c = [IO.File]::ReadAllText($f); if ($c -match "(?m)^\s*id\s*=\s*'(\d+)'") { $id = $Matches[1]; break } }
+}
+if ($id) { O 'RID' @{rust=$id} }
+$aid = ''
+$adDir = "$env:ProgramData\AnyDesk"
+if (Test-Path -LiteralPath $adDir) {
+  foreach ($fc in @(Get-ChildItem -LiteralPath $adDir -Filter '*.cfg' -ErrorAction SilentlyContinue)) {
+    $c = [IO.File]::ReadAllText($fc.FullName)
+    if ($c -match '(?i)Anynet\.Id\s*=\s*(\d+)') { $aid = $Matches[1]; break }
+    if (-not $aid -and $c -match '(?m)^\s*Id\s*=\s*(\d{9,12})\s*$') { $aid = $Matches[1] }
+  }
+}
+if (-not $aid) { try { $rv = Get-ItemProperty 'HKLM:\SOFTWARE\AnyDesk' -ErrorAction Stop; if ("$($rv.ID)" -match '^\d{6,12}$') { $aid = $rv.ID } } catch {} }
+if ($aid) { O 'AID' @{any=$aid} }
 
 foreach ($t in @(Get-WmiObject -Namespace root\wmi -Class MSAcpi_ThermalZoneTemperature)) { if ($t) { O 'TEMP' @{c=[math]::Round($t.CurrentTemperature / 10 - 273.15, 1)} } }
 
@@ -289,6 +307,10 @@ func collectHeavy() *heavyData {
 			h.Antivirus = &report.Antivirus{Name: kv["name"], Enabled: strings.EqualFold(kv["enabled"], "True"), RealTime: strings.EqualFold(kv["rt"], "True"), SigAgeDay: int(inum(kv["age"]))}
 		case "RDP":
 			h.RDP = &report.RdpStatus{Enabled: kv["deny"] == "0", NLA: kv["nla"] == "1", Port: int(inum(kv["port"]))}
+		case "RID":
+			h.RustDeskID = kv["rust"]
+		case "AID":
+			h.AnyDeskID = kv["any"]
 		case "TEMP":
 			if v := num(kv["c"]); v > 0 && v < 150 {
 				h.Temps = append(h.Temps, v)

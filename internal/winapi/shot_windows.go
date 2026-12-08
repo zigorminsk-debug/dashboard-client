@@ -5,6 +5,11 @@ package winapi
 // CaptureScreen: снимок всего виртуального экрана (все мониторы) через GDI —
 // для «позвать администратора» (agent/assist_windows.go). Вызывать из сеанса
 // пользователя: служба в сеансе 0 получила бы пустой экран.
+//
+// Пиксели читаются напрямую из DIB-секции (CreateDIBSection). Раньше
+// использовался GetDIBits: в некоторых RDP-сеансах он возвращал 0, не записав
+// GetLastError — «GetDIBits: The operation completed successfully», кадр
+// почти не шёл (1.0.89.483). DIB-секция отдаёт буфер сама, вызов не нужен.
 
 import (
 	"errors"
@@ -22,10 +27,10 @@ var (
 	procCreateCompatibleDC = gdi32.NewProc("CreateCompatibleDC")
 	procDeleteDC           = gdi32.NewProc("DeleteDC")
 	procCreateCompatibleBM = gdi32.NewProc("CreateCompatibleBitmap")
+	procCreateDIBSection   = gdi32.NewProc("CreateDIBSection")
 	procSelectObject       = gdi32.NewProc("SelectObject")
 	procDeleteObject       = gdi32.NewProc("DeleteObject")
 	procBitBlt             = gdi32.NewProc("BitBlt")
-	procGetDIBits          = gdi32.NewProc("GetDIBits")
 )
 
 const (
@@ -60,6 +65,26 @@ func metrics(n uintptr) int {
 	return int(m)
 }
 
+// gdiError formats a GDI failure. Many GDI calls return FALSE without setting
+// GetLastError — the stale errno then reads «The operation completed
+// successfully», which is misleading in the panel; a zero errno becomes a
+// plain «the call failed».
+func gdiError(name string, err error) error {
+	var errno syscall.Errno
+	if err == nil || (errors.As(err, &errno) && errno == 0) {
+		return fmt.Errorf("%s: вызов GDI не прошёл", name)
+	}
+	return fmt.Errorf("%s: %v", name, err)
+}
+
+func restoreSelectedBitmap(dc, old uintptr) error {
+	r, _, err := procSelectObject.Call(dc, old)
+	if r == 0 || r == ^uintptr(0) {
+		return fmt.Errorf("не удалось восстановить исходный растр: %w", gdiError("SelectObject", err))
+	}
+	return nil
+}
+
 // CaptureScreen returns the image of the virtual screen (all monitors). In a
 // session without a desktop (e.g. the RDP window is closed) Windows returns
 // an empty picture — not an error.
@@ -69,28 +94,27 @@ func CaptureScreen() (*image.RGBA, error) {
 	if w <= 0 || h <= 0 || w > 20000 || h > 20000 {
 		return nil, errors.New("размер экрана не определён")
 	}
-	hdc, _, _ := procGetDC.Call(0)
+	hdc, _, callErr := procGetDC.Call(0)
 	if hdc == 0 {
-		return nil, errors.New("GetDC: нет контекста устройства")
+		return nil, gdiError("GetDC", callErr)
 	}
 	defer procReleaseDC.Call(0, hdc)
-	mem, _, _ := procCreateCompatibleDC.Call(hdc)
+	return dibCapture(hdc, uintptr(metrics(smXVirtual)), uintptr(metrics(smYVirtual)), uintptr(w), uintptr(h))
+}
+
+// dibCapture copies the w×h rectangle at (x, y) of srcDC into a top-down
+// 32bpp image. The pixels land in a DIB section we map directly — no
+// GetDIBits, which fails in some RDP sessions without setting an error.
+func dibCapture(srcDC, x, y, w, h uintptr) (*image.RGBA, error) {
+	if w == 0 || h == 0 || w > 20000 || h > 20000 {
+		return nil, errors.New("размер экрана не определён")
+	}
+	mem, _, callErr := procCreateCompatibleDC.Call(srcDC)
 	if mem == 0 {
-		return nil, errors.New("CreateCompatibleDC: нет контекста памяти")
+		return nil, gdiError("CreateCompatibleDC", callErr)
 	}
 	defer procDeleteDC.Call(mem)
-	bmp, _, _ := procCreateCompatibleBM.Call(hdc, uintptr(w), uintptr(h))
-	if bmp == 0 {
-		return nil, errors.New("CreateCompatibleBitmap: нет растра")
-	}
-	defer procDeleteObject.Call(bmp)
-	if old, _, _ := procSelectObject.Call(mem, bmp); old == 0 {
-		return nil, errors.New("SelectObject: растр не выбран")
-	}
-	if r, _, callErr := procBitBlt.Call(mem, 0, 0, uintptr(w), uintptr(h), hdc,
-		uintptr(metrics(smXVirtual)), uintptr(metrics(smYVirtual)), srccopy); r == 0 {
-		return nil, fmt.Errorf("BitBlt: %v", callErr)
-	}
+
 	bi := bitmapInfo{Header: bitmapInfoHeader{
 		Size:        uint32(unsafe.Sizeof(bitmapInfoHeader{})),
 		Width:       int32(w),
@@ -99,19 +123,37 @@ func CaptureScreen() (*image.RGBA, error) {
 		BitCount:    32,
 		Compression: biRGB,
 	}}
-	buf := make([]byte, w*h*4)
-	r, _, callErr := procGetDIBits.Call(hdc, bmp, 0, uintptr(h),
-		uintptr(unsafe.Pointer(&buf[0])), uintptr(unsafe.Pointer(&bi)), dibRGBColors)
-	if r == 0 {
-		return nil, fmt.Errorf("GetDIBits: %v", callErr)
+	var bits unsafe.Pointer
+	bmp, _, callErr := procCreateDIBSection.Call(srcDC, uintptr(unsafe.Pointer(&bi)), dibRGBColors,
+		uintptr(unsafe.Pointer(&bits)), 0, 0)
+	if bmp == 0 {
+		return nil, gdiError("CreateDIBSection", callErr)
 	}
-	img := image.NewRGBA(image.Rect(0, 0, w, h))
-	// GetDIBits отдаёт BGRA (BI_RGB, 32 бита) — переставляем каналы
-	for i, j := 0, 0; i < len(buf); i, j = i+4, j+4 {
-		img.Pix[j+0] = buf[i+2]
-		img.Pix[j+1] = buf[i+1]
-		img.Pix[j+2] = buf[i+0]
-		img.Pix[j+3] = 255
+	defer procDeleteObject.Call(bmp) // после восстановления выделения (LIFO)
+	if bits == nil {
+		return nil, errors.New("CreateDIBSection: нет доступа к пикселям")
+	}
+
+	old, _, callErr := procSelectObject.Call(mem, bmp)
+	if old == 0 || old == ^uintptr(0) {
+		return nil, gdiError("SelectObject", callErr)
+	}
+	// Выделенный растр нельзя удалить — восстановить до DeleteObject (LIFO:
+	// этот defer зарегистрирован позже, выполняется раньше).
+	defer func() { _ = restoreSelectedBitmap(mem, old) }()
+
+	if r, _, callErr := procBitBlt.Call(mem, 0, 0, w, h, srcDC, x, y, srccopy); r == 0 {
+		return nil, gdiError("BitBlt", callErr)
+	}
+
+	img := image.NewRGBA(image.Rect(0, 0, int(w), int(h)))
+	copy(img.Pix, unsafe.Slice((*byte)(bits), w*h*4))
+	// DIB-секция отдаёт BGRA (BI_RGB, 32 бита) — переставляем каналы,
+	// альфа-байт в BI_RGB не используется, ставим непрозрачность.
+	p := img.Pix
+	for i := 0; i < len(p); i += 4 {
+		p[i+0], p[i+2] = p[i+2], p[i+0]
+		p[i+3] = 255
 	}
 	return img, nil
 }

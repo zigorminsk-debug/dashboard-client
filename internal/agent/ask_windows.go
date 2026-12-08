@@ -20,10 +20,10 @@ const askTimeout = 120
 // Returns (answered, yes): answered — хоть один сеанс дал явный ответ
 // («Да» или «Нет»), yes — явное «Да». Отдельные ошибки сеансов (заблокирован,
 // отключён) не мешают другим сеансам; если показать некому — answered=false.
-func askUsersAccess(text string) (answered, yes bool) {
+func askUsersAccess(text string) (answered, yes bool, session uint32, user string) {
 	ss, ok := winapi.Sessions()
 	if !ok {
-		return false, false
+		return false, false, 0, ""
 	}
 	for _, s := range ss {
 		if s.State != "active" {
@@ -34,12 +34,12 @@ func askUsersAccess(text string) (answered, yes bool) {
 			continue
 		}
 		if y {
-			return true, true // явное «Да» из любого сеанса — согласие
+			return true, true, s.ID, s.User // bind consent to the session that answered
 		}
 		if ans {
 			answered = true // явное «Нет» фиксируем, но продолжаем не нужно:
-			return true, false
+			return true, false, s.ID, s.User
 		}
 	}
-	return false, false
+	return false, false, 0, ""
 }

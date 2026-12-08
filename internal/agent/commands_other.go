@@ -9,12 +9,17 @@ import (
 var errNotWindows = errors.New("команда поддерживается только в Windows")
 
 func serviceAction(action, name string) (string, error) { return "", errNotWindows }
-func reboot(cancel bool) (string, error)                { return "", errNotWindows }
-func flushDNS() (string, error)                         { return "", errNotWindows }
-func rdpOn() (string, error)                            { return "", errNotWindows }
-func rdpNLAOn() (string, error)                         { return "", errNotWindows }
-func avOn() (string, error)                             { return "", errNotWindows }
-func avUpdate() (string, error)                         { return "", errNotWindows }
-func avScan() (string, error)                           { return "", errNotWindows }
+func spoolerClean() (string, error)                     { return "", errNotWindows }
+func rustdeskInstall(url string, col *Collector) (string, error) {
+	return "", errNotWindows
+}
+func threatHeal() (string, error)        { return "", errNotWindows }
+func reboot(cancel bool) (string, error) { return "", errNotWindows }
+func flushDNS() (string, error)          { return "", errNotWindows }
+func rdpOn() (string, error)             { return "", errNotWindows }
+func rdpNLAOn() (string, error)          { return "", errNotWindows }
+func avOn() (string, error)              { return "", errNotWindows }
+func avUpdate() (string, error)          { return "", errNotWindows }
+func avScan() (string, error)            { return "", errNotWindows }
 
 func tempDirs() []string { return nil }

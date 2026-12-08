@@ -267,8 +267,9 @@ func (a *Assist) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			consoleJSON(w, 400, map[string]string{"error": "некорректный sid"})
 			return
 		}
-		if a.help != nil {
-			a.help.workerRegister(req.Sid)
+		if a.help == nil || !a.help.workerRegister(req.Sid) {
+			consoleJSON(w, 409, map[string]string{"error": "сессия помощи уже завершена"})
+			return
 		}
 		consoleJSON(w, 200, map[string]bool{"ok": true})
 	case "GET /help/poll":
@@ -296,6 +297,20 @@ func (a *Assist) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			a.help.workerFrame(f.Sid, f.Screen, f.W, f.H)
 		}
 		consoleJSON(w, 200, map[string]bool{"ok": true})
+	case "POST /help/err":
+		// the worker reports a capture/push problem — the panel shows it
+		var e struct {
+			Sid string `json:"sid"`
+			Err string `json:"err"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&e); err != nil || e.Sid == "" || strings.TrimSpace(e.Err) == "" {
+			consoleJSON(w, 400, map[string]string{"error": "некорректная ошибка"})
+			return
+		}
+		if a.help != nil {
+			a.help.workerFail(e.Sid, e.Err)
+		}
+		consoleJSON(w, 200, map[string]bool{"ok": true})
 	case "POST /help/clipboard":
 		// the worker sends back the clipboard text it read
 		var c struct {
@@ -313,6 +328,27 @@ func (a *Assist) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	default:
 		http.NotFound(w, r)
 	}
+}
+
+// stageSessions: the live session list used to verify a staged (sid, user)
+// pair. A var so tests can stub it; on non-Windows it reports ok=false and
+// the check is skipped (the launch path still fails closed).
+var stageSessions = winapi.Sessions
+
+// stagePairOK reports whether session sid really belongs to user. The SID can
+// be reused by Windows after logoff, and a forged pair must not become a call
+// the administrator can connect to.
+func stagePairOK(ss []winapi.Session, sid uint32, user string) bool {
+	user = strings.TrimSpace(user)
+	if user == "" || sid == 0 {
+		return false
+	}
+	for _, s := range ss {
+		if s.ID == sid {
+			return strings.EqualFold(strings.TrimSpace(s.User), user)
+		}
+	}
+	return false
 }
 
 // apiStage принимает снимок от запускача (NetMonitorAgent.exe assist).
@@ -338,6 +374,15 @@ func (a *Assist) apiStage(w http.ResponseWriter, r *http.Request) {
 	if req.Shot != "" && !assistShotOK(req.Shot) {
 		consoleJSON(w, 400, map[string]string{"error": "снимок не распознан"})
 		return
+	}
+	// The staged pair must match the live session list (fresh WTS data): a
+	// forged or stale pair never becomes a call. Launchers without a session
+	// (sid=0, old build) pass — helpStart refuses calls without a user.
+	if req.Sid != 0 && req.User != "" {
+		if ss, ok := stageSessions(); ok && !stagePairOK(ss, req.Sid, req.User) {
+			consoleJSON(w, 400, map[string]string{"error": "сеанс запускача не найден или не совпадает с пользователем"})
+			return
+		}
 	}
 	now := a.now()
 	a.mu.Lock()
@@ -422,6 +467,9 @@ func (a *Assist) apiCall(w http.ResponseWriter, r *http.Request) {
 	// страницу могли открыть без запускача (или окно снимка устарело) —
 	// тогда заявку принимаем без снимка
 	call := report.AssistCall{Time: now, User: who, Phone: phone, Text: text, Shot: shot, ShotW: sw, ShotH: sh, Nonce: req.Nonce}
+	if p != nil {
+		call.SessionID = p.Sid
+	}
 	a.queue = append(a.queue, call)
 	a.trimQueueLocked()
 	a.done[req.Nonce] = now
@@ -517,6 +565,17 @@ func sanitizeCallMessage(s string) string {
 
 // ---------------------------------------------------------------- launcher
 
+// stage payload must include the launcher's actual session ID.
+type assistStage struct {
+	Nonce, User, Shot string
+	W, H              int
+	Sid               uint32
+}
+
+func newAssistStage(nonce, user, shot string, w, h int, sid uint32) assistStage {
+	return assistStage{Nonce: nonce, User: user, Shot: shot, W: w, H: h, Sid: sid}
+}
+
 // RunAssist — «NetMonitorAgent.exe assist»: запускается ярлыком «Позвать
 // администратора» в сеансе пользователя (без прав администратора). Снимает
 // экран, передаёт снимок службе, открывает страницу заявки в браузере.
@@ -554,12 +613,9 @@ func RunAssist(out io.Writer, alert func(title, text string)) error {
 	} else if err != nil {
 		log.Printf("Позвать администратора: без снимка экрана: %v", err)
 	}
-	st := struct {
-		Nonce, User, Shot string
-		W, H              int
-	}{n, who, shot, w, h}
+	st := newAssistStage(n, who, shot, w, h, winapi.ProcessIdToSessionId(uint32(os.Getpid())))
 	if err := assistPost(base+"/stage", st); err != nil {
-		return fail(errors.New("Служба NetMonitor не приняла снимок экрана. Попробуйте ещё раз. (" + err.Error() + ")"))
+		return fail(errors.New("Служба NetMonitor не приняла заявку: " + err.Error()))
 	}
 	url := base + "/?n=" + n
 	if err := openAssistURL(url); err != nil {
@@ -608,9 +664,24 @@ func assistPost(url string, payload interface{}) error {
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode != 200 {
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 500))
+		if msg := assistErrText(b); msg != "" {
+			return fmt.Errorf("код %d: %s", resp.StatusCode, msg)
+		}
 		return fmt.Errorf("код %d", resp.StatusCode)
 	}
 	return nil
+}
+
+// assistErrText pulls the human message out of the service's JSON error body.
+func assistErrText(b []byte) string {
+	var e struct {
+		Error string `json:"error"`
+	}
+	if json.Unmarshal(b, &e) == nil && e.Error != "" {
+		return e.Error
+	}
+	return strings.TrimSpace(string(b))
 }
 
 func openAssistURL(u string) error { return winapi.OpenURL(u) }

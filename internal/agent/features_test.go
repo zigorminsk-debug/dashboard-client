@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -120,6 +121,21 @@ func TestCommands(t *testing.T) {
 	}
 }
 
+// spooler-clean должна быть известной командой (не «неизвестная команда»).
+// На Windows команда реально останавливает Spooler — там не запускаем.
+func TestSpoolerCleanDispatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("команда останавливает реальный диспетчер печати")
+	}
+	res := Execute(report.Command{ID: "sc", Action: "spooler-clean"}, nil)
+	if strings.Contains(res.Output, "неизвестная команда") {
+		t.Fatalf("spooler-clean не распознана: %+v", res)
+	}
+	if res.OK || !strings.Contains(res.Output, "только в Windows") {
+		t.Fatalf("spooler-clean вне Windows: %+v", res)
+	}
+}
+
 func TestAppKind(t *testing.T) {
 	for name, want := range map[string]string{"MSSQLSERVER": "mssql", "MSSQL$SQLEXPRESS": "mssql", "SQLAgent$X": "mssql-agent",
 		"SQLSERVERAGENT": "mssql-agent", "postgresql-x64-15": "postgres", "1C:Enterprise 8.3 Server Agent (x86-64)": "1c"} {
@@ -190,5 +206,20 @@ func TestNormalizeMAC(t *testing.T) {
 	// неверный MAC — осмысленная ошибка без попытки отправки
 	if _, err := wolSend("00:11:22:33:44"); err == nil || !strings.Contains(err.Error(), "неверный MAC") {
 		t.Errorf("wolSend bad mac: %v", err)
+	}
+}
+
+// threat-heal должна быть известной командой (не «неизвестная команда»).
+// На Windows команда завершает процессы и перемещает файлы — не запускаем.
+func TestThreatHealDispatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("команда обрабатывает реальные процессы и файлы")
+	}
+	res := Execute(report.Command{ID: "th", Action: "threat-heal"}, nil)
+	if strings.Contains(res.Output, "неизвестная команда") {
+		t.Fatalf("threat-heal не распознана: %+v", res)
+	}
+	if res.OK || !strings.Contains(res.Output, "только в Windows") {
+		t.Fatalf("threat-heal вне Windows: %+v", res)
 	}
 }

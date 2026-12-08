@@ -165,3 +165,30 @@ func tidySessions(in []Session) []Session {
 	}
 	return out
 }
+
+// PickConsentedSession resolves only the user/session that gave consent.
+// Without a session ID (e.g. an older call), the user must have exactly one
+// live session. A stale/reused ID, unknown user, or ambiguity fails closed.
+func PickConsentedSession(ss []Session, user string, sid uint32) uint32 {
+	user = strings.TrimSpace(user)
+	if user == "" {
+		return 0
+	}
+	var found uint32
+	for _, s := range ss {
+		if s.ID == 0 || !strings.EqualFold(strings.TrimSpace(s.User), user) || (s.State != "active" && s.State != "connected" && s.State != "connectquery") {
+			continue
+		}
+		if sid != 0 {
+			if s.ID == sid {
+				return sid
+			}
+			continue
+		}
+		if found != 0 {
+			return 0
+		}
+		found = s.ID
+	}
+	return found
+}

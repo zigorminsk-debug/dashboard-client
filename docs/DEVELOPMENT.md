@@ -870,8 +870,8 @@ README, `docs/SECURITY-FINDINGS.md`):
 - [x] Автодействия по правилам (пункт 11 плана; `admin/rules.go`): правило — условие (подстрока в ключе
       или названии тревоги без регистра, минимальная важность ''/warning/critical, клиент или все) +
       действие — команда из безопасного подмножества `ruleCommands` (service-restart/start/stop, clean-temp,
-      flush-dns, refresh, sw-scan, wu-scan, msg; перезагрузка, update-agent, install-agent, wu-install
-      запрещены). Механика: `rulesAlertFiredLocked` вызывается из `raiseLocked` при создании новой активной
+      flush-dns, refresh, sw-scan, wu-scan, msg, av-update, threat-heal; перезагрузка, update-agent,
+      install-agent, wu-install запрещены). Механика: `rulesAlertFiredLocked` вызывается из `raiseLocked` при создании новой активной
       тревоги и при эскалации warning→critical (resumed-тревоги после перезапуска сервера не срабатывают);
       адресат — агент тревоги, иначе самый свежий агент клиента с `CommandsEnabled` (`ruleAgentLocked`),
       нет такого — запись «нет агента с удалёнными командами»; сработавшее правило пишет журнал

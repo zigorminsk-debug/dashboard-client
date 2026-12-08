@@ -20,7 +20,7 @@ func TestCheckCatOf(t *testing.T) {
 		"agent:x:evt:bsod:2026-11":       "events",
 		"agent:x:events:2026":            "events",
 		"agent:x:app:MSSQLSERVER":        "apps",
-		"agent:x:sqlbackup":              "apps",
+		"agent:x:sqlbackup":              "sqlbackup",
 		"agent:x:backup:Veeam":           "backups",
 		"agent:x:av":                     "av",
 		"agent:x:avthreat:2026":          "security",

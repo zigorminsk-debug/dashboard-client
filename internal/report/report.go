@@ -119,10 +119,15 @@ type Report struct {
 	VPNs          []VPNAddr  `json:"vpns,omitempty"` // VPN adapters of the server
 	Antivirus     *Antivirus `json:"antivirus,omitempty"`
 	RDP           *RdpStatus `json:"rdp,omitempty"`
-	TopProcs      []Process  `json:"topProcs"`
-	Temps         []float64  `json:"temps,omitempty"`
-	CollectedAt   time.Time  `json:"collectedAt"`
-	Errors        []string   `json:"errors,omitempty"`
+	// RustDeskID, AnyDeskID: the remote access IDs found on the computer
+	// (agent 1.0.90) — «Система» shows them as links that open the
+	// administrator's program of connection (rustdesk://, anydesk://).
+	RustDeskID  string    `json:"rustdeskId,omitempty"`
+	AnyDeskID   string    `json:"anydeskId,omitempty"`
+	TopProcs    []Process `json:"topProcs"`
+	Temps       []float64 `json:"temps,omitempty"`
+	CollectedAt time.Time `json:"collectedAt"`
+	Errors      []string  `json:"errors,omitempty"`
 	// Partial: a quick report without the heavy part (OS, S.M.A.R.T., event
 	// log, services, backups, Hyper-V) — the first report of a newly
 	// installed agent (1.0.17+) and the installer's connection check. The
@@ -236,6 +241,8 @@ type Report struct {
 	// (optionally with a screenshot from the launcher), not yet accepted
 	// by NetMonitor.
 	Calls []AssistCall `json:"calls,omitempty"`
+	// HelpTargetOK: the agent enforces the consented user/session for help.
+	HelpTargetOK bool `json:"helpTargetOk,omitempty"`
 	// SessionsOK: this agent reports Sessions (an empty list means nobody).
 	SessionsOK bool `json:"sessionsOk,omitempty"`
 	// WinUpdate: Windows Update — missing updates, the last installation and
@@ -911,7 +918,7 @@ type BackupTask struct {
 // Command is a remote action requested by the administrator.
 type Command struct {
 	ID     string `json:"id"`
-	Action string `json:"action"` // service-restart, service-start, service-stop, clean-temp, reboot, reboot-cancel, flush-dns, refresh, install-agent
+	Action string `json:"action"` // service-restart, service-start, service-stop, clean-temp, spooler-clean, threat-heal, reboot, reboot-cancel, flush-dns, refresh, install-agent
 	Arg    string `json:"arg,omitempty"`
 	// Cred: the administrator's login for «install-agent» (1.0.31). Typed in
 	// once, sent once in this reply over TLS and never stored by NetMonitor or
@@ -1214,14 +1221,15 @@ type ConsoleEvent struct {
 // the dedup key: the report can be delivered again after a lost reply, the
 // server shows the заявка once.
 type AssistCall struct {
-	Time  time.Time `json:"time"`
-	User  string    `json:"user,omitempty"`  // Windows account of the session
-	Phone string    `json:"phone,omitempty"` // телефон пользователя в международном формате (1.0.65, report.NormalizePhone)
-	Text  string    `json:"text,omitempty"`
-	Shot  string    `json:"shot,omitempty"` // base64 JPEG
-	ShotW int       `json:"shotW,omitempty"`
-	ShotH int       `json:"shotH,omitempty"`
-	Nonce string    `json:"nonce"`
+	Time      time.Time `json:"time"`
+	User      string    `json:"user,omitempty"`  // Windows account of the session
+	Phone     string    `json:"phone,omitempty"` // телефон пользователя в международном формате (1.0.65, report.NormalizePhone)
+	Text      string    `json:"text,omitempty"`
+	Shot      string    `json:"shot,omitempty"` // base64 JPEG
+	ShotW     int       `json:"shotW,omitempty"`
+	ShotH     int       `json:"shotH,omitempty"`
+	Nonce     string    `json:"nonce"`
+	SessionID uint32    `json:"sessionId,omitempty"` // interactive session that sent the call
 }
 
 // HelpReport is the agent→server half of a remote support session
@@ -1290,8 +1298,10 @@ type HelpAsk struct {
 // HelpAccess is the user's answer to HelpAsk: Yes is true only on an explicit
 // «Да»; a timeout or «Нет» is Yes=false.
 type HelpAccess struct {
-	Token string `json:"token"`
-	Yes   bool   `json:"yes"`
+	Token     string `json:"token"`
+	Yes       bool   `json:"yes"`
+	SessionID uint32 `json:"sessionId,omitempty"`
+	User      string `json:"user,omitempty"`
 }
 
 // HelpReply is the server→agent half of a remote support session
@@ -1300,6 +1310,9 @@ type HelpAccess struct {
 type HelpReply struct {
 	// Sid is the session id; empty means «no session» (end any running one).
 	Sid string `json:"sid,omitempty"`
+	// Target is the user/session that gave consent; no fallback to another user.
+	TargetUser    string `json:"targetUser,omitempty"`
+	TargetSession uint32 `json:"targetSession,omitempty"`
 	// ScreenOn: the admin wants the live screen — the agent captures and
 	// sends a frame with every report until it is turned off or the session
 	// ends.

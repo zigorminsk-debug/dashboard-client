@@ -1139,6 +1139,115 @@ func TestAvSigAlert(t *testing.T) {
 	}
 }
 
+// Кнопка «🖨 Очистить очередь печати» на странице агента и её команда
+// в белом списке очереди (allowedCommands) — иначе кнопка не пройдёт
+// проверку при постановке команды.
+func TestSpoolerCleanPanel(t *testing.T) {
+	if _, ok := allowedCommands["spooler-clean"]; !ok {
+		t.Fatal("allowedCommands: spooler-clean missing")
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`data-cmd="spooler-clean"`, `'spooler-clean': 'Очистка очереди печати'`} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
+// «⬇ Установить RustDesk» (1.0.90): команда в белом списке, сервер подставляет
+// в arg ссылку из Настроек; без ссылки или с не-http — отказ. Кнопка в панели.
+func TestRustdeskInstallCommand(t *testing.T) {
+	a := newTestApp(t)
+	if _, ok := allowedCommands["rustdesk-install"]; !ok {
+		t.Fatal("rustdesk-install нет в allowedCommands")
+	}
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1", Report: &report.Report{CommandsEnabled: true}}
+	a.agents["ag1"] = rec
+	if _, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil); err == nil {
+		t.Fatal("без ссылки в Настройках должна быть ошибка")
+	}
+	a.data.Settings.RustDeskMSIURL = "ftp://srv/x.msi"
+	if _, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil); err == nil {
+		t.Fatal("не-http ссылка должна быть отклонена")
+	}
+	a.data.Settings.RustDeskMSIURL = "https://srv/rustdesk-1.4.5-x86_64.msi"
+	cl, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cl.Arg != "https://srv/rustdesk-1.4.5-x86_64.msi" {
+		t.Fatalf("arg = %q (ссылка из Настроек)", cl.Arg)
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`'rustdesk-install': 'Установить RustDesk'`,
+		`data-cmd="rustdesk-install"`,
+		`rustdeskMsiUrl`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
+// ID удалённого доступа (1.0.90): из отчёта агента — в сводку (кнопки
+// заявки «позвать администратора») и в «Систему» кликабельными ссылками.
+func TestRemoteAccessIDs(t *testing.T) {
+	a := newTestApp(t)
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1", Report: &report.Report{RustDeskID: "123456789", AnyDeskID: "987654321"}}
+	a.agents["ag1"] = rec
+	s := a.summarizeAgent(rec, a.data.Settings)
+	if s.RustDeskID != "123456789" || s.AnyDeskID != "987654321" {
+		t.Fatalf("summary: rust=%q any=%q", s.RustDeskID, s.AnyDeskID)
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`function remoteKv(`,
+		`href="${scheme}://${esc(v)}"`,
+		`href="rustdesk://${esc(cag.rustdeskId)}"`,
+		`href="anydesk://${esc(cag.anydeskId)}"`,
+		`${remoteKv(r)}`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
+// «🧹 Лечение угрозы»: команда в белых списках очереди и правил, кнопка
+// с подтверждением на тревогах процессных угроз и пункт автодействий.
+func TestThreatHealPanel(t *testing.T) {
+	if _, ok := allowedCommands["threat-heal"]; !ok {
+		t.Fatal("allowedCommands: threat-heal missing")
+	}
+	if _, ok := ruleCommands["threat-heal"]; !ok {
+		t.Fatal("ruleCommands: threat-heal missing")
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`'threat-heal': 'Лечение угрозы'`,
+		`['threat-heal', 'Лечение угрозы']`,
+		`/:threat:(miner|pool|hotcpu|masq|scan|syn|spam|peers|flood)(?::|$)/`,
+		`b.dataset.afix === 'threat-heal'`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
 // WOL на вкладке «Устройства»: команда уходит агенту сети, который видел
 // устройство; без MAC и без агента на связи — отказ с объяснением (1.0.51).
 func TestLanWol(t *testing.T) {

@@ -44,10 +44,11 @@ type Alert struct {
 	// CallUser, CallNonce, CallShot: the user, the dedup key and whether a
 	// screenshot is kept for this заявка (calls.go, GET …/calls/<nonce>/shot).
 	// CallPhone: телефон пользователя из заявки (1.0.65, международный формат).
-	CallUser  string `json:"callUser,omitempty"`
-	CallNonce string `json:"callNonce,omitempty"`
-	CallShot  bool   `json:"callShot,omitempty"`
-	CallPhone string `json:"callPhone,omitempty"`
+	CallSession uint32 `json:"callSession,omitempty"`
+	CallUser    string `json:"callUser,omitempty"`
+	CallNonce   string `json:"callNonce,omitempty"`
+	CallShot    bool   `json:"callShot,omitempty"`
+	CallPhone   string `json:"callPhone,omitempty"`
 	// Escalation (oncall.go): the level reached and the personal chats that
 	// got messages (they also get «взял в работу» and the recovery).
 	Esc      int      `json:"esc,omitempty"`

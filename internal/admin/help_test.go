@@ -8,6 +8,7 @@ package admin
 // записывается один раз и не перезаписывается.
 
 import (
+	"encoding/json"
 	"net/http/httptest"
 	"strings"
 	"testing"
@@ -22,10 +23,10 @@ func helpTestAgent(t *testing.T, a *App) *AgentRec {
 	t.Helper()
 	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа"}}
 	rec := &AgentRec{ID: "a1", Hostname: "PC02", ClientID: "c1", LastSeen: time.Now(),
-		Report: &report.Report{CommandsEnabled: true}}
+		Report: &report.Report{CommandsEnabled: true, HelpTargetOK: true}}
 	a.agents = map[string]*AgentRec{"a1": rec}
 	a.alerts = append(a.alerts, &Alert{ID: "al1", Key: "call:x1", ClientID: "c1",
-		AgentID: "a1", Active: true, Title: "Позвать администратора: Альфа / PC02"})
+		AgentID: "a1", CallUser: `DOM\ivanov`, Active: true, Title: "Позвать администратора: Альфа / PC02"})
 	return rec
 }
 
@@ -55,14 +56,28 @@ func TestHelpStartRequiresCall(t *testing.T) {
 		t.Fatal("подключение к несуществующему агенту прошло")
 	}
 
-	sid, errMsg := a.helpStartLocked("a1", "тест")
+	// подключение по конкретной активной заявке открывает сессию
+	sid, errMsg := a.helpStartLocked("a1", "тест", "al1")
 	if errMsg != "" || sid == "" {
 		t.Fatalf("подключение по заявке не удалось: %q", errMsg)
 	}
-	// повторное подключение возвращает ту же сессию — одна на компьютер
-	sid2, errMsg := a.helpStartLocked("a1", "тест")
+	// повторное подключение с той же конкретной заявкой возвращает ту же сессию
+	sid2, errMsg := a.helpStartLocked("a1", "тест", "al1")
 	if errMsg != "" || sid2 != sid {
 		t.Fatalf("вторая сессия на тот же компьютер: %q vs %q", sid, sid2)
+	}
+	// старый вызов без конкретной заявки отклоняется — иначе сервер не может
+	// проверить, какую именно заявку подтверждает пользователь
+	if _, err3 := a.helpStartLocked("a1", "тест"); err3 == "" {
+		t.Fatal("старый вызов без заявки открыл сессию")
+	} else {
+		t.Logf("отказ старого вызова: %v", err3)
+	}
+	// другая заявка не переподключает живую сессию
+	if _, err4 := a.helpStartLocked("a1", "тест", "al2"); err4 == "" {
+		t.Fatal("подключение к другой заявке при живой сессии прошло")
+	} else {
+		t.Logf("отказ другой заявки: %v", err4)
 	}
 }
 
@@ -147,6 +162,11 @@ func TestHelpCaps(t *testing.T) {
 		TermOut: strings.Repeat("o", helpTermOutMax+2000), TermDone: true}, now)
 	if got := len(a.helpSessions["a1"].TermOut); got != helpTermOutMax+3 || !strings.HasSuffix(a.helpSessions["a1"].TermOut, "…") {
 		t.Fatalf("вывод терминала: %d байт", got)
+	}
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, TermID: "t2",
+		TermOut: strings.Repeat("x", helpTermOutMax-1) + "Ё" + " tail", TermDone: true}, now)
+	if got := a.helpSessions["a1"].TermOut; !utf8.ValidString(got) || got != strings.Repeat("x", helpTermOutMax-1)+"…" {
+		t.Fatalf("терминал обрезан посреди символа: %q", got[len(got)-8:])
 	}
 	a.mu.Unlock()
 }
@@ -252,8 +272,8 @@ func TestHelpAccessRequest(t *testing.T) {
 		t.Fatalf("чужой токен изменил состояние: %+v", a.helpAccess["a1"])
 	}
 	// повторный ответ с тем же токеном игнорируется (анти-replay)
-	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: token, Yes: true}}, now)
-	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: token, Yes: true}}, now)
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: token, Yes: true, SessionID: 2, User: `DOM\ivanov`}}, now)
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: token, Yes: true, SessionID: 2, User: `DOM\ivanov`}}, now)
 	req = a.helpAccess["a1"]
 	if req.State != "granted" {
 		t.Fatalf("состояние после ответа: %s", req.State)
@@ -298,7 +318,7 @@ func TestHelpAccessRequest(t *testing.T) {
 	}
 	req = a.helpAccess["a1"]
 	req.At = now.Add(-helpAskTTL - time.Second) // искусственно состарить новый
-	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: tok3, Yes: true}}, now)
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Access: &report.HelpAccess{Token: tok3, Yes: true, SessionID: 2, User: `DOM\ivanov`}}, now)
 	if req.State != "timeout" {
 		t.Fatalf("просроченный ответ: state=%s, надо timeout", req.State)
 	}
@@ -344,16 +364,19 @@ func TestHelpStartExistingSession(t *testing.T) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	helpTestAgent(t, a) // заявка активна
-	sid, errMsg := a.helpStartLocked("a1", "тест")
+	_, errMsg := a.helpStartLocked("a1", "тест")
 	if errMsg != "" {
 		t.Fatalf("старт: %q", errMsg)
 	}
-	// заявка снята — существующая живая сессия всё равно возвращается
+	// заявка снята — существующая живая сессия возвращается, но только если
+	// вызов знает конкретную заявку (старый вызов отклоняется, иначе нельзя
+	// проверить, что именно подтверждает пользователь)
 	a.alerts[0].Active = false
 	sid2, errMsg := a.helpStartLocked("a1", "тест")
-	if errMsg != "" || sid2 != sid {
-		t.Fatalf("повторный старт с живой сессией: sid=%q err=%q", sid2, errMsg)
+	if sid2 != "" || errMsg == "" {
+		t.Fatalf("повторный старт с живой сессией без заявки: sid=%q err=%q", sid2, errMsg)
 	}
+	t.Logf("отказ без заявки: %v", errMsg)
 	// а старт НОВОЙ сессии без заявки и без согласия — нельзя
 	a.helpSessions["a1"].End, a.helpSessions["a1"].EndAt = true, time.Now()
 	if _, errMsg := a.helpStartLocked("a1", "тест"); errMsg == "" {
@@ -434,5 +457,183 @@ func TestHelpWorkerDiag(t *testing.T) {
 	if st := a.helpStateLocked("a1", now.Add(20*time.Second)); st["workerErr"] != "воркер молчит — перезапуск" {
 		t.Fatalf("последняя ошибка должна оставаться: %v", st["workerErr"])
 	}
+	// Новый нормальный отчёт очищает устаревшую ошибку, но не скрывает
+	// ошибку, которая явно присутствует в текущем отчёте.
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, Worker: true, WorkerSid: 2, WorkerErr: "ошибка запуска"}, now.Add(21*time.Second))
+	if st := a.helpStateLocked("a1", now.Add(21*time.Second)); st["workerErr"] != "ошибка запуска" {
+		t.Fatalf("текущая ошибка потеряна: %v", st)
+	}
+	a.helpApplyReportLocked(a.agents["a1"], &report.HelpReport{Sid: sid, Worker: true, WorkerSid: 2}, now.Add(22*time.Second))
+	if st := a.helpStateLocked("a1", now.Add(22*time.Second)); st["workerErr"] != nil || st["worker"] != true {
+		t.Fatalf("устаревшая ошибка не очищена: %v", st)
+	}
 	a.mu.Unlock()
+}
+
+// TestHelpStartSpecificCalls: подключение идёт только к конкретной активной
+// заявке и её пользователю. Несколько заявок, закрытая/перезапущенная заявка
+// и старый вызов без callId не должны открывать чужую сессию.
+func TestHelpStartSpecificCalls(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа"}}
+	rec := &AgentRec{ID: "a1", Hostname: "SRV-RDP", ClientID: "c1", LastSeen: time.Now(),
+		Report: &report.Report{CommandsEnabled: true, HelpTargetOK: true}}
+	a.agents = map[string]*AgentRec{"a1": rec}
+	a.alerts = []*Alert{
+		{ID: "al1", Key: "call:a1:n1", AgentID: "a1", ClientID: "c1", CallUser: `HARVEST\z_igor`, CallSession: 8, Active: true},
+		{ID: "al2", Key: "call:a1:n2", AgentID: "a1", ClientID: "c1", CallUser: `HARVEST\o.danilevich`, CallSession: 9, Active: true},
+	}
+
+	// без конкретной заявки при двух активных — отказ (иначе можно открыть
+	// не того пользователя)
+	if sid, errMsg := a.helpStartLocked("a1", "тест"); sid != "" || errMsg == "" {
+		t.Fatalf("подключение без заявки: sid=%q err=%q", sid, errMsg)
+	}
+	// конкретная заявка открывает сессию нужного пользователя
+	sid1, errMsg := a.helpStartLocked("a1", "тест", "al1")
+	if sid1 == "" || errMsg != "" {
+		t.Fatalf("заявка al1: sid=%q err=%q", sid1, errMsg)
+	}
+	if hs := a.helpSessions["a1"]; hs == nil || hs.CallID != "al1" || hs.TargetUser != `HARVEST\z_igor` || hs.TargetSession != 8 {
+		t.Fatalf("сессия не привязана к al1/z_igor: %+v", hs)
+	}
+	// повторный старт той же заявки — та же сессия
+	if sid2, errMsg := a.helpStartLocked("a1", "тест", "al1"); sid2 != sid1 || errMsg != "" {
+		t.Fatalf("повтор al1: sid=%q err=%q", sid2, errMsg)
+	}
+	// вторая заявка при живой сессии — отказ, не чужой пользователь
+	if sid3, errMsg := a.helpStartLocked("a1", "тест", "al2"); sid3 != "" || errMsg == "" {
+		t.Fatalf("заявка al2 при живой al1: sid=%q err=%q", sid3, errMsg)
+	}
+	// старый вызов без заявки — отказ
+	if sid4, errMsg := a.helpStartLocked("a1", "тест"); sid4 != "" || errMsg == "" {
+		t.Fatalf("старый вызов: sid=%q err=%q", sid4, errMsg)
+	}
+	// закрыли заявку al1, открыли новую сессию по al2 — уже новый пользователь
+	a.helpEndLocked("a1", "тест")
+	sid5, errMsg := a.helpStartLocked("a1", "тест", "al2")
+	if sid5 == "" || errMsg != "" {
+		t.Fatalf("заявка al2 после al1: sid=%q err=%q", sid5, errMsg)
+	}
+	if hs := a.helpSessions["a1"]; hs == nil || hs.CallID != "al2" || hs.TargetUser != `HARVEST\o.danilevich` || hs.TargetSession != 9 {
+		t.Fatalf("сессия не привязана к al2: %+v", hs)
+	}
+	// заявку al2 закрыли — новая сессия без активной заявки невозможна
+	a.alerts[1].Active = false
+	a.helpEndLocked("a1", "тест")
+	if sid6, errMsg := a.helpStartLocked("a1", "тест", "al2"); sid6 != "" || errMsg == "" {
+		t.Fatalf("закрытая заявка: sid=%q err=%q", sid6, errMsg)
+	}
+	// несуществующая заявка — отказ
+	a.alerts[1].Active = true
+	if sid7, errMsg := a.helpStartLocked("a1", "тест", "нет-такой"); sid7 != "" || errMsg == "" {
+		t.Fatalf("несуществующая заявка: sid=%q err=%q", sid7, errMsg)
+	}
+}
+
+// TestHelpTargetOKRequired: агент без HelpTargetOK не может открыть сессию —
+// иначе сервер не проверит пользователя и SID, и помощь уйдёт не в тот сеанс.
+func TestHelpTargetOKRequired(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа"}}
+	rec := &AgentRec{ID: "a1", Hostname: "SRV-RDP", ClientID: "c1", LastSeen: time.Now(),
+		Report: &report.Report{CommandsEnabled: true, HelpTargetOK: false}}
+	a.agents = map[string]*AgentRec{"a1": rec}
+	a.alerts = []*Alert{{ID: "al1", Key: "call:a1:n1", AgentID: "a1", ClientID: "c1",
+		CallUser: `HARVEST\z_igor`, CallSession: 8, Active: true}}
+	sid, errMsg := a.helpStartLocked("a1", "тест", "al1")
+	if sid != "" || errMsg == "" {
+		t.Fatalf("старый агент открыл сессию: sid=%q err=%q", sid, errMsg)
+	}
+	t.Logf("отказ старому агенту: %v", errMsg)
+}
+
+// TestHelpLegacyCallSession: заявки, сохранённые до фикса (без CallSession),
+// продолжают работать — сервер не теряет их, но и не угадывает сеанс:
+// если живой сеанс пользователя ровно один, выбор однозначный; иначе — отказ.
+func TestHelpLegacyCallSession(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа"}}
+	rec := &AgentRec{ID: "a1", Hostname: "SRV-RDP", ClientID: "c1", LastSeen: time.Now(),
+		Report: &report.Report{CommandsEnabled: true, HelpTargetOK: true}}
+	a.agents = map[string]*AgentRec{"a1": rec}
+	// старая заявка: CallUser есть, CallSession не сохранялся (0)
+	a.alerts = []*Alert{{ID: "al1", Key: "call:a1:n1", AgentID: "a1", ClientID: "c1",
+		CallUser: `HARVEST\z_igor`, Active: true}}
+	sid, errMsg := a.helpStartLocked("a1", "тест", "al1")
+	if sid == "" || errMsg != "" {
+		t.Fatalf("старая заявка: sid=%q err=%q", sid, errMsg)
+	}
+	hs := a.helpSessions["a1"]
+	if hs == nil || hs.TargetUser != `HARVEST\z_igor` || hs.TargetSession != 0 || hs.CallID != "al1" {
+		t.Fatalf("старая заявка потеряла привязку: %+v", hs)
+	}
+	// без CallUser старую заявку нельзя подключить — иначе сеанс наугад
+	a.helpEndLocked("a1", "тест")
+	a.alerts[0].CallUser = ""
+	if sid2, errMsg2 := a.helpStartLocked("a1", "тест", "al1"); sid2 != "" || errMsg2 == "" {
+		t.Fatalf("заявка без пользователя: sid=%q err=%q", sid2, errMsg2)
+	}
+}
+
+// TestHelpConsentReplyBindsCall: ответ прямого согласия (окно «Да») несёт
+// сеанс и пользователя, которые нажали кнопку, и API отдаёт callId — панель
+// открывает именно эту сессию, а не подбирает другого агента/пользователя.
+func TestHelpConsentReplyBindsCall(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	rec := helpTestAgent(t, a) // активная заявка al1
+	token, errMsg := a.helpAskLocked("a1", "тест")
+	if token == "" || errMsg != "" {
+		a.mu.Unlock()
+		t.Fatalf("запрос доступа: token=%q err=%q", token, errMsg)
+	}
+	// ответ пришёл из конкретного сеанса пользователя
+	a.helpApplyAccessLocked(rec, &report.HelpAccess{Token: token, Yes: true,
+		SessionID: 8, User: `HARVEST\z_igor`}, time.Now())
+	hs := a.helpSessions["a1"]
+	sidSession := ""
+	if hs == nil || hs.TargetUser != `HARVEST\z_igor` || hs.TargetSession != 8 || hs.CallID != "" {
+		a.mu.Unlock()
+		t.Fatalf("сессия согласия: %+v", hs)
+	}
+	sidSession = hs.Sid
+	a.mu.Unlock()
+
+	// API отдаёт callId — панель откроет именно эту сессию
+	req := httptest.NewRequest("GET", "/api/help/a1/access", nil)
+	w := httptest.NewRecorder()
+	a.apiHelp(w, req, "a1/access")
+	var out map[string]interface{}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatalf("access json: %v", err)
+	}
+	if out["state"] != "granted" || out["sid"] == "" {
+		t.Fatalf("access out: %+v", out)
+	}
+	// у прямого согласия нет заявки: callId пустой, но helpStart с ним
+	// должен вернуть именно эту живую сессию (панель открывает её, а не
+	// подбирает другую заявку)
+	if cid, _ := out["callId"].(string); cid != "" {
+		t.Fatalf("у согласия без заявки callId не пустой: %+v", out)
+	}
+	if got, errMsg := a.helpStartLocked("a1", "тест", ""); got != sidSession || errMsg != "" {
+		t.Fatalf("повторное открытие по согласию: sid=%q err=%q, ждём %q", got, errMsg, sidSession)
+	}
+	t.Logf("access: %+v", out)
+
+	// чужой/повторный ответ не меняет цель
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	a.helpApplyAccessLocked(rec, &report.HelpAccess{Token: "другой", Yes: true,
+		SessionID: 9, User: `HARVEST\o.danilevich`}, time.Now())
+	if hs := a.helpSessions["a1"]; hs == nil || hs.TargetUser != `HARVEST\z_igor` {
+		t.Fatalf("чужой ответ сменил цель: %+v", hs)
+	}
 }

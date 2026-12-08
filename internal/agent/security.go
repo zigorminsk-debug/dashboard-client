@@ -79,6 +79,11 @@ type canaryState struct {
 	RetryAt time.Time `json:"retryAt,omitempty"`
 }
 
+// secMon: the active security monitor (set in Run) — remote commands
+// (threat-heal) reach the threat findings through it. All access to the
+// threat state goes under secMonitor.mu.
+var secMon *secMonitor
+
 type secMonitor struct {
 	mu       sync.Mutex
 	opts     report.SecSettings

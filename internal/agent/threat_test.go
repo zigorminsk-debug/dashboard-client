@@ -371,3 +371,72 @@ func TestThreatNotesAndFilter(t *testing.T) {
 		t.Errorf("filter: %d %+v", n, r.Threats)
 	}
 }
+
+// «Лечение угрозы» (1.0.90): which findings are treatable, and a file that
+// runs again after the treatment gives one «healfail» event — then the
+// record is consumed; a record older than a day is not blamed.
+func TestHealTargetsAndHealFail(t *testing.T) {
+	tm := newThreatMonitor("")
+	tm.selfPID, tm.sysRoot = 1, `C:\Windows`
+	t0 := time.Date(2026, 12, 8, 10, 0, 0, 0, time.UTC)
+	path := `C:\Users\bob\AppData\Roaming\xmrig.exe`
+	lp := strings.ToLower(path)
+	start := t0.Add(-time.Hour)
+	mkRaw := func(at time.Time) *threatRaw {
+		r := &threatRaw{At: at, NumCPU: 4, NetOK: true}
+		r.Procs = []rawProc{{PID: 20, Name: "xmrig.exe", Path: path, CPUSec: 900, Start: start}}
+		return r
+	}
+	tm.update(mkRaw(t0), 0, t0)
+	if tg := tm.healTargets(); len(tg) != 1 || tg[0].PID != 20 || tg[0].Path != path {
+		t.Fatalf("healTargets: %+v", tg)
+	}
+	tm.markHealed([]string{path})
+	if tm.st.Healed[lp] == 0 {
+		t.Fatal("markHealed: no record")
+	}
+	// treated 10 minutes ago (record set explicitly — markHealed stamps
+	// time.Now, while the snapshots are simulated), the file runs again
+	tm.st.Healed[lp] = t0.Add(-10 * time.Minute).Unix()
+	at := t0.Add(15 * time.Minute)
+	tm.update(mkRaw(at), 0, at)
+	fails := 0
+	for _, e := range tm.events {
+		if e.Kind != "healfail" {
+			continue
+		}
+		fails++
+		if e.Path != path || e.Sev != "critical" || e.PID != 20 {
+			t.Errorf("healfail: %+v", e)
+		}
+	}
+	if fails != 1 {
+		t.Fatalf("healfail events: %d", fails)
+	}
+	countFail := func() int {
+		n := 0
+		for _, e := range tm.events {
+			if e.Kind == "healfail" {
+				n++
+			}
+		}
+		return n
+	}
+	// consumed — the next snapshot must not add a second event (the first
+	// one stays in the list of the last day)
+	at2 := at.Add(5 * time.Minute)
+	tm.update(mkRaw(at2), 0, at2)
+	if n := countFail(); n != 1 {
+		t.Fatalf("healfail repeated: %d events", n)
+	}
+	// a treatment older than a day: no blame, the record is pruned
+	tm.st.Healed[lp] = at2.Add(-25 * time.Hour).Unix()
+	at3 := at2.Add(5 * time.Minute)
+	tm.update(mkRaw(at3), 0, at3)
+	if n := countFail(); n != 1 {
+		t.Fatalf("stale healfail: %d events", n)
+	}
+	if _, ok := tm.st.Healed[lp]; ok {
+		t.Fatal("stale heal record must be pruned")
+	}
+}

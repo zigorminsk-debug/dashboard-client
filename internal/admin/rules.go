@@ -47,6 +47,7 @@ var ruleCommands = map[string]string{
 	"wu-scan":         "Проверка обновлений Windows",
 	"msg":             "Сообщение пользователям на экран",
 	"av-update":       "Обновление баз антивируса",
+	"threat-heal":     "Лечение угрозы",
 }
 
 // rulesActionOK checks the rule fields; the message explains what is wrong.
