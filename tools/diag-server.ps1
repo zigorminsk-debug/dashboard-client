@@ -1,4 +1,4 @@
-﻿﻿# diag-server.ps1 — диагностика сервера NetMonitor (только чтение).
+﻿# diag-server.ps1 — диагностика сервера NetMonitor (только чтение).
 # Запускается workflow diag-server на self-hosted runner машины сервера.
 # Отчёт: docs/diag-report.md в репозитории + локальная копия в RUNNER_TEMP.
 # Шаг всегда завершается успехом: любой сбой попадает В отчёт.
@@ -111,42 +111,22 @@ Add-Line '```'
 Add-Line ''
 Add-Line '_End of report_'
 
-# ---- save local copy (always) ----
+# ---- save report (always): workspace copy for git + local copy ----
 $report = ($out -join "`r`n")
 try {
+    $ws = $env:GITHUB_WORKSPACE
+    if ($ws) {
+        $path = Join-Path $ws 'docs\diag-report.md'
+        [System.IO.File]::WriteAllText($path, $report, (New-Object System.Text.UTF8Encoding($true)))
+        Write-Host ('Workspace copy: ' + $path)
+    }
     $tmp = $env:RUNNER_TEMP
     if (-not $tmp) { $tmp = $env:TEMP }
     $local = Join-Path $tmp 'diag-report.md'
     [System.IO.File]::WriteAllText($local, $report, (New-Object System.Text.UTF8Encoding($true)))
     Write-Host ('Local copy: ' + $local)
 } catch {
-    Write-Host ('Local copy failed: ' + $_.Exception.Message)
-}
-
-# ---- commit report to the repository ----
-try {
-    $bytes = [System.Text.Encoding]::UTF8.GetBytes($report)
-    $b64 = [Convert]::ToBase64String($bytes)
-    $hdr = @{}
-    $hdr['Authorization'] = 'Bearer ' + $env:GH_TOKEN
-    $hdr['Accept'] = 'application/vnd.github+json'
-    $hdr['User-Agent'] = 'netmonitor-diag'
-    $api = 'https://api.github.com/repos/zigorminsk-debug/dashboard-client/contents/docs/diag-report.md'
-    $sha = $null
-    try {
-        $ex = Invoke-RestMethod -Uri $api -Headers $hdr -Method GET
-        $sha = $ex.sha
-    } catch { }
-    $body = @{}
-    $body['message'] = 'diag: server report [skip ci]'
-    $body['content'] = $b64
-    $body['branch'] = 'main'
-    if ($sha) { $body['sha'] = $sha }
-    $json = ConvertTo-Json $body
-    Invoke-RestMethod -Uri $api -Headers $hdr -Method PUT -Body $json | Out-Null
-    Write-Host 'Report committed to docs/diag-report.md'
-} catch {
-    Write-Host ('Commit failed: ' + $_.Exception.Message)
+    Write-Host ('Save failed: ' + $_.Exception.Message)
 }
 Write-Host '== DONE =='
 exit 0
