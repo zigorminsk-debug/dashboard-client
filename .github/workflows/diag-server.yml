@@ -1,8 +1,8 @@
 # Диагностика сервера NetMonitor на self-hosted runner (SRV-NETMON).
 # Запуск: push в main, меняющий docs/diag-trigger.txt (или вручную).
-# Логика в tools/diag-server.ps1. Весь вывод PowerShell пишется в diag.log
-# и коммитится в репозиторий — ассистент читает его через git (логи прогонов
-# из песочницы недоступны). Отчёт: docs/diag-report.md.
+# Логика в tools/diag-server.ps1: отчёт и трассировка публикуются через
+# GitHub Contents API (проверено — git-пуш с раннера не сработал).
+# Токен панели в лог не печатается.
 name: diag-server
 on:
   workflow_dispatch:
@@ -24,22 +24,10 @@ jobs:
       - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Diagnostics (read-only) -> docs/diag-report.md + diag.log
+      - name: Diagnostics (read-only) -> docs/diag-report.md + docs/diag-run.log
         shell: cmd
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          powershell -NoProfile -ExecutionPolicy Bypass -File tools\diag-server.ps1 > diag.log 2>&1
-          echo PS_EXIT=%ERRORLEVEL% >> diag.log
-          exit /b 0
-
-      - name: Commit report and log
-        shell: cmd
-        run: |
-          git config user.name "diag-bot"
-          git config user.email "diag-bot@users.noreply.github.com"
-          git add docs/diag-report.md diag.log
-          git diff --cached --quiet || git commit -m "diag: report and log [skip ci]"
-          git push origin HEAD:main > diag-push.log 2>&1
-          git add diag-push.log
-          git diff --cached --quiet || git commit -m "diag: push result [skip ci]"
-          git push origin HEAD:main > nul 2>&1
+          powershell -NoProfile -ExecutionPolicy Bypass -File tools\diag-server.ps1
           exit /b 0

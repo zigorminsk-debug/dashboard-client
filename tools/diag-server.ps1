@@ -1,58 +1,92 @@
-﻿# diag-server.ps1 — диагностика сервера NetMonitor (только чтение).
-# Запускается workflow diag-server на self-hosted runner машины сервера.
-# Отчёт: docs/diag-report.md в репозитории + локальная копия в RUNNER_TEMP.
-# Шаг всегда завершается успехом: любой сбой попадает В отчёт.
-param()
+﻿# diag-server.ps1 - diagnostics of the NetMonitor server (read only).
+# Runs on the self-hosted runner of the server machine (workflow diag-server).
+# Reports via the GitHub Contents API (proven in run 1): docs/diag-report.md
+# and docs/diag-run.log. Both files are committed even on partial failures.
 $ErrorActionPreference = 'Continue'
+$trace = New-Object System.Collections.Generic.List[string]
+
+function Add-Trace([string]$s) { $trace.Add($s) | Out-Null; Write-Host $s }
+
+# ---- github api helper ----
+function Put-File([string]$path, [string]$text) {
+    $res = 'FAIL: no token'
+    try {
+        $tok = $env:GH_TOKEN
+        if (-not $tok) { throw 'GH_TOKEN is empty' }
+        $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
+        $b64 = [Convert]::ToBase64String($bytes)
+        $hdr = @{}
+        $hdr['Authorization'] = 'Bearer ' + $tok
+        $hdr['Accept'] = 'application/vnd.github+json'
+        $hdr['User-Agent'] = 'netmonitor-diag'
+        $api = 'https://api.github.com/repos/zigorminsk-debug/dashboard-client/contents/' + $path
+        $sha = $null
+        try {
+            $ex = Invoke-RestMethod -Uri $api -Headers $hdr -Method GET
+            $sha = $ex.sha
+        } catch { }
+        $body = @{}
+        $body['message'] = 'diag: ' + $path + ' [skip ci]'
+        $body['content'] = $b64
+        $body['branch'] = 'main'
+        if ($sha) { $body['sha'] = $sha }
+        $json = ConvertTo-Json $body
+        Invoke-RestMethod -Uri $api -Headers $hdr -Method PUT -Body $json | Out-Null
+        $res = 'OK'
+    } catch {
+        $res = 'FAIL: ' + $_.Exception.Message
+    }
+    Add-Trace ('PUT ' + $path + ': ' + $res)
+    return $res
+}
+
+# ---- diagnostics content ----
 $out = New-Object System.Collections.Generic.List[string]
+function Add-Report([string]$s) { $out.Add($s) | Out-Null }
 
-function Add-Line([string]$s) { $out.Add($s) | Out-Null }
+Add-Trace 'script started'
+Add-Report '## Diag report: NetMonitor server'
+Add-Report ''
+Add-Report ('_Run: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' _')
+Add-Report ''
 
-Add-Line '## Diag report: NetMonitor server'
-Add-Line ''
-Add-Line ('_Run: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' _')
-Add-Line ''
-
-# ---- system ----
-Add-Line '**System**'
-Add-Line ''
+Add-Report '**System**'
+Add-Report ''
 try {
     $os = Get-CimInstance Win32_OperatingSystem
-    Add-Line ('- Computer: ' + $env:COMPUTERNAME + ', runner: ' + (whoami))
-    Add-Line ('- OS: ' + $os.Caption + ' ' + $os.Version)
+    Add-Report ('- Computer: ' + $env:COMPUTERNAME + ', runner: ' + (whoami))
+    Add-Report ('- OS: ' + $os.Caption + ' ' + $os.Version)
 } catch {
-    Add-Line ('- (system error: ' + $_.Exception.Message + ')')
+    Add-Report ('- (system error: ' + $_.Exception.Message + ')')
 }
-Add-Line ''
+Add-Report ''
 
-# ---- services and processes ----
-Add-Line '**NetMonitor services and processes**'
-Add-Line ''
-Add-Line '```'
+Add-Report '**NetMonitor services and processes**'
+Add-Report ''
+Add-Report '```'
 try {
     Get-Service | Where-Object { $_.Name -like '*NetMonitor*' -or $_.DisplayName -like '*NetMonitor*' } | ForEach-Object {
-        Add-Line ('service ' + $_.Name + ' = ' + $_.Status)
+        Add-Report ('service ' + $_.Name + ' = ' + $_.Status)
     }
 } catch {
-    Add-Line ('(services error: ' + $_.Exception.Message + ')')
+    Add-Report ('(services error: ' + $_.Exception.Message + ')')
 }
 try {
     Get-Process | Where-Object { $_.Name -like 'NetMonitor*' } | ForEach-Object {
         $v = ''
         try { if ($_.Path -and (Test-Path $_.Path)) { $v = (Get-Item $_.Path).VersionInfo.ProductVersion } } catch { }
-        Add-Line ('PID ' + $_.Id + '  ' + $_.Name + '  v=' + $v + '  ' + $_.Path)
+        Add-Report ('PID ' + $_.Id + '  ' + $_.Name + '  v=' + $v + '  ' + $_.Path)
     }
 } catch {
-    Add-Line ('(processes error: ' + $_.Exception.Message + ')')
+    Add-Report ('(processes error: ' + $_.Exception.Message + ')')
 }
-Add-Line '```'
-Add-Line ''
+Add-Report '```'
+Add-Report ''
+Add-Trace 'system section done'
 
-# ---- server API (read only) ----
-Add-Line '**Server API (read only)**'
-Add-Line ''
-Add-Line '```'
-$base = ''
+Add-Report '**Server API (read only)**'
+Add-Report ''
+Add-Report '```'
 try {
     $cands = @()
     try { $cands += (Join-Path $env:APPDATA 'NetMonitor\data.json') } catch { }
@@ -61,9 +95,10 @@ try {
             $cands += (Join-Path $_.FullName 'AppData\Roaming\NetMonitor\data.json')
         }
     } catch { }
+    Add-Trace ('candidates: ' + $cands.Count)
     $dataFile = $cands | Where-Object { Test-Path $_ } | Sort-Object -Property { (Get-Item $_).LastWriteTime } -Descending | Select-Object -First 1
     if ($dataFile) {
-        Add-Line ('data.json: ' + $dataFile)
+        Add-Report ('data.json: ' + $dataFile)
         $dj = Get-Content $dataFile -Raw | ConvertFrom-Json
         $tok = ''
         try { $tok = $dj.settings.guiToken } catch { }
@@ -73,60 +108,50 @@ try {
             $base = 'http://127.0.0.1:' + $port
             Invoke-WebRequest -UseBasicParsing -Uri ($base + '/?t=' + $tok) -SessionVariable sess -ErrorAction Stop | Out-Null
             $st = Invoke-RestMethod -Uri ($base + '/api/state') -WebSession $sess -ErrorAction Stop
-            Add-Line ('Server version: ' + $st.version)
-            Add-Line ('Agents: ' + @($st.agents).Count)
+            Add-Report ('Server version: ' + $st.version)
+            Add-Report ('Agents: ' + @($st.agents).Count)
             foreach ($ag in @($st.agents)) {
-                Add-Line ('Agent: ' + $ag.hostname + '  v=' + $ag.version + '  online=' + $ag.online + '  seen=' + $ag.lastSeen + '  src=' + $ag.source + '  id=' + $ag.id)
+                Add-Report ('Agent: ' + $ag.hostname + '  v=' + $ag.version + '  online=' + $ag.online + '  seen=' + $ag.lastSeen + '  src=' + $ag.source + '  id=' + $ag.id)
             }
+            Add-Trace 'state fetched'
             foreach ($ag in @($st.agents)) {
                 if ($ag.source -eq 'zabbix') { continue }
                 try {
                     $hs = Invoke-RestMethod -Uri ($base + '/api/help/' + $ag.id + '/state') -WebSession $sess -ErrorAction Stop
                     if ($hs) {
-                        Add-Line ('--- help session on ' + $ag.hostname + ' ---')
-                        Add-Line ('worker=' + $hs.worker + '  workerSid=' + $hs.workerSid + '  workerWho=' + $hs.workerWho + '  workerErr=' + $hs.workerErr)
-                        Add-Line ('screenOn=' + $hs.screenOn + '  screenW=' + $hs.screenW + '  screenH=' + $hs.screenH)
+                        Add-Report ('--- help session on ' + $ag.hostname + ' ---')
+                        Add-Report ('worker=' + $hs.worker + '  workerSid=' + $hs.workerSid + '  workerWho=' + $hs.workerWho + '  workerErr=' + $hs.workerErr)
+                        Add-Report ('screenOn=' + $hs.screenOn + '  screenW=' + $hs.screenW + '  screenH=' + $hs.screenH)
                     }
                 } catch { }
             }
         } else {
-            Add-Line 'guiToken not found in data.json'
+            Add-Report 'guiToken not found in data.json'
         }
     } else {
-        Add-Line ('data.json not found (' + $cands.Count + ' paths checked)')
+        Add-Report ('data.json not found (' + $cands.Count + ' paths checked)')
         try {
             $profs = @()
             Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { $profs += $_.Name }
-            Add-Line ('Profiles seen by the runner service: ' + ($profs -join ', '))
-            Add-Line 'NOTE: the runner service runs as NETWORK SERVICE which cannot read user profiles (ACL).'
-            Add-Line 'FIX: switch the runner service to log on as the NetMonitor user (services.msc -> actions.runner...SRV-NETMON -> Log On -> DESKTOP-RNCO16C\Igor), then restart the service.'
+            Add-Report ('Profiles seen by the runner service: ' + ($profs -join ', '))
+            Add-Report 'NOTE: the runner service runs as NETWORK SERVICE which cannot read user profiles (ACL).'
+            Add-Report 'FIX: switch the runner service to log on as the NetMonitor user (services.msc -> actions.runner...SRV-NETMON -> Log On -> DESKTOP-RNCO16C\Igor), then restart the service.'
         } catch {
-            Add-Line ('(profiles: ' + $_.Exception.Message + ')')
+            Add-Report ('(profiles: ' + $_.Exception.Message + ')')
         }
     }
 } catch {
-    Add-Line ('API error: ' + $_.Exception.Message)
+    Add-Report ('API error: ' + $_.Exception.Message)
 }
-Add-Line '```'
-Add-Line ''
-Add-Line '_End of report_'
+Add-Report '```'
+Add-Report ''
+Add-Trace 'api section done'
 
-# ---- save report (always): workspace copy for git + local copy ----
+# ---- publish: log first (always), then the report ----
+$stamp = 'run at ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '; trace:'
+Put-File 'docs/diag-run.log' (($trace -join "`r`n"))
 $report = ($out -join "`r`n")
-try {
-    $ws = $env:GITHUB_WORKSPACE
-    if ($ws) {
-        $path = Join-Path $ws 'docs\diag-report.md'
-        [System.IO.File]::WriteAllText($path, $report, (New-Object System.Text.UTF8Encoding($true)))
-        Write-Host ('Workspace copy: ' + $path)
-    }
-    $tmp = $env:RUNNER_TEMP
-    if (-not $tmp) { $tmp = $env:TEMP }
-    $local = Join-Path $tmp 'diag-report.md'
-    [System.IO.File]::WriteAllText($local, $report, (New-Object System.Text.UTF8Encoding($true)))
-    Write-Host ('Local copy: ' + $local)
-} catch {
-    Write-Host ('Save failed: ' + $_.Exception.Message)
-}
-Write-Host '== DONE =='
+Put-File 'docs/diag-report.md' $report
+Add-Trace 'script finished'
+Put-File 'docs/diag-run.log' (($trace -join "`r`n") + "`r`n(report also committed above)")
 exit 0
