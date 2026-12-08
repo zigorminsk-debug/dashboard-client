@@ -26,8 +26,16 @@ jobs:
 
       - name: Diagnostics (read-only) -> docs/diag-report.md
         shell: cmd
-        env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           powershell -NoProfile -ExecutionPolicy Bypass -File tools\diag-server.ps1
+          exit /b 0
+
+      - name: Commit report
+        shell: cmd
+        run: |
+          git config user.name "diag-bot"
+          git config user.email "diag-bot@users.noreply.github.com"
+          git add docs/diag-report.md
+          git diff --cached --quiet || git commit -m "diag: server report [skip ci]"
+          git push origin HEAD:main
           exit /b 0
