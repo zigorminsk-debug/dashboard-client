@@ -1,40 +1,65 @@
-# Диагностика сервера NetMonitor на self-hosted runner (ручной запуск).
+# Диагностика сервера NetMonitor на self-hosted runner.
+# Запуск: push в main, меняющий docs/diag-trigger.txt (или вручную).
 # Только чтение: процессы, порты, версия сервера, агенты, состояние сессий
-# помощи. Токен панели читается из data.json и в лог не печатается.
+# помощи. Токен панели в лог не печатается и не сохраняется.
+# Результат коммитится в docs/diag-report.md — его читает ассистент.
 name: diag-server
 on:
   workflow_dispatch:
+  push:
+    branches: [main]
+    paths: [docs/diag-trigger.txt]
 
-permissions: {}
+concurrency:
+  group: diag-server
+
+permissions:
+  contents: write
 
 jobs:
   diag:
     runs-on: [self-hosted]
     timeout-minutes: 10
     steps:
-      - name: Диагностика NetMonitor (только чтение)
+      - name: Диагностика NetMonitor (только чтение) + отчёт в репозиторий
         shell: powershell
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
           $ErrorActionPreference = 'Continue'
-          Write-Host '== Система =='
+          $out = New-Object System.Collections.Generic.List[string]
+          $out.Add('## Диагностика сервера NetMonitor')
+          $out.Add('')
+          $out.Add('_Запуск: ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + ' _')
+          $out.Add('')
           $os = Get-CimInstance Win32_OperatingSystem
-          Write-Host ("Компьютер: $env:COMPUTERNAME  пользователь раннера: " + (whoami))
-          Write-Host ('ОС: ' + $os.Caption + ' ' + $os.Version)
-          Write-Host '== Служба и процессы NetMonitor =='
-          Get-Service | Where-Object { $_.Name -like '*NetMonitor*' -or $_.DisplayName -like '*NetMonitor*' } | Format-Table Name,Status,DisplayName -AutoSize | Out-String -Width 200 | Write-Host
+          $out.Add('**Система**')
+          $out.Add('')
+          $out.Add('- Компьютер: ' + $env:COMPUTERNAME + '  пользователь раннера: ' + (whoami))
+          $out.Add('- ОС: ' + $os.Caption + ' ' + $os.Version)
+          $out.Add('')
+          $out.Add('**Служба и процессы NetMonitor**')
+          $out.Add('')
+          $out.Add('```')
+          Get-Service | Where-Object { $_.Name -like '*NetMonitor*' -or $_.DisplayName -like '*NetMonitor*' } | Format-Table Name,Status,DisplayName -AutoSize | Out-String -Width 200 | ForEach-Object { $out.Add($_.TrimEnd()) }
           Get-Process | Where-Object { $_.Name -like 'NetMonitor*' } | ForEach-Object {
             $p = $_.Path; $v = ''
             if ($p -and (Test-Path $p)) { $v = (Get-Item $p).VersionInfo.ProductVersion }
-            Write-Host ('PID ' + $_.Id + '  ' + $_.Name + '  v=' + $v + '  ' + $p)
+            $out.Add('PID ' + $_.Id + '  ' + $_.Name + '  v=' + $v + '  ' + $p)
           }
-          Write-Host '== Порты 8765/8766 =='
-          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 8765,8766 } | Format-Table LocalAddress,LocalPort,OwningProcess -AutoSize | Out-String -Width 120 | Write-Host
-          Write-Host '== Данные NetMonitor (%APPDATA%\NetMonitor) =='
+          $out.Add('```')
+          $out.Add('')
+          $out.Add('**Порты 8765/8766**')
+          $out.Add('')
+          $out.Add('```')
+          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 8765,8766 } | Format-Table LocalAddress,LocalPort,OwningProcess -AutoSize | Out-String -Width 120 | ForEach-Object { $out.Add($_.TrimEnd()) }
+          $out.Add('```')
+          $out.Add('')
+          $out.Add('**API сервера (только чтение)**')
+          $out.Add('')
+          $out.Add('```')
           $data = Join-Path $env:APPDATA 'NetMonitor'
-          if (-not (Test-Path $data)) { Write-Host ('Папка не найдена: ' + $data) }
-          else { Get-ChildItem $data | ForEach-Object { Write-Host ($_.Name + '  ' + $_.Length + ' Б  ' + $_.LastWriteTime) } }
-          Write-Host '== API сервера (только чтение) =='
-          $sess = $null; $base = $null
+          if (-not (Test-Path $data)) { $out.Add('Папка не найдена: ' + $data) }
           try {
             $dj = Get-Content (Join-Path $data 'data.json') -Raw -ErrorAction Stop | ConvertFrom-Json
             $tok = $dj.settings.guiToken
@@ -44,23 +69,46 @@ jobs:
             $base = 'http://127.0.0.1:' + $port
             Invoke-WebRequest -UseBasicParsing -Uri ($base + '/?t=' + $tok) -SessionVariable sess -ErrorAction Stop | Out-Null
             $st = Invoke-RestMethod -Uri ($base + '/api/state') -WebSession $sess
-            Write-Host ('Версия сервера NetMonitor: ' + $st.version)
-            Write-Host ('Агентов: ' + @($st.agents).Count)
+            $out.Add('Версия сервера NetMonitor: ' + $st.version)
+            $out.Add('Агентов: ' + @($st.agents).Count)
             foreach ($ag in $st.agents) {
-              Write-Host ('Агент: ' + $ag.hostname + '  v=' + $ag.version + '  online=' + $ag.online + '  seen=' + $ag.lastSeen + '  src=' + $ag.source)
+              $out.Add('Агент: ' + $ag.hostname + '  v=' + $ag.version + '  online=' + $ag.online + '  seen=' + $ag.lastSeen + '  src=' + $ag.source + '  id=' + $ag.id)
             }
             foreach ($ag in $st.agents) {
               if ($ag.source -eq 'zabbix') { continue }
               try {
                 $hs = Invoke-RestMethod -Uri ($base + '/api/help/' + $ag.id + '/state') -WebSession $sess -ErrorAction Stop
                 if ($hs) {
-                  Write-Host ('--- Сессия помощи на ' + $ag.hostname + ' ---')
-                  Write-Host ('worker=' + $hs.worker + '  workerSid=' + $hs.workerSid + '  workerWho=' + $hs.workerWho + '  workerErr=' + $hs.workerErr)
-                  Write-Host ('screenOn=' + $hs.screenOn + '  screenW=' + $hs.screenW + '  screenH=' + $hs.screenH)
+                  $out.Add('--- Сессия помощи на ' + $ag.hostname + ' ---')
+                  $out.Add('worker=' + $hs.worker + '  workerSid=' + $hs.workerSid + '  workerWho=' + $hs.workerWho + '  workerErr=' + $hs.workerErr)
+                  $out.Add('screenOn=' + $hs.screenOn + '  screenW=' + $hs.screenW + '  screenH=' + $hs.screenH)
                 }
               } catch { }
             }
           } catch {
-            Write-Host ('API недоступен: ' + $_.Exception.Message)
+            $out.Add('API недоступен: ' + $_.Exception.Message)
+          }
+          $out.Add('```')
+          $out.Add('')
+          $out.Add('_Конец отчёта_')
+
+          # отчёт -> docs/diag-report.md в репозитории (ассистент читает через git)
+          $report = ($out -join "`r`n")
+          $bytes = [System.Text.Encoding]::UTF8.GetBytes($report)
+          $b64 = [Convert]::ToBase64String($bytes)
+          $hdr = @{ Authorization = 'Bearer ' + $env:GH_TOKEN; Accept = 'application/vnd.github+json' }
+          $api = 'https://api.github.com/repos/zigorminsk-debug/dashboard-client/contents/docs/diag-report.md'
+          $sha = $null
+          try {
+            $ex = Invoke-RestMethod -Uri $api -Headers $hdr -Method GET
+            $sha = $ex.sha
+          } catch { }
+          $body = @{ message = 'diag: отчёт диагностики сервера [skip ci]'; content = $b64; branch = 'main' }
+          if ($sha) { $body.sha = $sha }
+          try {
+            Invoke-RestMethod -Uri $api -Headers $hdr -Method PUT -Body ($body | ConvertTo-Json) | Out-Null
+            Write-Host 'Отчёт закоммичен в docs/diag-report.md'
+          } catch {
+            Write-Host ('Не удалось закоммитить отчёт: ' + $_.Exception.Message)
           }
           Write-Host '== Готово =='
