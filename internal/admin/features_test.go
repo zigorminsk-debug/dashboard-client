@@ -1157,6 +1157,45 @@ func TestSpoolerCleanPanel(t *testing.T) {
 	}
 }
 
+// «⬇ Установить RustDesk» (1.0.90): команда в белом списке, сервер подставляет
+// в arg ссылку из Настроек; без ссылки или с не-http — отказ. Кнопка в панели.
+func TestRustdeskInstallCommand(t *testing.T) {
+	a := newTestApp(t)
+	if _, ok := allowedCommands["rustdesk-install"]; !ok {
+		t.Fatal("rustdesk-install нет в allowedCommands")
+	}
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1", Report: &report.Report{CommandsEnabled: true}}
+	a.agents["ag1"] = rec
+	if _, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil); err == nil {
+		t.Fatal("без ссылки в Настройках должна быть ошибка")
+	}
+	a.data.Settings.RustDeskMSIURL = "ftp://srv/x.msi"
+	if _, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil); err == nil {
+		t.Fatal("не-http ссылка должна быть отклонена")
+	}
+	a.data.Settings.RustDeskMSIURL = "https://srv/rustdesk-1.4.5-x86_64.msi"
+	cl, _, err := a.queueLocked("ag1", "rustdesk-install", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cl.Arg != "https://srv/rustdesk-1.4.5-x86_64.msi" {
+		t.Fatalf("arg = %q (ссылка из Настроек)", cl.Arg)
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`'rustdesk-install': 'Установить RustDesk'`,
+		`data-cmd="rustdesk-install"`,
+		`rustdeskMsiUrl`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
 // ID удалённого доступа (1.0.90): из отчёта агента — в сводку (кнопки
 // заявки «позвать администратора») и в «Систему» кликабельными ссылками.
 func TestRemoteAccessIDs(t *testing.T) {

@@ -4,6 +4,9 @@ package agent
 
 import (
 	"context"
+	"fmt"
+	"io"
+	"net/http"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -184,4 +187,60 @@ func tempDirs() []string {
 		}
 	}
 	return out
+}
+
+// rustdeskInstall: скачать корпоративный MSI RustDesk по ссылке из Настроек
+// сервера и установить молча (1.0.90, кнопка «⬇ Установить RustDesk»).
+// Коды msiexec 0 и 3010 (нужна перезагрузка) — успех; после установки
+// принудительно обновляются тяжёлые данные, ID появится в «Системе».
+func rustdeskInstall(url string, col *Collector) (string, error) {
+	if !strings.HasPrefix(url, "http://") && !strings.HasPrefix(url, "https://") {
+		return "", fmt.Errorf("нужна ссылка http(s) на MSI")
+	}
+	dst := filepath.Join(os.TempDir(), "rustdesk-install.msi")
+	client := &http.Client{Timeout: 20 * time.Minute}
+	resp, err := client.Get(url)
+	if err != nil {
+		return "", fmt.Errorf("скачивание MSI: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		return "", fmt.Errorf("скачивание MSI: HTTP %d", resp.StatusCode)
+	}
+	f, err := os.Create(dst)
+	if err != nil {
+		return "", err
+	}
+	n, cerr := io.Copy(f, resp.Body)
+	f.Close()
+	if cerr != nil {
+		return "", fmt.Errorf("скачивание MSI: %v", cerr)
+	}
+	if n < 1024 {
+		return "", fmt.Errorf("скачанный файл пуст (%d байт)", n)
+	}
+	log := filepath.Join(os.TempDir(), "rustdesk-install.log")
+	cmd := exec.Command("msiexec", "/i", dst, "/qn", "/norestart", "/l*v", log)
+	out, err := cmd.CombinedOutput()
+	code := -1
+	if cmd.ProcessState != nil {
+		code = cmd.ProcessState.ExitCode()
+	}
+	if err != nil && code != 0 && code != 3010 {
+		return fmt.Sprintf("msiexec код %d\n%s", code, string(out)), fmt.Errorf("тихая установка завершилась с кодом %d (журнал: %s)", code, log)
+	}
+	svc := "?"
+	if sout, serr := exec.Command("sc", "query", "RustDesk").CombinedOutput(); serr == nil {
+		svc = strings.TrimSpace(string(sout))
+		if i := strings.Index(svc, "STATE"); i >= 0 {
+			svc = strings.TrimSpace(svc[i:])
+			if j := strings.IndexAny(svc, "\r\n"); j > 0 {
+				svc = svc[:j]
+			}
+		}
+	}
+	if col != nil {
+		col.ForceHeavy() // RustDesk.toml собирается в тяжёлом сборе — ID сразу в следующем отчёте
+	}
+	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d. Служба RustDesk: %s. ID появится в «Системе» в ближайшем отчёте.", float64(n)/(1<<20), code, svc), nil
 }

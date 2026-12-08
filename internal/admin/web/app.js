@@ -2469,6 +2469,7 @@ const SETTINGS = [
     ['agentInterval', 'Интервал отчётов агентов, с', 'number'],
     ['agentOfflineMin', 'Тревога, если агент сервера молчит дольше, мин', 'number'],
     ['pcStaleDays', 'Рабочий компьютер давно не на связи, дней (отметка в «Инвентаризации», без тревоги)', 'number'],
+    ['rustdeskMsiUrl', 'Ссылка на корпоративный MSI RustDesk — по ней агент ставит RustDesk кнопкой «⬇ Установить RustDesk» на странице агента (пусто — кнопка скрыта)', 'text'],
   ], 'Установка агента — страница «Агенты» или карточка клиента → «Агент мониторинга» (там же массовая установка по сети). Логины и пароли локальной консоли главных агентов — меню «🛡 Безопасность» → «🔑 Вход в консоль агентов».'],
   ['Пороги серверов: диски, ЦП, память, службы', [
     ['diskWarnPct', 'Предупреждение: свободно на диске меньше, %', 'number'],
@@ -3377,7 +3378,7 @@ function osLifeKv(o) {
   return `<div>Поддержка ОС</div><div>${t}${o.action ? `<div class="small muted">${esc(o.action)}</div>` : ''}</div>`;
 }
 // ---------------------------------------------------------------- agent extras
-const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', 'spooler-clean': 'Очистка очереди печати', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
+const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', 'spooler-clean': 'Очистка очереди печати', 'rustdesk-install': 'Установить RustDesk', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
   'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'threat-heal': 'Лечение угрозы' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;
@@ -3787,6 +3788,7 @@ function agentExtras(a, r, verdicts) {
         <button class="btn sm primary" id="ag-ask" title="Запросить согласие пользователя на удалённое управление: на его экране появится окно «Разрешить?» (1.0.73). После «Да» откроется панель управления">🔓 Запросить доступ</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <button class="btn sm" data-cmd="spooler-clean" title="Если печать встала: остановить диспетчер печати, удалить файлы из C:\Windows\System32\spool\PRINTERS и запустить службу заново. В выводе команды — сколько файлов удалено и состояние Spooler (нужен агент 1.0.90+)">🖨 Очистить очередь печати</button>
+        ${S.st?.settings?.rustdeskMsiUrl ? `<button class="btn sm" data-cmd="rustdesk-install" title="Скачать корпоративный MSI RustDesk по ссылке из Настроек и установить молча (тихая установка msiexec). После установки ID RustDesk появится в карточке «Система». Ссылка задаётся в Настройки → «Подключение агентов» (нужен агент 1.0.90+)">⬇ Установить RustDesk</button>` : ''}
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
