@@ -119,7 +119,7 @@ try {
                 try {
                     $hs = Invoke-RestMethod -Uri ($base + '/api/help/' + $ag.id + '/state') -WebSession $sess -ErrorAction Stop
                     if ($hs) {
-                        Add-Report ('--- help session on ' + $ag.hostname + ' ---')
+                        Add-Report ('--- help session on ' + $ag.hostname + ' id=' + $ag.id + ' version=' + $ag.version + ' ---')
                         Add-Report ('worker=' + $hs.worker + '  workerSid=' + $hs.workerSid + '  workerWho=' + $hs.workerWho + '  workerErr=' + $hs.workerErr)
                         Add-Report ('screenOn=' + $hs.screenOn + '  screenW=' + $hs.screenW + '  screenH=' + $hs.screenH)
                     }
