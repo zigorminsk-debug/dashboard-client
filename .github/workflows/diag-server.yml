@@ -1,0 +1,66 @@
+# Диагностика сервера NetMonitor на self-hosted runner (ручной запуск).
+# Только чтение: процессы, порты, версия сервера, агенты, состояние сессий
+# помощи. Токен панели читается из data.json и в лог не печатается.
+name: diag-server
+on:
+  workflow_dispatch:
+
+permissions: {}
+
+jobs:
+  diag:
+    runs-on: [self-hosted]
+    timeout-minutes: 10
+    steps:
+      - name: Диагностика NetMonitor (только чтение)
+        shell: powershell
+        run: |
+          $ErrorActionPreference = 'Continue'
+          Write-Host '== Система =='
+          $os = Get-CimInstance Win32_OperatingSystem
+          Write-Host ("Компьютер: $env:COMPUTERNAME  пользователь раннера: " + (whoami))
+          Write-Host ('ОС: ' + $os.Caption + ' ' + $os.Version)
+          Write-Host '== Служба и процессы NetMonitor =='
+          Get-Service | Where-Object { $_.Name -like '*NetMonitor*' -or $_.DisplayName -like '*NetMonitor*' } | Format-Table Name,Status,DisplayName -AutoSize | Out-String -Width 200 | Write-Host
+          Get-Process | Where-Object { $_.Name -like 'NetMonitor*' } | ForEach-Object {
+            $p = $_.Path; $v = ''
+            if ($p -and (Test-Path $p)) { $v = (Get-Item $p).VersionInfo.ProductVersion }
+            Write-Host ('PID ' + $_.Id + '  ' + $_.Name + '  v=' + $v + '  ' + $p)
+          }
+          Write-Host '== Порты 8765/8766 =='
+          Get-NetTCPConnection -State Listen -ErrorAction SilentlyContinue | Where-Object { $_.LocalPort -in 8765,8766 } | Format-Table LocalAddress,LocalPort,OwningProcess -AutoSize | Out-String -Width 120 | Write-Host
+          Write-Host '== Данные NetMonitor (%APPDATA%\NetMonitor) =='
+          $data = Join-Path $env:APPDATA 'NetMonitor'
+          if (-not (Test-Path $data)) { Write-Host ('Папка не найдена: ' + $data) }
+          else { Get-ChildItem $data | ForEach-Object { Write-Host ($_.Name + '  ' + $_.Length + ' Б  ' + $_.LastWriteTime) } }
+          Write-Host '== API сервера (только чтение) =='
+          $sess = $null; $base = $null
+          try {
+            $dj = Get-Content (Join-Path $data 'data.json') -Raw -ErrorAction Stop | ConvertFrom-Json
+            $tok = $dj.settings.guiToken
+            if (-not $tok) { throw 'guiToken в data.json не найден' }
+            $port = 8765
+            if ($dj.settings.guiPort) { $port = [int]$dj.settings.guiPort }
+            $base = 'http://127.0.0.1:' + $port
+            Invoke-WebRequest -UseBasicParsing -Uri ($base + '/?t=' + $tok) -SessionVariable sess -ErrorAction Stop | Out-Null
+            $st = Invoke-RestMethod -Uri ($base + '/api/state') -WebSession $sess
+            Write-Host ('Версия сервера NetMonitor: ' + $st.version)
+            Write-Host ('Агентов: ' + @($st.agents).Count)
+            foreach ($ag in $st.agents) {
+              Write-Host ('Агент: ' + $ag.hostname + '  v=' + $ag.version + '  online=' + $ag.online + '  seen=' + $ag.lastSeen + '  src=' + $ag.source)
+            }
+            foreach ($ag in $st.agents) {
+              if ($ag.source -eq 'zabbix') { continue }
+              try {
+                $hs = Invoke-RestMethod -Uri ($base + '/api/help/' + $ag.id + '/state') -WebSession $sess -ErrorAction Stop
+                if ($hs) {
+                  Write-Host ('--- Сессия помощи на ' + $ag.hostname + ' ---')
+                  Write-Host ('worker=' + $hs.worker + '  workerSid=' + $hs.workerSid + '  workerWho=' + $hs.workerWho + '  workerErr=' + $hs.workerErr)
+                  Write-Host ('screenOn=' + $hs.screenOn + '  screenW=' + $hs.screenW + '  screenH=' + $hs.screenH)
+                }
+              } catch { }
+            }
+          } catch {
+            Write-Host ('API недоступен: ' + $_.Exception.Message)
+          }
+          Write-Host '== Готово =='
