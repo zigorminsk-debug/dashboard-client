@@ -29,6 +29,42 @@ func serviceAction(action, name string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+// spoolerClean: классический фикс «печать встала» — остановить диспетчер
+// печати, удалить файлы из spool\PRINTERS (забитая очередь) и запустить
+// службу заново (1.0.90). Служба перезапускается всегда, даже если остановка
+// не прошла штатно: сообщение об этом уходит в вывод команды.
+func spoolerClean() (string, error) {
+	script := `$ErrorActionPreference='Stop'
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+$spool = Join-Path $env:SystemRoot 'System32\spool\PRINTERS'
+if (-not (Test-Path $spool)) { throw ('нет папки ' + $spool) }
+$note = ''
+if ((Get-Service -Name Spooler -ErrorAction Stop).Status -ne 'Stopped') {
+  try {
+    Stop-Service -Name Spooler -Force -ErrorAction Stop
+    (Get-Service -Name Spooler).WaitForStatus('Stopped', [TimeSpan]::FromSeconds(30))
+  } catch { $note = ' Spooler не остановился штатно: ' + $_.Exception.Message }
+}
+$files = @(Get-ChildItem -LiteralPath $spool -Force -ErrorAction SilentlyContinue)
+$sum = [int64](($files | Measure-Object -Property Length -Sum).Sum)
+$removed = 0
+foreach ($f in $files) { try { Remove-Item -LiteralPath $f.FullName -Force -Recurse -ErrorAction Stop; $removed++ } catch {} }
+$left = @(Get-ChildItem -LiteralPath $spool -Force -ErrorAction SilentlyContinue).Count
+$msg = 'Удалено файлов: ' + $removed + ' из ' + $files.Count + ' (' + [math]::Round($sum / 1MB, 1) + ' МБ), осталось в папке: ' + $left + '.' + $note
+try {
+  Start-Service -Name Spooler -ErrorAction Stop
+  (Get-Service -Name Spooler).WaitForStatus('Running', [TimeSpan]::FromSeconds(30))
+} catch {
+  Write-Output ($msg + ' НЕ УДАЛОСЬ ЗАПУСТИТЬ Spooler: ' + $_.Exception.Message)
+  throw
+}
+$msg += ' Служба Spooler: ' + (Get-Service -Name Spooler).Status + '.'
+Write-Output $msg
+if ($left -gt 0) { Write-Output 'Часть файлов не удалилась (идёт печать или файл занят другой программой).' }`
+	out, err := runPowerShell(script, 3*time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
 // rdpOn включает удалённый рабочий стол и правила брандмауэра
 // «Удалённый рабочий стол» (внутренние имена правил одинаковы в Windows
 // любого языка) (1.0.51).

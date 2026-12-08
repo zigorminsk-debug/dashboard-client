@@ -1139,6 +1139,24 @@ func TestAvSigAlert(t *testing.T) {
 	}
 }
 
+// Кнопка «🖨 Очистить очередь печати» на странице агента и её команда
+// в белом списке очереди (allowedCommands) — иначе кнопка не пройдёт
+// проверку при постановке команды.
+func TestSpoolerCleanPanel(t *testing.T) {
+	if _, ok := allowedCommands["spooler-clean"]; !ok {
+		t.Fatal("allowedCommands: spooler-clean missing")
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{`data-cmd="spooler-clean"`, `'spooler-clean': 'Очистка очереди печати'`} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
 // WOL на вкладке «Устройства»: команда уходит агенту сети, который видел
 // устройство; без MAC и без агента на связи — отказ с объяснением (1.0.51).
 func TestLanWol(t *testing.T) {

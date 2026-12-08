@@ -3,6 +3,7 @@ package agent
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"testing"
 	"time"
@@ -117,6 +118,21 @@ func TestCommands(t *testing.T) {
 	col.mu.Unlock()
 	if !forced {
 		t.Fatal("refresh must force heavy collection")
+	}
+}
+
+// spooler-clean должна быть известной командой (не «неизвестная команда»).
+// На Windows команда реально останавливает Spooler — там не запускаем.
+func TestSpoolerCleanDispatch(t *testing.T) {
+	if runtime.GOOS == "windows" {
+		t.Skip("команда останавливает реальный диспетчер печати")
+	}
+	res := Execute(report.Command{ID: "sc", Action: "spooler-clean"}, nil)
+	if strings.Contains(res.Output, "неизвестная команда") {
+		t.Fatalf("spooler-clean не распознана: %+v", res)
+	}
+	if res.OK || !strings.Contains(res.Output, "только в Windows") {
+		t.Fatalf("spooler-clean вне Windows: %+v", res)
 	}
 }
 

@@ -326,6 +326,7 @@ var allowedCommands = map[string]string{
 	"service-start":   "Запуск службы",
 	"service-stop":    "Остановка службы",
 	"clean-temp":      "Очистка временных файлов",
+	"spooler-clean":   "Очистка очереди печати",
 	"reboot":          "Перезагрузка сервера (через 2 минуты)",
 	"reboot-cancel":   "Отмена перезагрузки",
 	"flush-dns":       "Сброс кэша DNS",

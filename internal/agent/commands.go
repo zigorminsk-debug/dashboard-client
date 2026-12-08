@@ -44,6 +44,8 @@ func execute(c report.Command, col *Collector) (string, error) {
 			return "", fmt.Errorf("недопустимое имя службы")
 		}
 		return serviceAction(strings.TrimPrefix(c.Action, "service-"), name)
+	case "spooler-clean": // очистка spool\PRINTERS и перезапуск диспетчера печати (1.0.90)
+		return spoolerClean()
 	case "clean-temp":
 		var total int64
 		var files int
