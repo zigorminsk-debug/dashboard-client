@@ -11,6 +11,8 @@ import (
 	"bytes"
 	"context"
 	"encoding/base64"
+	"errors"
+	"fmt"
 	"image"
 	"image/jpeg"
 	"os/exec"
@@ -67,7 +69,9 @@ func runHelpCmd(line string) (string, bool) {
 }
 
 // captureHelpScreen takes a screenshot of the interactive desktop and returns
-// it as a base64 JPEG plus the frame dimensions. It reuses captureScreen (GDI,
+// it as a base64 JPEG plus the frame dimensions. On failure it returns the
+// reason — the worker sends it to the service so the panel can name it
+// («панель называет причину молчания»). It reuses captureScreen (GDI,
 // all monitors); width is capped (helpScreenMaxW) to keep the payload small.
 // Must be called from the user's session (the worker runs there), otherwise
 // the screenshot is empty.
@@ -77,19 +81,22 @@ func runHelpCmd(line string) (string, bool) {
 // (helpScreenMaxB64), и «экран» в панели оставался пустым навсегда. JPEG с
 // лесенкой качества (как снимки заявок, assistJpeg) укладывается в лимит
 // всегда, а панель и так трактует кадр как JPEG (data:image/jpeg).
-func captureHelpScreen() (string, int, int) {
+func captureHelpScreen() (string, int, int, error) {
 	img, err := captureScreen()
 	if err != nil || img == nil {
+		if err == nil {
+			err = errors.New("пустой снимок экрана")
+		}
 		if time.Since(captureFailAt) > time.Minute {
 			captureFailAt = time.Now()
 			logf("Помощь: снять экран не удалось: %v", err)
 		}
-		return "", 0, 0
+		return "", 0, 0, fmt.Errorf("снять экран не удалось: %w", err)
 	}
 	b := img.Bounds()
 	w, h := b.Dx(), b.Dy()
 	if w <= 0 || h <= 0 {
-		return "", 0, 0
+		return "", 0, 0, errors.New("снять экран не удалось: пустой размер экрана")
 	}
 	if w > helpScreenMaxW {
 		ratio := float64(helpScreenMaxW) / float64(w)
@@ -104,14 +111,14 @@ func captureHelpScreen() (string, int, int) {
 	for _, q := range []int{70, 50, 35} {
 		var buf bytes.Buffer
 		if err := jpeg.Encode(&buf, img, &jpeg.Options{Quality: q}); err != nil {
-			return "", 0, 0
+			return "", 0, 0, fmt.Errorf("сжать кадр не удалось: %w", err)
 		}
 		last = buf.Bytes()
 		if len(last) <= helpFrameMaxJ {
 			break
 		}
 	}
-	return base64.StdEncoding.EncodeToString(last), w, h
+	return base64.StdEncoding.EncodeToString(last), w, h, nil
 }
 
 // helpFrameMaxJ: сырой JPEG кадра (до base64) должен гарантированно влезать в

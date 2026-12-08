@@ -2,7 +2,9 @@ package agent
 
 import (
 	"encoding/json"
+	"strings"
 	"testing"
+	"time"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
@@ -319,5 +321,112 @@ func TestAssistErrText(t *testing.T) {
 	}
 	if got := assistErrText(nil); got != "" {
 		t.Fatalf("пусто: %q", got)
+	}
+}
+
+// TestWorkerErrDue: когда воркер повторно шлёт одну и ту же ошибку — сразу
+// при смене текста, иначе не чаще workerErrRepeat.
+func TestWorkerErrDue(t *testing.T) {
+	now := time.Now()
+	if workerErrDue("", time.Time{}, now, "") {
+		t.Fatal("пустая ошибка не должна отправляться")
+	}
+	if !workerErrDue("", time.Time{}, now, "снять экран не удалось") {
+		t.Fatal("новый текст должен отправиться сразу")
+	}
+	if workerErrDue("снять экран не удалось", now, now.Add(time.Second), "снять экран не удалось") {
+		t.Fatal("тот же текст отправился раньше срока")
+	}
+	if !workerErrDue("снять экран не удалось", now, now.Add(workerErrRepeat), "снять экран не удалось") {
+		t.Fatal("тот же текст не повторился в срок")
+	}
+	if !workerErrDue("старая", now, now.Add(time.Second), "новая") {
+		t.Fatal("смена текста должна отправиться сразу")
+	}
+}
+
+// TestWorkerFailAndFrameClear: ошибка захвата/отправки кадра от воркера
+// попадает в отчёт (панель её покажет), чужой sid её не пишет, а принятый
+// кадр причину очищает.
+func TestWorkerFailAndFrameClear(t *testing.T) {
+	hm := newHelpManager()
+	hm.launch = func(string) {}
+	_ = hm.apply(&report.HelpReply{Sid: "s1", TargetUser: `HARVEST\z_igor`, TargetSession: 21, ScreenOn: true})
+
+	// ошибка от воркера — в отчёт
+	hm.workerFail("s1", "  снять экран не удалось: GetDC  ")
+	rep := hm.apply(&report.HelpReply{Sid: "s1", ScreenOn: true})
+	if rep == nil || rep.WorkerErr == "" || !strings.Contains(rep.WorkerErr, "GetDC") {
+		t.Fatalf("ошибка воркера не дошла до отчёта: %+v", rep)
+	}
+
+	// чужой/устаревший sid не пишет причину в чужую сессию
+	hm.workerFail("s1-old", "чужая ошибка")
+	hm.workerFail("", "без sid")
+	rep = hm.apply(&report.HelpReply{Sid: "s1", ScreenOn: true})
+	if rep == nil || strings.Contains(rep.WorkerErr, "чужая") {
+		t.Fatalf("ошибка чужого воркера прошла: %+v", rep)
+	}
+
+	// частые повторы того же текста ограничены (rate limit раз в минуту)
+	hm.workerFail("s1", "снять экран не удалось: BitBlt")
+	rep = hm.apply(&report.HelpReply{Sid: "s1", ScreenOn: true})
+	if rep == nil || !strings.Contains(rep.WorkerErr, "GetDC") {
+		t.Fatalf("повтор перезаписал причину раньше срока: %+v", rep)
+	}
+
+	// принятый кадр — проблема устранена, причина очищена
+	hm.workerFrame("s1", "ZmFtZQ==", 160, 90)
+	rep = hm.apply(&report.HelpReply{Sid: "s1", ScreenOn: true})
+	if rep == nil || rep.WorkerErr != "" {
+		t.Fatalf("причина не очистилась после кадра: %+v", rep)
+	}
+	if rep.Screen != "ZmFtZQ==" {
+		t.Fatalf("кадр не ушёл в отчёт: %+v", rep)
+	}
+
+	// после окончания сессии ошибка не принимается
+	hm.apply(&report.HelpReply{Sid: "s1", End: true})
+	hm.workerFail("s1", "ошибка после конца")
+	if hm.sess != nil && hm.sess.lastErr != "" {
+		t.Fatal("ошибка записана после окончания сессии")
+	}
+}
+
+// TestHelpErrEndpoint: POST /help/err принимает причину от воркера и несут
+// её в отчёте; битое тело — 400.
+func TestHelpErrEndpoint(t *testing.T) {
+	a := newAssist(t.TempDir())
+	hm := newHelpManager()
+	hm.launch = func(string) {}
+	a.help = hm
+	_ = hm.apply(&report.HelpReply{Sid: "s1", TargetUser: `HARVEST\z_igor`, TargetSession: 21, ScreenOn: true})
+
+	w := assistDo(t, a, "POST", "/help/err",
+		`{"sid":"s1","err":"снять экран не удалось: GetDIBits"}`, true)
+	if w.Code != 200 {
+		t.Fatalf("err: код %d: %s", w.Code, w.Body.String())
+	}
+	rep := hm.apply(&report.HelpReply{Sid: "s1", ScreenOn: true})
+	if rep == nil || !strings.Contains(rep.WorkerErr, "GetDIBits") {
+		t.Fatalf("причина не в отчёте: %+v", rep)
+	}
+	// битое тело
+	w = assistDo(t, a, "POST", "/help/err", `{`, true)
+	if w.Code != 400 {
+		t.Fatalf("битое тело: код %d", w.Code)
+	}
+	// пустая причина
+	w = assistDo(t, a, "POST", "/help/err", `{"sid":"s1","err":"  "}`, true)
+	if w.Code != 400 {
+		t.Fatalf("пустая причина: код %d", w.Code)
+	}
+	// неизвестный sid — молча игнорируется (200), в чужую сессию не пишем
+	w = assistDo(t, a, "POST", "/help/err", `{"sid":"нет","err":"x"}`, true)
+	if w.Code != 200 {
+		t.Fatalf("неизвестный sid: код %d", w.Code)
+	}
+	if hm.sess.lastErr != "" && strings.Contains(hm.sess.lastErr, "x") {
+		t.Fatal("ошибка неизвестного sid записалась")
 	}
 }

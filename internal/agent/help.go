@@ -533,7 +533,8 @@ func (h *helpManager) workerPoll(sid string) (capture bool, inputs []report.Inpu
 }
 
 // workerFrame stores the frame the worker captured; it goes out with the next
-// report.
+// report. A delivered frame also clears the last worker-side reason: the
+// problem is gone, the panel must not keep showing a stale error.
 func (h *helpManager) workerFrame(sid, screen string, w, hh int) {
 	h.mu.Lock()
 	defer h.mu.Unlock()
@@ -547,6 +548,44 @@ func (h *helpManager) workerFrame(sid, screen string, w, hh int) {
 	h.sess.frameW = w
 	h.sess.frameH = hh
 	h.sess.lastWorkerSeen = time.Now()
+	h.sess.lastErr, h.sess.lastErrAt = "", time.Time{}
+}
+
+// workerErrRepeat: how often the worker re-sends the SAME error text.
+const workerErrRepeat = 15 * time.Second
+
+// workerErrDue reports whether the worker should send msg to the service now:
+// a changed text goes out immediately, the same one at most every
+// workerErrRepeat (the service additionally rate-limits to one entry a
+// minute). Split out of the worker loop so it is testable off-Windows.
+func workerErrDue(lastText string, lastAt, now time.Time, msg string) bool {
+	if msg == "" {
+		return false
+	}
+	if msg != lastText {
+		return true
+	}
+	return now.Sub(lastAt) >= workerErrRepeat
+}
+
+// workerFail records a worker-side problem (capture or frame push) under the
+// session it belongs to, so the panel can name the reason frames are not
+// coming. Unknown or finished sessions are ignored — a stale worker must not
+// write into a newer one.
+func (h *helpManager) workerFail(sid, msg string) {
+	msg = strings.TrimSpace(msg)
+	if msg == "" {
+		return
+	}
+	if len(msg) > 300 {
+		msg = msg[:300]
+	}
+	h.mu.Lock()
+	defer h.mu.Unlock()
+	if h.sess == nil || h.sess.sid != sid || h.sess.end {
+		return
+	}
+	h.setErrLocked(msg)
 }
 
 // workerClipboard stores the clipboard text the worker read; it goes out with

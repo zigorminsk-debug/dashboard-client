@@ -297,6 +297,20 @@ func (a *Assist) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			a.help.workerFrame(f.Sid, f.Screen, f.W, f.H)
 		}
 		consoleJSON(w, 200, map[string]bool{"ok": true})
+	case "POST /help/err":
+		// the worker reports a capture/push problem — the panel shows it
+		var e struct {
+			Sid string `json:"sid"`
+			Err string `json:"err"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 4096)).Decode(&e); err != nil || e.Sid == "" || strings.TrimSpace(e.Err) == "" {
+			consoleJSON(w, 400, map[string]string{"error": "некорректная ошибка"})
+			return
+		}
+		if a.help != nil {
+			a.help.workerFail(e.Sid, e.Err)
+		}
+		consoleJSON(w, 200, map[string]bool{"ok": true})
 	case "POST /help/clipboard":
 		// the worker sends back the clipboard text it read
 		var c struct {
