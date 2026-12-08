@@ -1,4 +1,4 @@
-﻿# diag-server.ps1 — диагностика сервера NetMonitor (только чтение).
+﻿﻿# diag-server.ps1 — диагностика сервера NetMonitor (только чтение).
 # Запускается workflow diag-server на self-hosted runner машины сервера.
 # Отчёт: docs/diag-report.md в репозитории + локальная копия в RUNNER_TEMP.
 # Шаг всегда завершается успехом: любой сбой попадает В отчёт.
@@ -94,6 +94,15 @@ try {
         }
     } else {
         Add-Line ('data.json not found (' + $cands.Count + ' paths checked)')
+        try {
+            $profs = @()
+            Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { $profs += $_.Name }
+            Add-Line ('Profiles seen by the runner service: ' + ($profs -join ', '))
+            Add-Line 'NOTE: the runner service runs as NETWORK SERVICE which cannot read user profiles (ACL).'
+            Add-Line 'FIX: switch the runner service to log on as the NetMonitor user (services.msc -> actions.runner...SRV-NETMON -> Log On -> DESKTOP-RNCO16C\Igor), then restart the service.'
+        } catch {
+            Add-Line ('(profiles: ' + $_.Exception.Message + ')')
+        }
     }
 } catch {
     Add-Line ('API error: ' + $_.Exception.Message)
