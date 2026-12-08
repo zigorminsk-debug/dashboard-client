@@ -1,4 +1,4 @@
-﻿# diag-server.ps1 - diagnostics of the NetMonitor server (read only).
+# diag-server.ps1 - diagnostics of the NetMonitor server (read only).
 # Runs on the self-hosted runner of the server machine (workflow diag-server).
 # Reports via the GitHub Contents API (proven in run 1): docs/diag-report.md
 # and docs/diag-run.log. Both files are committed even on partial failures.
@@ -146,6 +146,45 @@ try {
 Add-Report '```'
 Add-Report ''
 Add-Trace 'api section done'
+
+# ---- RustDesk: the corporate package at Z:\!RustDesk! (read only) ----
+Add-Report '**RustDesk: Z:\!RustDesk!**'
+Add-Report ''
+Add-Report '```'
+try {
+    $roots = @()
+    try { $roots = @((Get-PSDrive -PSProvider FileSystem -ErrorAction Stop | ForEach-Object { $_.Root })) } catch { }
+    Add-Report ('drives: ' + ($roots -join ' '))
+} catch { Add-Report ('drives error: ' + $_.Exception.Message) }
+try {
+    $rd = 'Z:\!RustDesk!'
+    if (Test-Path -LiteralPath $rd) {
+        Add-Report ('exists: ' + $rd)
+        Get-ChildItem -LiteralPath $rd -Force -ErrorAction SilentlyContinue | ForEach-Object {
+            $v = ''
+            try { if (-not $_.PSIsContainer) { $v = (Get-Item -LiteralPath $_.FullName).VersionInfo.ProductVersion } } catch { }
+            $kind = '[dir]'
+            if (-not $_.PSIsContainer) { $kind = '     ' }
+            Add-Report ('  ' + $kind + ' ' + $_.Name + '  ' + $_.Length + '  ' + $v)
+        }
+        $cfgs = @(Get-ChildItem -LiteralPath $rd -Recurse -Depth 3 -Force -ErrorAction SilentlyContinue | Where-Object { -not $_.PSIsContainer -and ($_.Extension -eq '.toml' -or $_.Extension -eq '.cfg' -or $_.Extension -eq '.ini') } | Select-Object -First 15)
+        foreach ($f in $cfgs) {
+            Add-Report ('--- ' + $f.FullName + ' ---')
+            try {
+                $t = [IO.File]::ReadAllText($f.FullName)
+                $t = [regex]::Replace($t, "(?m)^(\s*(key|secret|password|token)\s*=\s*).*$", '$1''<redacted>''')
+                if ($t.Length -gt 4000) { $t = $t.Substring(0, 4000) + '...[cut]' }
+                Add-Report $t
+            } catch { Add-Report ('read error: ' + $_.Exception.Message) }
+        }
+        if (-not $cfgs.Count) { Add-Report 'no .toml/.cfg/.ini found' }
+    } else {
+        Add-Report ('NOT accessible from runner: ' + $rd)
+    }
+} catch { Add-Report ('rustdesk error: ' + $_.Exception.Message) }
+Add-Report '```'
+Add-Report ''
+Add-Trace 'rustdesk section done'
 
 # ---- publish: log first (always), then the report ----
 $stamp = 'run at ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '; trace:'
