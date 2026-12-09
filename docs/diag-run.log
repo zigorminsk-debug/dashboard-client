@@ -3,8 +3,5 @@ system section done
 candidates: 3
 state fetched
 api section done
+ci log section done
 rustdesk section done
-PUT docs/diag-run.log: OK
-PUT docs/diag-report.md: OK
-script finished
-(report also committed above)
