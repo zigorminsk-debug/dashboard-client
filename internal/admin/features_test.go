@@ -1203,6 +1203,10 @@ func TestRustdeskInstallCommand(t *testing.T) {
 		`class="rd-srv"`,
 		`class="rd-key"`,
 		`rd-save`,
+		// заявка «позвать администратора»: RustDesk ID рядом с телефоном,
+		// клик подключает администратора к клиенту (1.0.99)
+		`callRustDeskId`,
+		`rustdesk://${esc(a.callRustDeskId)}`,
 	} {
 		if !strings.Contains(string(js), want) {
 			t.Fatalf("app.js: нет %q", want)

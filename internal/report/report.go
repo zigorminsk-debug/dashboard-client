@@ -1230,6 +1230,9 @@ type AssistCall struct {
 	ShotH     int       `json:"shotH,omitempty"`
 	Nonce     string    `json:"nonce"`
 	SessionID uint32    `json:"sessionId,omitempty"` // interactive session that sent the call
+	// RustDeskID: ID этого компьютера — вставляется в заявку, чтобы
+	// администратор подключился к клиенту кликом (1.0.99, «позвать администратора»)
+	RustDeskID string `json:"rustdeskId,omitempty"`
 }
 
 // HelpReport is the agent→server half of a remote support session

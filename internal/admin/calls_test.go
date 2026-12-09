@@ -22,7 +22,7 @@ func TestAssistCalls(t *testing.T) {
 	a.agents = map[string]*AgentRec{"a1": rec}
 	shot := "AAECAw" // не JPEG: тревога будет, снимка не будет
 	calls := []report.AssistCall{
-		{Time: now, User: "DOMINA\tiv", Phone: "291234567", Text: "Не печатает принтер\nи не открывается 1С", Nonce: strings.Repeat("a", 16)},
+		{Time: now, User: "DOMINA\tiv", Phone: "291234567", RustDeskID: "123456789", Text: "Не печатает принтер\nи не открывается 1С", Nonce: strings.Repeat("a", 16)},
 		{Time: now, Text: "второй без пользователя", Nonce: strings.Repeat("b", 16)},
 		{Time: now, Text: "с плохим снимком", Nonce: strings.Repeat("c", 16), Shot: shot},
 		{Time: now, Text: "плохой nonce не пройдёт", Nonce: "zzz"},
@@ -56,6 +56,9 @@ func TestAssistCalls(t *testing.T) {
 	}
 	if first.CallPhone != "+375 29 123-45-67" {
 		t.Errorf("телефон заявки: %q, want +375 29 123-45-67", first.CallPhone)
+	}
+	if first.CallRustDeskID != "123456789" {
+		t.Errorf("RustDesk ID заявки: %q, want 123456789", first.CallRustDeskID)
 	}
 	if first.IncidentID == "" || a.findIncident(first.IncidentID) == nil {
 		t.Errorf("инцидент не открыт: %q", first.IncidentID)

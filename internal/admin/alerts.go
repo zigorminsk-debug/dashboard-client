@@ -49,6 +49,9 @@ type Alert struct {
 	CallNonce   string `json:"callNonce,omitempty"`
 	CallShot    bool   `json:"callShot,omitempty"`
 	CallPhone   string `json:"callPhone,omitempty"`
+	// CallRustDeskID: RustDesk ID из заявки (1.0.99) — администратор
+	// нажимает на ID в сообщении и сразу подключается к клиенту.
+	CallRustDeskID string `json:"callRustDeskId,omitempty"`
 	// Escalation (oncall.go): the level reached and the personal chats that
 	// got messages (they also get «взял в работу» and the recovery).
 	Esc      int      `json:"esc,omitempty"`
@@ -284,6 +287,10 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 		text := fmt.Sprintf("%s <b>%s</b>\n%s", icon, html.EscapeString(al.Title), html.EscapeString(al.Message))
 		if call && al.CallPhone != "" {
 			text += "\n📞 Телефон пользователя: " + html.EscapeString(al.CallPhone)
+			if al.CallRustDeskID != "" {
+				// рядом с телефоном — ID RustDesk: клик подключает к клиенту
+				text += " · 🔗 rustdesk://" + al.CallRustDeskID
+			}
 		}
 		if c := a.findClient(al.ClientID); c != nil {
 			for _, ct := range c.Contacts {

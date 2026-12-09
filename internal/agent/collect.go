@@ -68,6 +68,18 @@ func (c *Collector) ForceHeavy() {
 	c.mu.Unlock()
 }
 
+// RustDeskID: ID из последнего тяжёлого сбора ("" — ещё не собран). Нужен
+// заявке «Позвать администратора» (assist.go): администратор подключается
+// к клиенту кликом по ID (1.0.99).
+func (c *Collector) RustDeskID() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.heavy == nil {
+		return ""
+	}
+	return c.heavy.RustDeskID
+}
+
 // NewCollector starts the CPU sampler.
 func NewCollector(stop <-chan struct{}) *Collector {
 	c := &Collector{}

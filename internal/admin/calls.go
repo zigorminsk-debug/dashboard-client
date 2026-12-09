@@ -58,6 +58,16 @@ func (a *App) assistCallsLocked(rec *AgentRec, calls []report.AssistCall, now ti
 		}
 		user := trimRunes(sanitizeCallLine(c.User), 100)
 		phone := report.NormalizePhone(sanitizeCallLine(c.Phone)) // агент уже нормализовал — это второй рубеж
+		// RustDesk ID из заявки: только цифры, до 16 знаков (ссылка rustdesk://)
+		rd := strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, c.RustDeskID)
+		if len(rd) > 16 {
+			rd = rd[:16]
+		}
 		text := sanitizeCallTextServer(c.Text)
 		if text == "" && c.Shot == "" {
 			continue // пустую заявку не показываем (повторный nonce не занимает)
@@ -91,6 +101,7 @@ func (a *App) assistCallsLocked(rec *AgentRec, calls []report.AssistCall, now ti
 		for _, al := range a.alerts {
 			if al.Key == key2 {
 				al.CallUser, al.CallNonce, al.CallShot, al.CallPhone = user, nonce, shot != "", phone
+				al.CallRustDeskID = rd
 				al.CallSession = c.SessionID
 				break
 			}
@@ -238,6 +249,9 @@ func (a *App) callRemindLocked(now time.Time) {
 		}
 		if al.CallPhone != "" {
 			s += "\n📞 Телефон пользователя: " + html.EscapeString(al.CallPhone)
+			if al.CallRustDeskID != "" {
+				s += " · 🔗 rustdesk://" + al.CallRustDeskID
+			}
 		}
 		go a.sendTelegram(s, nil, false)
 	}
