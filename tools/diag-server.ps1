@@ -147,43 +147,158 @@ Add-Report '```'
 Add-Report ''
 Add-Trace 'api section done'
 
-# ---- CI: лог упавшей сборки ветки агента (gh api, часы раннера) ----
-Add-Report '**Failed CI log: arena/888e5a8e-dashboard-client**'
-Add-Report ''
-Add-Report '```'
-try {
-    $tok = $env:GH_TOKEN
-    $h = @{}
-    if ($tok) { $h['Authorization'] = 'Bearer ' + $tok }
-    $h['Accept'] = 'application/vnd.github+json'
-    $h['User-Agent'] = 'netmonitor-diag'
-    $base = 'https://api.github.com/repos/zigorminsk-debug/dashboard-client'
-    $runs = Invoke-RestMethod -Uri ($base + '/actions/runs?branch=arena%2F888e5a8e-dashboard-client&status=failure&per_page=4') -Headers $h
-    foreach ($run in @($runs.workflow_runs)) {
-        Add-Report ('run ' + $run.id + '  ' + $run.name + '  ' + $run.head_sha.Substring(0, [Math]::Min(7, $run.head_sha.Length)) + '  ' + $run.created_at)
-        try {
-            $jobs = Invoke-RestMethod -Uri ($base + '/actions/runs/' + $run.id + '/jobs') -Headers $h
-            foreach ($job in @($jobs.jobs)) {
-                if ($job.conclusion -ne 'failure') { continue }
-                Add-Report ('--- failed job: ' + $job.name + ' ---')
-                try {
-                    $lw = Invoke-WebRequest -Uri ($base + '/actions/jobs/' + $job.id + '/logs') -Headers $h -UseBasicParsing -MaximumRedirection 5
-                    $lines = ([string]$lw.Content) -split "`r?`n"
-                    Add-Report ('log lines: ' + $lines.Count)
-                    $errs = @($lines | Where-Object { $_ -match '(?i)error|exception|failed|ISCC|Undeclared|exit code' } | Select-Object -Last 40)
-                    $tail = @($lines | Select-Object -Skip ([Math]::Max(0, $lines.Count - 30)))
-                    foreach ($l in @($errs) + @('--- tail ---') + @($tail)) {
-                        if ($l.Length -gt 500) { $l = $l.Substring(0, 500) + '...' }
-                        Add-Report $l
-                    }
-                } catch { Add-Report ('log fetch error: ' + $_.Exception.Message) }
-            }
-        } catch { Add-Report ('jobs error: ' + $_.Exception.Message) }
+# ---- RustDesk install: why msiexec returns 1603 (read only) ----
+# The failing install runs on an AGENT machine; the log lives in
+# C:\Windows\SystemTemp\rustdesk-install.log there. Read it locally (if the
+# target is this machine) and via admin$ UNC for recently-online agents.
+function Get-LogLines([string]$path) {
+    $buf = $null
+    $len = [int64]0
+    $fs = $null
+    try {
+        $fs = [System.IO.File]::Open($path, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Read, [System.IO.FileShare]::ReadWrite)
+        $len = $fs.Length
+        $take = [int64]131072
+        if ($len -lt $take) { $take = $len }
+        if ($take -gt 0) {
+            $fs.Seek($len - $take, [System.IO.SeekOrigin]::Begin) | Out-Null
+            $buf = New-Object byte[] ([int]$take)
+            $fs.Read($buf, 0, [int]$take) | Out-Null
+        }
+    } finally {
+        if ($fs) { $fs.Close() }
     }
-} catch { Add-Report ('ci section error: ' + $_.Exception.Message) }
+    if (-not $buf) { return ,@() }
+    # msiexec log encoding: ANSI or UTF-16LE depending on the system
+    $s = [System.Text.Encoding]::Default.GetString($buf)
+    if ($s.IndexOf([char]0) -ge 0) { $s = [System.Text.Encoding]::Unicode.GetString($buf) }
+    $lines = @($s -split "`r?`n")
+    if ($take -lt $len -and $lines.Count -gt 0) { $lines = @($lines | Select-Object -Skip 1) }
+    return ,$lines
+}
+
+function Add-LogTail([string]$label, [string]$path) {
+    Add-Report ('--- ' + $label + ' ---')
+    if (-not (Test-Path -LiteralPath $path)) {
+        Add-Report ('  not found: ' + $path)
+        return
+    }
+    try {
+        $fi = Get-Item -LiteralPath $path
+        Add-Report ('  path: ' + $path)
+        Add-Report ('  size: ' + $fi.Length + '  mtime: ' + $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
+        $lines = @(Get-LogLines $path | Where-Object { $_ -and $_.Trim() -ne '' })
+        $tail = @($lines | Select-Object -Last 60)
+        Add-Report '  --- tail (last 60 lines) ---'
+        foreach ($l in $tail) {
+            if ($l.Length -gt 400) { $l = $l.Substring(0, 400) + '...' }
+            Add-Report ('  ' + $l)
+        }
+        $hits = @($lines | Where-Object { $_ -match '(?i)return value 3|actual error|not a valid|another installation|installation failed|1603|1618|1639' } | Select-Object -Last 12)
+        if ($hits.Count -gt 0) {
+            Add-Report '  --- error hits ---'
+            foreach ($l in $hits) {
+                if ($l.Length -gt 400) { $l = $l.Substring(0, 400) + '...' }
+                Add-Report ('  ' + $l)
+            }
+        }
+    } catch {
+        Add-Report ('  read error: ' + $_.Exception.Message)
+    }
+}
+
+function Add-MsiInfo([string]$label, [string]$path) {
+    if (-not (Test-Path -LiteralPath $path)) {
+        Add-Report ($label + ' msi: not found')
+        return
+    }
+    try {
+        $fi = Get-Item -LiteralPath $path
+        Add-Report ($label + ' msi size=' + $fi.Length + ' mtime=' + $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') + ' path=' + $path)
+        $inst = New-Object -ComObject WindowsInstaller.Installer
+        $db = $inst.OpenDatabase($path, 0)
+        foreach ($prop in @('ProductName', 'ProductVersion', 'Manufacturer')) {
+            $view = $db.OpenView("SELECT Value FROM Property WHERE Property = '" + $prop + "'")
+            $view.Execute($null)
+            $rec = $view.Fetch()
+            if ($rec) { Add-Report ('  ' + $prop + ' = ' + $rec.StringData(1)) }
+        }
+    } catch {
+        Add-Report ('  msi info error: ' + $_.Exception.Message)
+    }
+}
+
+function Add-InstalledRustDesk([string]$label, [string]$base) {
+    $found = $false
+    foreach ($r in @($base, $base + '\WOW6432Node')) {
+        try {
+            $items = @(Get-ItemProperty -Path ($r + '\Microsoft\Windows\CurrentVersion\Uninstall\*') -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*RustDesk*' })
+        } catch { $items = @() }
+        foreach ($it in $items) {
+            $found = $true
+            Add-Report ($label + ': ' + $it.DisplayName + '  v=' + $it.DisplayVersion + '  ' + $it.UninstallString)
+        }
+    }
+    if (-not $found) { Add-Report ($label + ': RustDesk not installed (or registry unreachable)') }
+}
+
+Add-Report '**RustDesk install: msiexec log and state**'
+Add-Report ''
+Add-Report '```'
+# what the server sends as the download link (empty = official default)
+try {
+    if ($dj) {
+        $u = ''
+        try { $u = $dj.settings.rustdeskMsiUrl } catch { }
+        if ($u) { Add-Report ('settings.rustdeskMsiUrl = ' + $u) } else { Add-Report 'settings.rustdeskMsiUrl = (empty -> official default URL)' }
+        $srv = ''
+        try { $srv = $dj.settings.rustdeskServer } catch { }
+        Add-Report ('settings.rustdeskServer = ' + $srv)
+    } else {
+        Add-Report 'data.json not loaded - settings unknown'
+    }
+} catch { Add-Report ('settings error: ' + $_.Exception.Message) }
+# this machine (the runner host): service, process, installed product, logs
+try {
+    $svc = Get-Service -Name RustDesk -ErrorAction SilentlyContinue
+    if ($svc) { Add-Report ('LOCAL service RustDesk = ' + $svc.Status + '  start=' + $svc.StartType) } else { Add-Report 'LOCAL service RustDesk: not found' }
+} catch { Add-Report ('LOCAL service error: ' + $_.Exception.Message) }
+try {
+    $rp = @(Get-Process -Name rustdesk -ErrorAction SilentlyContinue)
+    if ($rp.Count) { foreach ($p in $rp) { Add-Report ('LOCAL process rustdesk PID ' + $p.Id) } } else { Add-Report 'LOCAL process rustdesk: none' }
+} catch { }
+Add-InstalledRustDesk 'LOCAL installed' 'HKLM:\SOFTWARE'
+$sysTemp = Join-Path $env:SystemRoot 'SystemTemp'
+Add-LogTail 'LOCAL log' (Join-Path $sysTemp 'rustdesk-install.log')
+Add-MsiInfo 'LOCAL' (Join-Path $sysTemp 'rustdesk-install.msi')
+# probe agents seen in the last 30 minutes (the install target is among them)
+$rdHosts = @()
+try {
+    foreach ($ag in @($st.agents)) {
+        if ($ag.source -eq 'zabbix') { continue }
+        if (-not $ag.hostname) { continue }
+        if ($rdHosts.Count -ge 8) { break }
+        $keep = $false
+        try { if ($ag.online) { $keep = $true } } catch { }
+        if (-not $keep) {
+            try {
+                $dt = [datetime]::Parse($ag.lastSeen, $null, [System.Globalization.DateTimeStyles]::RoundtripKind)
+                if (((Get-Date) - $dt).TotalMinutes -lt 30) { $keep = $true }
+            } catch { }
+        }
+        if ($keep -and ($rdHosts -notcontains $ag.hostname)) { $rdHosts += $ag.hostname }
+    }
+} catch { }
+if ($rdHosts.Count) { Add-Report ('agents to probe: ' + ($rdHosts -join ', ')) } else { Add-Report 'agents to probe: (none recently online)' }
+foreach ($h in $rdHosts) {
+    $unc = '\\' + $h + '\admin$\SystemTemp'
+    Add-InstalledRustDesk ('installed ' + $h) ('\\' + $h + '\SOFTWARE')
+    Add-LogTail ('log ' + $h) (Join-Path $unc 'rustdesk-install.log')
+    Add-MsiInfo ('msi ' + $h) (Join-Path $unc 'rustdesk-install.msi')
+}
 Add-Report '```'
 Add-Report ''
-Add-Trace 'ci log section done'
+Add-Trace 'rustdesk install section done'
 
 # ---- RustDesk: the corporate package at Z:\!RustDesk! (read only) ----
 Add-Report '**RustDesk: Z:\!RustDesk!**'
