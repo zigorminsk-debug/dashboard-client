@@ -795,6 +795,18 @@ views.client = {
     bindAlerts('#cl-live');
     bindAgentRows('#cl-live');
     const rk = $('#regen-key'); if (rk) rk.onclick = async () => { if (await confirmBox('Создать новый ключ? Уже установленные агенты этого клиента перестанут подключаться, пока не получат новый ключ.', 'Создать')) { await act(() => api('POST', `clients/${c.id}/regenkey`), 'Ключ обновлён'); this.refresh(true); } };
+    // RustDesk в блоке «Установка агента» (1.0.92+): IP и ключ пишутся в те же
+    // Настройки → «Подключение агентов», что и поля формы настроек
+    $$('.rd-save').forEach(b => b.onclick = async () => {
+      if (typeof canEditServer === 'function' && !canEditServer()) { toast('Нет прав менять настройки сервера', 'err'); return; }
+      const card = b.closest('.card');
+      const srv = (card.querySelector('.rd-srv') || { value: '' }).value.trim();
+      const rkey = (card.querySelector('.rd-key') || { value: '' }).value.trim();
+      const s = Object.assign({}, S.st?.settings || {}, { rustdeskServer: srv, rustdeskKey: rkey });
+      const r = await act(() => api('POST', 'settings', s), 'Настройки RustDesk сохранены');
+      if (r && r.message) toast(r.message);
+      if (S.st) S.st.settings = s;
+    });
   }
 };
 
@@ -1279,6 +1291,8 @@ function installGuide(key, clientName, clientId) {
         <div class="small muted">Выберите адрес, который <b>виден с сервера клиента</b>: IP в той же VPN, что и сервер клиента, или белый IP/DNS-имя.</div></div>
       <div>Ключ ${clientId ? 'клиента' : 'общий'}</div><div><span class="copy mono" data-copy="${esc(key)}">${esc(key)}</span> ${clientId ? '<button class="btn sm" id="regen-key">Новый ключ</button>' : ''}</div>
       ${fp ? `<div>Отпечаток TLS</div><div class="mono small copy" data-copy="${esc(fp)}">${esc(fp.slice(0, 32))}…</div>` : ''}
+      <div>RustDesk сервер</div><div><input class="rd-srv" style="max-width:340px" value="${esc(S.st?.settings?.rustdeskServer || '')}" placeholder="IP или домен корпоративного сервера (напр. 26.1.2.3)"> <span class="small muted">удалённый доступ для администратора — общий для всех клиентов</span></div>
+      <div>RustDesk ключ</div><div class="row"><input class="rd-key" style="max-width:440px" value="${esc(S.st?.settings?.rustdeskKey || '')}" placeholder="public key сервера RustDesk"> <button class="btn sm primary rd-save">Сохранить</button> <span class="small muted">ставится с установкой RustDesk (опция установщика или кнопка «⬇ Установить RustDesk»)</span></div>
     </div>
     <div class="ig-cmds">${installCmds(key, srv)}</div>
   </div>`;
