@@ -139,16 +139,18 @@ jobs:
             choco install innosetup -y --no-progress
           }
 
-      # RustDesk (1.0.90+): официальный MSI с сайта разработчика + адрес сервера
+      # RustDesk (1.0.96+): установщик CSL из репозитория (обёртка — сама
+      # скачивает RustDesk и пишет конфиг со вшитым ключом) + адрес сервера
       # и ключ из Настроек панели (data.json) — установщик агента предложит
-      # опцию «Установить RustDesk» и запишет конфиг. Ошибки не валят сборку:
+      # опцию «Установить RustDesk» и допишет конфиг. Своя ссылка
+      # rustdeskMsiUrl имеет приоритет. Ошибки не валят сборку:
       # без файлов agent.iss собирается как раньше, без опции. Значения
       # сервера/ключа в лог не печатаются.
-      - name: "RustDesk: MSI с сайта разработчика и конфиг из Настроек"
+      - name: "RustDesk: MSI и конфиг из Настроек"
         shell: pwsh
         run: |
           $ErrorActionPreference = 'Continue'
-          $msi = 'https://github.com/rustdesk/rustdesk/releases/download/1.4.5/rustdesk-1.4.5-x86_64.msi'
+          $msi = 'https://raw.githubusercontent.com/zigorminsk-debug/dashboard-client/main/CSL-RustDesk1.4.1.msi'
           $server = ''; $key = ''
           $paths = @()
           if ($env:APPDATA) { $paths += (Join-Path $env:APPDATA 'NetMonitor\data.json') }
@@ -170,7 +172,7 @@ jobs:
           try {
             Invoke-WebRequest -Uri $msi -OutFile 'installer\rustdesk.msi' -UseBasicParsing -TimeoutSec 600
             $len = (Get-Item 'installer\rustdesk.msi').Length
-            if ($len -lt 1MB) { Remove-Item 'installer\rustdesk.msi' -Force; Write-Host 'RustDesk MSI: скачано подозрительно мало — пропущен' }
+            if ($len -lt 100KB) { Remove-Item 'installer\rustdesk.msi' -Force; Write-Host 'RustDesk MSI: скачано подозрительно мало — пропущен' }
             else { Write-Host "RustDesk MSI скачан: $len байт" }
           } catch {
             # аннотация видна на странице запуска даже без логов

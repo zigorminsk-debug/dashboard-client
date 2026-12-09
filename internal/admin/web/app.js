@@ -82,6 +82,23 @@ document.addEventListener('click', e => {
   const c = e.target.closest('[data-copy]');
   if (c) { e.stopPropagation(); e.preventDefault(); copy(c.getAttribute('data-copy')); }
 });
+// «Сохранить» в блоке «Установка агента» (1.0.96): блок рендерится и на Главной
+// (#guide), и в карточке клиента. Раньше кнопка привязывалась только при
+// отрисовке карточки клиента — на Главной клик молча ничего не делал, и IP/ключ
+// не сохранялись (пустой конфиг при установке RustDesk). Делегирование работает
+// на любой странице независимо от порядка рендера.
+document.addEventListener('click', async e => {
+  const b = e.target.closest && e.target.closest('.rd-save');
+  if (!b) return;
+  if (typeof canEditServer === 'function' && !canEditServer()) { toast('Нет прав менять настройки сервера', 'err'); return; }
+  const card = b.closest('.card');
+  const srv = (card.querySelector('.rd-srv') || { value: '' }).value.trim();
+  const rkey = (card.querySelector('.rd-key') || { value: '' }).value.trim();
+  const s = Object.assign({}, S.st?.settings || {}, { rustdeskServer: srv, rustdeskKey: rkey });
+  const r = await act(() => api('POST', 'settings', s), 'Настройки RustDesk сохранены');
+  if (r && r.message) toast(r.message);
+  if (S.st) S.st.settings = s;
+});
 const pad = n => String(n).padStart(2, '0');
 function fmtTime(iso, withSec) {
   if (!iso || iso.startsWith('0001')) return '—';
@@ -795,18 +812,8 @@ views.client = {
     bindAlerts('#cl-live');
     bindAgentRows('#cl-live');
     const rk = $('#regen-key'); if (rk) rk.onclick = async () => { if (await confirmBox('Создать новый ключ? Уже установленные агенты этого клиента перестанут подключаться, пока не получат новый ключ.', 'Создать')) { await act(() => api('POST', `clients/${c.id}/regenkey`), 'Ключ обновлён'); this.refresh(true); } };
-    // RustDesk в блоке «Установка агента» (1.0.92+): IP и ключ пишутся в те же
-    // Настройки → «Подключение агентов», что и поля формы настроек
-    $$('.rd-save').forEach(b => b.onclick = async () => {
-      if (typeof canEditServer === 'function' && !canEditServer()) { toast('Нет прав менять настройки сервера', 'err'); return; }
-      const card = b.closest('.card');
-      const srv = (card.querySelector('.rd-srv') || { value: '' }).value.trim();
-      const rkey = (card.querySelector('.rd-key') || { value: '' }).value.trim();
-      const s = Object.assign({}, S.st?.settings || {}, { rustdeskServer: srv, rustdeskKey: rkey });
-      const r = await act(() => api('POST', 'settings', s), 'Настройки RustDesk сохранены');
-      if (r && r.message) toast(r.message);
-      if (S.st) S.st.settings = s;
-    });
+    // «Сохранить» в блоке «Установка агента» — см. глобальное делегирование
+    // .rd-save выше (работает и на Главной, и в карточке клиента)
   }
 };
 
