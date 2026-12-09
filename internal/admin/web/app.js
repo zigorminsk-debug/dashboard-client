@@ -782,7 +782,16 @@ views.client = {
     } else {
       html += `<div class="card">${eventsTable(events || [])}</div>`;
     }
+    // Поля RustDesk («Установка агента»): перерисовка вкладки не должна
+    // затирать текст, введённый, но ещё не сохранённый (1.0.100) — значение
+    // до перерисовки возвращается, если оно отличается от того, что пришло
+    // из Настроек.
+    const rdBefore = [$('#cl-live .rd-srv'), $('#cl-live .rd-key')];
+    const rdVal = rdBefore.map(el => (el ? el.value : null));
     setHTML($('#cl-live'), html);
+    [$('#cl-live .rd-srv'), $('#cl-live .rd-key')].forEach((el, i) => {
+      if (el && rdBefore[i] && el.value !== rdVal[i]) el.value = rdVal[i];
+    });
     const ca = $('#cl-alerts'); // the problems come first, above the contacts and the notes (1.0.43)
     if (ca) { setHTML(ca, al.slice().sort(alSort).map(x => alertHTML(x)).join('')); bindAlerts('#cl-alerts'); }
     $$('#cl-live [data-relay-on]').forEach(b => b.onclick = () => act(() => api('POST', `agents/${b.dataset.relayOn}/relay`, { port: RELAY_PORT }), 'Агент станет главным со следующим отчётом (около минуты)').then(() => poll()));
@@ -4542,7 +4551,13 @@ async function poll() {
       return;
     }
     renderShell();
-    if (!S.editing && S.view && views[S.view].refresh && S.view !== 'events' && S.view !== 'incidents' && $('#modal').classList.contains('hidden')) {
+    // Не перерисовываем страницу, пока в её полях вводят текст (1.0.100):
+    // раньше live-refresh каждые 3 с затирал вставленный/набранный текст в
+    // полях «RustDesk сервер/ключ» блока «Установка агента» — данные
+    // «не вставлялись», а «Сохранить» уходил с пустыми полями.
+    const ae = document.activeElement;
+    const typing = !!ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable);
+    if (!S.editing && !typing && S.view && views[S.view].refresh && S.view !== 'events' && S.view !== 'incidents' && $('#modal').classList.contains('hidden')) {
       const g = S.gen;
       await refreshKeep(views[S.view]);
       if (g !== S.gen) return;

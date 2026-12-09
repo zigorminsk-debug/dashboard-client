@@ -193,12 +193,15 @@ func tempDirs() []string {
 // сервера и установить молча (1.0.90, кнопка «⬇ Установить RustDesk»).
 // Коды msiexec 0 и 3010 (нужна перезагрузка) — успех; после установки
 // принудительно обновляются тяжёлые данные, ID появится в «Системе».
-// rustdeskDefaultURL: установщик CSL (1.0.96) — обёртка из репозитория проекта:
-// сама скачивает RustDesk 1.4.1 и пишет RustDesk.toml со вшитым ключом сервера,
-// поэтому конфиг применяется, даже если IP/ключ не были сохранены в панели.
-// Своя ссылка в Настройках (rustdeskMsiUrl) по-прежнему имеет приоритет;
-// официальный MSI разработчика: github.com/rustdesk/rustdesk/releases (1.4.5).
-const rustdeskDefaultURL = "https://raw.githubusercontent.com/zigorminsk-debug/dashboard-client/main/CSL-RustDesk1.4.1.msi"
+// rustdeskDefaultURL: официальный MSI разработчика (1.0.100) —
+// github.com/rustdesk/rustdesk/releases: самодостаточный установщик, ставит
+// службу RustDesk без дополнительных докачек. Раньше по умолчанию шла
+// обёртка CSL (1.0.96, 0.2 МБ): сама докачивала RustDesk и писала конфиг с
+// UTF-8 BOM (служба падала), а служба после её установки могла не появиться
+// вовсе («Служба RustDesk ?» в журнале). Своя ссылка в Настройках
+// (rustdeskMsiUrl) по-прежнему имеет приоритет; адрес сервера и ключ из
+// Настроек пишутся в конфиг после установки (mergeRustDeskConfig).
+const rustdeskDefaultURL = "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.msi"
 
 func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 	if strings.TrimSpace(url) == "" {
