@@ -179,12 +179,14 @@ function Get-LogLines([string]$path) {
 
 function Add-LogTail([string]$label, [string]$path) {
     Add-Report ('--- ' + $label + ' ---')
-    if (-not (Test-Path -LiteralPath $path)) {
-        Add-Report ('  not found: ' + $path)
+    # Get-Item with -ErrorAction Stop distinguishes "access denied" from
+    # "no such file" - Test-Path collapses both to $false
+    $fi = $null
+    try { $fi = Get-Item -LiteralPath $path -ErrorAction Stop } catch {
+        Add-Report ('  unavailable: ' + $_.Exception.Message)
         return
     }
     try {
-        $fi = Get-Item -LiteralPath $path
         Add-Report ('  path: ' + $path)
         Add-Report ('  size: ' + $fi.Length + '  mtime: ' + $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss'))
         $lines = @(Get-LogLines $path | Where-Object { $_ -and $_.Trim() -ne '' })
@@ -208,12 +210,12 @@ function Add-LogTail([string]$label, [string]$path) {
 }
 
 function Add-MsiInfo([string]$label, [string]$path) {
-    if (-not (Test-Path -LiteralPath $path)) {
-        Add-Report ($label + ' msi: not found')
+    $fi = $null
+    try { $fi = Get-Item -LiteralPath $path -ErrorAction Stop } catch {
+        Add-Report ($label + ' msi: unavailable - ' + $_.Exception.Message)
         return
     }
     try {
-        $fi = Get-Item -LiteralPath $path
         Add-Report ($label + ' msi size=' + $fi.Length + ' mtime=' + $fi.LastWriteTime.ToString('yyyy-MM-dd HH:mm:ss') + ' path=' + $path)
         $inst = New-Object -ComObject WindowsInstaller.Installer
         $db = $inst.OpenDatabase($path, 0)
@@ -230,16 +232,23 @@ function Add-MsiInfo([string]$label, [string]$path) {
 
 function Add-InstalledRustDesk([string]$label, [string]$base) {
     $found = $false
+    $err = ''
     foreach ($r in @($base, $base + '\WOW6432Node')) {
+        $items = @()
         try {
-            $items = @(Get-ItemProperty -Path ($r + '\Microsoft\Windows\CurrentVersion\Uninstall\*') -ErrorAction SilentlyContinue | Where-Object { $_.DisplayName -like '*RustDesk*' })
-        } catch { $items = @() }
+            $items = @(Get-ItemProperty -Path ($r + '\Microsoft\Windows\CurrentVersion\Uninstall\*') -ErrorAction Stop | Where-Object { $_.DisplayName -like '*RustDesk*' })
+        } catch {
+            if (-not $err) { $err = $_.Exception.Message }
+            continue
+        }
         foreach ($it in $items) {
             $found = $true
             Add-Report ($label + ': ' + $it.DisplayName + '  v=' + $it.DisplayVersion + '  ' + $it.UninstallString)
         }
     }
-    if (-not $found) { Add-Report ($label + ': RustDesk not installed (or registry unreachable)') }
+    if ($found) { return }
+    if ($err) { Add-Report ($label + ': registry error: ' + $err) }
+    else { Add-Report ($label + ': RustDesk not installed') }
 }
 
 Add-Report '**RustDesk install: msiexec log and state**'
@@ -272,32 +281,60 @@ $sysTemp = Join-Path $env:SystemRoot 'SystemTemp'
 Add-LogTail 'LOCAL log' (Join-Path $sysTemp 'rustdesk-install.log')
 Add-MsiInfo 'LOCAL' (Join-Path $sysTemp 'rustdesk-install.msi')
 # find the install target in the server-side command logs (precise), then
-# probe only those hosts over UNC
+# probe only those hosts over UNC. NOTE: GET /api/agents/{id} wraps the
+# record under "agent": $det.agent.commands and $det.agent.report.*.
 $rdHosts = @()
 $foundCmds = 0
+$printedCmds = 0
+$scanned = 0
+$failN = 0
+$failMsg = ''
+$withID = @()
 try {
     foreach ($ag in @($st.agents)) {
         if ($ag.source) { continue }        # hardware / zabbix pseudo-agents
         if (-not $ag.version) { continue }
-        if ($foundCmds -ge 12) { break }
         $det = $null
         try {
             $det = Invoke-RestMethod -Uri ($base + '/api/agents/' + [uri]::EscapeDataString([string]$ag.id)) -WebSession $sess -ErrorAction Stop
-        } catch { continue }
-        foreach ($c in @($det.commands)) {
-            if ($c.action -ne 'rustdesk-install') { continue }
-            $created = ''
-            try { $created = ([datetime]$c.created).ToString('yyyy-MM-dd HH:mm:ss') } catch { $created = [string]$c.created }
+            $scanned++
+        } catch {
+            $failN++
+            $failMsg = $_.Exception.Message
+            continue
+        }
+        $rid = ''
+        try { $rid = [string]$det.agent.report.rustdeskId } catch { }
+        if ($rid) { $withID += ($ag.hostname + '=' + $rid) }
+        $evs = @()
+        try { foreach ($c in @($det.agent.commands)) { if ($c -and $c.action -eq 'rustdesk-install') { $evs += ,$c } } } catch { }
+        try { foreach ($c in @($det.agent.report.commandResults)) { if ($c -and $c.action -eq 'rustdesk-install') { $evs += ,$c } } } catch { }
+        if (-not $evs.Count) { continue }
+        if ($ag.hostname -and ($rdHosts -notcontains $ag.hostname)) { $rdHosts += $ag.hostname }
+        foreach ($c in $evs) {
+            $foundCmds++
+            if ($printedCmds -ge 12) { continue }
+            $printedCmds++
+            $src = 'cmdlog'
+            if (-not $c.PSObject.Properties['created']) { $src = 'report' }
+            $created = '?'
+            try { $created = ([datetime]$c.created).ToString('yyyy-MM-dd HH:mm:ss') } catch {
+                try { $created = ([datetime]$c.time).ToString('yyyy-MM-dd HH:mm:ss') } catch { }
+            }
+            $stt = ''
+            try { $stt = [string]$c.status } catch { }
+            $okv = ''
+            try { $okv = [string]$c.ok } catch { }
             $outp = ''
             try { $outp = [string]$c.output } catch { }
             if ($outp.Length -gt 1500) { $outp = $outp.Substring(0, 1500) + '...[cut]' }
-            Add-Report ('command ' + $ag.hostname + '  ' + $created + '  status=' + $c.status + '  ok=' + $c.ok)
+            Add-Report ('command[' + $src + '] ' + $ag.hostname + '  ' + $created + '  status=' + $stt + '  ok=' + $okv)
             foreach ($ol in ($outp -split "`r?`n")) { Add-Report ('    ' + $ol) }
-            $foundCmds++
-            if ($ag.hostname -and ($rdHosts -notcontains $ag.hostname)) { $rdHosts += $ag.hostname }
         }
     }
-    if (-not $foundCmds) { Add-Report 'rustdesk-install commands: none found in agent command logs' }
+    Add-Report ('agents scanned: ' + $scanned + ', detail fetch failures: ' + $failN + $(if ($failMsg) { '; last error: ' + $failMsg } else { '' }))
+    Add-Report ('rustdesk-install entries found: ' + $foundCmds)
+    if ($withID.Count) { Add-Report ('agents with rustdeskId: ' + ($withID -join ', ')) } else { Add-Report 'agents with rustdeskId: (none)' }
 } catch { Add-Report ('commands scan error: ' + $_.Exception.Message) }
 if (-not $rdHosts.Count) {
     # fallback: hosts with RDP in the name (the call machine was SRV-RDP)
