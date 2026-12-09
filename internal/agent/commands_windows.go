@@ -235,18 +235,25 @@ func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 	if err != nil && code != 0 && code != 3010 {
 		return fmt.Sprintf("msiexec код %d\n%s", code, string(out)), fmt.Errorf("тихая установка завершилась с кодом %d (журнал: %s)", code, log)
 	}
+	// Статус службы — через PowerShell: sc query на русской Windows отдаёт
+	// локализованные заголовки в OEM-кодировке, которые после JSON-кодирования
+	// в журнале выглядят как «квадраты», а поиск «STATE» не срабатывает и в
+	// сообщение попадает весь дамп (1.0.96). Get-Service отдаёт английское
+	// состояние одним словом (Running/Stopped) — читаемо и без кракозябр.
 	svc := "?"
-	if sout, serr := exec.Command("sc", "query", "RustDesk").CombinedOutput(); serr == nil {
-		svc = strings.TrimSpace(string(sout))
-		if i := strings.Index(svc, "STATE"); i >= 0 {
-			svc = strings.TrimSpace(svc[i:])
-			if j := strings.IndexAny(svc, "\r\n"); j > 0 {
-				svc = svc[:j]
-			}
+	if sout, serr := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+		"(Get-Service -Name RustDesk -ErrorAction SilentlyContinue).Status").CombinedOutput(); serr == nil {
+		if s := strings.TrimSpace(string(sout)); s != "" {
+			svc = s
 		}
 	}
 	cfgNote := ""
-	if server != "" || key != "" {
+	switch {
+	case server == "" && key == "":
+		// молчаливый пропуск запутывал: установка «успешна», а агент не на
+		// корпоративном сервере — говорим прямо, чего не хватает
+		cfgNote = "; конфиг сервера не записан — заполните IP и ключ в блоке «Установка агента» и нажмите «Сохранить»"
+	default:
 		// конфиг корпоративного сервера — до перезапуска службы, чтобы
 		// RustDesk подхватил его при старте
 		cfgPath := filepath.Join(os.Getenv("ProgramData"), "RustDesk", "RustDesk.toml")
