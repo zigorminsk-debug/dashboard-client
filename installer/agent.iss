@@ -11,13 +11,15 @@
 ; адрес сервера и ключ из Настроек панели приходят в installer/rustdesk-cfg.issinc.
 ; Без этих файлов установщик собирается как раньше — без опции RustDesk.
 #if FileExists(AddBackslash(SourcePath) + "rustdesk-cfg.issinc")
-  #include "rustdesk-cfg.issinc"
+  #include AddBackslash(SourcePath) + "rustdesk-cfg.issinc"
 #endif
+; Значения — Pascal-литералы в кавычках ('26.1.2.3'): в [Code] они
+; подставляются как {#RDeskServer} / {#RDeskKey}. Пусто — «''».
 #ifndef RDeskServer
-  #define RDeskServer ""
+  #define RDeskServer "''"
 #endif
 #ifndef RDeskKey
-  #define RDeskKey ""
+  #define RDeskKey "''"
 #endif
 
 [Setup]
@@ -391,7 +393,7 @@ var
   Lines: TStringList;
   I, P, R: Integer;
 begin
-  if (RDeskServer = '') and (RDeskKey = '') then Exit;
+  if ({#RDeskServer} = '') and ({#RDeskKey} = '') then Exit;
   Path := ExpandConstant('{commonappdata}\RustDesk\RustDesk.toml');
   ForceDirectories(ExpandConstant('{commonappdata}\RustDesk'));
   Lines := TStringList.Create;
@@ -409,13 +411,13 @@ begin
           Lines.Delete(I);
       end;
     end;
-    if RDeskServer <> '' then
+    if {#RDeskServer} <> '' then
     begin
-      Lines.Add('custom-rendezvous-server = ''' + RDeskServer + '''');
-      Lines.Add('relay-server = ''' + RDeskServer + '''');
+      Lines.Add('custom-rendezvous-server = ' + {#RDeskServer});
+      Lines.Add('relay-server = ' + {#RDeskServer});
     end;
-    if RDeskKey <> '' then
-      Lines.Add('key = ''' + RDeskKey + '''');
+    if {#RDeskKey} <> '' then
+      Lines.Add('key = ' + {#RDeskKey});
     Lines.SaveToFile(Path);
   finally
     Lines.Free;

@@ -173,7 +173,10 @@ jobs:
             Write-Host "RustDesk MSI не скачался (установщик соберётся без опции): $($_.Exception.Message)"
             if (Test-Path 'installer\rustdesk.msi') { Remove-Item 'installer\rustdesk.msi' -Force }
           }
-          $inc = "#define RDeskServer '" + $server.Replace("'", "''") + "'`n#define RDeskKey '" + $key.Replace("'", "''") + "'`n"
+          # issinc: значение — Pascal-литерал внутри ISPP-строки в двойных
+          # кавычках: #define RDeskServer "'26.1.2.3'" → в [Code] {#RDeskServer}
+          $inc = '#define RDeskServer "' + "'" + $server.Replace("'", "''") + '"' + "`n" +
+                 '#define RDeskKey "' + "'" + $key.Replace("'", "''") + '"' + "`n"
           Set-Content -Path 'installer\rustdesk-cfg.issinc' -Value $inc -Encoding ascii
 
       - name: Сборка установщиков setup.exe
