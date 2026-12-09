@@ -510,6 +510,7 @@ type SecEvent struct {
 	SID    string    `json:"sid,omitempty"`    // SID of the group (group-add)
 	By     string    `json:"by,omitempty"`     // who did it
 	Detail string    `json:"detail,omitempty"` // threat name / file / caller computer
+	Sev    int       `json:"sev,omitempty"`    // Defender severity 1..5 for kind=av (3+ = High/Severe)
 }
 
 // SecMember is a member of an administrator group.

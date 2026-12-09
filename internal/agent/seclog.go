@@ -448,7 +448,13 @@ func secNotes(r *report.SecReport, o report.SecSettings, st *secLogState, now ti
 			}
 			add(e.Time, sev, e.Kind, e.Detail, fmt.Sprintf("Очищен журнал %s, кем: %s", orDashA(e.Detail), orDashA(e.By)), by)
 		case "av":
-			add(e.Time, "warning", e.Kind, e.Detail, "Антивирус обнаружил угрозу: "+e.Detail, by)
+			sev := "warning"
+			txt := "Антивирус обнаружил угрозу: " + e.Detail
+			if e.Sev >= 3 {
+				sev = "critical"
+				txt = "Антивирус обнаружил критическую угрозу: " + e.Detail
+			}
+			add(e.Time, sev, e.Kind, e.Detail, txt, by)
 		case "service":
 			name := e.Detail
 			if i := strings.Index(name, ": "); i > 0 {

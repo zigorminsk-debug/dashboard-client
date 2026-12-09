@@ -126,7 +126,15 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=@(104,7045
 foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Windows Defender/Operational'; Id=1116; StartTime=$d1} -MaxEvents 50)) {
   if (-not $e) { continue }
   $d = ED $e
-  O 'SEV' @{t=(ISO $e.TimeCreated); kind='av'; id=1116; user=(V $d['Detection User']); detail=((V $d['Threat Name']) + ' ' + (V $d['Path']))}
+  # Severity: цифры 1..5 (1-4 или 1,2,4,5) либо слово (Low/Moderate/High/Severe)
+  $raw = V $d['Severity']; if ($raw -eq '') { $raw = V $d['Severity ID'] }; if ($raw -eq '') { $raw = V $d['Severity Name'] }
+  $sv = 0
+  if ($raw -match '^\d+$') { $sv = [int]$raw }
+  elseif ($raw -match 'sev') { $sv = 5 }
+  elseif ($raw -match 'high|crit') { $sv = 4 }
+  elseif ($raw -match 'mod|med') { $sv = 2 }
+  elseif ($raw -match 'low') { $sv = 1 }
+  O 'SEV' @{t=(ISO $e.TimeCreated); kind='av'; id=1116; sev=$sv; user=(V $d['Detection User']); detail=((V $d['Threat Name']) + ' ' + (V $d['Path']))}
 }
 
 $adm = 0

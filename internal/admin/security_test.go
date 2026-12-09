@@ -207,3 +207,60 @@ func TestSecurityLanAll(t *testing.T) {
 		t.Fatal("no alert for a random MAC")
 	}
 }
+
+// Defender severity: High/Severe (3+) — critical, Moderate/Low — warning;
+// the first report (baseline) journals old findings silently, but a fresh
+// one (< 1 h) means an infection in progress and raises an alert anyway.
+func TestSecAvSeverity(t *testing.T) {
+	newApp := func() *App {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+		return a
+	}
+	send := func(a *App, evs ...report.SecEvent) {
+		t.Helper()
+		rep := sampleReport()
+		rep.CollectedAt = time.Now()
+		rep.Security = &report.SecReport{At: time.Now(), Shadows: 0, Events: evs}
+		if _, err := a.handleReport("k1", "1.2.3.4", rep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	av := func(age time.Duration, sev int, detail string) report.SecEvent {
+		return report.SecEvent{Time: time.Now().UTC().Add(-age), Kind: "av", ID: 1116, Sev: sev, Detail: detail}
+	}
+	avAlert := func(a *App, sev string) *Alert {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		for _, al := range a.alerts {
+			if al.Active && strings.Contains(al.Key, ":avthreat:") && al.Severity == sev {
+				return al
+			}
+		}
+		return nil
+	}
+
+	// baseline + свежая Sev=4: идёт заражение — тревога поднимается и на первом отчёте
+	a := newApp()
+	send(a, av(10*time.Minute, 4, "Trojan:Win32/Parite.C C:\\x"))
+	if al := avAlert(a, "critical"); al == nil || !strings.Contains(al.Message, "Parite.C") {
+		t.Fatalf("fresh Sev=4 on baseline must raise a critical alert: %+v", al)
+	}
+
+	// baseline + старая находка: только журнал, тревоги нет
+	b := newApp()
+	send(b, av(3*time.Hour, 4, "Old:Win32/Legacy C:\\old"))
+	if avAlert(b, "critical") != nil || avAlert(b, "warning") != nil {
+		t.Fatal("old findings on baseline must stay silent")
+	}
+	// обычный отчёт: Sev=2 (Moderate) — warning
+	send(b, av(30*time.Minute, 2, "Tool:Win32/Updater C:\\y"))
+	if al := avAlert(b, "warning"); al == nil || !strings.Contains(al.Message, "Updater") {
+		t.Fatalf("Sev=2 must raise a warning: %+v", al)
+	}
+	// Sev=4 (Severe) — critical
+	send(b, av(10*time.Minute, 4, "Ransom:Win32/LockBit C:\\z"))
+	if al := avAlert(b, "critical"); al == nil || !strings.Contains(al.Message, "LockBit") {
+		t.Fatalf("Sev=4 must raise a critical alert: %+v", al)
+	}
+}

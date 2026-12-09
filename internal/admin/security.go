@@ -374,6 +374,19 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 		st.note(now, "warning", "log-cleared", fmt.Sprintf("За сутки до подключения очищались журналы: %d", len(cleared)))
 	}
 	if len(av) > 0 {
+		maxSev, newestAv := 0, time.Time{}
+		for _, e := range av {
+			if e.Sev > maxSev {
+				maxSev = e.Sev
+			}
+			if e.Time.After(newestAv) {
+				newestAv = e.Time
+			}
+		}
+		sev := "warning"
+		if maxSev >= 3 { // High/Severe по Defender: критический уровень — звук и 🔴
+			sev = "critical"
+		}
 		var th []string
 		for i, e := range av {
 			if i == 5 {
@@ -383,9 +396,15 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 			th = append(th, trimRunes(e.Detail, 160))
 		}
 		msg := "Антивирус обнаружил угрозы: " + strings.Join(th, "; ")
-		st.note(now, "warning", "av", msg)
-		if !first {
-			raise(prefix+"avthreat:"+newest.Format(time.RFC3339Nano), "warning", "антивирус обнаружил угрозу", msg+". Проверьте, удалена ли угроза, и откуда она появилась.", true)
+		st.note(now, sev, "av", msg)
+		// На первом отчёте находки журналируются без тревоги (baseline), но свежая
+		// (< 1 ч) находка — признак идущего заражения: поднимаем и на baseline.
+		if !first || newestAv.After(now.Add(-time.Hour)) {
+			t := "антивирус обнаружил угрозу"
+			if sev == "critical" {
+				t = "антивирус обнаружил критическую угрозу"
+			}
+			raise(prefix+"avthreat:"+newest.Format(time.RFC3339Nano), sev, t, msg+". Проверьте, удалена ли угроза, и откуда она появилась.", true)
 		}
 	}
 	if users := uniqueUsers(lockouts); len(users) >= 3 && !first {

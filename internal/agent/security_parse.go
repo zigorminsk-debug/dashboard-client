@@ -57,7 +57,7 @@ func parseSecurity(out string, now time.Time) (*report.SecReport, []string) {
 			r.Logons = append(r.Logons, report.SecLogon{Time: pt("last"), User: kv["user"], IP: kv["ip"], Type: int(inum(kv["type"])), Count: int(inum(kv["n"]))})
 		case "SEV":
 			r.Events = append(r.Events, report.SecEvent{Time: pt("t"), Kind: kv["kind"], ID: int(inum(kv["id"])), User: kv["user"],
-				Group: kv["group"], SID: kv["sid"], By: kv["by"], Detail: kv["detail"]})
+				Group: kv["group"], SID: kv["sid"], By: kv["by"], Detail: kv["detail"], Sev: int(inum(kv["sev"]))})
 		case "ADM":
 			if kv["name"] != "" {
 				r.Admins = append(r.Admins, report.SecMember{Group: kv["group"], Name: kv["name"]})
