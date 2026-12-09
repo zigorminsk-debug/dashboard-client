@@ -18,6 +18,7 @@ import (
 	"os"
 	"os/user"
 	"path/filepath"
+	"runtime/debug"
 	"sort"
 	"strconv"
 	"strings"
@@ -70,8 +71,47 @@ var consoleSvc = struct {
 // (console_windows.go; a variable for the tests).
 var consoleNetPrivate = setNetPrivate
 
-// consoleScan: the LAN scan of the console (a variable for the tests).
-var consoleScan = func(ctx context.Context) []report.LanDevice { return ScanLAN(ctx, LocalNets()) }
+// consoleScan: the LAN scan of the console over the given networks (a
+// variable for the tests).
+var consoleScan = func(ctx context.Context, nets []*net.IPNet) []report.LanDevice { return ScanLAN(ctx, nets) }
+
+// parseScanNets: the networks typed by hand in the console (1.0.100) —
+// a VPN subnet the adapters of this computer do not belong to (Radmin VPN
+// and the like are skipped by LocalNets on purpose). CIDR of IPv4, no more
+// than maxScanHosts addresses each: a sweep of a huge range would hang the
+// scan for minutes.
+func parseScanNets(list []string) ([]*net.IPNet, error) {
+	if len(list) == 0 {
+		return nil, nil
+	}
+	if len(list) > 6 {
+		return nil, fmt.Errorf("не больше 6 сетей за раз")
+	}
+	var out []*net.IPNet
+	seen := map[string]bool{}
+	for _, s := range list {
+		s = strings.TrimSpace(s)
+		if s == "" {
+			continue
+		}
+		ip, n, err := net.ParseCIDR(s)
+		if err != nil || ip.To4() == nil || len(n.IP) != net.IPv4len {
+			return nil, fmt.Errorf("«%s» — не похоже на сеть: укажите IPv4-сеть с маской, например 26.1.2.0/24", s)
+		}
+		ones, bits := n.Mask.Size()
+		if bits != 32 || ones < 8 || ones > 30 {
+			return nil, fmt.Errorf("«%s» — нужна маска от /8 до /30, например 26.1.2.0/24", s)
+		}
+		if hosts := 1 << (32 - ones); hosts > maxScanHosts {
+			return nil, fmt.Errorf("сеть %s — %d адресов, сканер берёт не больше %d (маска /22 или уже)", s, hosts, maxScanHosts)
+		}
+		if !seen[n.String()] {
+			seen[n.String()] = true
+			out = append(out, n)
+		}
+	}
+	return out, nil
+}
 
 // consoleCheck: the connection check (a variable for the tests).
 var consoleCheck = CheckLink
@@ -180,7 +220,37 @@ func (c *console) authorized(r *http.Request) bool {
 	return err == nil && subtle.ConstantTimeCompare([]byte(ck.Value), []byte(c.token)) == 1
 }
 
+// consoleWriter: the handler's writes, remembered — the panic guard answers
+// only while nothing has been sent yet.
+type consoleWriter struct {
+	http.ResponseWriter
+	wrote bool
+}
+
+func (w *consoleWriter) WriteHeader(code int) {
+	w.wrote = true
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *consoleWriter) Write(b []byte) (int, error) {
+	w.wrote = true
+	return w.ResponseWriter.Write(b)
+}
+
 func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	cw := &consoleWriter{ResponseWriter: w}
+	w = cw
+	// a panic used to close the connection without an answer: the page showed
+	// «Failed to fetch» and «Консоль недоступна» with no hint. Now the stack
+	// goes to agent.log and the page gets a plain error it can show.
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("Локальная консоль: сбой запроса %s %s: %v\n%s", r.Method, r.URL.Path, rec, debug.Stack())
+			if !cw.wrote {
+				consoleJSON(cw, 500, map[string]string{"error": fmt.Sprintf("сбой консоли: %v — подробности в журнале агента", rec)})
+			}
+		}
+	}()
 	w.Header().Set("X-Frame-Options", "DENY")
 	w.Header().Set("Cache-Control", "no-store")
 	w.Header().Set("Referrer-Policy", "no-referrer")
@@ -841,6 +911,33 @@ func (c *console) scanView() map[string]interface{} {
 }
 
 func (c *console) apiScan(w http.ResponseWriter, r *http.Request) {
+	// optional «nets»: networks typed by hand (a VPN subnet the adapters of
+	// this computer do not belong to); the body may be absent (older calls)
+	var q struct {
+		Nets []string `json:"nets"`
+	}
+	if r.ContentLength != 0 { // -1: chunked — read whatever comes
+		if err := readConsoleJSON(r, &q); err != nil {
+			consoleJSON(w, 400, map[string]string{"error": "неверный запрос"})
+			return
+		}
+	}
+	extra, err := parseScanNets(q.Nets)
+	if err != nil {
+		consoleJSON(w, 400, map[string]string{"error": err.Error()})
+		return
+	}
+	nets := LocalNets()
+	have := map[string]bool{}
+	for _, n := range nets {
+		have[n.String()] = true
+	}
+	for _, n := range extra {
+		if !have[n.String()] {
+			have[n.String()] = true
+			nets = append(nets, n)
+		}
+	}
 	c.mu.Lock()
 	if c.scanning {
 		c.mu.Unlock()
@@ -850,16 +947,26 @@ func (c *console) apiScan(w http.ResponseWriter, r *http.Request) {
 	c.scanning = true
 	c.mu.Unlock()
 	go func() {
+		// a panic in the sweep must not kill the console («Failed to fetch»
+		// on every request): it is logged to agent.log and the scan ends
+		defer func() {
+			if rec := recover(); rec != nil {
+				log.Printf("Сканирование сети: сбой: %v\n%s", rec, debug.Stack())
+				c.mu.Lock()
+				c.scanning = false
+				c.mu.Unlock()
+			}
+		}()
 		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Minute)
 		defer cancel()
-		list := consoleScan(ctx)
-		var nets []string
-		for _, n := range LocalNets() {
-			nets = append(nets, n.String())
+		list := consoleScan(ctx, nets)
+		var names []string
+		for _, n := range nets {
+			names = append(names, n.String())
 		}
 		sort.Slice(list, func(i, j int) bool { return ipLess(list[i].IP, list[j].IP) })
 		c.mu.Lock()
-		c.scan, c.scanAt, c.scanning, c.scanNets = list, time.Now(), false, nets
+		c.scan, c.scanAt, c.scanning, c.scanNets = list, time.Now(), false, names
 		c.mu.Unlock()
 	}()
 	consoleJSON(w, 200, map[string]bool{"ok": true})
