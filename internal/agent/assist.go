@@ -82,6 +82,11 @@ type Assist struct {
 	// construction; nil when the agent has no help manager.
 	onAbort func()
 
+	// rustDeskID: RustDesk ID этого компьютера из последнего сбора —
+	// вставляется в заявку, чтобы администратор подключился к клиенту
+	// кликом по номеру (1.0.99). Set after construction (agent.go).
+	rustDeskID func() string
+
 	// help: the remote support session manager (help.go, 1.0.67). The
 	// user-session worker (NetMonitorAgent.exe help) registers and polls here.
 	help *helpManager
@@ -469,6 +474,18 @@ func (a *Assist) apiCall(w http.ResponseWriter, r *http.Request) {
 	call := report.AssistCall{Time: now, User: who, Phone: phone, Text: text, Shot: shot, ShotW: sw, ShotH: sh, Nonce: req.Nonce}
 	if p != nil {
 		call.SessionID = p.Sid
+	}
+	if a.rustDeskID != nil {
+		// цифры и до 16 знаков — валидный ID для ссылки rustdesk://
+		call.RustDeskID = strings.Map(func(r rune) rune {
+			if r >= '0' && r <= '9' {
+				return r
+			}
+			return -1
+		}, a.rustDeskID())
+		if len(call.RustDeskID) > 16 {
+			call.RustDeskID = call.RustDeskID[:16]
+		}
 	}
 	a.queue = append(a.queue, call)
 	a.trimQueueLocked()

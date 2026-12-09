@@ -383,48 +383,102 @@ begin
   end;
 end;
 
-// WriteRustDeskCfg (1.0.90+): после установки RustDesk (галка на странице
+// WriteRustDeskCfg (1.0.99+): после установки RustDesk (галка на странице
 // установки) записывает адрес сервера и ключ из Настроек панели (defines
-// сборки — installer/rustdesk-cfg.issinc) в RustDesk.toml и перезапускает
-// службу — клиент сразу ходит на корпоративный сервер.
+// сборки — installer/rustdesk-cfg.issinc) в RustDesk2.toml под [options]:
+// профиль службы, ProgramData\config и профиль установщика. Раньше писали
+// в RustDesk.toml (LocalConfig) — RustDesk такие ключи молча игнорировал.
+// Заодно: файлы пересохраняются без UTF-8 BOM (его пишет обёртка CSL через
+// Set-Content -Encoding UTF8 — служба на таком конфиге падает, интерфейс
+// закрывается сразу после запуска) и убирается ярлык RustDesk с рабочего
+// стола — доступ через кнопку NetMonitor и заявку «Позвать администратора».
+// Служба перезапускается, если что-то изменилось. [Run] с msiexec
+// отрабатывает до ssPostInstall — здесь установщик уже выполнен.
 procedure WriteRustDeskCfg;
 var
+  Paths: TStringList;
+  I, J, P, R, Changed, OI: Integer;
   Path, T, NM: String;
-  Lines: TStringList;
-  I, P, R: Integer;
+  Lines, Add: TStringList;
+  HasOpt: Boolean;
 begin
-  if ('{#RDeskServer}' = '') and ('{#RDeskKey}' = '') then Exit;
-  Path := ExpandConstant('{commonappdata}\RustDesk\RustDesk.toml');
-  ForceDirectories(ExpandConstant('{commonappdata}\RustDesk'));
+  // ярлык RustDesk на рабочий стол не ставим (1.0.99)
+  DeleteFile(ExpandConstant('{commondesktop}\RustDesk.lnk'));
+  DeleteFile(ExpandConstant('{userdesktop}\RustDesk.lnk'));
+  Paths := TStringList.Create;
   Lines := TStringList.Create;
+  Add := TStringList.Create;
   try
-    if FileExists(Path) then
-    begin
-      Lines.LoadFromFile(Path);
-      for I := Lines.Count - 1 downto 0 do
-      begin
-        T := Trim(Lines[I]);
-        P := Pos('=', T);
-        NM := T;
-        if P > 0 then NM := Trim(Copy(T, 1, P - 1));
-        if (NM = 'custom-rendezvous-server') or (NM = 'relay-server') or (NM = 'key') then
-          Lines.Delete(I);
-      end;
-    end;
+    Paths.Add('C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml');
+    Paths.Add(ExpandConstant('{commonappdata}\RustDesk\config\RustDesk2.toml'));
+    Paths.Add(ExpandConstant('{userappdata}\RustDesk\config\RustDesk2.toml'));
+    Add.Clear;
     if '{#RDeskServer}' <> '' then
     begin
-      Lines.Add('custom-rendezvous-server = ''{#RDeskServer}''');
-      Lines.Add('relay-server = ''{#RDeskServer}''');
+      Add.Add('custom-rendezvous-server = ''{#RDeskServer}''');
+      Add.Add('relay-server = ''{#RDeskServer}''');
     end;
     if '{#RDeskKey}' <> '' then
-      Lines.Add('key = ''{#RDeskKey}''');
-    Lines.SaveToFile(Path);
+      Add.Add('key = ''{#RDeskKey}''');
+    Changed := 0;
+    for I := 0 to Paths.Count - 1 do
+    begin
+      Path := Paths[I];
+      if (Add.Count = 0) and (not FileExists(Path)) then
+        Continue;
+      ForceDirectories(ExtractFilePath(Path));
+      Lines.Clear;
+      if FileExists(Path) then
+        Lines.LoadFromFile(Path);
+      if Add.Count > 0 then
+      begin
+        for J := Lines.Count - 1 downto 0 do
+        begin
+          T := Trim(Lines[J]);
+          P := Pos('=', T);
+          NM := T;
+          if P > 0 then
+            NM := Trim(Copy(T, 1, P - 1));
+          if (NM = 'custom-rendezvous-server') or (NM = 'relay-server') or (NM = 'key') then
+            Lines.Delete(J);
+        end;
+        HasOpt := False;
+        OI := -1;
+        for J := 0 to Lines.Count - 1 do
+          if Trim(Lines[J]) = '[options]' then
+          begin
+            HasOpt := True;
+            OI := J;
+            Break;
+          end;
+        if HasOpt then
+        begin
+          for J := Add.Count - 1 downto 0 do
+            Lines.Insert(OI + 1, Add[J]);
+        end
+        else
+        begin
+          if (Lines.Count > 0) and (Trim(Lines[Lines.Count - 1]) <> '') then
+            Lines.Add('');
+          Lines.Add('[options]');
+          for J := 0 to Add.Count - 1 do
+            Lines.Add(Add[J]);
+        end;
+      end;
+      Lines.SaveToFile(Path);
+      Changed := Changed + 1;
+    end;
   finally
+    Add.Free;
     Lines.Free;
+    Paths.Free;
   end;
-  Exec(ExpandConstant('{sys}\sc.exe'), 'stop RustDesk', '', SW_HIDE, ewWaitUntilTerminated, R);
-  Sleep(1500);
-  Exec(ExpandConstant('{sys}\sc.exe'), 'start RustDesk', '', SW_HIDE, ewWaitUntilTerminated, R);
+  if Changed > 0 then
+  begin
+    Exec(ExpandConstant('{sys}\sc.exe'), 'stop RustDesk', '', SW_HIDE, ewWaitUntilTerminated, R);
+    Sleep(2500);
+    Exec(ExpandConstant('{sys}\sc.exe'), 'start RustDesk', '', SW_HIDE, ewWaitUntilTerminated, R);
+  end;
 end;
 
 // After installation (the [Run] entry has installed and started the service)

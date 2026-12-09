@@ -239,11 +239,57 @@ func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 	if err != nil && code != 0 && code != 3010 {
 		return fmt.Sprintf("msiexec код %d\n%s", code, string(out)), fmt.Errorf("тихая установка завершилась с кодом %d (журнал: %s)", code, log)
 	}
-	// Статус службы — через PowerShell: sc query на русской Windows отдаёт
-	// локализованные заголовки в OEM-кодировке, которые после JSON-кодирования
-	// в журнале выглядят как «квадраты», а поиск «STATE» не срабатывает и в
-	// сообщение попадает весь дамп (1.0.96). Get-Service отдаёт английское
-	// состояние одним словом (Running/Stopped) — читаемо и без кракозябр.
+	// ярлык RustDesk на рабочий стол не ставим (1.0.99): доступ — через
+	// кнопку NetMonitor и заявку «Позвать администратора»
+	removeRustDeskShortcuts()
+	// Конфиг корпоративного сервера (1.0.99): опции пишутся в RustDesk2.toml
+	// под [options] — в профиль службы, ProgramData\config и профили
+	// пользователей; раньше писали в ProgramData\RustDesk\RustDesk.toml,
+	// который RustDesk не читает как Config, — ключи игнорировались молча.
+	// Заодно чинится UTF-8 BOM, который пишет обёртка CSL
+	// (Set-Content -Encoding UTF8): служба на таком конфиге падает и
+	// интерфейс закрывается сразу после запуска.
+	paths := rustDeskConfigPaths()
+	changed := 0
+	var firstErr error
+	if server != "" || key != "" {
+		for _, p := range paths {
+			if err := mergeRustDeskConfig(p, server, key); err != nil {
+				if firstErr == nil {
+					firstErr = err
+				}
+			} else {
+				changed++
+			}
+		}
+	} else {
+		for _, p := range paths {
+			if ok, err := fixRustDeskConfigBOM(p); err == nil && ok {
+				changed++
+			}
+		}
+	}
+	cfgNote := ""
+	switch {
+	case changed > 0 && server == "" && key == "":
+		cfgNote = fmt.Sprintf("; убран BOM в %d файлах конфига (писал установщик CSL), служба перезапущена", changed)
+	case changed > 0:
+		cfgNote = fmt.Sprintf("; конфиг корпоративного сервера записан в %d файлов, служба перезапущена", changed)
+	case server == "" && key == "":
+		// молчаливый пропуск запутывал: установка «успешна», а агент не на
+		// корпоративном сервере — говорим прямо, чего не хватает
+		cfgNote = "; конфиг сервера не записан — заполните IP и ключ в блоке «Установка агента» и нажмите «Сохранить»"
+	case firstErr != nil:
+		cfgNote = "; конфиг сервера НЕ записан: " + firstErr.Error()
+	default:
+		cfgNote = "; конфиг сервера не записан — нет доступных файлов конфига"
+	}
+	if changed > 0 {
+		restartRustDeskService()
+	}
+	// статус ПОСЛЕ перезапуска, чтобы в журнале было видно текущее состояние
+	// (sc query на русской Windows отдаёт OEM — берём английский статус
+	// одним словом из Get-Service, без кракозябр)
 	svc := "?"
 	if sout, serr := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
 		"(Get-Service -Name RustDesk -ErrorAction SilentlyContinue).Status").CombinedOutput(); serr == nil {
@@ -251,27 +297,76 @@ func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 			svc = s
 		}
 	}
-	cfgNote := ""
-	switch {
-	case server == "" && key == "":
-		// молчаливый пропуск запутывал: установка «успешна», а агент не на
-		// корпоративном сервере — говорим прямо, чего не хватает
-		cfgNote = "; конфиг сервера не записан — заполните IP и ключ в блоке «Установка агента» и нажмите «Сохранить»"
-	default:
-		// конфиг корпоративного сервера — до перезапуска службы, чтобы
-		// RustDesk подхватил его при старте
-		cfgPath := filepath.Join(os.Getenv("ProgramData"), "RustDesk", "RustDesk.toml")
-		if err := mergeRustDeskConfig(cfgPath, server, key); err != nil {
-			cfgNote = "; конфиг сервера НЕ записан: " + err.Error()
-		} else {
-			exec.Command("sc.exe", "stop", "RustDesk").Run()
-			time.Sleep(1500 * time.Millisecond)
-			exec.Command("sc.exe", "start", "RustDesk").Run()
-			cfgNote = "; конфиг корпоративного сервера записан, служба перезапущена"
-		}
-	}
 	if col != nil {
-		col.ForceHeavy() // RustDesk.toml собирается в тяжёлом сборе — ID сразу в следующем отчёте
+		col.ForceHeavy() // RustDesk2.toml собирается в тяжёлом сборе — ID сразу в следующем отчёте
 	}
 	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d. Служба RustDesk: %s%s. ID появится в «Системе» в ближайшем отчёте.", float64(n)/(1<<20), code, svc, cfgNote), nil
+}
+
+// rustDeskConfigPaths: файлы RustDesk2.toml, в которые пишутся опции, —
+// профиль службы (unattended-доступ), ProgramData\config и профили тех
+// пользователей, у кого RustDesk уже запускался.
+func rustDeskConfigPaths() []string {
+	paths := []string{
+		`C:\Windows\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml`,
+		filepath.Join(os.Getenv("ProgramData"), "RustDesk", "config", "RustDesk2.toml"),
+	}
+	usersDir := os.Getenv("SystemDrive") + `\Users`
+	if entries, err := os.ReadDir(usersDir); err == nil {
+		for _, e := range entries {
+			if !e.IsDir() {
+				continue
+			}
+			switch e.Name() {
+			case "Public", "Default", "Default User", "All Users", "SYSTEM", "defaultuser0":
+				continue
+			}
+			base := filepath.Join(usersDir, e.Name(), "AppData", "Roaming", "RustDesk")
+			if fi, err := os.Stat(base); err == nil && fi.IsDir() {
+				paths = append(paths, filepath.Join(base, "config", "RustDesk2.toml"))
+			}
+		}
+	}
+	return paths
+}
+
+// restartRustDeskService: stop через SCM с ожиданием остановки — sc stop
+// асинхронный, старт сразу после него не всегда проходит, — затем start.
+func restartRustDeskService() {
+	exec.Command("sc", "stop", "RustDesk").Run()
+	for i := 0; i < 20; i++ {
+		out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+			"(Get-Service -Name RustDesk -ErrorAction SilentlyContinue).Status").CombinedOutput()
+		if err == nil && strings.TrimSpace(string(out)) == "Stopped" {
+			break
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	exec.Command("sc", "start", "RustDesk").Run()
+	time.Sleep(1000 * time.Millisecond)
+}
+
+// removeRustDeskShortcuts: ярлык RustDesk на рабочий стол не ставим (1.0.99):
+// доступ для пользователя — через кнопку NetMonitor «Установить RustDesk» и
+// заявку «Позвать администратора», отдельный ярлык не нужен. Убираем и
+// общий (Public Desktop), и ярлыки профилей пользователей.
+func removeRustDeskShortcuts() {
+	var paths []string
+	if d := os.Getenv("Public"); d != "" {
+		paths = append(paths, filepath.Join(d, "Desktop", "RustDesk.lnk"))
+	} else {
+		paths = append(paths, `C:\Users\Public\Desktop\RustDesk.lnk`)
+	}
+	if users := os.Getenv("SystemDrive") + `\Users`; users != "" {
+		if entries, err := os.ReadDir(users); err == nil {
+			for _, e := range entries {
+				if e.IsDir() {
+					paths = append(paths, filepath.Join(users, e.Name(), "Desktop", "RustDesk.lnk"))
+				}
+			}
+		}
+	}
+	for _, p := range paths {
+		os.Remove(p) // нет файла — не ошибка
+	}
 }
