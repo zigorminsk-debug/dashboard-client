@@ -147,6 +147,44 @@ Add-Report '```'
 Add-Report ''
 Add-Trace 'api section done'
 
+# ---- CI: лог упавшей сборки ветки агента (gh api, часы раннера) ----
+Add-Report '**Failed CI log: arena/888e5a8e-dashboard-client**'
+Add-Report ''
+Add-Report '```'
+try {
+    $tok = $env:GH_TOKEN
+    $h = @{}
+    if ($tok) { $h['Authorization'] = 'Bearer ' + $tok }
+    $h['Accept'] = 'application/vnd.github+json'
+    $h['User-Agent'] = 'netmonitor-diag'
+    $base = 'https://api.github.com/repos/zigorminsk-debug/dashboard-client'
+    $runs = Invoke-RestMethod -Uri ($base + '/actions/runs?branch=arena%2F888e5a8e-dashboard-client&status=failure&per_page=4') -Headers $h
+    foreach ($run in @($runs.workflow_runs)) {
+        Add-Report ('run ' + $run.id + '  ' + $run.name + '  ' + $run.head_sha.Substring(0, [Math]::Min(7, $run.head_sha.Length)) + '  ' + $run.created_at)
+        try {
+            $jobs = Invoke-RestMethod -Uri ($base + '/actions/runs/' + $run.id + '/jobs') -Headers $h
+            foreach ($job in @($jobs.jobs)) {
+                if ($job.conclusion -ne 'failure') { continue }
+                Add-Report ('--- failed job: ' + $job.name + ' ---')
+                try {
+                    $lw = Invoke-WebRequest -Uri ($base + '/actions/jobs/' + $job.id + '/logs') -Headers $h -UseBasicParsing -MaximumRedirection 5
+                    $lines = ([string]$lw.Content) -split "`r?`n"
+                    Add-Report ('log lines: ' + $lines.Count)
+                    $errs = @($lines | Where-Object { $_ -match '(?i)error|exception|failed|ISCC|Undeclared|exit code' } | Select-Object -Last 40)
+                    $tail = @($lines | Select-Object -Skip ([Math]::Max(0, $lines.Count - 30)))
+                    foreach ($l in @($errs) + @('--- tail ---') + @($tail)) {
+                        if ($l.Length -gt 500) { $l = $l.Substring(0, 500) + '...' }
+                        Add-Report $l
+                    }
+                } catch { Add-Report ('log fetch error: ' + $_.Exception.Message) }
+            }
+        } catch { Add-Report ('jobs error: ' + $_.Exception.Message) }
+    }
+} catch { Add-Report ('ci section error: ' + $_.Exception.Message) }
+Add-Report '```'
+Add-Report ''
+Add-Trace 'ci log section done'
+
 # ---- RustDesk: the corporate package at Z:\!RustDesk! (read only) ----
 Add-Report '**RustDesk: Z:\!RustDesk!**'
 Add-Report ''
