@@ -1197,6 +1197,12 @@ func TestRustdeskInstallCommand(t *testing.T) {
 		`'rustdesk-install': 'Установить RustDesk'`,
 		`data-cmd="rustdesk-install"`,
 		`rustdeskMsiUrl`,
+		`rustdeskServer`,
+		`rustdeskKey`,
+		// поля ввода в блоке «Установка агента» (рядом с адресом/ключом/сертификатом)
+		`class="rd-srv"`,
+		`class="rd-key"`,
+		`rd-save`,
 	} {
 		if !strings.Contains(string(js), want) {
 			t.Fatalf("app.js: нет %q", want)
