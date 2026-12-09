@@ -271,25 +271,42 @@ Add-InstalledRustDesk 'LOCAL installed' 'HKLM:\SOFTWARE'
 $sysTemp = Join-Path $env:SystemRoot 'SystemTemp'
 Add-LogTail 'LOCAL log' (Join-Path $sysTemp 'rustdesk-install.log')
 Add-MsiInfo 'LOCAL' (Join-Path $sysTemp 'rustdesk-install.msi')
-# probe agents seen in the last 30 minutes (the install target is among them)
+# find the install target in the server-side command logs (precise), then
+# probe only those hosts over UNC
 $rdHosts = @()
+$foundCmds = 0
 try {
     foreach ($ag in @($st.agents)) {
-        if ($ag.source -eq 'zabbix') { continue }
-        if (-not $ag.hostname) { continue }
-        if ($rdHosts.Count -ge 8) { break }
-        $keep = $false
-        try { if ($ag.online) { $keep = $true } } catch { }
-        if (-not $keep) {
-            try {
-                $dt = [datetime]::Parse($ag.lastSeen, $null, [System.Globalization.DateTimeStyles]::RoundtripKind)
-                if (((Get-Date) - $dt).TotalMinutes -lt 30) { $keep = $true }
-            } catch { }
+        if ($ag.source) { continue }        # hardware / zabbix pseudo-agents
+        if (-not $ag.version) { continue }
+        if ($foundCmds -ge 12) { break }
+        $det = $null
+        try {
+            $det = Invoke-RestMethod -Uri ($base + '/api/agents/' + [uri]::EscapeDataString([string]$ag.id)) -WebSession $sess -ErrorAction Stop
+        } catch { continue }
+        foreach ($c in @($det.commands)) {
+            if ($c.action -ne 'rustdesk-install') { continue }
+            $created = ''
+            try { $created = ([datetime]$c.created).ToString('yyyy-MM-dd HH:mm:ss') } catch { $created = [string]$c.created }
+            $outp = ''
+            try { $outp = [string]$c.output } catch { }
+            if ($outp.Length -gt 1500) { $outp = $outp.Substring(0, 1500) + '...[cut]' }
+            Add-Report ('command ' + $ag.hostname + '  ' + $created + '  status=' + $c.status + '  ok=' + $c.ok)
+            foreach ($ol in ($outp -split "`r?`n")) { Add-Report ('    ' + $ol) }
+            $foundCmds++
+            if ($ag.hostname -and ($rdHosts -notcontains $ag.hostname)) { $rdHosts += $ag.hostname }
         }
-        if ($keep -and ($rdHosts -notcontains $ag.hostname)) { $rdHosts += $ag.hostname }
     }
-} catch { }
-if ($rdHosts.Count) { Add-Report ('agents to probe: ' + ($rdHosts -join ', ')) } else { Add-Report 'agents to probe: (none recently online)' }
+    if (-not $foundCmds) { Add-Report 'rustdesk-install commands: none found in agent command logs' }
+} catch { Add-Report ('commands scan error: ' + $_.Exception.Message) }
+if (-not $rdHosts.Count) {
+    # fallback: hosts with RDP in the name (the call machine was SRV-RDP)
+    foreach ($ag in @($st.agents)) {
+        if ($ag.hostname -and $ag.hostname -match '(?i)rdp' -and ($rdHosts -notcontains $ag.hostname)) { $rdHosts += $ag.hostname }
+    }
+}
+$rdHosts = @($rdHosts | Select-Object -First 6)
+if ($rdHosts.Count) { Add-Report ('hosts to probe: ' + ($rdHosts -join ', ')) } else { Add-Report 'hosts to probe: (none)' }
 foreach ($h in $rdHosts) {
     $unc = '\\' + $h + '\admin$\SystemTemp'
     Add-InstalledRustDesk ('installed ' + $h) ('\\' + $h + '\SOFTWARE')
