@@ -1,3 +1,4 @@
 2026-12-09 — диагностика: лог упавшей сборки arena/888e5a8e (RustDesk, ISCC)
 2026-12-09 — диагностика: RustDesk install — msiexec 1603, журнал установки и состояние на машине (через раннер)
 2026-12-09 — диагностика: RustDesk install — цель через журналы команд агентов + UNC-проба целевых хостов
+2026-12-09 — диагностика: RustDesk install — путь $det.agent.commands (wrap API) + различение denied/not-found + rustdeskId
