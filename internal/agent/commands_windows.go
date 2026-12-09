@@ -232,6 +232,22 @@ func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 	if n < 1024 {
 		return "", fmt.Errorf("скачанный файл пуст (%d байт)", n)
 	}
+	// MSI — OLE-контейнер (сигнатура D0 CF 11 E0). Если по ссылке пришло
+	// другое (HTML-страница, старая обёртка), msiexec отвечает невнятным 1603 —
+	// говорим прямо, что ссылка ведёт не на MSI.
+	hf, oerr := os.Open(dst)
+	if oerr != nil {
+		return "", oerr
+	}
+	hdr := make([]byte, 4)
+	_, herr := io.ReadFull(hf, hdr)
+	hf.Close()
+	if herr != nil || hdr[0] != 0xD0 || hdr[1] != 0xCF || hdr[2] != 0x11 || hdr[3] != 0xE0 {
+		return "", fmt.Errorf("по ссылке не MSI-файл — проверьте ссылку в Настройках: %s", url)
+	}
+	// Служба и процессы RustDesk держат файлы предыдущей установки — типичная
+	// причина msiexec 1603. Гасим перед установкой, после — поднимаем.
+	stopRustDeskService()
 	log := filepath.Join(os.TempDir(), "rustdesk-install.log")
 	cmd := exec.Command("msiexec", "/i", dst, "/qn", "/norestart", "/l*v", log)
 	out, err := cmd.CombinedOutput()
@@ -240,8 +256,18 @@ func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 		code = cmd.ProcessState.ExitCode()
 	}
 	if err != nil && code != 0 && code != 3010 {
-		return fmt.Sprintf("msiexec код %d\n%s", code, string(out)), fmt.Errorf("тихая установка завершилась с кодом %d (журнал: %s)", code, log)
+		// хвост журнала msiexec — в ответ команды: причина сбоя видна в панели,
+		// а не только в локальном файле на удалённой машине
+		msg := fmt.Sprintf("msiexec код %d\n%s", code, strings.TrimSpace(string(out)))
+		if tl := tailFileLines(log, 25); tl != "" {
+			msg += "\n— журнал установки (хвост) —\n" + tl
+		}
+		exec.Command("sc", "start", "RustDesk").Run() // служба не должна уйти из-за попытки
+		return msg, fmt.Errorf("тихая установка завершилась с кодом %d (журнал: %s)", code, log)
 	}
+	// ставили/обновляли MSI: при чистой установке MSI запускает службу сам,
+	// при обновлении поверх работающей — не всегда, поднимаем сами
+	exec.Command("sc", "start", "RustDesk").Run()
 	// ярлык RustDesk на рабочий стол не ставим (1.0.99): доступ — через
 	// кнопку NetMonitor и заявку «Позвать администратора»
 	removeRustDeskShortcuts()
@@ -333,6 +359,24 @@ func rustDeskConfigPaths() []string {
 	return paths
 }
 
+// stopRustDeskService: остановить службу RustDesk и дождаться Stopped, затем
+// убить процессы — работающие rustdesk держат файлы предыдущей установки, и
+// msiexec отвечает на это кодом 1603. Для установки; обычный перезапуск
+// конфига использует restartRustDeskService.
+func stopRustDeskService() {
+	exec.Command("sc", "stop", "RustDesk").Run()
+	for i := 0; i < 20; i++ {
+		out, err := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+			"(Get-Service -Name RustDesk -ErrorAction SilentlyContinue).Status").CombinedOutput()
+		st := strings.TrimSpace(string(out))
+		if err == nil && (st == "Stopped" || st == "") {
+			break // остановлена; пусто — службы нет (обновление MSI создаст её)
+		}
+		time.Sleep(500 * time.Millisecond)
+	}
+	exec.Command("taskkill", "/F", "/IM", "rustdesk.exe").Run()
+}
+
 // restartRustDeskService: stop через SCM с ожиданием остановки — sc stop
 // асинхронный, старт сразу после него не всегда проходит, — затем start.
 func restartRustDeskService() {
@@ -347,6 +391,41 @@ func restartRustDeskService() {
 	}
 	exec.Command("sc", "start", "RustDesk").Run()
 	time.Sleep(1000 * time.Millisecond)
+}
+
+// tailFileLines: последние n строк файла (хвост ~8 КБ) — хвост журнала msiexec
+// уходит в ответ команды, чтобы причина сбоя установки была видна в панели,
+// а не только в локальном файле на удалённой машине.
+func tailFileLines(path string, n int) string {
+	f, err := os.Open(path)
+	if err != nil {
+		return ""
+	}
+	defer f.Close()
+	fi, err := f.Stat()
+	if err != nil {
+		return ""
+	}
+	const max = int64(8 << 10)
+	var off int64
+	if fi.Size() > max {
+		off = fi.Size() - max
+	}
+	if _, err := f.Seek(off, io.SeekStart); err != nil {
+		return ""
+	}
+	data, err := io.ReadAll(f)
+	if err != nil {
+		return ""
+	}
+	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
+	if off > 0 && len(lines) > 0 {
+		lines = lines[1:] // первая строка обрезана поиском позиции
+	}
+	if len(lines) > n {
+		lines = lines[len(lines)-n:]
+	}
+	return strings.TrimSpace(strings.Join(lines, "\n"))
 }
 
 // removeRustDeskShortcuts: ярлык RustDesk на рабочий стол не ставим (1.0.99):
