@@ -269,7 +269,7 @@ async function refresh(poll) {
     $('#login').classList.remove('on'); // no login needed (any more)
   } catch (e) {
     if (e.login) return; // the login form is shown
-    $('#view').innerHTML = `<div class="card err"><h2>Консоль недоступна</h2><div>${esc(e.message)}</div><div class="hint">Окно консоли закрыто или адрес устарел. Запустите консоль заново: ярлык «NetMonitor Agent — локальная консоль» или «NetMonitorAgent.exe console».</div></div>`;
+    $('#view').innerHTML = `<div class="card err"><h2>Консоль недоступна</h2><div>${esc(e.message)}</div><div class="hint">Окно консоли закрыто или адрес устарел. Запустите консоль заново: ярлык «NetMonitor Agent — локальная консоль» или «NetMonitorAgent.exe console». Почему она закрылась — после запуска в «Журнале агента» (строки «Локальная консоль запущена» / «закрыта»).</div></div>`;
     S.st = null;
     return;
   }
@@ -506,7 +506,7 @@ views.network = () => {
   return `<h1>Сеть и установка агентов</h1>
     <div class="card"><h2>Установить или переустановить агента на компьютеры сети</h2>
       ${!(S.st.config || {}).relayPort ? '<div class="hint">Установка через консоль работает на главном агенте: новые агенты передают отчёты через него. Сначала сделайте этот агент главным в NetMonitor.</div>' : ''}
-      <label class="f">Компьютеры — IP-адреса или имена, через запятую или с новой строки (отметьте их в списке ниже)</label>
+      <label class="f">Компьютеры — IP-адреса или имена конкретных компьютеров (не сети), через запятую или с новой строки (отметьте их в списке ниже)</label>
       <textarea id="i-targets" rows="2" placeholder="192.168.1.20, 192.168.1.21, BUH-PC">${esc(f.targets || '')}</textarea>
       <div class="row" style="margin-top:6px"><div style="flex:1;min-width:200px"><label class="f">Учётная запись администратора тех компьютеров</label><input id="i-user" placeholder="DOMAIN\\admin или .\\Администратор" value="${esc(f.user || '')}" autocomplete="off"></div>
         <div style="flex:1;min-width:200px"><label class="f">Пароль (не сохраняется, только на время установки)</label><input id="i-pass" type="password" autocomplete="new-password"></div></div>
@@ -516,7 +516,9 @@ views.network = () => {
       <div class="hint">Нужно: на компьютере открыт общий доступ к файлам (порт 445, ADMIN$); WMI желателен, но не обязателен; учётная запись — администратор этого компьютера (локальной учётной записи мешает UAC — используйте доменную или встроенного «Администратора»).</div></div>
     <div class="card"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Устройства локальной сети</h2>
       <div class="row">${sc.at ? `<span class="small muted">сканирование ${fmtTime(sc.at)}${sc.nets && sc.nets.length ? ' · ' + esc(sc.nets.join(', ')) : ''}</span>` : ''}<button class="btn sm" id="pick-smb" title="Отметить компьютеры с общим доступом к файлам (порт 445), которые не передают отчёты через этот главный агент">Отметить Windows без агента</button><button class="btn sm primary" id="scan" ${sc.running ? 'disabled' : ''}>${sc.running ? 'Сканирование…' : '⌕ Сканировать сеть'}</button></div></div>
-      ${sc.devices.length || sc.running || sc.at ? sortTable('t-scan', cols, sc.devices, row, sc.running ? 'Идёт сканирование (до минуты)…' : 'Устройств не найдено') : '<div class="empty">Нажмите «Сканировать сеть»: консоль найдёт компьютеры и устройства в сетях этого компьютера и покажет, на каких уже есть агент.</div>'}</div>`;
+      <div class="row" style="margin-top:8px"><input id="s-nets" class="mono" style="flex:1;min-width:240px" placeholder="Сеть вручную через запятую: 26.1.2.0/24" value="${esc(f.nets || '')}" title="Сети вне адаптеров этого компьютера (VPN, например Radmin) сканер сам не возьмёт — укажите их здесь, до 6 сетей не шире /22"></div>
+      ${sc.devices.length || sc.running || sc.at ? sortTable('t-scan', cols, sc.devices, row, sc.running ? 'Идёт сканирование (до минуты)…' : 'Устройств не найдено') : '<div class="empty">Нажмите «Сканировать сеть»: консоль найдёт компьютеры и устройства в сетях этого компьютера и покажет, на каких уже есть агент.</div>'}
+      <div class="hint">VPN-подсети (Radmin VPN и другие) сканер сам не проходит — укажите их в поле выше через запятую. Агента на компьютер из такой сети ставьте по его IP в поле «Компьютеры» сверху.</div></div>`;
 };
 function kind(d) {
   if (d.hw === 'esxi') return 'ESXi ' + (d.hwProduct || '');
@@ -570,7 +572,8 @@ async function loadLog() {
 
 // ---- render & events ----
 function keepForm() {
-  if ($('#i-targets')) S.form = { targets: $('#i-targets').value, user: $('#i-user').value };
+  if ($('#i-targets')) S.form = Object.assign({}, S.form, { targets: $('#i-targets').value, user: $('#i-user').value });
+  if ($('#s-nets')) S.form = Object.assign({}, S.form, { nets: $('#s-nets').value });
 }
 function render() {
   if (!S.st) return;
@@ -660,7 +663,8 @@ function bind() {
     if (r) { S.rendered = ''; render(); }
   };
   if ($('#scan')) $('#scan').onclick = async () => {
-    try { await api('POST', 'scan', {}); S.scan = Object.assign({}, S.scan || { devices: [] }, { running: true }); render(); pollScan(); } catch (e) { toast(e.message, true); }
+    const nets = ($('#s-nets') ? $('#s-nets').value : '').split(/[\s,;]+/).filter(Boolean);
+    try { await api('POST', 'scan', { nets }); S.scan = Object.assign({}, S.scan || { devices: [] }, { running: true }); render(); pollScan(); } catch (e) { toast(e.message, true); }
   };
   $$('[data-pick]').forEach(cb => cb.onchange = () => {
     S.picked = S.picked || {};
@@ -681,7 +685,7 @@ function bind() {
     const user = $('#i-user').value.trim();
     if (!user) return toast('Укажите учётную запись администратора', true);
     const r = await act(() => api('POST', 'install', { targets, user, password: $('#i-pass').value }));
-    if (r) { $('#i-pass').value = ''; S.picked = {}; S.form = { targets: '', user }; S.rendered = ''; render(); }
+    if (r) { $('#i-pass').value = ''; S.picked = {}; S.form = Object.assign({}, S.form, { targets: '' }); S.rendered = ''; render(); }
   };
   if ($('#l-reload')) $('#l-reload').onclick = loadLog;
   if ($('#l-n')) $('#l-n').onchange = () => { S.logN = +$('#l-n').value; loadLog(); };

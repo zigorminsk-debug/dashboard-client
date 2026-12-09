@@ -11,6 +11,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"runtime/debug"
 	"strings"
 	"sync"
 	"time"
@@ -77,7 +78,29 @@ func validInstallTarget(t string) bool {
 	if ip := net.ParseIP(t); ip != nil {
 		return ip.To4() != nil
 	}
+	if isIPRange(t) {
+		return false // «192.168.1.10-192.168.1.20»: not a computer name
+	}
 	return installTargetRe.MatchString(t) && !strings.Contains(t, "..")
+}
+
+// isIPRange: two addresses joined by «-», typed by hand as a range.
+func isIPRange(t string) bool {
+	i := strings.Index(t, "-")
+	return i > 0 && net.ParseIP(t[:i]) != nil && net.ParseIP(t[i+1:]) != nil
+}
+
+// installTargetMsg: why the typed value is not a computer. A network or a
+// range typed by hand («указать сеть руками») gets a pointer to the manual
+// network field of the scan instead of a bare «недопустимый адрес».
+func installTargetMsg(t string) string {
+	if strings.Contains(t, "/") {
+		return fmt.Sprintf("«%s» — это сеть, а не компьютер: для сканирования укажите её в поле «Сеть вручную» под списком устройств, а здесь — IP-адрес конкретного компьютера из этой сети", t)
+	}
+	if isIPRange(t) {
+		return fmt.Sprintf("«%s» — диапазон адресов так не поддерживается: перечислите компьютеры через запятую (или добавьте сеть в поле «Сеть вручную» под списком устройств)", t)
+	}
+	return "недопустимый адрес компьютера"
 }
 
 type installer struct {
@@ -146,14 +169,18 @@ func (in *installer) start(c report.Command, ri relayInfo) report.CommandResult 
 		}
 	}
 	var run []report.InstallTarget
-	var bad, dup []string
+	bad := map[string]string{} // id → почему адрес не годится
+	var badOrder, dup []string
 	seen := map[string]bool{}
 	for _, x := range tasks {
 		switch {
 		case x.ID == "" || seen[x.ID]:
 			continue
 		case !validInstallTarget(x.Target):
-			bad = append(bad, x.ID)
+			if _, ok := bad[x.ID]; !ok {
+				badOrder = append(badOrder, x.ID)
+			}
+			bad[x.ID] = installTargetMsg(x.Target)
 		case in.jobs[x.ID] != nil:
 			dup = append(dup, x.Target) // the same command delivered again
 		default:
@@ -167,10 +194,8 @@ func (in *installer) start(c report.Command, ri relayInfo) report.CommandResult 
 	}
 	in.mu.Unlock()
 	for _, x := range tasks {
-		for _, id := range bad {
-			if x.ID == id {
-				in.set(x.ID, x.Target, "error", "недопустимый адрес компьютера", "")
-			}
+		if m, ok := bad[x.ID]; ok {
+			in.set(x.ID, x.Target, "error", m, "")
 		}
 	}
 	if len(run) == 0 {
@@ -178,7 +203,14 @@ func (in *installer) start(c report.Command, ri relayInfo) report.CommandResult 
 			res.OK, res.Output = true, "Установка уже выполняется"
 			return res
 		}
-		res.Output = "Ошибка: недопустимый адрес компьютера"
+		if len(badOrder) == 0 {
+			res.Output = "Ошибка: неверная команда установки"
+			return res
+		}
+		res.Output = "Ошибка: " + bad[badOrder[0]]
+		if len(badOrder) > 1 {
+			res.Output += fmt.Sprintf(" (и ещё недопустимых адресов: %d)", len(badOrder)-1)
+		}
 		return res
 	}
 	cred := *c.Cred
@@ -213,6 +245,16 @@ func (in *installer) slots() chan struct{} {
 // batch, at most installMax at a time (together with other batches).
 func (in *installer) runBatch(tasks []report.InstallTarget, cred report.Credential, ri relayInfo) {
 	defer func() { cred = report.Credential{} }()
+	// a panic here must not kill the console process («Failed to fetch» on
+	// every request): the stack goes to agent.log, the jobs end with an error
+	defer func() {
+		if rec := recover(); rec != nil {
+			log.Printf("Удалённая установка: сбой: %v\n%s", rec, debug.Stack())
+			for _, t := range tasks {
+				in.failUnlessDone(t.ID, t.Target, "сбой установки — подробности в журнале агента")
+			}
+		}
+	}()
 	log.Printf("Удалённая установка агента: компьютеров %d (учётная запись %s)", len(tasks), cred.User)
 	for _, t := range tasks {
 		in.set(t.ID, t.Target, "download", "", "")
@@ -238,7 +280,16 @@ func (in *installer) runBatch(tasks []report.InstallTarget, cred report.Credenti
 		sem <- struct{}{}
 		wg.Add(1)
 		go func(t report.InstallTarget) {
-			defer func() { <-sem; wg.Done() }()
+			defer func() {
+				// in its own goroutine: a panic of one computer must not
+				// take the console process down with it
+				if rec := recover(); rec != nil {
+					log.Printf("Удалённая установка на %s: сбой: %v\n%s", t.Target, rec, debug.Stack())
+					in.failUnlessDone(t.ID, t.Target, "сбой установки — подробности в журнале агента")
+				}
+				<-sem
+				wg.Done()
+			}()
 			in.runOne(t, local, cred, ri)
 		}(t)
 	}
@@ -294,6 +345,17 @@ func (in *installer) set(id, target, stage, msg, hint string) {
 	in.mu.Lock()
 	defer in.mu.Unlock()
 	in.jobs[id] = &report.InstallState{ID: id, Target: target, Stage: stage, Error: msg, Hint: hint, At: time.Now().UTC()}
+}
+
+// failUnlessDone: «сбой установки» for a job that has not finished (a panic
+// in a goroutine must not overwrite a completed one).
+func (in *installer) failUnlessDone(id, target, msg string) {
+	in.mu.Lock()
+	cur := in.jobs[id]
+	in.mu.Unlock()
+	if cur == nil || (cur.Stage != "installed" && cur.Stage != "error") {
+		in.set(id, target, "error", msg, "")
+	}
 }
 
 // attach adds the progress to a report (finished jobs for a while).

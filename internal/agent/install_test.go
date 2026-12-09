@@ -372,3 +372,28 @@ func TestProbeSMBVerdict(t *testing.T) {
 		t.Fatalf("ping ok: %+v", e)
 	}
 }
+
+// Сеть, набранная руками вместо компьютера, — понятная подсказка про поле
+// «Сеть вручную», а не безличное «недопустимый адрес».
+func TestInstallTypedNetworkHint(t *testing.T) {
+	in := &installer{jobs: map[string]*report.InstallState{}, ops: &fakeOps{},
+		setup:   func(context.Context) (string, error) { return "/tmp/setup.exe", nil },
+		localIP: func(string) string { return "10.0.0.1" }}
+	ri := relayInfo{port: 8767, fp: "ab", key: "k1"}
+	cred := &report.Credential{User: `CORP\admin`, Password: "x"}
+	res := in.start(installCmd("n1", "26.1.2.0/24", cred), ri)
+	if res.OK || !strings.Contains(res.Output, "сеть") || !strings.Contains(res.Output, "Сеть вручную") {
+		t.Fatalf("network: %+v", res)
+	}
+	if st := in.jobs["n1"]; st == nil || st.Stage != "error" || !strings.Contains(st.Error, "Сеть вручную") {
+		t.Fatalf("job: %+v", st)
+	}
+	res = in.start(installCmd("n2", "192.168.1.10-192.168.1.20", cred), ri)
+	if res.OK || !strings.Contains(res.Output, "диапазон") {
+		t.Fatalf("range: %+v", res)
+	}
+	res = in.start(installCmd("n3", "pc'; calc", cred), ri)
+	if res.OK || !strings.Contains(res.Output, "недопустимый адрес") {
+		t.Fatalf("junk: %+v", res)
+	}
+}

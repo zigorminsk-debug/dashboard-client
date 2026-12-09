@@ -3,11 +3,14 @@ package agent
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -397,5 +400,107 @@ func TestTailLog(t *testing.T) {
 	}
 	if l := tailLog(10, "ОШИБКА"); len(l) != 2 {
 		t.Fatalf("filter: %q", l)
+	}
+}
+
+// Сети, набранные руками (поле «Сеть вручную»): только IPv4 с маской и в
+// пределах maxScanHosts — скан широкой сети висел бы минутами.
+func TestParseScanNets(t *testing.T) {
+	nets, err := parseScanNets([]string{" 26.1.2.0/24 "})
+	if err != nil || len(nets) != 1 || nets[0].String() != "26.1.2.0/24" {
+		t.Fatalf("vpn net: %v %v", nets, err)
+	}
+	nets, err = parseScanNets([]string{"26.1.2.5/24"})
+	if err != nil || len(nets) != 1 || nets[0].String() != "26.1.2.0/24" {
+		t.Fatalf("host bits: %v %v", nets, err)
+	}
+	if nets, err = parseScanNets(nil); err != nil || nets != nil {
+		t.Fatalf("empty: %v %v", nets, err)
+	}
+	for _, bad := range []struct{ in, want string }{
+		{"компьютер", "не похоже"},
+		{"fd00::/64", "не похоже"},
+		{"10.0.0.0/8", "адресов"},
+		{"10.0.0.0/31", "маска"},
+		{"10.0.0.0", "не похоже"},
+	} {
+		if _, err := parseScanNets([]string{bad.in}); err == nil || !strings.Contains(err.Error(), bad.want) {
+			t.Fatalf("%q → %v (ждём %q)", bad.in, err, bad.want)
+		}
+	}
+	many := []string{"10.0.1.0/24", "10.0.2.0/24", "10.0.3.0/24", "10.0.4.0/24", "10.0.5.0/24", "10.0.6.0/24", "10.0.7.0/24"}
+	if _, err := parseScanNets(many); err == nil || !strings.Contains(err.Error(), "6 сетей") {
+		t.Fatalf("7 сетей: %v", err)
+	}
+	// дубли не плодятся
+	nets, err = parseScanNets([]string{"10.9.0.0/24", "10.9.0.0/24"})
+	if err != nil || len(nets) != 1 {
+		t.Fatalf("дубли: %v %v", nets, err)
+	}
+}
+
+// POST /api/scan принимает сети руками: кривая сеть — 400 с объяснением,
+// рабочая — уходит в скан вместе с локальными.
+func TestScanAPIManualNets(t *testing.T) {
+	c, _, do := stubConsole(t)
+	post := map[string]string{"Cookie": consoleCookie + "=" + c.token, consoleHeader: "1", "Content-Type": "application/json"}
+	if code, body, _ := do("POST", "/api/scan", `{"nets":["10.0.0.0/8"]}`, post); code != 400 || !strings.Contains(body, "адресов") {
+		t.Fatalf("широкая сеть: %d %s", code, body)
+	}
+	old := consoleScan
+	var got []string
+	consoleScan = func(ctx context.Context, nets []*net.IPNet) []report.LanDevice {
+		for _, n := range nets {
+			got = append(got, n.String())
+		}
+		return nil
+	}
+	t.Cleanup(func() { consoleScan = old })
+	if code, body, _ := do("POST", "/api/scan", `{"nets":["26.1.2.0/24"]}`, post); code != 200 {
+		t.Fatalf("scan: %d %s", code, body)
+	}
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		code, body, _ := do("GET", "/api/scan", "", map[string]string{"Cookie": consoleCookie + "=" + c.token})
+		if code != 200 {
+			t.Fatalf("poll: %d", code)
+		}
+		var v map[string]interface{}
+		json.Unmarshal([]byte(body), &v)
+		if run, _ := v["running"].(bool); !run {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("скан не завершился")
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	found := false
+	for _, n := range got {
+		if n == "26.1.2.0/24" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("ручная сеть не попала в скан: %v", got)
+	}
+	if v, _ := c.scanView()["nets"].([]string); len(v) == 0 {
+		t.Fatal("nets не показаны в просмотре скана")
+	}
+}
+
+// Паника в обработчике раньше рвала соединение («Failed to fetch» без
+// объяснения): теперь это ответ 500 с текстом и строкой в журнале.
+func TestConsolePanicAnswer(t *testing.T) {
+	c, _, do := stubConsole(t)
+	auth := map[string]string{"Cookie": consoleCookie + "=" + c.token}
+	savedSvc := consoleSvc.state
+	consoleSvc.state = func(string) string { panic("тестовый сбой") }
+	savedLog := log.Writer()
+	log.SetOutput(io.Discard)
+	t.Cleanup(func() { consoleSvc.state = savedSvc; log.SetOutput(savedLog) })
+	code, body, _ := do("GET", "/api/state", "", auth)
+	if code != 500 || !strings.Contains(body, "сбой консоли") || !strings.Contains(body, "тестовый сбой") {
+		t.Fatalf("panic answer: %d %s", code, body)
 	}
 }
