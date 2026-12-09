@@ -13,6 +13,7 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	"unicode/utf16"
 )
 
 func serviceAction(action, name string) (string, error) {
@@ -247,20 +248,50 @@ func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 	}
 	// Служба и процессы RustDesk держат файлы предыдущей установки — типичная
 	// причина msiexec 1603. Гасим перед установкой, после — поднимаем.
-	stopRustDeskService()
+	// При сбое — чистка остатков чужой/сломанной установки и один повтор:
+	// так лечится конфликт с продуктом обёртки CSL (1603 на официальном MSI).
 	log := filepath.Join(os.TempDir(), "rustdesk-install.log")
-	cmd := exec.Command("msiexec", "/i", dst, "/qn", "/norestart", "/l*v", log)
-	out, err := cmd.CombinedOutput()
+	prevLog := ""
+	cleanNote := ""
+	var out []byte
 	code := -1
-	if cmd.ProcessState != nil {
-		code = cmd.ProcessState.ExitCode()
+	for attempt := 0; attempt < 2; attempt++ {
+		if attempt == 1 {
+			cleanNote = cleanRustDeskRemnants()
+			if cleanNote == "" {
+				break // нечего чистить — повтор бессмысленен
+			}
+			if _, e := os.Stat(log); e == nil {
+				prevLog = filepath.Join(os.TempDir(), "rustdesk-install-1.log")
+				os.Rename(log, prevLog)
+			}
+		}
+		stopRustDeskService()
+		cmd := exec.Command("msiexec", "/i", dst, "/qn", "/norestart", "/l*v", log)
+		out, err = cmd.CombinedOutput()
+		code = -1
+		if cmd.ProcessState != nil {
+			code = cmd.ProcessState.ExitCode()
+		}
+		if err == nil || code == 0 || code == 3010 {
+			break
+		}
 	}
 	if err != nil && code != 0 && code != 3010 {
-		// хвост журнала msiexec — в ответ команды: причина сбоя видна в панели,
-		// а не только в локальном файле на удалённой машине
-		msg := fmt.Sprintf("msiexec код %d\n%s", code, strings.TrimSpace(string(out)))
-		if tl := tailFileLines(log, 25); tl != "" {
-			msg += "\n— журнал установки (хвост) —\n" + tl
+		// журнал msiexec (UTF-16LE) перекодируется, строки с ошибкой ищутся
+		// по всему файлу — причина сбоя видна в панели, а не только локально
+		msg := fmt.Sprintf("msiexec код %d", code)
+		if cleanNote != "" {
+			msg += "\nостатки предыдущей установки вычищены: " + cleanNote
+		}
+		msg += "\n" + strings.TrimSpace(string(out))
+		if tl := logDiag(log, 30); tl != "" {
+			msg += "\n— журнал установки —\n" + tl
+		}
+		if prevLog != "" {
+			if tl := logDiag(prevLog, 30); tl != "" {
+				msg += "\n— журнал (первая попытка) —\n" + tl
+			}
 		}
 		exec.Command("sc", "start", "RustDesk").Run() // служба не должна уйти из-за попытки
 		return msg, fmt.Errorf("тихая установка завершилась с кодом %d (журнал: %s)", code, log)
@@ -329,7 +360,11 @@ func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 	if col != nil {
 		col.ForceHeavy() // RustDesk2.toml собирается в тяжёлом сборе — ID сразу в следующем отчёте
 	}
-	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d. Служба RustDesk: %s%s. ID появится в «Системе» в ближайшем отчёте.", float64(n)/(1<<20), code, svc, cfgNote), nil
+	cleanSuffix := ""
+	if cleanNote != "" {
+		cleanSuffix = " (после очистки остатков: " + cleanNote + ")"
+	}
+	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d.%s Служба RustDesk: %s%s. ID появится в «Системе» в ближайшем отчёте.", float64(n)/(1<<20), code, cleanSuffix, svc, cfgNote), nil
 }
 
 // rustDeskConfigPaths: файлы RustDesk2.toml, в которые пишутся опции, —
@@ -393,39 +428,179 @@ func restartRustDeskService() {
 	time.Sleep(1000 * time.Millisecond)
 }
 
-// tailFileLines: последние n строк файла (хвост ~8 КБ) — хвост журнала msiexec
-// уходит в ответ команды, чтобы причина сбоя установки была видна в панели,
-// а не только в локальном файле на удалённой машине.
-func tailFileLines(path string, n int) string {
+// cleanRustDeskRemnants: вычистить остатки чужой или сломанной установки
+// RustDesk — из-за них официальный MSI отвечает 1603 (обёртка CSL ставила
+// другой продукт и ломала службу). Возвращает, что сделано; пустая строка —
+// нечего чистить, повторять установку бессмысленно.
+func cleanRustDeskRemnants() string {
+	var done []string
+	exec.Command("sc", "stop", "RustDesk").Run()
+	exec.Command("taskkill", "/F", "/IM", "rustdesk.exe").Run()
+	time.Sleep(time.Second)
+	// MSI-продукты RustDesk: uninstall-ключи обоих представлений реестра
+	script := `$ErrorActionPreference='SilentlyContinue'
+$roots = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+foreach ($r in $roots) {
+  Get-ItemProperty -Path ($r + '\*') | Where-Object { $_.DisplayName -like '*RustDesk*' } | ForEach-Object {
+    $k = Split-Path $_.PSPath -Leaf
+    if ($k -match '^[{][0-9A-Fa-f-]+[}]$') { Write-Output ('MSI|' + $k) }
+  }
+}`
+	out, _ := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
+	seen := map[string]bool{}
+	for _, ln := range strings.Split(string(out), "\n") {
+		ln = strings.TrimSpace(ln)
+		if !strings.HasPrefix(ln, "MSI|") {
+			continue
+		}
+		guid := strings.TrimPrefix(ln, "MSI|")
+		if guid == "" || seen[guid] {
+			continue
+		}
+		seen[guid] = true
+		c := exec.Command("msiexec", "/x", guid, "/qn", "/norestart")
+		c.CombinedOutput()
+		cc := -1
+		if c.ProcessState != nil {
+			cc = c.ProcessState.ExitCode()
+		}
+		done = append(done, fmt.Sprintf("продукт %s: удаление (код %d)", guid, cc))
+	}
+	time.Sleep(time.Second)
+	// служба, если после удаления продуктов осталась
+	if sout, _ := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+		"if (Get-Service -Name RustDesk -ErrorAction SilentlyContinue) { 'yes' }").CombinedOutput(); strings.TrimSpace(string(sout)) == "yes" {
+		exec.Command("sc", "stop", "RustDesk").Run()
+		exec.Command("sc", "delete", "RustDesk").Run()
+		done = append(done, "служба RustDesk удалена")
+	}
+	// каталоги установки
+	var dirs []string
+	if pf := os.Getenv("ProgramFiles"); pf != "" {
+		dirs = append(dirs, filepath.Join(pf, "RustDesk"))
+	}
+	if pf86 := os.Getenv("ProgramFiles(x86)"); pf86 != "" {
+		dirs = append(dirs, filepath.Join(pf86, "RustDesk"))
+	}
+	if pd := os.Getenv("ProgramData"); pd != "" {
+		dirs = append(dirs, filepath.Join(pd, "RustDesk"))
+	}
+	for _, dir := range dirs {
+		if fi, err := os.Stat(dir); err == nil && fi.IsDir() {
+			if err := os.RemoveAll(dir); err == nil {
+				done = append(done, "удалён "+dir)
+			}
+		}
+	}
+	return strings.Join(done, "; ")
+}
+
+// readFileCap: файл целиком, но не больше max; trunc — файл больше лимита.
+func readFileCap(path string, max int64) (data []byte, trunc bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
-		return ""
+		return nil, false, err
 	}
 	defer f.Close()
 	fi, err := f.Stat()
 	if err != nil {
-		return ""
+		return nil, false, err
 	}
-	const max = int64(8 << 10)
-	var off int64
 	if fi.Size() > max {
-		off = fi.Size() - max
+		if _, err := f.Seek(fi.Size()-max, io.SeekStart); err != nil {
+			return nil, false, err
+		}
+		trunc = true
 	}
-	if _, err := f.Seek(off, io.SeekStart); err != nil {
+	data, err = io.ReadAll(io.LimitReader(f, max))
+	return data, trunc, err
+}
+
+// decodeMSILog: журнал msiexec пишется в UTF-16LE — без перекодировки в панель
+// приходят кракозябры (NUL между латинскими буквами, пары байт вместо кириллицы).
+func decodeMSILog(b []byte) string {
+	if len(b) >= 2 && b[0] == 0xFF && b[1] == 0xFE {
+		return string(utf16.Decode(decodeUTF16LE(b[2:])))
+	}
+	probe := len(b)
+	if probe > 4096 {
+		probe = 4096
+	}
+	nuls := 0
+	for i := 0; i < probe; i++ {
+		if b[i] == 0 {
+			nuls++
+		}
+	}
+	if probe > 0 && nuls*8 >= probe { // ~12% и более — явный UTF-16LE
+		return string(utf16.Decode(decodeUTF16LE(b)))
+	}
+	return string(b)
+}
+
+func decodeUTF16LE(b []byte) []uint16 {
+	if len(b)%2 != 0 {
+		b = b[:len(b)-1]
+	}
+	u := make([]uint16, len(b)/2)
+	for i := range u {
+		u[i] = uint16(b[2*i]) | uint16(b[2*i+1])<<8
+	}
+	return u
+}
+
+// logDiag: диагностика сбоя установки — строки с ошибкой по всему журналу
+// (настоящая причина часто выше хвоста) и последние n строк.
+func logDiag(path string, n int) string {
+	data, trunc, err := readFileCap(path, 8<<20)
+	if err != nil || len(data) == 0 {
 		return ""
 	}
-	data, err := io.ReadAll(f)
-	if err != nil {
-		return ""
-	}
-	lines := strings.Split(strings.ReplaceAll(string(data), "\r\n", "\n"), "\n")
-	if off > 0 && len(lines) > 0 {
+	lines := strings.Split(strings.ReplaceAll(decodeMSILog(data), "\r\n", "\n"), "\n")
+	if trunc && len(lines) > 0 {
 		lines = lines[1:] // первая строка обрезана поиском позиции
 	}
-	if len(lines) > n {
-		lines = lines[len(lines)-n:]
+	for len(lines) > 0 && strings.TrimSpace(lines[len(lines)-1]) == "" {
+		lines = lines[:len(lines)-1]
 	}
-	return strings.TrimSpace(strings.Join(lines, "\n"))
+	var hits []string
+	for _, l := range lines {
+		t := strings.ToLower(l)
+		if strings.Contains(t, "return value 3") || strings.Contains(t, "return value3") ||
+			strings.Contains(t, "mainenginethread is returning") ||
+			strings.Contains(t, "actual error") || strings.Contains(t, "installation failed") ||
+			strings.Contains(t, "another installation") || strings.Contains(t, "not a valid") ||
+			strings.Contains(t, "error status:") || strings.Contains(t, "1618") ||
+			strings.Contains(t, "1639") {
+			l = strings.TrimSpace(l)
+			if len(l) > 400 {
+				l = l[:400] + "..."
+			}
+			hits = append(hits, l)
+			if len(hits) >= 15 {
+				break
+			}
+		}
+	}
+	var b strings.Builder
+	if len(hits) > 0 {
+		b.WriteString("— строки с ошибкой —\n")
+		for _, h := range hits {
+			b.WriteString(h + "\n")
+		}
+	}
+	tail := lines
+	if len(tail) > n {
+		tail = tail[len(tail)-n:]
+	}
+	b.WriteString("— хвост журнала —\n")
+	for _, l := range tail {
+		if len(l) > 400 {
+			l = l[:400] + "..."
+		}
+		b.WriteString(l + "\n")
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // removeRustDeskShortcuts: ярлык RustDesk на рабочий стол не ставим (1.0.99):
