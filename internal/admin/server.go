@@ -327,7 +327,7 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	case p == "settings" && m == "GET":
 		s := a.settingsJSON()
 		if role := r.Header.Get("X-NM-Role"); role != "" { // another administrator's workstation
-			s.GUIToken, s.MailPass, s.RustDeskPassword = "", "", ""
+			s.GUIToken, s.MailPass, s.RustDeskPassword, s.AutoInstallPass = "", "", "", ""
 			if role == "view" {
 				s.TelegramToken, s.AgentKey, s.DataBackupPassword, s.HeartbeatURL, s.MailPass = "", "", "", "", ""
 			}
@@ -335,6 +335,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, s)
 	case p == "settings" && m == "POST":
 		a.apiSaveSettings(w, r)
+	case p == "autoinstall" && (m == "GET" || m == "POST"):
+		// Автоустановка агентов на новые компьютеры сети (autoinstall.go):
+		// GET — состояние и попытки, POST — включение с логином и паролем
+		a.apiAutoInstall(w, r)
 	case p == "console-users" && (m == "GET" || m == "POST"):
 		a.apiConsoleUsers(w, r)
 	case p == "oncall" && (m == "GET" || m == "POST"):
@@ -1531,6 +1535,9 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.RustDeskPassword == "" { // пароль не показывается рабочим местам — пустое поле не затирает сохранённый
 		s.RustDeskPassword = old.RustDeskPassword
+	}
+	if s.AutoInstallPass == "" { // пароль автоустановки — как RustDeskPassword
+		s.AutoInstallPass = old.AutoInstallPass
 	}
 	if s.GUIPort < 1 || s.GUIPort > 65535 {
 		s.GUIPort = old.GUIPort

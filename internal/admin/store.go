@@ -47,6 +47,17 @@ type Settings struct {
 	RustDeskKey      string `json:"rustdeskKey,omitempty"`      // public key сервера RustDesk
 	RustDeskPassword string `json:"rustdeskPassword,omitempty"` // постоянный пароль клиентов — подключение без подтверждения пользователя
 
+	// Автоустановка агента на новые компьютеры сети (1.0.117): пока
+	// включено, каждое новое устройство из сканирования (не в
+	// мониторинге, с открытым SMB; сервер NetMonitor, ИБП, принтеры,
+	// ESXi и iDRAC/iLO пропускаются) получает агента автоматически —
+	// главный агент клиента ставит его с логином и паролем из этих
+	// полей (autoinstall.go). Пароль хранится в файле данных, как
+	// RustDeskPassword, и уходит главному агенту только по TLS.
+	AutoInstallOn   bool   `json:"autoInstallOn,omitempty"`
+	AutoInstallUser string `json:"autoInstallUser,omitempty"`
+	AutoInstallPass string `json:"autoInstallPassword,omitempty"`
+
 	DefaultInterval int `json:"defaultInterval"` // seconds
 	// LastVersion: the version of the program at its previous run. When it
 	// differs from the current one, the program was updated (manually with

@@ -46,6 +46,7 @@ type installJob struct {
 	CmdID    string
 	Target   string
 	User     string // shown in the progress; the password is never kept
+	Auto     bool   // запущено автоустановкой (autoinstall.go), а не кнопкой
 	Created  time.Time
 }
 
@@ -59,6 +60,7 @@ type installView struct {
 	At      time.Time `json:"at"`
 	Main    string    `json:"main,omitempty"` // the main agent doing it
 	User    string    `json:"user,omitempty"`
+	Auto    bool      `json:"auto,omitempty"`    // автоустановка, а не ручная кнопка
 	AgentID string    `json:"agentId,omitempty"` // the new agent when it is online
 	Agent   string    `json:"agent,omitempty"`
 }
@@ -341,7 +343,7 @@ func (a *App) installViewsLocked(c *Client) []*installView {
 		if j.ClientID != c.ID || time.Since(j.Created) > installJobKeep {
 			continue
 		}
-		v := &installView{ID: j.ID, Target: j.Target, Stage: "queued", At: j.Created, User: j.User}
+		v := &installView{ID: j.ID, Target: j.Target, Stage: "queued", At: j.Created, User: j.User, Auto: j.Auto}
 		if m := a.agents[j.MainID]; m != nil {
 			v.Main = m.Hostname
 			for _, cl := range m.Commands {
