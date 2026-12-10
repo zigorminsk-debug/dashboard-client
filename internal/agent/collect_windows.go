@@ -104,7 +104,9 @@ foreach ($f in @(
   "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\RustDesk.toml",
   "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml",
   "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\config\RustDesk.toml",
-  "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\RustDesk.toml"
+  "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\RustDesk.toml",
+  "$env:ProgramFiles\RustDesk\config\RustDesk.toml",
+  "${env:ProgramFiles(x86)}\RustDesk\config\RustDesk.toml"
 )) {
   if (Test-Path -LiteralPath $f) { $c = [IO.File]::ReadAllText($f); if ($c -match "(?m)^\s*id\s*=\s*[\x27\x22]?(\d{4,20})\b") { $id = $Matches[1]; break } }
 }

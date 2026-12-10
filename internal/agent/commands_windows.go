@@ -383,7 +383,10 @@ func rustdeskInstall(url, server, key, password string, col *Collector) (string,
 	if password != "" {
 		pwdNote = setRustDeskPassword(password)
 	}
-	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d.%s Служба RustDesk: %s%s. ID появится в «Системе» в ближайшем отчёте%s.", float64(n)/(1<<20), code, cleanSuffix, svc, cfgNote, pwdNote), nil
+	// Состояние после установки — в том же журнале: служба, процесс и
+	// файл с ID. Без этого «ID появится в ближайшем отчёте» оставляло
+	// вопрос без ответа, когда ID так и не приходил.
+	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d.%s Служба RustDesk: %s%s. ID появится в «Системе» в ближайшем отчёте%s.", float64(n)/(1<<20), code, cleanSuffix, svc, cfgNote, pwdNote) + "\n— состояние —\n" + rustDeskDiag(), nil
 }
 
 // rustDeskConfigPaths: файлы RustDesk2.toml, в которые пишутся опции, —
@@ -435,15 +438,19 @@ func rustDeskDiag() string {
 		`"$env:APPDATA\RustDesk\RustDesk.toml"`,
 		`"$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml"`,
 		`"$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\config\RustDesk.toml"`,
+		`"$env:ProgramFiles\RustDesk\config\RustDesk.toml"`,
+		`"${env:ProgramFiles(x86)}\RustDesk\config\RustDesk.toml"`,
 	}, ", ")
 	script := strings.Join([]string{
 		"$svc = (Get-Service *rust* -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + '=' + $_.Status }) -join ', '",
 		"if (-not $svc) { $svc = 'нет' }",
 		"$exeS = 'RustDesk.exe не найден'",
 		"foreach ($d in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) { if ($d) { $p = Join-Path $d 'RustDesk\\RustDesk.exe'; if (Test-Path -LiteralPath $p) { $exeS = $p; break } } }",
+		"$prS = 'процесс rustdesk.exe НЕ запущен'",
+		"if (Get-Process rustdesk -ErrorAction SilentlyContinue) { $prS = 'процесс rustdesk.exe работает' }",
 		"$idS = 'ID-файл не найден'",
 		"foreach ($f in @(" + idPaths + ")) { if (Test-Path -LiteralPath $f) { $c = [IO.File]::ReadAllText($f); if ($c -match \"(?m)^\\s*id\\s*=\\s*[\\x27\\x22]?(\\d{4,20})\\b\") { $idS = 'ID ' + $Matches[1] + ' (' + $f + ')'; break } } }",
-		"'службы: ' + $svc + '; ' + $exeS + '; ' + $idS",
+		"'службы: ' + $svc + '; ' + $exeS + '; ' + $prS + '; ' + $idS",
 	}, "\n")
 	out, err := runPowerShell(script, 30*time.Second)
 	if err != nil && len(out) == 0 {
