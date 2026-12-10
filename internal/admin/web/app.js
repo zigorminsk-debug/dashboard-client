@@ -3446,27 +3446,88 @@ function msgModal(agent, onDone) {
 // уходят одной командой по защищённому каналу и нигде не сохраняются —
 // как при установке агента.
 function psAsModal(agent, onDone) {
-  modal(`<h2>🧑‍💻 PowerShell от имени администратора «${esc(agent.hostname || '')}»</h2>
-    <p class="small muted">Скрипт выполнится на компьютере <b>от имени указанной учётной записи</b> — под её правами и профилем (в том числе с доступом к сетевым ресурсам её домена). Служба агента при этом работает от SYSTEM. Учётные данные уходят одной командой по защищённому каналу и <b>нигде не сохраняются</b> — как при установке агента. Выполняется при следующем отчёте агента, вывод придёт в таблицу команд.</p>
-    <label class="f"><span>Скрипт PowerShell</span><textarea id="pa-script" rows="8" spellcheck="false" placeholder="Например:&#10;Get-Service | Where-Object Status -eq 'Stopped' | Select-Object -First 20 Name, DisplayName"></textarea></label>
-    <label class="f"><span>Логин</span><input id="pa-user" autocomplete="off" placeholder="DOMAIN\\admin или admin@domain.local"></label>
-    <label class="f"><span>Пароль</span><input id="pa-pass" type="password" autocomplete="new-password"></label>
-    <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="pa-no">Отмена</button><button class="btn primary" id="pa-ok">▶ Выполнить</button></div>`);
-  $('#pa-script').focus();
-  $('#pa-no').onclick = closeModal;
-  $('#pa-ok').onclick = async () => {
-    const script = $('#pa-script').value, user = $('#pa-user').value.trim(), password = $('#pa-pass').value;
-    if (!script.trim()) { toast('Введите скрипт', 'err'); return; }
+  modal(`<h2>⌨ PowerShell-консоль «${esc(agent.hostname || '')}»</h2>
+    <p class="small muted">Команды выполняются на компьютере <b>от имени учётной записи ниже</b> — её права и профиль, в том числе доступ к её сетевым ресурсам (служба агента работает от SYSTEM). Логин и пароль уходят с каждой командой по защищённому каналу и <b>нигде не сохраняются</b>; закроете окно — пароль забудется. Результат дописывается сюда, когда агент выполнит команду при ближайшем отчёте (обычно до минуты). Нужен агент 1.0.113+.</p>
+    <div class="row" style="gap:8px;align-items:flex-end;margin-bottom:8px">
+      <label class="f" style="flex:1;margin:0"><span>Логин</span><input id="pc-user" autocomplete="off" placeholder="DOMAIN\\admin или admin@domain.local"></label>
+      <label class="f" style="flex:1;margin:0"><span>Пароль</span><input id="pc-pass" type="password" autocomplete="new-password"></label>
+      <button class="btn sm" id="pc-forget" title="Очистить логин и пароль в этом окне">Забыть</button>
+    </div>
+    <div id="pc-out" class="mono small" style="height:300px;overflow:auto;background:rgba(0,0,0,.25);border-radius:8px;padding:10px;white-space:pre-wrap;word-break:break-word"></div>
+    <div class="row" style="gap:8px;margin-top:8px">
+      <input id="pc-cmd" class="mono" style="flex:1" spellcheck="false" autocomplete="off" placeholder="Команду PowerShell, например: Get-Service | Where-Object Status -eq 'Stopped'">
+      <button class="btn primary" id="pc-run" title="Enter или эта кнопка — выполнить; ↑/↓ — история команд">▶ Выполнить</button>
+    </div>
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" id="pc-close">Закрыть</button></div>`);
+  const out = $('#pc-out'), input = $('#pc-cmd');
+  const hist = [];
+  let hi = -1, sent = false;
+  const pend = new Map(); // id команды -> элемент статуса в выводе
+  const line = html => { out.insertAdjacentHTML('beforeend', html); out.scrollTop = out.scrollHeight; };
+  // стартовый вывод: команды ps-as из журнала команд агента
+  const seed = (agent.commands || []).filter(c => c.action === 'ps-as').slice(-6);
+  for (const c of seed) {
+    const body = c.status === 'pending' || c.status === 'sent' ? '<span style="color:#aaa">⏳ в очереди…</span>'
+      : c.status === 'expired' ? '<span style="color:#f66">агент не принял команду</span>'
+      : c.ok ? esc(c.output || '(без вывода)') : '<span style="color:#f66">' + esc(c.output || 'ошибка') + '</span>';
+    line(`<div style="opacity:.7"><span style="color:#8ad">$ ${esc(c.arg || '')}</span>\n${body}</div>`);
+  }
+  const poll = setInterval(async () => {
+    if (!document.contains(out)) { clearInterval(poll); return; } // окно закрыли
+    if (!pend.size) return;
+    let d;
+    try { d = await api('GET', 'agents/' + agent.id); } catch (e) { return; }
+    const list = (d.agent && d.agent.commands) || [];
+    for (const [id, st] of [...pend]) {
+      const c = list.find(x => x.id === id);
+      if (!c || (c.status !== 'done' && c.status !== 'expired')) continue;
+      pend.delete(id);
+      st.innerHTML = c.status === 'expired'
+        ? '<span style="color:#f66">⏳ агент не принял команду (офлайн?) — повторите позже</span>'
+        : c.ok ? esc(c.output || '(без вывода)')
+        : '<span style="color:#f66">' + esc(c.output || 'ошибка') + '</span>';
+      out.scrollTop = out.scrollHeight;
+      if (onDone) onDone(); // обновить таблицу команд на странице агента
+    }
+  }, 4000);
+  const run = async () => {
+    const cmd = input.value.trim();
+    const user = $('#pc-user').value.trim(), password = $('#pc-pass').value;
+    if (!cmd) return;
     if (!user || !password) { toast('Укажите логин и пароль', 'err'); return; }
-    $('#pa-ok').disabled = true;
+    input.value = '';
+    hist.push(cmd); hi = -1;
+    const st = document.createElement('span');
+    st.style.color = '#aaa';
+    st.textContent = '⏳ отправлено — агент выполнит при следующем отчёте…';
+    line(`<div><span style="color:#8ad">$ ${esc(cmd)}</span>\n</div>`);
+    out.lastElementChild.appendChild(st);
+    out.scrollTop = out.scrollHeight;
+    sent = true;
     try {
-      await api('POST', `agents/${agent.id}/command`, { action: 'ps-as', arg: script, cred: { user, password } });
-      $('#pa-pass').value = '';
-      closeModal();
-      toast('Скрипт поставлен в очередь — агент выполнит его при следующем отчёте с учётными данными указанной учётной записи', 'ok');
-      if (onDone) onDone();
-    } catch (e) { $('#pa-ok').disabled = false; $('#pa-pass').value = ''; toast(e.message, 'err'); }
+      const r = await api('POST', `agents/${agent.id}/command`, { action: 'ps-as', arg: cmd, cred: { user, password } });
+      const cid = r.command && r.command.id;
+      if (cid) pend.set(cid, st);
+      else st.textContent = '⏳ отправлено (нет id команды — результат в таблице команд)';
+    } catch (e) {
+      st.innerHTML = '<span style="color:#f66">' + esc(e.message) + '</span>';
+    }
   };
+  input.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); run(); }
+    else if (e.key === 'ArrowUp') {
+      e.preventDefault();
+      if (hist.length && hi < hist.length - 1) { hi++; input.value = hist[hist.length - 1 - hi]; }
+    } else if (e.key === 'ArrowDown') {
+      e.preventDefault();
+      if (hi > 0) { hi--; input.value = hist[hist.length - 1 - hi]; }
+      else if (hi === 0) { hi = -1; input.value = ''; }
+    }
+  };
+  $('#pc-run').onclick = run;
+  $('#pc-forget').onclick = () => { $('#pc-user').value = ''; $('#pc-pass').value = ''; $('#pc-pass').focus(); };
+  $('#pc-close').onclick = () => { clearInterval(poll); closeModal(); if (sent && onDone) onDone(); };
+  input.focus();
 }
 // agents run "update-agent" since 1.0.12; verLess is defined above
 const devBuild = () => String(S.st?.version || '').startsWith('0.0.0');
@@ -3853,13 +3914,13 @@ function agentExtras(a, r, verdicts) {
         <button class="btn sm primary" id="ag-ask" title="Запросить согласие пользователя на удалённое управление: на его экране появится окно «Разрешить?» (1.0.73). После «Да» откроется панель управления">🔓 Запросить доступ</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <button class="btn sm" data-cmd="spooler-clean" title="Если печать встала: остановить диспетчер печати, удалить файлы из C:\Windows\System32\spool\PRINTERS и запустить службу заново. В выводе команды — сколько файлов удалено и состояние Spooler (нужен агент 1.0.90+)">🖨 Очистить очередь печати</button>
-        <button class="btn sm" data-cmd="ps-as" title="Выполнить произвольный скрипт PowerShell на этом компьютере от имени введённой вами учётной записи администратора: свои права, свой профиль, доступ к её сетевым ресурсам. Логин и пароль вводятся в окне и никуда не сохраняются (нужен агент 1.0.113+)">🧑‍💻 PowerShell от имени…</button>
+        <button class="btn sm" data-cmd="ps-as" title="Консоль PowerShell на этом компьютере: вводите команды и видите результат под каждой. Выполняются от имени введённой вами учётной записи — свои права, профиль, сетевые ресурсы домена; логин и пароль живут только в открытом окне и никуда не сохраняются (нужен агент 1.0.113+)">⌨ PowerShell-консоль</button>
         ${`<button class="btn sm" data-cmd="rustdesk-install" title="Скачать MSI RustDesk (официальный с сайта разработчика, или свой — ссылка в Настройках) и установить молча. Если заданы адрес сервера и ключ (Настройки → «Подключение агентов»), запишет их в конфиг RustDesk и перезапустит службу. После установки ID появится в карточке «Система» (нужен агент 1.0.90+)">⬇ Установить RustDesk</button>`}
         ${r.rustdeskId ? `<a class="btn sm" href="rustdesk://${esc(r.rustdeskId)}" title="Открыть RustDesk и подключиться к ${esc(a.hostname || '')} (ID ${esc(r.rustdeskId)}) — программа должна быть установлена на этом компьютере">🟩 RustDesk</a>` : ''}
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
-        <p class="small muted">Фиксированный набор безопасных действий; произвольные команды агент не выполняет — исключение: «🧑‍💻 PowerShell от имени…» (скрипт, логин и пароль вводите вы; учётные данные уходят одной командой и нигде не сохраняются). Команда выполняется при следующем отчёте агента.</p>`
+        <p class="small muted">Фиксированный набор безопасных действий; произвольные команды агент не выполняет — исключение: «⌨ PowerShell-консоль» (команды, логин и пароль вводите вы в открытом окне; учётные данные уходят с каждой командой и нигде не сохраняются). Команда выполняется при следующем отчёте агента.</p>`
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
       ${cmds ? `<h3>Последние команды</h3><table>${moreBlock(cmds, 'команды', 4)}</table>` : ''}</div>`}`
   };
