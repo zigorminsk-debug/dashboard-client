@@ -2180,7 +2180,7 @@ views.agent = {
           <div class="card"><h2>Остановленные службы (автозапуск)</h2>${(r.stoppedServices || []).length ? `<table>${r.stoppedServices.map(sv => `<tr><td>${esc(sv.display)}</td><td class="mono small muted">${esc(sv.name)}</td><td>${esc(sv.state)}</td></tr>`).join('')}</table>` : '<div class="muted">Все службы с автозапуском работают</div>'}</div>
           ${a.source === 'zabbix' ? `<div class="card"><h2>Источник данных — Zabbix-агент</h2><div class="small muted">Опрос ${a.via ? 'выполняет агент NetMonitor «' + esc(a.via) + '»' : 'выполняет этот компьютер'} по адресу <span class="mono">${esc(a.remoteAddr)}</span>.${a.pollErr ? ` <span style="color:var(--err)">Последняя ошибка: ${esc(a.pollErr)}</span>` : ''}<br>Журнал событий Windows, S.M.A.R.T., резервные копии, базы SQL и удалённые команды Zabbix-агент в пассивном режиме не отдаёт — для них установите агент NetMonitor.</div></div>` : ''}
           ${keyEventsCard(d.keyEvents)}
-          <div class="card"><h2>Критические события и ошибки за 24 часа</h2>${(r.events || []).length ? `<table><tr><th style="width:110px">Время</th><th>Источник</th><th>Сообщение</th></tr>${moreBlock(evGroups(r.events), 'события', 12)}</table>` : '<div class="muted">Нет событий</div>'}</div>
+          <div class="card"><h2>Критические события и ошибки за 24 часа</h2>${(r.events || []).length ? `<div class="tw"><table><tr><th style="width:110px">Время</th><th>Источник</th><th>Сообщение</th></tr>${moreBlock(evGroups(r.events), 'события', 12)}</table></div>` : '<div class="muted">Нет событий</div>'}</div>
         </div>
       </div>`);
     $('main').scrollTop = sc;
@@ -3951,7 +3951,7 @@ function agentExtras(a, r, verdicts) {
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
         <p class="small muted">Фиксированный набор безопасных действий; произвольные команды агент не выполняет — исключение: «⌨ PowerShell-консоль» (команды, логин и пароль вводите вы в открытом окне; учётные данные уходят с каждой командой и нигде не сохраняются). Команда выполняется при следующем отчёте агента.</p>`
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
-      ${cmds ? `<h3>Последние команды</h3><table>${moreBlock(cmds, 'команды', 4)}</table>` : ''}</div>`}`
+      ${cmds ? `<h3>Последние команды</h3><div class="tw"><table>${moreBlock(cmds, 'команды', 4)}</table></div>` : ''}</div>`}`
   };
 }
 // ---------------------------------------------------------------- Hyper-V
@@ -4208,11 +4208,11 @@ function secBehaviour(v) {
   if (!th.length && !an.length && !act) return '<h3>Поведение сервера</h3><div class="small muted">Данные о поведении (процессы, сеть, файлы) присылает агент 1.0.33 и новее — первые данные через 5–10 минут после обновления.</div>';
   const num = x => x >= 100 || x === Math.trunc(x) ? Math.round(x) : x >= 10 ? x.toFixed(1) : x.toFixed(2);
   const unit = u => u ? ' ' + esc(u) : '';
-  const proc = p => `<td class="mono">${esc(p.name)}${p.path ? `<div class="muted" style="word-break:break-all">${esc(p.path)}</div>` : ''}</td>`;
+  const proc = p => `<td class="mono" style="min-width:200px">${esc(p.name)}${p.path ? `<div class="muted" style="word-break:break-all">${esc(p.path)}</div>` : ''}</td>`;
   const marks = p => `${p.userDir ? ' <span class="badge warn" title="Запущен из папки, куда может писать любой пользователь (Temp, AppData, Public…)">польз. папка</span>' : ''}${p.new ? ' <span class="badge warn" title="Программа впервые замечена менее суток назад">новый</span>' : ''}`;
   let h = '<h3>Поведение сервера: вредоносные программы и аномалии</h3>';
   if (th.length) {
-    h += `<table class="small">${th.slice(0, 15).map(t => `<tr><td style="width:96px">${fmtTime(t.time)}${t.event ? '' : '<div class="muted">длится</div>'}</td><td><span class="sev ${t.sev === 'critical' ? 'critical' : 'warning'}">${esc(THREAT_KIND[t.kind] || t.kind)}</span></td><td><b>${esc(t.title)}</b><div>${esc(t.detail || '')}</div>${t.cmd ? `<div class="mono muted" style="word-break:break-all">${esc(t.cmd)}</div>` : ''}${t.pid ? `<div class="muted">PID ${t.pid}${t.path ? ' · ' + esc(t.path) : ''}</div>` : ''}</td></tr>`).join('')}</table>`;
+    h += `<div class="tw"><table class="small">${th.slice(0, 15).map(t => `<tr><td style="width:96px">${fmtTime(t.time)}${t.event ? '' : '<div class="muted">длится</div>'}</td><td><span class="sev ${t.sev === 'critical' ? 'critical' : 'warning'}">${esc(THREAT_KIND[t.kind] || t.kind)}</span></td><td class="brk"><b>${esc(t.title)}</b><div>${esc(t.detail || '')}</div>${t.cmd ? `<div class="mono muted" style="word-break:break-all">${esc(t.cmd)}</div>` : ''}${t.pid ? `<div class="muted">PID ${t.pid}${t.path ? ' · ' + esc(t.path) : ''}</div>` : ''}</td></tr>`).join('')}</table></div>`;
   } else if (!v.threatOff && act) {
     h += '<div class="small okc">Признаков майнеров, шифровальщиков, ботов и кражи паролей не найдено.</div>';
   }
@@ -4226,8 +4226,8 @@ function secBehaviour(v) {
   }
   if (act) {
     h += `<div class="small muted" style="margin-top:6px">Сеть: передача ${act.netOk ? num(act.outMbps) + ' Мбит/с, ' + num(act.outPps) + ' пак/с' : '—'}, приём ${act.netOk ? num(act.inMbps) + ' Мбит/с' : '—'} · соединений ${act.conns}, внешних адресов ${act.remoteIps}, безответных попыток ${act.synSent} · изменённых файлов в общих папках за 5 мин: ${act.fileChanges} · процессов ${act.procs}</div>`;
-    if ((act.cpuTop || []).length) h += `<table class="small" style="margin-top:4px"><tr><th>Процессор (за 5 мин)</th><th>ЦП</th><th>Память</th></tr>${act.cpuTop.map(p => `<tr>${proc(p)}<td><b>${num(p.cpu)}%</b>${marks(p)}</td><td>${p.memMB ? num(p.memMB) + ' МБ' : ''}</td></tr>`).join('')}</table>`;
-    if ((act.netTop || []).length) h += `<table class="small" style="margin-top:4px"><tr><th>Соединения</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th></tr>${act.netTop.map(p => `<tr>${proc(p)}<td>${p.conns}${marks(p)}</td><td>${p.remoteIps}</td><td class="mono">${(p.ports || []).join(', ')}</td></tr>`).join('')}</table>`;
+    if ((act.cpuTop || []).length) h += `<div class="tw"><table class="small" style="margin-top:4px"><tr><th>Процессор (за 5 мин)</th><th>ЦП</th><th>Память</th></tr>${act.cpuTop.map(p => `<tr>${proc(p)}<td><b>${num(p.cpu)}%</b>${marks(p)}</td><td>${p.memMB ? num(p.memMB) + ' МБ' : ''}</td></tr>`).join('')}</table></div>`;
+    if ((act.netTop || []).length) h += `<div class="tw"><table class="small" style="margin-top:4px"><tr><th>Соединения</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th></tr>${act.netTop.map(p => `<tr>${proc(p)}<td>${p.conns}${marks(p)}</td><td>${p.remoteIps}</td><td class="mono" style="min-width:84px">${(p.ports || []).join(', ')}</td></tr>`).join('')}</table></div>`;
   }
   return h;
 }
@@ -4738,7 +4738,7 @@ async function watchBlock() {
 function evGroups(evs) {
   const g = new Map();
   evs.forEach(e => { const k = e.log + '|' + e.source + '|' + e.id; const x = g.get(k); if (x) x.n++; else g.set(k, { e, n: 1 }); });
-  return [...g.values()].map(x => `<tr><td class="small">${fmtTime(x.e.time)}<div><span class="sev ${x.e.level === 1 ? 'critical' : 'warning'}">${x.e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(x.e.source)}</b><div class="muted">${esc(x.e.log)} · ID ${x.e.id}</div></td><td class="small">${esc(x.e.message)}${x.n > 1 ? ` <span class="badge err" title="Одинаковых событий (журнал, источник, ID) за 24 часа: ${x.n}. Время последнего — в строке">×${x.n}</span>` : ''}</td></tr>`);
+  return [...g.values()].map(x => `<tr><td class="small">${fmtTime(x.e.time)}<div><span class="sev ${x.e.level === 1 ? 'critical' : 'warning'}">${x.e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(x.e.source)}</b><div class="muted">${esc(x.e.log)} · ID ${x.e.id}</div></td><td class="small brk">${esc(x.e.message)}${x.n > 1 ? ` <span class="badge err" title="Одинаковых событий (журнал, источник, ID) за 24 часа: ${x.n}. Время последнего — в строке">×${x.n}</span>` : ''}</td></tr>`);
 }
 // important Windows events (server rules): reboot, BSOD, disk, crashes ...
 function keyEventsCard(list) {

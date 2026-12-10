@@ -70,7 +70,7 @@ label.chk { display: flex; gap: 8px; align-items: center; cursor: pointer; }
 .tile b { font-size: 26px; display: block; font-weight: 600; }
 .tile span { color: var(--muted); font-size: 12px; }
 .tile.err b { color: var(--err); } .tile.warn b { color: var(--warn); } .tile.ok b { color: var(--ok); }
-.clients { display: grid; grid-template-columns: repeat(auto-fill, minmax(360px, 1fr)); gap: 14px; align-items: start; }
+.clients { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(360px, 100%), 1fr)); gap: 14px; align-items: start; }
 /* masonry (1.0.27): 1px rows, each card spans its height (masonry() in app.js) — a card goes into the column
    that frees up first, so short cards no longer leave empty space under them */
 .clients.masonry { grid-auto-rows: 1px; row-gap: 0; }
@@ -154,6 +154,7 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--card
    вместо узкой левой колонки и огромной пустой правой */
 @media (min-width: 1900px) { #view.wide .detail { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; font-size: 13px; }
+@media (max-width: 520px) { .kv { grid-template-columns: 104px 1fr; } } /* телефон: колонка-подпись не съедает половину */
 .kv > div:nth-child(odd) { color: var(--muted); }
 .copy { cursor: pointer; border-bottom: 1px dotted var(--muted); }
 .copy:hover { color: var(--link); }
@@ -188,10 +189,21 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--card
 .chip { padding: 5px 12px; border-radius: 16px; background: var(--card); border: 1px solid var(--line); cursor: pointer; font-size: 13px; }
 .chip.active { background: var(--accent); border-color: var(--accent); color: var(--on-accent); font-weight: 600; }
 .search { max-width: 320px; }
+/* ---- Экраны: единая лестница (пересмотр 1.0.119) ----------------
+   ≤760  телефон: ☰-меню, .grid2/.grid3 и .detail в столбец, поля уже
+   ≤900  .grid3 в две колонки (в три на узком экране нечитаемо)
+   ≤1100 .grid4 в две колонки
+   ≤1400 .detail в одну колонку (380px левой колонки не влезает)
+   >1400 .detail: колонка 380px + остальное
+   ≥1900 #view.wide .detail: две равные колонки (4K, см. ниже)
+   Длинный текст в таблицах не сжимается в «вертикальную строку»:
+   ячейка получает min-width (td.pre, td.brk), таблица лежит в .tw —
+   при нехватке ширины прокручивается, а не схлопывается. */
 @media (max-width: 1100px) { .grid4 { grid-template-columns: repeat(2, 1fr); } }
+@media (max-width: 900px) { .grid3 { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 /* below 1400px the host table needs the full width — contacts go above the tabs */
 @media (max-width: 1400px) { .detail { grid-template-columns: 1fr; } }
-@media (max-width: 760px) { .sidebar { display: none; } .grid2, .grid3 { grid-template-columns: 1fr; } }
+@media (max-width: 760px) { .sidebar { display: none; } .grid2, .grid3 { grid-template-columns: 1fr; } #view { padding: 12px 12px 36px; } }
 
 /* 1.0.3 */
 .modal-box.wide { width: min(760px, 94vw); }
@@ -353,6 +365,11 @@ body.radar-open { overflow: hidden; }
 .tw.stack td[data-label=""]::before { display: none; }
 .tw.stack td:empty { display: none; }
 .brk { overflow-wrap: anywhere; }
+/* Длинный текст в ячейке не схлопывается в «вертикальную строку» (так
+   было с выводом команды): у колонки есть минимум, а таблица при
+   нехватке ширины лежит в .tw и прокручивается, а не сжимается. */
+td.pre { min-width: 260px; }
+td.brk { min-width: 240px; }
 td.acts { white-space: nowrap; }
 .tw.tight td.acts { white-space: normal; }
 .tw.tight td.acts .btn { margin: 0 0 4px; }
