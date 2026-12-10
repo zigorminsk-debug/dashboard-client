@@ -273,7 +273,10 @@ func rustdeskInstall(url, server, key, password string, col *Collector) (string,
 		if cmd.ProcessState != nil {
 			code = cmd.ProcessState.ExitCode()
 		}
-		if err == nil || code == 0 || code == 3010 {
+		// Успех — только если код хороший И служба появилась: msiexec может
+		// ответить 0 на установке поверх сломанного продукта (остатки
+		// обёртки CSL), тогда служба не создаётся — чистим и повторяем.
+		if (err == nil || code == 0 || code == 3010) && rustDeskServiceExists() {
 			break
 		}
 	}
@@ -294,7 +297,7 @@ func rustdeskInstall(url, server, key, password string, col *Collector) (string,
 			}
 		}
 		exec.Command("sc", "start", "RustDesk").Run() // служба не должна уйти из-за попытки
-		return msg, fmt.Errorf("тихая установка завершилась с кодом %d (журнал: %s)", code, log)
+		return msg + "\n— диагностика —\n" + rustDeskDiag(), fmt.Errorf("тихая установка завершилась с кодом %d (журнал: %s)", code, log)
 	}
 	// ставили/обновляли MSI: при чистой установке MSI запускает службу сам,
 	// при обновлении поверх работающей — не всегда, поднимаем сами
@@ -360,6 +363,18 @@ func rustdeskInstall(url, server, key, password string, col *Collector) (string,
 	if col != nil {
 		col.ForceHeavy() // RustDesk2.toml собирается в тяжёлом сборе — ID сразу в следующем отчёте
 	}
+	// Код msiexec может быть хорошим, а службы нет (сломанные остатки,
+	// чужой продукт) — это не установка: в журнал уходит диагностика,
+	// какие службы «rust» есть, где лежит RustDesk.exe и найден ли ID.
+	if svc == "?" {
+		exec.Command("sc", "start", "RustDesk").Run()
+		note := ""
+		if cleanNote != "" {
+			note = "\nостатки предыдущей установки вычищены: " + cleanNote
+		}
+		return fmt.Sprintf("MSI скачан (%.1f МБ), msiexec код %d, но служба RustDesk не установлена — установка не удалась.%s", float64(n)/(1<<20), code, note) + "\n— диагностика —\n" + rustDeskDiag(),
+			fmt.Errorf("служба RustDesk не появилась после установки")
+	}
 	cleanSuffix := ""
 	if cleanNote != "" {
 		cleanSuffix = " (после очистки остатков: " + cleanNote + ")"
@@ -396,6 +411,45 @@ func rustDeskConfigPaths() []string {
 		}
 	}
 	return paths
+}
+
+// rustDeskServiceExists: служба RustDesk зарегистрирована в SCM.
+func rustDeskServiceExists() bool {
+	sout, serr := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command",
+		"if (Get-Service -Name RustDesk -ErrorAction SilentlyContinue) { 'yes' }").CombinedOutput()
+	return serr == nil && strings.TrimSpace(string(sout)) == "yes"
+}
+
+// rustDeskDiag: компактная диагностика для журнала команд — какие службы с
+// «rust» есть, лежит ли RustDesk.exe и найден ли файл с ID (пути те же,
+// что в сборщике отчёта, collect_windows.go). Одна строка сразу показывает,
+// почему кнопка 🟩 не появляется: либо RustDesk не установлен вовсе,
+// либо ID лежит в неожиданном месте.
+func rustDeskDiag() string {
+	idPaths := strings.Join([]string{
+		`"$env:ProgramData\RustDesk\config\RustDesk.toml"`,
+		`"$env:ProgramData\RustDesk\RustDesk.toml"`,
+		`"$env:ProgramData\RustDesk\config\RustDesk2.toml"`,
+		`"$env:ProgramData\RustDesk\RustDesk2.toml"`,
+		`"$env:APPDATA\RustDesk\config\RustDesk.toml"`,
+		`"$env:APPDATA\RustDesk\RustDesk.toml"`,
+		`"$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml"`,
+		`"$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\config\RustDesk.toml"`,
+	}, ", ")
+	script := strings.Join([]string{
+		"$svc = (Get-Service *rust* -ErrorAction SilentlyContinue | ForEach-Object { $_.Name + '=' + $_.Status }) -join ', '",
+		"if (-not $svc) { $svc = 'нет' }",
+		"$exeS = 'RustDesk.exe не найден'",
+		"foreach ($d in @($env:ProgramFiles, ${env:ProgramFiles(x86)})) { if ($d) { $p = Join-Path $d 'RustDesk\\RustDesk.exe'; if (Test-Path -LiteralPath $p) { $exeS = $p; break } } }",
+		"$idS = 'ID-файл не найден'",
+		"foreach ($f in @(" + idPaths + ")) { if (Test-Path -LiteralPath $f) { $c = [IO.File]::ReadAllText($f); if ($c -match \"(?m)^\\s*id\\s*=\\s*[\\x27\\x22]?(\\d{4,20})\\b\") { $idS = 'ID ' + $Matches[1] + ' (' + $f + ')'; break } } }",
+		"'службы: ' + $svc + '; ' + $exeS + '; ' + $idS",
+	}, "\n")
+	out, err := runPowerShell(script, 30*time.Second)
+	if err != nil && len(out) == 0 {
+		return "диагностика недоступна: " + err.Error()
+	}
+	return strings.TrimSpace(string(out))
 }
 
 // stopRustDeskService: остановить службу RustDesk и дождаться Stopped, затем
@@ -517,9 +571,20 @@ foreach ($rk in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Rus
 // сохраняет — в конфиг напрямую не пишется (там лежит хеш). Нужны установленная
 // копия и запущенная служба (старт уже выполнен), права — системные.
 func setRustDeskPassword(pwd string) string {
-	exe := filepath.Join(os.Getenv("ProgramFiles"), "RustDesk", "RustDesk.exe")
-	if _, err := os.Stat(exe); err != nil {
-		return " — постоянный пароль не установлен: нет " + exe
+	// мультепуть: официальный MSI ставит в Program Files, обёртки — в Program Files (x86)
+	exe := ""
+	for _, d := range []string{os.Getenv("ProgramFiles"), os.Getenv("ProgramFiles(x86)")} {
+		if d == "" {
+			continue
+		}
+		p := filepath.Join(d, "RustDesk", "RustDesk.exe")
+		if _, err := os.Stat(p); err == nil {
+			exe = p
+			break
+		}
+	}
+	if exe == "" {
+		return " — постоянный пароль не установлен: RustDesk.exe не найден в Program Files и Program Files (x86)"
 	}
 	last := ""
 	for attempt := 0; attempt < 3; attempt++ {
@@ -685,34 +750,48 @@ func removeRustDeskShortcuts() {
 // обёрткой в UTF-8 и возвращается.
 func psAs(user, password, script string) (string, error) {
 	base := filepath.Join(os.TempDir(), fmt.Sprintf("nm-psas-%d", time.Now().UnixNano()))
-	userPs, runPs, outPs := base+".ps1", base+"-run.ps1", base+".out"
-	for _, p := range []string{userPs, runPs, outPs} {
+	userPs, runPs, outPs, errPs := base+".ps1", base+"-run.ps1", base+".out", base+".err"
+	for _, p := range []string{userPs, runPs, outPs, errPs} {
 		defer os.Remove(p) // файла может не быть — это не ошибка
 	}
 	if err := os.WriteFile(userPs, []byte(script), 0600); err != nil {
 		return "", fmt.Errorf("не удалось записать скрипт: %w", err)
 	}
 	// обёртка дочернего процесса: потоки ошибок скрипта (*>&1) → файл UTF-8
-	// (при перенаправлении PowerShell 5.1 пишет в OEM-кодировке)
+	// (при перенаправлении PowerShell 5.1 пишет в OEM-кодировку)
 	wrap := "$ErrorActionPreference='Continue'\n& " + psQuote(userPs) +
 		" *>&1 | Out-File -FilePath " + psQuote(outPs) + " -Encoding utf8\n"
 	if err := os.WriteFile(runPs, []byte(wrap), 0600); err != nil {
 		return "", fmt.Errorf("не удалось записать обёртку: %w", err)
 	}
+	// Путь к powershell.exe собирается без обратных слэшей в исходнике Go:
+	// одиночный слэш в одинарных кавычках PowerShell тоже корректен, но так
+	// надёжнее против ошибок экранирования при сборке строки.
 	outer := strings.Join([]string{
 		"$ErrorActionPreference='Stop'",
 		"$u = " + psQuote(strings.TrimSpace(user)),
 		"$cred = New-Object System.Management.Automation.PSCredential($u, (ConvertTo-SecureString " + psQuote(password) + " -AsPlainText -Force))",
-		"$exe = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'",
+		"$exe = $env:SystemRoot + [char]92 + ('System32','WindowsPowerShell','v1.0','powershell.exe' -join [char]92)",
 		"$a = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"' + " + psQuote(runPs) + " + '\"'",
-		"try { Start-Process -FilePath $exe -ArgumentList $a -Credential $cred -Wait -WindowStyle Hidden } catch { Write-Output ('Не удалось запустить от имени ' + $u + ': ' + $_.Exception.Message + ' — проверьте логин (домен\\пользователь или user@domain) и пароль'); exit 1 }",
+		// WorkingDirectory: служба стартует из каталога, который новому// пользователю может быть недоступен — CreateProcessWithLogonW в этом// случае отдаёт ENOENT (os error 2). stderr дочернего процесса// перенаправляется в файл — падение обёртки видно в выводе.
+		"try { Start-Process -FilePath $exe -ArgumentList $a -Credential $cred -Wait -WindowStyle Hidden -WorkingDirectory $env:SystemRoot -RedirectStandardError " + psQuote(errPs) + " } catch { Write-Output ('Не удалось запустить от имени ' + $u + ': ' + $_.Exception.Message + ' — проверьте логин (домен' + [char]92 + 'пользователь или user@domain) и пароль'); exit 1 }",
 		"$so = ''; if (Test-Path " + psQuote(outPs) + ") { $so = [IO.File]::ReadAllText(" + psQuote(outPs) + ") }",
+		"if (-not $so -and (Test-Path " + psQuote(errPs) + ")) { $so = 'ошибка дочернего процесса: ' + [IO.File]::ReadAllText(" + psQuote(errPs) + ") }",
 		"$so",
 	}, "\n")
 	out, err := runPowerShell(outer, 5*time.Minute)
 	s := strings.TrimSpace(string(out))
 	if err != nil && s == "" {
-		return "", fmt.Errorf("сбой запуска скрипта: %w", err)
+		return "", fmt.Errorf("сбой запуска скрипта (TempDir=%s, скрипт=%s, обёртка=%s): %w",
+			os.TempDir(), statWord(userPs), statWord(runPs), err)
 	}
 	return s, err
+}
+
+// statWord: «есть»/«нет» — для сообщений об ошибках выше.
+func statWord(p string) string {
+	if _, err := os.Stat(p); err == nil {
+		return "есть"
+	}
+	return "нет"
 }
