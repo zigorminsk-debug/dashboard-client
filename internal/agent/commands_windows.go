@@ -437,19 +437,32 @@ func cleanRustDeskRemnants() string {
 	exec.Command("sc", "stop", "RustDesk").Run()
 	exec.Command("taskkill", "/F", "/IM", "rustdesk.exe").Run()
 	time.Sleep(time.Second)
-	// MSI-продукты RustDesk: uninstall-ключи обоих представлений реестра
+	// MSI-продукты RustDesk: uninstall-ключи обоих представлений реестра.
+	// Отдельно снимаются «не-MSI» записи — ARP-ключ Uninstall\RustDesk со
+	// значением WindowsInstaller=0 (след самой установки exe): именно на нём
+	// срабатывает проверка BlockSelfInstalledApp официального MSI (rustdesk
+	// res/msi/Package/Package.wxs, AppSearch) — Return value 3 и msiexec 1603,
+	// файлы и служба уже удалены, а установка всё равно падает.
 	script := `$ErrorActionPreference='SilentlyContinue'
 $roots = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
 foreach ($r in $roots) {
   Get-ItemProperty -Path ($r + '\*') | Where-Object { $_.DisplayName -like '*RustDesk*' } | ForEach-Object {
     $k = Split-Path $_.PSPath -Leaf
     if ($k -match '^[{][0-9A-Fa-f-]+[}]$') { Write-Output ('MSI|' + $k) }
+    else { Remove-Item -LiteralPath $_.PSPath -Recurse -Force; if (-not (Test-Path -LiteralPath $_.PSPath)) { Write-Output ('DEL|' + ($_.PSPath -replace '^[^:]*::','')) } }
   }
+}
+foreach ($rk in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\RustDesk','HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall\RustDesk','HKLM:\SOFTWARE\RustDesk','HKLM:\SOFTWARE\WOW6432Node\RustDesk')) {
+  if (Test-Path -LiteralPath $rk) { Remove-Item -LiteralPath $rk -Recurse -Force; if (-not (Test-Path -LiteralPath $rk)) { Write-Output ('DEL|' + $rk) } }
 }`
 	out, _ := exec.Command("powershell", "-NoProfile", "-NonInteractive", "-Command", script).CombinedOutput()
 	seen := map[string]bool{}
 	for _, ln := range strings.Split(string(out), "\n") {
 		ln = strings.TrimSpace(ln)
+		if strings.HasPrefix(ln, "DEL|") {
+			done = append(done, "удалён ключ реестра "+strings.TrimPrefix(ln, "DEL|"))
+			continue
+		}
 		if !strings.HasPrefix(ln, "MSI|") {
 			continue
 		}
