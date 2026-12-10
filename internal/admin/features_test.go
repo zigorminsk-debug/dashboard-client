@@ -1277,6 +1277,25 @@ func TestPsAsCommand(t *testing.T) {
 	}
 }
 
+// Страница агента на широких экранах (4К): wide во всю ширину окна и
+// две равные колонки .detail — иначе справа остаётся пустота.
+func TestWideAgentPage(t *testing.T) {
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(js), `v === 'dash' || v === 'agents' || v === 'agent'`) {
+		t.Fatal("app.js: страница агента не включена в wide")
+	}
+	css, err := os.ReadFile("web/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(css), "#view.wide .detail") {
+		t.Fatal("app.css: нет правила равных колонок .detail для wide")
+	}
+}
+
 // ID удалённого доступа (1.0.90): из отчёта агента — в сводку (кнопки
 // заявки «позвать администратора») и в «Систему» кликабельными ссылками.
 func TestRemoteAccessIDs(t *testing.T) {
