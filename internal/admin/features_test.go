@@ -1189,6 +1189,19 @@ func TestRustdeskInstallCommand(t *testing.T) {
 	if cl.Arg != "|26.1.2.3|abc+/def=" {
 		t.Fatalf("arg = %q (url|server|key из Настроек)", cl.Arg)
 	}
+	// постоянный пароль — отдельным полем команды, не в arg (1.0.110):
+	// старые агенты неизвестное поле JSON игнорируют, журнал его не видит
+	a.data.Settings.RustDeskPassword = "PaSS-w0rd"
+	cl2, cmd2, err := a.queueLocked("ag1", "rustdesk-install", "", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd2.Password != "PaSS-w0rd" {
+		t.Fatalf("Password = %q (ожидался из Настроек)", cmd2.Password)
+	}
+	if cl2.Arg != "|26.1.2.3|abc+/def=" {
+		t.Fatalf("arg = %q (пароль не должен попадать в arg)", cl2.Arg)
+	}
 	js, err := os.ReadFile("web/app.js")
 	if err != nil {
 		t.Fatal(err)
@@ -1199,9 +1212,11 @@ func TestRustdeskInstallCommand(t *testing.T) {
 		`rustdeskMsiUrl`,
 		`rustdeskServer`,
 		`rustdeskKey`,
+		`rustdeskPassword`,
 		// поля ввода в блоке «Установка агента» (рядом с адресом/ключом/сертификатом)
 		`class="rd-srv"`,
 		`class="rd-key"`,
+		`class="rd-pwd"`,
 		`rd-save`,
 		// заявка «позвать администратора»: RustDesk ID рядом с телефоном,
 		// клик подключает администратора к клиенту (1.0.99)

@@ -327,7 +327,7 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	case p == "settings" && m == "GET":
 		s := a.settingsJSON()
 		if role := r.Header.Get("X-NM-Role"); role != "" { // another administrator's workstation
-			s.GUIToken, s.MailPass = "", ""
+			s.GUIToken, s.MailPass, s.RustDeskPassword = "", "", ""
 			if role == "view" {
 				s.TelegramToken, s.AgentKey, s.DataBackupPassword, s.HeartbeatURL, s.MailPass = "", "", "", "", ""
 			}
@@ -1528,6 +1528,9 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.MailPass == "" { // a workstation never sees the mail password (X-NM-Role) — keep the stored one
 		s.MailPass = old.MailPass
+	}
+	if s.RustDeskPassword == "" { // пароль не показывается рабочим местам — пустое поле не затирает сохранённый
+		s.RustDeskPassword = old.RustDeskPassword
 	}
 	if s.GUIPort < 1 || s.GUIPort > 65535 {
 		s.GUIPort = old.GUIPort

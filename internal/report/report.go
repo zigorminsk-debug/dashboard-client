@@ -921,6 +921,11 @@ type Command struct {
 	ID     string `json:"id"`
 	Action string `json:"action"` // service-restart, service-start, service-stop, clean-temp, spooler-clean, threat-heal, reboot, reboot-cancel, flush-dns, refresh, install-agent
 	Arg    string `json:"arg,omitempty"`
+	// Password: постоянный пароль RustDesk для «rustdesk-install» (1.0.110).
+	// Отдельное поле, а не сегмент Arg: старые агенты неизвестное поле JSON
+	// игнорируют (креды в arg не портятся), а в журнале команд пароль не
+	// отображается — в arg он попадает только на стороне агента.
+	Password string `json:"password,omitempty"`
 	// Cred: the administrator's login for «install-agent» (1.0.31). Typed in
 	// once, sent once in this reply over TLS and never stored by NetMonitor or
 	// the agent (only in memory while the installation runs).

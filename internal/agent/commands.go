@@ -47,7 +47,9 @@ func execute(c report.Command, col *Collector) (string, error) {
 	case "spooler-clean": // очистка spool\PRINTERS и перезапуск диспетчера печати (1.0.90)
 		return spoolerClean()
 	case "rustdesk-install": // скачать MSI и установить молча + конфиг сервера (1.0.90)
-		// arg: «url|server|key» — url пуст = официальный MSI с сайта разработчика
+		// arg: «url|server|key» — url пуст = официальный MSI с сайта разработчика;
+		// постоянный пароль — отдельным полем команды (1.0.110), старые серверы
+		// его не шлют
 		parts := strings.SplitN(c.Arg, "|", 3)
 		var rURL, rSrv, rKey string
 		if len(parts) > 0 {
@@ -59,7 +61,7 @@ func execute(c report.Command, col *Collector) (string, error) {
 		if len(parts) > 2 {
 			rKey = parts[2]
 		}
-		return rustdeskInstall(rURL, rSrv, rKey, col)
+		return rustdeskInstall(rURL, rSrv, rKey, c.Password, col)
 	case "threat-heal": // «🧹 Лечение угрозы»: процессы, карантин, автозагрузка (1.0.90)
 		return threatHeal()
 	case "clean-temp":

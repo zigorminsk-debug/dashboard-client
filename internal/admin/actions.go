@@ -374,14 +374,18 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 	if !ok {
 		return nil, nil, fmt.Errorf("недопустимая команда")
 	}
+	var pwd string
 	if action == "rustdesk-install" {
 		// payload arg: «url|server|key» — ссылка (пусто = официальный MSI с
-		// сайта разработчика), адрес корпоративного сервера и ключ из Настроек
+		// сайта разработчика), адрес корпоративного сервера и ключ из Настроек;
+		// постоянный пароль (1.0.110) идёт отдельным полем команды, не в arg:
+		// старые агенты неизвестное поле JSON игнорируют, журнал его не видит
 		u := strings.TrimSpace(a.data.Settings.RustDeskMSIURL)
 		if u != "" && !strings.HasPrefix(u, "http://") && !strings.HasPrefix(u, "https://") {
 			return nil, nil, fmt.Errorf("ссылка на MSI должна начинаться с http:// или https://")
 		}
 		arg = u + "|" + strings.TrimSpace(a.data.Settings.RustDeskServer) + "|" + strings.TrimSpace(a.data.Settings.RustDeskKey)
+		pwd = strings.TrimSpace(a.data.Settings.RustDeskPassword)
 	}
 	if strings.HasPrefix(action, "service-") && !cmdServiceRe.MatchString(arg) {
 		return nil, nil, fmt.Errorf("неверное имя службы")
@@ -414,7 +418,7 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 	if action == "update-agent" && rec.Report != nil && !agentCanUpdateCmd(rec.Report.AgentVersion) {
 		return nil, nil, fmt.Errorf("агент %s ещё не умеет обновляться по команде (это появилось в 1.0.12). Он обновится сам: через 2 минуты после запуска службы и затем каждые 6 часов — перезапустите службу NetMonitorAgent на сервере или переустановите агент", rec.Report.AgentVersion)
 	}
-	cmd := &PendingCommand{Command: report.Command{ID: newID(), Action: action, Arg: arg, Cred: cred}, AgentID: agentID, Created: time.Now()}
+	cmd := &PendingCommand{Command: report.Command{ID: newID(), Action: action, Arg: arg, Password: pwd, Cred: cred}, AgentID: agentID, Created: time.Now()}
 	a.commands = append(a.commands, cmd)
 	cl := &CommandLog{ID: cmd.ID, Action: action, Arg: arg, Created: cmd.Created, Status: "pending"}
 	rec.Commands = append(rec.Commands, cl)

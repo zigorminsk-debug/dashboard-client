@@ -94,7 +94,8 @@ document.addEventListener('click', async e => {
   const card = b.closest('.card');
   const srv = (card.querySelector('.rd-srv') || { value: '' }).value.trim();
   const rkey = (card.querySelector('.rd-key') || { value: '' }).value.trim();
-  const s = Object.assign({}, S.st?.settings || {}, { rustdeskServer: srv, rustdeskKey: rkey });
+  const rpwd = (card.querySelector('.rd-pwd') || { value: '' }).value.trim();
+  const s = Object.assign({}, S.st?.settings || {}, { rustdeskServer: srv, rustdeskKey: rkey, rustdeskPassword: rpwd });
   const r = await act(() => api('POST', 'settings', s), 'Настройки RustDesk сохранены');
   if (r && r.message) toast(r.message);
   if (S.st) S.st.settings = s;
@@ -1309,6 +1310,7 @@ function installGuide(key, clientName, clientId) {
       ${fp ? `<div>Отпечаток TLS</div><div class="mono small copy" data-copy="${esc(fp)}">${esc(fp.slice(0, 32))}…</div>` : ''}
       <div>RustDesk сервер</div><div><input class="rd-srv" style="max-width:340px" value="${esc(S.st?.settings?.rustdeskServer || '')}" placeholder="IP или домен корпоративного сервера (напр. 26.1.2.3)"> <span class="small muted">удалённый доступ для администратора — общий для всех клиентов</span></div>
       <div>RustDesk ключ</div><div class="row"><input class="rd-key" style="max-width:440px" value="${esc(S.st?.settings?.rustdeskKey || '')}" placeholder="public key сервера RustDesk"> <button class="btn sm primary rd-save">Сохранить</button> <span class="small muted">ставится с установкой RustDesk (опция установщика или кнопка «⬇ Установить RustDesk»)</span></div>
+      <div>RustDesk пароль</div><div class="row"><input class="rd-pwd" type="password" style="max-width:340px" value="${esc(S.st?.settings?.rustdeskPassword || '')}" placeholder="постоянный пароль подключения" autocomplete="new-password"> <span class="small muted">ставится командой «⬇ Установить RustDesk» — подключение без подтверждения пользователя</span></div>
     </div>
     <div class="ig-cmds">${installCmds(key, srv)}</div>
   </div>`;
@@ -2501,6 +2503,7 @@ const SETTINGS = [
     ['rustdeskMsiUrl', 'RustDesk: ссылка на MSI (пусто — официальный с сайта разработчика) — по ней команда «⬇ Установить RustDesk» на странице агента качает и ставит его молча', 'text'],
     ['rustdeskServer', 'RustDesk: адрес корпоративного сервера (IP или домен, например 26.1.2.3) — установщик агента и команда «⬇ Установить RustDesk» настроят клиентов на ваш сервер (пусто — сервер RustDesk по умолчанию)', 'text'],
     ['rustdeskKey', 'RustDesk: ключ сервера (public key) — подпись подключения к корпоративному серверу', 'text'],
+    ['rustdeskPassword', 'RustDesk: постоянный пароль — команда «⬇ Установить RustDesk» установит его на клиенте, подключение будет без подтверждения пользователя (пусто — не менять)', 'password'],
   ], 'Установка агента — страница «Агенты» или карточка клиента → «Агент мониторинга» (там же массовая установка по сети). Логины и пароли локальной консоли главных агентов — меню «🛡 Безопасность» → «🔑 Вход в консоль агентов».'],
   ['Пороги серверов: диски, ЦП, память, службы', [
     ['diskWarnPct', 'Предупреждение: свободно на диске меньше, %', 'number'],

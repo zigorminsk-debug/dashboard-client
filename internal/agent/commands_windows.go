@@ -204,7 +204,7 @@ func tempDirs() []string {
 // Настроек пишутся в конфиг после установки (mergeRustDeskConfig).
 const rustdeskDefaultURL = "https://github.com/rustdesk/rustdesk/releases/download/1.5.5/rustdesk-1.5.5-x86_64.msi"
 
-func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
+func rustdeskInstall(url, server, key, password string, col *Collector) (string, error) {
 	if strings.TrimSpace(url) == "" {
 		url = rustdeskDefaultURL
 	}
@@ -364,7 +364,11 @@ func rustdeskInstall(url, server, key string, col *Collector) (string, error) {
 	if cleanNote != "" {
 		cleanSuffix = " (после очистки остатков: " + cleanNote + ")"
 	}
-	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d.%s Служба RustDesk: %s%s. ID появится в «Системе» в ближайшем отчёте.", float64(n)/(1<<20), code, cleanSuffix, svc, cfgNote), nil
+	pwdNote := ""
+	if password != "" {
+		pwdNote = setRustDeskPassword(password)
+	}
+	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d.%s Служба RustDesk: %s%s. ID появится в «Системе» в ближайшем отчёте%s.", float64(n)/(1<<20), code, cleanSuffix, svc, cfgNote, pwdNote), nil
 }
 
 // rustDeskConfigPaths: файлы RustDesk2.toml, в которые пишутся опции, —
@@ -506,6 +510,36 @@ foreach ($rk in @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall\Rus
 		}
 	}
 	return strings.Join(done, "; ")
+}
+
+// setRustDeskPassword: постоянный пароль RustDesk (1.0.110). Только CLI-путь:
+// RustDesk.exe --password шлёт пароль службе по IPC, служба хеширует и
+// сохраняет — в конфиг напрямую не пишется (там лежит хеш). Нужны установленная
+// копия и запущенная служба (старт уже выполнен), права — системные.
+func setRustDeskPassword(pwd string) string {
+	exe := filepath.Join(os.Getenv("ProgramFiles"), "RustDesk", "RustDesk.exe")
+	if _, err := os.Stat(exe); err != nil {
+		return " — постоянный пароль не установлен: нет " + exe
+	}
+	last := ""
+	for attempt := 0; attempt < 3; attempt++ {
+		if attempt > 0 {
+			time.Sleep(time.Second) // служба только что стартовала — IPC поднимается не сразу
+		}
+		out, err := exec.Command(exe, "--password", pwd).CombinedOutput()
+		s := strings.TrimSpace(string(out))
+		if len(s) > 200 {
+			s = s[:200]
+		}
+		last = s
+		if err == nil && strings.Contains(s, "Done!") {
+			return " — постоянный пароль установлен"
+		}
+	}
+	if last == "" {
+		last = "нет ответа от " + exe
+	}
+	return " — постоянный пароль НЕ установлен: " + last
 }
 
 // readFileCap: файл целиком, но не больше max; trunc — файл больше лимита.

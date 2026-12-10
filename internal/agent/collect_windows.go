@@ -87,9 +87,11 @@ if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) {
 try { $rd = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction Stop; $rt = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication,PortNumber -ErrorAction Stop; O 'RDP' @{deny=$rd.fDenyTSConnections; nla=$rt.UserAuthentication; port=$rt.PortNumber} } catch {}
 # ---- remote access IDs (1.0.90): RustDesk (config) and AnyDesk — the panel
 # shows them in «Система» as links that open the administrator's program
+# id: официальный сервис держит его в config\RustDesk.toml (1.0.110 — все
+# типовые пути и обе кавычки: раньше искали только в двух файлах без config\)
 $id = ''
-foreach ($f in @("$env:ProgramData\RustDesk\RustDesk.toml", "$env:APPDATA\RustDesk\RustDesk.toml")) {
-  if (Test-Path -LiteralPath $f) { $c = [IO.File]::ReadAllText($f); if ($c -match "(?m)^\s*id\s*=\s*'(\d+)'") { $id = $Matches[1]; break } }
+foreach ($f in @("$env:ProgramData\RustDesk\config\RustDesk.toml", "$env:ProgramData\RustDesk\RustDesk.toml", "$env:APPDATA\RustDesk\config\RustDesk.toml", "$env:APPDATA\RustDesk\RustDesk.toml", "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\config\RustDesk.toml", "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\RustDesk.toml")) {
+  if (Test-Path -LiteralPath $f) { $c = [IO.File]::ReadAllText($f); if ($c -match "(?m)^\s*id\s*=\s*[\x27\x22](\d+)[\x27\x22]") { $id = $Matches[1]; break } }
 }
 if ($id) { O 'RID' @{rust=$id} }
 $aid = ''
