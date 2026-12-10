@@ -1209,6 +1209,8 @@ func TestRustdeskInstallCommand(t *testing.T) {
 	for _, want := range []string{
 		`'rustdesk-install': 'Установить RustDesk'`,
 		`data-cmd="rustdesk-install"`,
+		// кнопка подключения на странице агента (1.0.112): при известном ID
+		`rustdesk://${esc(r.rustdeskId)}`,
 		`rustdeskMsiUrl`,
 		`rustdeskServer`,
 		`rustdeskKey`,
