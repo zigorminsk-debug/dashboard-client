@@ -150,6 +150,9 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--card
 .banner.fo.ok-b { background: #11795a; }
 .detail { display: grid; grid-template-columns: minmax(300px, 380px) 1fr; gap: 16px; align-items: start; }
 .detail > * { min-width: 0; }
+/* 4K и шире: колонки .detail равные — контент занимает всю ширину,
+   вместо узкой левой колонки и огромной пустой правой */
+@media (min-width: 1900px) { #view.wide .detail { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; font-size: 13px; }
 .kv > div:nth-child(odd) { color: var(--muted); }
 .copy { cursor: pointer; border-bottom: 1px dotted var(--muted); }

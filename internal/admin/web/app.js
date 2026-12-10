@@ -4477,7 +4477,7 @@ function route() {
   else if (views[name]) { v = name; arg = id; }
   S.view = v;
   S.gen++;
-  $('#view').classList.toggle('wide', v === 'dash' || v === 'agents');
+  $('#view').classList.toggle('wide', v === 'dash' || v === 'agents' || v === 'agent');
   const navKey = { client: 'dash', edit: 'dash', agent: 'agents', software: 'inventory' }[v] || v;
   closeModal();
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === navKey));
