@@ -88,10 +88,25 @@ try { $rd = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Se
 # ---- remote access IDs (1.0.90): RustDesk (config) and AnyDesk — the panel
 # shows them in «Система» as links that open the administrator's program
 # id: официальный сервис держит его в config\RustDesk.toml (1.0.110 — все
-# типовые пути и обе кавычки: раньше искали только в двух файлах без config\)
+# типовые пути и обе кавычки: раньше искали только в двух файлах без config\);
+# 1.0.114 — служба пишет профиль в AppData\Roaming (LocalService), опции и
+# новые сборки — в RustDesk2.toml, кавычки могут отсутствовать
 $id = ''
-foreach ($f in @("$env:ProgramData\RustDesk\config\RustDesk.toml", "$env:ProgramData\RustDesk\RustDesk.toml", "$env:APPDATA\RustDesk\config\RustDesk.toml", "$env:APPDATA\RustDesk\RustDesk.toml", "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\config\RustDesk.toml", "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\RustDesk.toml")) {
-  if (Test-Path -LiteralPath $f) { $c = [IO.File]::ReadAllText($f); if ($c -match "(?m)^\s*id\s*=\s*[\x27\x22](\d+)[\x27\x22]") { $id = $Matches[1]; break } }
+foreach ($f in @(
+  "$env:ProgramData\RustDesk\config\RustDesk.toml",
+  "$env:ProgramData\RustDesk\RustDesk.toml",
+  "$env:ProgramData\RustDesk\config\RustDesk2.toml",
+  "$env:ProgramData\RustDesk\RustDesk2.toml",
+  "$env:APPDATA\RustDesk\config\RustDesk.toml",
+  "$env:APPDATA\RustDesk\RustDesk.toml",
+  "$env:APPDATA\RustDesk\config\RustDesk2.toml",
+  "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk.toml",
+  "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\RustDesk.toml",
+  "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Roaming\RustDesk\config\RustDesk2.toml",
+  "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\config\RustDesk.toml",
+  "$env:SystemRoot\ServiceProfiles\LocalService\AppData\Local\RustDesk\RustDesk.toml"
+)) {
+  if (Test-Path -LiteralPath $f) { $c = [IO.File]::ReadAllText($f); if ($c -match "(?m)^\s*id\s*=\s*[\x27\x22]?(\d{4,20})\b") { $id = $Matches[1]; break } }
 }
 if ($id) { O 'RID' @{rust=$id} }
 $aid = ''

@@ -1268,6 +1268,8 @@ func TestPsAsCommand(t *testing.T) {
 		`'ps-as': 'PowerShell от имени администратора'`,
 		`action: 'ps-as'`,
 		`cred: { user, password }`,
+		// консоль: область вывода и опрос агента за результатом (1.0.114)
+		`id="pc-out"`,
 	} {
 		if !strings.Contains(string(js), want) {
 			t.Fatalf("app.js: нет %q", want)
