@@ -1437,3 +1437,43 @@ func TestAutoInstallUI(t *testing.T) {
 		t.Fatal("autoinstall.go: нет настройки или проверки адресов сервера")
 	}
 }
+
+// Компоновка по экранам (1.0.119): единая лестница брейкпоинтов в
+// app.css, длинный текст в таблицах не схлопывается в «вертикальную
+// строку» — min-width ячейки + обёртка .tw (вывод команды, события,
+// соединения), карточки клиентов не переполняют узкий экран.
+func TestResponsiveLayout(t *testing.T) {
+	css, err := os.ReadFile("web/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"единая лестница",
+		"td.pre { min-width: 260px; }",
+		"td.brk { min-width: 240px; }",
+		"minmax(min(360px, 100%), 1fr)",
+		"@media (max-width: 900px) { .grid3",
+		"@media (max-width: 1400px) { .detail { grid-template-columns: 1fr; } }",
+		"@media (min-width: 1900px) { #view.wide .detail",
+	} {
+		if !strings.Contains(string(css), want) {
+			t.Fatalf("app.css: нет %q", want)
+		}
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`moreBlock(cmds, 'команды', 4)}</table></div>`, // вывод команды в .tw
+		`moreBlock(evGroups(r.events), 'события', 12)}</table></div>`,
+		`class="small brk"`,                         // сообщение события с минимумом
+		`<td class="mono" style="min-width:200px">`, // имя процесса с путём
+		`min-width:84px`,                            // порты не в столбик
+		`<div class="tw"><table class="small">${th.slice(0, 15)`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
