@@ -37,12 +37,15 @@ type Settings struct {
 	PublicAddress string `json:"publicAddress"` // address agents use to reach this PC (white IP / Radmin IP)
 	// Распространение корпоративного RustDesk (1.0.90+): MSI по умолчанию —
 	// официальный установщик с сайта разработчика (1.0.100), если не задана
-	// своя ссылка; адрес сервера и ключ из этих полей сервер подставляет в
-	// команду rustdesk-install, а сборка на GitHub зашивает в установщик
-	// агента (installer/rustdesk-cfg.issinc) — оба пути пишут RustDesk2.toml.
-	RustDeskMSIURL string `json:"rustdeskMsiUrl,omitempty"`
-	RustDeskServer string `json:"rustdeskServer,omitempty"` // адрес корпоративного сервера RustDesk (IP/домен)
-	RustDeskKey    string `json:"rustdeskKey,omitempty"`    // public key сервера RustDesk
+	// своя ссылка; адрес сервера, ключ и постоянный пароль из этих полей
+	// сервер подставляет в команду rustdesk-install, а сборка на GitHub
+	// зашивает адрес и ключ в установщик агента (installer/rustdesk-cfg.issinc)
+	// — оба пути пишут RustDesk2.toml. Пароль в установщик не идёт: его ставит
+	// только команда (RustDesk.exe --password, служба хеширует).
+	RustDeskMSIURL   string `json:"rustdeskMsiUrl,omitempty"`
+	RustDeskServer   string `json:"rustdeskServer,omitempty"`   // адрес корпоративного сервера RustDesk (IP/домен)
+	RustDeskKey      string `json:"rustdeskKey,omitempty"`      // public key сервера RustDesk
+	RustDeskPassword string `json:"rustdeskPassword,omitempty"` // постоянный пароль клиентов — подключение без подтверждения пользователя
 
 	DefaultInterval int `json:"defaultInterval"` // seconds
 	// LastVersion: the version of the program at its previous run. When it
