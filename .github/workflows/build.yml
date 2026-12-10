@@ -327,10 +327,26 @@ jobs:
             } > notes-draft.md
             cp notes-draft.md notes.md
           fi
-          gh release create "v$VERSION" dist/* $draft \
-            --title "NetMonitor $VERSION" \
-            --notes-file notes.md \
-            --target "$GITHUB_SHA"
+          # Ретраи: единичные сбои GitHub API не должны ронять сборку; при
+          # финальной неудаче текст ошибки уходит в аннотацию check-run —
+          # её видно через API без доступа к логам.
+          create_err=""
+          for attempt in 1 2 3; do
+            if gh release create "v$VERSION" dist/* $draft \
+              --title "NetMonitor $VERSION" \
+              --notes-file notes.md \
+              --target "$GITHUB_SHA" 2>create-err.txt; then
+              create_err=""
+              break
+            fi
+            create_err=$(cat create-err.txt)
+            echo "Попытка $attempt не удалась: $create_err"
+            sleep 15
+          done
+          if [ -n "$create_err" ]; then
+            echo "::error::gh release create v$VERSION не удался: $create_err"
+            exit 1
+          fi
           # Черновик на странице Releases GitHub иногда показывает с большой
           # задержкой (до часа и дольше), хотя он уже создан. Поэтому прямые
           # ссылки — в итогах этой сборки (Actions → сборка → Summary) и в
