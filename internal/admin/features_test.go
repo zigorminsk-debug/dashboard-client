@@ -1402,3 +1402,38 @@ func TestLanWol(t *testing.T) {
 		t.Fatalf("commands off: %s", out)
 	}
 }
+
+// ⚙ Автоустановка агентов (1.0.117): кнопка на вкладке «Устройства»,
+// модальное окно с логином и паролем, маршрут API и хук в отчёте агента.
+func TestAutoInstallUI(t *testing.T) {
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{"Автоустановка агентов", "autoInstallModal", "'autoinstall'", "ai-on"} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+	srv, err := os.ReadFile("server.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(srv), `p == "autoinstall"`) {
+		t.Fatal("server.go: нет маршрута /api/autoinstall")
+	}
+	lan, err := os.ReadFile("lan.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(lan), "autoInstallLocked") {
+		t.Fatal("lan.go: нет хука автоустановки в mergeLanLocked")
+	}
+	ai, err := os.ReadFile("autoinstall.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(ai), "AutoInstallOn") || !strings.Contains(string(ai), "selfIPs") {
+		t.Fatal("autoinstall.go: нет настройки или проверки адресов сервера")
+	}
+}

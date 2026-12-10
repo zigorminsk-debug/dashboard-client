@@ -158,6 +158,12 @@ type App struct {
 	history     *History
 	commands    []*PendingCommand
 	installs    map[string]*installJob // remote agent installations (install.go)
+	// autoTries: попытки автоустановки на новые устройства сети — по
+	// ключу «client|device», только в памяти (autoinstall.go);
+	// autoWarned: последняя причина «включена, но работать не будет» —
+	// в журнал один раз, а не с каждым отчётом.
+	autoTries  map[string]*autoTry
+	autoWarned string
 
 	// helpSessions: active remote support sessions «help me please»
 	// (help.go, 1.0.67), keyed by agent ID. Each holds the control messages

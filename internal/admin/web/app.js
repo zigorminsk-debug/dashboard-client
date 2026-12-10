@@ -994,9 +994,37 @@ function lanHTML(v, c) {
       <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''}${d.mac ? ` <button class="btn sm" data-lan-wol="${esc(d.key)}" title="Включить компьютер по сети (Wake-on-LAN): агент клиента отправит magic-пакет на MAC. Нужно, чтобы Wake-on-LAN был включён в BIOS/UEFI и в свойствах сетевой карты, а какой-нибудь агент этого клиента был на связи">⏻ WOL</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? 'Главный агент ' + v.installVia + ' установит на этот компьютер агента NetMonitor (нужен логин администратора компьютера)' : 'Установить агента NetMonitor на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
   });
   return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
+      <button class="btn sm ${v.autoInstall ? 'primary' : ''}" id="lan-auto" title="Автоматически ставить агента на каждый новый компьютер сети: включите, укажите логин и пароль администратора — и появившееся устройство (не сервер NetMonitor, не в мониторинге, с открытым SMB) получит агента само">⚙ Автоустановка агентов${v.autoInstall ? ' · вкл' : ''}</button>
       <span class="small muted">${v.nets?.length ? 'Сеть: ' + esc(v.nets.join(', ')) + ' · ' : ''}${v.lastScan && !String(v.lastScan).startsWith('0001') ? 'сканирование: ' + fmtTime(v.lastScan) : ''}${devs.length ? ' · найдено: ' + devs.length : ''}${newN ? ` · <b style="color:var(--err)">новых: ${newN}</b>` : ''}</span></div>
     ${bulk}${devs.length ? `<table style="margin-top:10px"><tr><th></th><th>IP</th><th>Имя</th><th>Производитель</th><th>MAC</th><th>Ping</th><th>Впервые</th><th>Последний раз</th><th></th><th></th></tr>${moreBlock(rows, 'устройства', 12)}</table>` : '<div class="muted" style="margin-top:10px">Устройства ещё не найдены.</div>'}
     <p class="small muted" style="margin-top:10px">Устройства, добавленные в мониторинг, проверяет агент клиента изнутри сети: белый IP и VPN для них не нужны. «Новое» — устройство появилось после первого сканирования.</p></div>`;
+}
+// ⚙ Автоустановка агентов (1.0.117): глобальный режим — включается один
+// раз, дальше каждый новый компьютер сети получает агента сам
+// (server: autoinstall.go, маршрут /api/autoinstall).
+async function autoInstallModal(reload) {
+  let st = { on: false, user: '', hasPass: false, tries: [] };
+  try { st = await api('GET', 'autoinstall'); } catch (e) { toast(e.message, 'err'); }
+  const tries = (st.tries || []).map(t => `<li><b>${esc(t.device || t.ip)}</b> <span class="mono">${esc(t.ip)}</span>${t.client ? ' · ' + esc(t.client) : ''} — попыток: ${t.n}, ${t.done ? '<span class="badge ok">завершено</span>' : 'последняя: ' + fmtTime(t.last)}${t.why ? `<div class="small muted">${esc(t.why)}</div>` : ''}</li>`).join('');
+  modal(`<h2>⚙ Автоустановка агентов</h2>
+    <div class="small">Пока включена: в сети клиента появился <b>новый компьютер</b> (не в мониторинге, открыт общий доступ Windows — порт 445) — агент NetMonitor ставится на него автоматически, главным агентом клиента. Пропускаются: сам сервер NetMonitor, узлы в мониторинге, компьютеры где агент уже работает, ИБП, принтеры, ESXi и iDRAC/iLO.</div>
+    <label class="row" style="gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="ai-on" ${st.on ? 'checked' : ''}> <b>Устанавливать агента на новые компьютеры автоматически</b></label>
+    <div class="grid2" style="margin-top:10px"><label class="f"><span>Логин администратора</span><input id="ai-user" autocomplete="off" placeholder="ДОМЕН\\admin" value="${esc(st.user || '')}"></label>
+      <label class="f"><span>Пароль</span><input id="ai-pass" type="password" autocomplete="new-password" placeholder="${st.hasPass ? 'сохранён — оставьте пустым' : 'пароль администратора'}"></label></div>
+    <div class="small muted" style="margin-top:6px">🔒 Логин и пароль хранятся в файле данных сервера NetMonitor (как пароль RustDesk) и уходят главному агенту по защищённому каналу TLS вместе с каждой командой установки. Пустой пароль — оставить сохранённый. Нужна учётная запись администратора новых компьютеров (обычно администратор домена), на компьютерах — общий доступ к файлам (порт 445) и WMI.</div>
+    ${tries.length ? `<div class="small" style="margin-top:10px"><b>Попытки:</b><ul class="small" style="max-height:160px;overflow:auto;padding-left:18px;margin:4px 0 0">${tries}</ul></div>` : ''}
+    <div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="ai-save">Сохранить</button></div>`);
+  $('#ai-save').onclick = async () => {
+    const body = { on: $('#ai-on').checked, user: $('#ai-user').value.trim(), password: $('#ai-pass').value };
+    $('#ai-pass').value = '';
+    try {
+      await api('POST', 'autoinstall', body);
+      body.password = '';
+      closeModal();
+      toast(body.on ? 'Автоустановка включена — новые компьютеры получат агента автоматически' : 'Автоустановка выключена', 'ok');
+      reload();
+    } catch (e) { body.password = ''; toast(e.message, 'err'); }
+  };
 }
 function bindLan(c, v, reload) {
   const dev = k => (v.devices || []).find(d => d.key === k);
@@ -1004,6 +1032,7 @@ function bindLan(c, v, reload) {
   const redraw = () => { const box = $('#lan-box'); if (box) { setHTML(box, lanHTML(v, c)); bindLan(c, v, reload); } };
   $$('[data-lan-sel]').forEach(b => b.onchange = () => { if (b.checked) sel.add(b.dataset.lanSel); else sel.delete(b.dataset.lanSel); redraw(); });
   const sa = $('#lan-sel-all'); if (sa) sa.onclick = () => { const w = free.filter(d => d.smb); (w.length ? w : free).slice(0, 50).forEach(d => sel.add(d.key)); redraw(); };
+  const au = $('#lan-auto'); if (au) au.onclick = () => autoInstallModal(reload);
   const sn = $('#lan-sel-none'); if (sn) sn.onclick = () => { sel.clear(); redraw(); };
   const instMany = () => {
     const list = free.filter(d => sel.has(d.key));

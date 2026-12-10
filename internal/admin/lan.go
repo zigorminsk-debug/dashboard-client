@@ -380,6 +380,17 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 			a.raiseLocked(alertSpec{Key: "lan:" + c.ID + ":" + d.Key, ClientID: c.ID, Severity: "warning", Title: title, Message: detail})
 		}
 	}
+	// Автоустановка агента (1.0.117): пока включена, каждое устройство,
+	// всё ещё отмеченное как новое, немедленно получает агента — с
+	// проверками и паузами между попытками (autoinstall.go). Работает и
+	// для устройств, найденных до включения: пока они «новые».
+	if a.data.Settings.AutoInstallOn {
+		for _, d := range ls.Devices {
+			if d.New && !monitored[d.IP] {
+				a.autoInstallLocked(c, d, monitored)
+			}
+		}
+	}
 }
 
 func devTitle(d *LanDevice) string {
@@ -461,6 +472,9 @@ type lanView struct {
 	InstallWhy string         `json:"installWhy,omitempty"`
 	AgentIPs   []string       `json:"agentIps"`
 	Installs   []*installView `json:"installs"`
+	// AutoInstall: автоустановка агентов включена — подсветка кнопки
+	// «⚙ Автоустановка агентов» в панели этой страницы (autoinstall.go)
+	AutoInstall bool `json:"autoInstall"`
 }
 
 func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
@@ -494,6 +508,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		if !a.data.Settings.AgentTLS {
 			v.InstallVia, v.InstallWhy = "", "включите «Шифрование TLS» для агентов (Настройки → «Агенты на серверах клиентов»): пароль передаётся только по защищённому каналу"
 		}
+		v.AutoInstall = a.data.Settings.AutoInstallOn
 		v.Installs = a.installViewsLocked(c)
 		if v.Devices == nil {
 			v.Devices = []*LanDevice{}
