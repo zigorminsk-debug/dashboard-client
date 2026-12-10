@@ -1233,6 +1233,48 @@ func TestRustdeskInstallCommand(t *testing.T) {
 	}
 }
 
+// «🧑‍💻 PowerShell от имени…» (1.0.113): команда в белом списке; логин и
+// пароль обязательны, не попадают в arg и живут только в памяти pending-
+// команды; в панели — кнопка, окно ввода и отправка с cred.
+func TestPsAsCommand(t *testing.T) {
+	a := newTestApp(t)
+	if _, ok := allowedCommands["ps-as"]; !ok {
+		t.Fatal("ps-as нет в allowedCommands")
+	}
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1", Report: &report.Report{CommandsEnabled: true}}
+	a.agents["ag1"] = rec
+	if _, _, err := a.queueLocked("ag1", "ps-as", "Get-Date", nil); err == nil {
+		t.Fatal("без логина/пароля команда должна отклоняться")
+	}
+	if _, _, err := a.queueLocked("ag1", "ps-as", "", &report.Credential{User: "adm", Password: "PaSS"}); err == nil {
+		t.Fatal("пустой скрипт должен отклоняться")
+	}
+	cl, cmd, err := a.queueLocked("ag1", "ps-as", "Get-Date", &report.Credential{User: "adm", Password: "PaSS-w0rd"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cmd.Cred == nil || cmd.Cred.User != "adm" || cmd.Cred.Password != "PaSS-w0rd" {
+		t.Fatalf("Cred не дошёл до команды: %+v", cmd.Cred)
+	}
+	if cl.Arg != "Get-Date" {
+		t.Fatalf("arg = %q (пароль не должен попадать в arg)", cl.Arg)
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`data-cmd="ps-as"`,
+		`'ps-as': 'PowerShell от имени администратора'`,
+		`action: 'ps-as'`,
+		`cred: { user, password }`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
 // ID удалённого доступа (1.0.90): из отчёта агента — в сводку (кнопки
 // заявки «позвать администратора») и в «Систему» кликабельными ссылками.
 func TestRemoteAccessIDs(t *testing.T) {

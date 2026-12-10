@@ -674,3 +674,45 @@ func removeRustDeskShortcuts() {
 		os.Remove(p) // нет файла — не ошибка
 	}
 }
+
+// psAs выполняет PowerShell-скрипт от имени указанной учётной записи
+// («ps-as»: логин и пароль ввёл администратор, нигде не сохранил). Служба
+// агента работает от SYSTEM, поэтому пользовательский процесс создаётся
+// через Start-Process -Credential — вход в систему под этим пользователем:
+// свой профиль, свои права, в частности доступ к сетевым ресурсам его
+// домена. Скрипт идёт во временном файле (не в командной строке — пароль
+// и текст не собираются из аргументов), вывод дочернего процесса пишется
+// обёрткой в UTF-8 и возвращается.
+func psAs(user, password, script string) (string, error) {
+	base := filepath.Join(os.TempDir(), fmt.Sprintf("nm-psas-%d", time.Now().UnixNano()))
+	userPs, runPs, outPs := base+".ps1", base+"-run.ps1", base+".out"
+	for _, p := range []string{userPs, runPs, outPs} {
+		defer os.Remove(p) // файла может не быть — это не ошибка
+	}
+	if err := os.WriteFile(userPs, []byte(script), 0600); err != nil {
+		return "", fmt.Errorf("не удалось записать скрипт: %w", err)
+	}
+	// обёртка дочернего процесса: потоки ошибок скрипта (*>&1) → файл UTF-8
+	// (при перенаправлении PowerShell 5.1 пишет в OEM-кодировке)
+	wrap := "$ErrorActionPreference='Continue'\n& " + psQuote(userPs) +
+		" *>&1 | Out-File -FilePath " + psQuote(outPs) + " -Encoding utf8\n"
+	if err := os.WriteFile(runPs, []byte(wrap), 0600); err != nil {
+		return "", fmt.Errorf("не удалось записать обёртку: %w", err)
+	}
+	outer := strings.Join([]string{
+		"$ErrorActionPreference='Stop'",
+		"$u = " + psQuote(strings.TrimSpace(user)),
+		"$cred = New-Object System.Management.Automation.PSCredential($u, (ConvertTo-SecureString " + psQuote(password) + " -AsPlainText -Force))",
+		"$exe = Join-Path $env:SystemRoot 'System32\\WindowsPowerShell\\v1.0\\powershell.exe'",
+		"$a = '-NoProfile -NonInteractive -ExecutionPolicy Bypass -File \"' + " + psQuote(runPs) + " + '\"'",
+		"try { Start-Process -FilePath $exe -ArgumentList $a -Credential $cred -Wait -WindowStyle Hidden } catch { Write-Output ('Не удалось запустить от имени ' + $u + ': ' + $_.Exception.Message + ' — проверьте логин (домен\\пользователь или user@domain) и пароль'); exit 1 }",
+		"$so = ''; if (Test-Path " + psQuote(outPs) + ") { $so = [IO.File]::ReadAllText(" + psQuote(outPs) + ") }",
+		"$so",
+	}, "\n")
+	out, err := runPowerShell(outer, 5*time.Minute)
+	s := strings.TrimSpace(string(out))
+	if err != nil && s == "" {
+		return "", fmt.Errorf("сбой запуска скрипта: %w", err)
+	}
+	return s, err
+}

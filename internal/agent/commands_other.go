@@ -21,5 +21,8 @@ func rdpNLAOn() (string, error)          { return "", errNotWindows }
 func avOn() (string, error)              { return "", errNotWindows }
 func avUpdate() (string, error)          { return "", errNotWindows }
 func avScan() (string, error)            { return "", errNotWindows }
+func psAs(user, password, script string) (string, error) {
+	return "", errNotWindows
+}
 
 func tempDirs() []string { return nil }

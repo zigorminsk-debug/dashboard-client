@@ -13,8 +13,11 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
-// Remote commands are a fixed whitelist of safe maintenance actions. Arbitrary
-// shell commands are deliberately not supported.
+// Remote commands are a fixed whitelist of safe maintenance actions.
+// Arbitrary shell commands are deliberately not supported — the exception is
+// «ps-as»: a PowerShell script typed by the administrator that runs as the
+// account they enter. The login and password travel with the command in
+// memory only and are never stored (actions.go queueLocked).
 
 var serviceNameRe = regexp.MustCompile(`^[\pL\pN _\-\.\$@#]{1,256}$`)
 
@@ -112,6 +115,19 @@ func execute(c report.Command, col *Collector) (string, error) {
 		return swMon.requestScan(), nil
 	case "msg": // сообщение пользователям на экран (1.0.48, message.go)
 		return messageToUsers(c.Arg)
+	case "ps-as": // PowerShell от имени учётной записи администратора (1.0.113)
+		if c.Cred == nil || strings.TrimSpace(c.Cred.User) == "" || c.Cred.Password == "" {
+			return "", fmt.Errorf("нет логина или пароля учётной записи")
+		}
+		if strings.ContainsAny(c.Cred.User+c.Cred.Password, "\r\n\x00") {
+			return "", fmt.Errorf("недопустимые символы в учётных данных")
+		}
+		if strings.TrimSpace(c.Arg) == "" {
+			return "", fmt.Errorf("пустой скрипт")
+		}
+		cred := *c.Cred
+		c.Cred = nil // креды живут только на время выполнения
+		return psAs(cred.User, cred.Password, c.Arg)
 	case "refresh":
 		resetScanCache()
 		if col != nil {

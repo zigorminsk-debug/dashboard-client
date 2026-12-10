@@ -346,6 +346,7 @@ var allowedCommands = map[string]string{
 	"av-scan":          "Быстрая проверка антивируса (Defender, фоном)",
 	"threat-heal":      "Лечение угрозы (процессы, карантин, автозагрузка)",
 	"wol":              "Включить компьютер по сети (WOL)",
+	"ps-as":            "PowerShell от имени администратора",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
@@ -387,6 +388,23 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 		arg = u + "|" + strings.TrimSpace(a.data.Settings.RustDeskServer) + "|" + strings.TrimSpace(a.data.Settings.RustDeskKey)
 		pwd = strings.TrimSpace(a.data.Settings.RustDeskPassword)
 	}
+	if action == "ps-as" {
+		// PowerShell от имени учётной записи, введённой администратором
+		// (1.0.113): креды, как у install-agent, живут только в памяти
+		// pending-команды — в CommandLog и журнал не попадают
+		if cred == nil || strings.TrimSpace(cred.User) == "" || cred.Password == "" {
+			return nil, nil, fmt.Errorf("укажите логин и пароль учётной записи")
+		}
+		if strings.ContainsAny(cred.User+cred.Password, "\r\n\x00") {
+			return nil, nil, fmt.Errorf("недопустимые символы в логине или пароле")
+		}
+		if strings.TrimSpace(arg) == "" {
+			return nil, nil, fmt.Errorf("пустой скрипт")
+		}
+		if len(arg) > 100000 {
+			return nil, nil, fmt.Errorf("скрипт слишком длинный (лимит 100000 знаков)")
+		}
+	}
 	if strings.HasPrefix(action, "service-") && !cmdServiceRe.MatchString(arg) {
 		return nil, nil, fmt.Errorf("неверное имя службы")
 	}
@@ -427,7 +445,13 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 	}
 	desc := title
 	if arg != "" {
-		desc += ": " + arg
+		preview := arg
+		if action == "ps-as" { // скрипт в журнале — сокращённо, полный в таблице команд
+			if rs := []rune(preview); len(rs) > 120 {
+				preview = string(rs[:120]) + "…"
+			}
+		}
+		desc += ": " + preview
 	}
 	a.logLocked("info", rec.ClientID, "Команда агенту "+rec.Hostname, desc)
 	return cl, cmd, nil
@@ -575,13 +599,18 @@ func (a *App) apiAgentCommand(w http.ResponseWriter, r *http.Request, id string)
 	var req struct {
 		Action string `json:"action"`
 		Arg    string `json:"arg"`
+		// Cred: логин и пароль для «ps-as» — скрипт выполняется от имени
+		// этой учётной записи; как у install-agent, живут только в памяти
+		// (queueLocked), в CommandLog и журнал не попадают
+		Cred *report.Credential `json:"cred"`
 	}
 	if err := readJSON(r, &req); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if req.Action == "msg" && r.Header.Get("X-NM-Role") == "view" {
-		// a workstation with the «view» role does not show anything to users
+	if (req.Action == "msg" || req.Action == "ps-as") && r.Header.Get("X-NM-Role") == "view" {
+		// a workstation with the «view» role shows nothing to users and
+		// does not run scripts under entered credentials
 		writeErr(w, 403, "недостаточно прав")
 		return
 	}
@@ -595,7 +624,13 @@ func (a *App) apiAgentCommand(w http.ResponseWriter, r *http.Request, id string)
 	// (1.0.68) со страницы агента сообщение уходит на любой компьютер — в том
 	// числе на рабочие машины пользователей (просьба владельца); в рассылке
 	// на весь клиент (message.go) по-прежнему только серверы
-	cl, err := a.queueCommandLocked(id, req.Action, strings.TrimSpace(req.Arg))
+	var cl *CommandLog
+	var err error
+	if req.Action == "ps-as" {
+		cl, _, err = a.queueLocked(id, req.Action, strings.TrimSpace(req.Arg), req.Cred)
+	} else {
+		cl, err = a.queueCommandLocked(id, req.Action, strings.TrimSpace(req.Arg))
+	}
 	interval := a.data.Settings.AgentInterval
 	a.mu.Unlock()
 	if err != nil {
