@@ -157,6 +157,8 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--card
 @media (max-width: 520px) { .kv { grid-template-columns: 104px 1fr; } } /* телефон: колонка-подпись не съедает половину */
 .kv > div:nth-child(odd) { color: var(--muted); }
 .copy { cursor: pointer; border-bottom: 1px dotted var(--muted); }
+/* кнопка 🟩 RustDesk + ID под ней для копирования (1.0.125) */
+.rd-open { display: inline-flex; flex-direction: column; align-items: flex-start; gap: 3px; }
 .copy:hover { color: var(--link); }
 .instr { white-space: pre-wrap; background: rgba(232,163,23,.08); border: 1px solid rgba(232,163,23,.35); border-radius: 8px; padding: 10px 12px; }
 .pre { white-space: pre-wrap; word-break: break-word; }
@@ -352,8 +354,14 @@ body.radar-open { overflow: hidden; }
 @media (max-width: 900px) { .rd-hud.br { display: none; } .rd-stats b { font-size: 20px; } }
 
 @media (max-width: 600px) { .tabs a { padding: 8px 10px; } }
-/* responsive tables (see fitTables in app.js) */
-.tw { overflow-x: auto; max-width: 100%; }
+/* responsive tables (see fitTables in app.js).
+   1.0.125: overflow-x: auto делал .tw скролл-контейнером — sticky-шапка
+   (main table th) прилипала к .tw, а не к main и съезжала вниз на
+   stick2+hh ВНУТРИ таблицы: шапка рендерилась между строками C: и D:,
+   строка D: обрезалась. clip не создаёт скролл-контейнер; широкие
+   таблицы fitTables всё равно переводит в tight/stack. */
+.tw { overflow-x: clip; max-width: 100%; }
+.tw.pending { overflow-x: auto; } /* таблица ещё не измерена (скрыта) — до fitTables прокручивается, как раньше */
 .tw.tight th, .tw.tight td { padding: 6px 5px; font-size: 12.5px; }
 .tw.tight .btn { padding-left: 8px; padding-right: 8px; }
 .tw.stack table, .tw.stack tbody, .tw.stack tr, .tw.stack td { display: block; width: auto !important; }
@@ -680,6 +688,7 @@ table th { position: sticky; top: 0; z-index: 2; background: var(--card); box-sh
 #view .card .row:has(> h2) > h2 { position: static; }
 main table th { position: sticky; top: calc(var(--stick2, 0px) + var(--hh, 42px)); z-index: 4; background: var(--card); box-shadow: 0 1px 0 var(--line); }
 .cl-top .card h2, .cl-top .card .row:has(> h2) { position: static; } /* карточка со своей прокруткой */
+.cl-top .card table th { position: static; box-shadow: none; } /* и шапка таблицы: свой скролл-контейнер, а не main */
 .tw.stack table th { position: static; box-shadow: none; } /* мобильная раскладка столбцом */
 table tr:hover:not(.lan-new) > td { background: rgba(127,127,127,.07); }
 table td, table th, .metric b, .tile b, .hi-ag-tiles b, .num { font-variant-numeric: tabular-nums; }

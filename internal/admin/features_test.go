@@ -1209,8 +1209,12 @@ func TestRustdeskInstallCommand(t *testing.T) {
 	for _, want := range []string{
 		`'rustdesk-install': 'Установить RustDesk'`,
 		`data-cmd="rustdesk-install"`,
-		// кнопка подключения на странице агента (1.0.112): при известном ID
-		`rustdesk://${esc(r.rustdeskId)}`,
+		// кнопка подключения на странице агента (1.0.112, с 1.0.125 —
+		// rustdesk://connection/new подставляет ID в окно программы, data-rd
+		// включает автокопирование ID, если протокол не настроен)
+		`rustdesk://connection/new/${esc(r.rustdeskId)}`,
+		`data-rd="${esc(r.rustdeskId)}"`,
+		`data-copy="${esc(r.rustdeskId)}"`,
 		`rustdeskMsiUrl`,
 		`rustdeskServer`,
 		`rustdeskKey`,
@@ -1223,7 +1227,7 @@ func TestRustdeskInstallCommand(t *testing.T) {
 		// заявка «позвать администратора»: RustDesk ID рядом с телефоном,
 		// клик подключает администратора к клиенту (1.0.99)
 		`callRustDeskId`,
-		`rustdesk://${esc(rdId)}`,
+		`rustdesk://connection/new/${esc(rdId)}`,
 		// кнопка 🩩 не пропадает с закрытой заявки — ID берётся живой у агента
 		`isCall && cag && cag.rustdeskId ?`,
 	} {
@@ -1313,7 +1317,7 @@ func TestRemoteAccessIDs(t *testing.T) {
 	for _, want := range []string{
 		`function remoteKv(`,
 		`href="${scheme}://${esc(v)}"`,
-		`href="rustdesk://${esc(cag.rustdeskId)}"`,
+		`href="rustdesk://connection/new/${esc(cag.rustdeskId)}"`,
 		`href="anydesk://${esc(cag.anydeskId)}"`,
 		`${remoteKv(r)}`,
 	} {
