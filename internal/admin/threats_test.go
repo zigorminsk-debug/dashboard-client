@@ -149,14 +149,14 @@ func TestAgentAnomalies(t *testing.T) {
 		a.history.Add(k+"act:files", t0, 12)
 	}
 	a.mu.Lock()
-	rec.Sec.Last.Activity = &report.Activity{At: now.UTC(), Interval: 300, NetTop: []report.ProcActivity{{Name: "bot.exe", Conns: 900, RemoteIPs: 850, Ports: []int{80}, UserDir: true}},
+	rec.Sec.Last.Activity = &report.Activity{At: now.UTC(), Interval: 300, NetTop: []report.ProcActivity{{Name: "bot.exe", Conns: 900, RemoteIPs: 850, Ports: []int{80}, RemoteAddrs: []string{"203.0.113.9:80 ×300", "198.51.100.7:443"}, UserDir: true}},
 		CPUTop: []report.ProcActivity{{Name: "upd.exe", CPU: 88, Path: `C:\ProgramData\upd.exe`}}}
 	rec.Sec.ActAt = rec.Sec.Last.Activity.At // already stored
 	keep := map[string]bool{}
 	a.analyzeAnomaliesLocked(rec, a.data.Settings, k, "Альфа / SRV1", keep, now)
 	a.mu.Unlock()
 	net := activeAlertSub(a, k+"anomaly:net")
-	if net == nil || !strings.Contains(net.Message, "исходящий трафик — 40 Мбит/с (обычно в это время до 2 Мбит/с)") || !strings.Contains(net.Message, "bot.exe") || !strings.Contains(net.Message, "из пользовательской папки") {
+	if net == nil || !strings.Contains(net.Message, "исходящий трафик — 40 Мбит/с (обычно в это время до 2 Мбит/с)") || !strings.Contains(net.Message, "bot.exe") || !strings.Contains(net.Message, "из пользовательской папки") || !strings.Contains(net.Message, "адреса: 203.0.113.9:80 ×300, 198.51.100.7:443") {
 		t.Fatalf("net anomaly: %+v", net)
 	}
 	cpu := activeAlertSub(a, k+"anomaly:cpu")

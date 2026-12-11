@@ -513,6 +513,7 @@ type procNet struct {
 	synTargets map[string]bool
 	byPort     map[int]map[string]bool // remote port -> addresses (also local network)
 	ports      map[int]int
+	addrs      map[string]int // "ip:port" -> connections, outgoing only
 	poolPort   int
 }
 
@@ -570,7 +571,7 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 		}
 		pn := nets[c.PID]
 		if pn == nil {
-			pn = &procNet{pubIPs: map[string]bool{}, synTargets: map[string]bool{}, byPort: map[int]map[string]bool{}, ports: map[int]int{}}
+			pn = &procNet{pubIPs: map[string]bool{}, synTargets: map[string]bool{}, byPort: map[int]map[string]bool{}, ports: map[int]int{}, addrs: map[string]int{}}
 			nets[c.PID] = pn
 		}
 		pub := isPublicIP(c.RemoteIP)
@@ -595,6 +596,7 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 			}
 		}
 		pn.ports[c.RemotePort]++
+		pn.addrs[netAddr(c.RemoteIP, c.RemotePort)]++
 		if scanPorts[c.RemotePort] != "" {
 			if pn.byPort[c.RemotePort] == nil {
 				pn.byPort[c.RemotePort] = map[string]bool{}
@@ -646,6 +648,7 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 		pa := report.ProcActivity{PID: p.PID, Name: p.Name, Path: p.Path, CPU: round1(cpu), MemMB: p.MemMB, New: isNew, UserDir: userDir(p.Path)}
 		if pn := nets[p.PID]; pn != nil {
 			pa.Conns, pa.RemoteIPs, pa.Ports = pn.est+pn.syn, len(pn.pubIPs), topPorts(pn.ports, 3)
+			pa.RemoteAddrs = topAddrs(pn.addrs, 5)
 		}
 		procs = append(procs, pa)
 		if t.ownProcess(p) {
@@ -1069,6 +1072,44 @@ func topPorts(m map[int]int, n int) []int {
 	var out []int
 	for i := 0; i < len(l) && i < n; i++ {
 		out = append(out, l[i].p)
+	}
+	return out
+}
+
+// netAddr formats an endpoint for humans: v4 "1.2.3.4:443", v6 "[::1]:443".
+func netAddr(ip string, port int) string {
+	if strings.Contains(ip, ":") {
+		return "[" + ip + "]:" + strconv.Itoa(port)
+	}
+	return ip + ":" + strconv.Itoa(port)
+}
+
+// topAddrs returns the n busiest endpoints "ip:port", most connections first
+// (ties broken alphabetically so the list is stable). An endpoint with more
+// than one connection gets " ×n" — that is what shows in the alert whether
+// the traffic goes to one host or to many.
+func topAddrs(m map[string]int, n int) []string {
+	type ac struct {
+		a string
+		c int
+	}
+	var l []ac
+	for a, c := range m {
+		l = append(l, ac{a, c})
+	}
+	sort.Slice(l, func(i, j int) bool {
+		if l[i].c != l[j].c {
+			return l[i].c > l[j].c
+		}
+		return l[i].a < l[j].a
+	})
+	var out []string
+	for i := 0; i < len(l) && i < n; i++ {
+		s := l[i].a
+		if l[i].c > 1 {
+			s += fmt.Sprintf(" ×%d", l[i].c)
+		}
+		out = append(out, s)
 	}
 	return out
 }
