@@ -256,6 +256,22 @@ document.addEventListener('click', e => {
   f(el);
 });
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+// 🟩 RustDesk (1.0.125): ссылка rustdesk://connection/new/ID открывает
+// программу с подставленным ID клиента. Если протокол на ПК администратора
+// не настроен, браузер ничего не делает и фокус остаётся на странице —
+// через 1.5 с копируем ID и подсказываем, что делать. Когда программа
+// открылась, фокус уходит из страницы и подсказка не появляется.
+document.addEventListener('click', e => {
+  const el = e.target.closest && e.target.closest('a[data-rd]');
+  if (!el) return;
+  const id = el.getAttribute('data-rd');
+  setTimeout(() => {
+    if (document.hasFocus()) {
+      copy(id);
+      toast('RustDesk не открылся — ID ' + id + ' скопирован. Вставьте его в программу: RustDesk → «Подключиться»', 'err');
+    }
+  }, 1500);
+});
 function confirmBox(text, okText = 'Удалить') {
   return new Promise(res => {
     modal(`<h2>Подтверждение</h2><p>${esc(text)}</p><div class="row" style="justify-content:flex-end"><button class="btn" id="cb-no">Отмена</button><button class="btn danger solid" id="cb-yes">${esc(okText)}</button></div>`);
@@ -1667,7 +1683,7 @@ function alertHTML(a, opt) {
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
     <div>${alIcon(a)}</div>
     <div class="grow"><div class="t">${esc(a.title)}</div><div class="small">${esc(a.message)}</div>
-      ${isCall && a.callPhone ? `<div class="small">📞 <a href="tel:${esc(a.callPhone.replace(/[^+\\d]/g, ''))}" title="Позвонить пользователю">${esc(a.callPhone)}</a> <span class="copy" data-copy="${esc(a.callPhone)}" title="Копировать телефон">копировать</span>${rdId ? ` <a href="rustdesk://${esc(rdId)}" title="Подключиться к клиенту через RustDesk">🔗 RustDesk ${esc(rdId)}</a>` : ''}</div>` : ''}
+      ${isCall && a.callPhone ? `<div class="small">📞 <a href="tel:${esc(a.callPhone.replace(/[^+\\d]/g, ''))}" title="Позвонить пользователю">${esc(a.callPhone)}</a> <span class="copy" data-copy="${esc(a.callPhone)}" title="Копировать телефон">копировать</span>${rdId ? ` <a href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID клиента; если программа не откроется — ID скопируется">🔗 RustDesk ${esc(rdId)}</a>` : ''}</div>` : ''}
       <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${sn ? ' · <span class="badge work">⏰ отложено до ' + fmtTime(a.snoozeUntil) + '</span>' : a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
       ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
       ${help}
@@ -1684,7 +1700,7 @@ function alertHTML(a, opt) {
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
     ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
-    ${isCall && cag && cag.rustdeskId ? `<a class="btn sm" href="rustdesk://${esc(cag.rustdeskId)}" title="Открыть RustDesk и подключиться к ${esc(cag.hostname || '')} (ID ${esc(cag.rustdeskId)}) — программа должна быть установлена на этом компьютере">🟩 RustDesk</a>` : ''}
+    ${isCall && cag && cag.rustdeskId ? `<span class="rd-open"><a class="btn sm" href="rustdesk://connection/new/${esc(cag.rustdeskId)}" data-rd="${esc(cag.rustdeskId)}" title="Открыть RustDesk и подставить ID ${esc(cag.rustdeskId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a><span class="small muted">ID: <span class="mono copy" data-copy="${esc(cag.rustdeskId)}" title="Нажмите, чтобы скопировать ID">${esc(cag.rustdeskId)}</span></span></span>` : ''}
     ${isCall && a.active && cag && cag.anydeskId ? `<a class="btn sm" href="anydesk://${esc(cag.anydeskId)}" title="Открыть AnyDesk и подключиться к ${esc(cag.hostname || '')} (ID ${esc(cag.anydeskId)})">🔴 AnyDesk</a>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
     ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
@@ -3944,8 +3960,8 @@ function agentExtras(a, r, verdicts) {
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <button class="btn sm" data-cmd="spooler-clean" title="Если печать встала: остановить диспетчер печати, удалить файлы из C:\Windows\System32\spool\PRINTERS и запустить службу заново. В выводе команды — сколько файлов удалено и состояние Spooler (нужен агент 1.0.90+)">🖨 Очистить очередь печати</button>
         <button class="btn sm" data-cmd="ps-as" title="Консоль PowerShell на этом компьютере: вводите команды и видите результат под каждой. Выполняются от имени введённой вами учётной записи — свои права, профиль, сетевые ресурсы домена; логин и пароль живут только в открытом окне и никуда не сохраняются (нужен агент 1.0.113+)">⌨ PowerShell-консоль</button>
-        ${`<button class="btn sm" data-cmd="rustdesk-install" title="Скачать MSI RustDesk (официальный с сайта разработчика, или свой — ссылка в Настройках) и установить молча. Если заданы адрес сервера и ключ (Настройки → «Подключение агентов»), запишет их в конфиг RustDesk и перезапустит службу. После установки ID появится в карточке «Система» (нужен агент 1.0.90+)">⬇ Установить RustDesk</button>`}
-        ${r.rustdeskId ? `<a class="btn sm" href="rustdesk://${esc(r.rustdeskId)}" title="Открыть RustDesk и подключиться к ${esc(a.hostname || '')} (ID ${esc(r.rustdeskId)}) — программа должна быть установлена на этом компьютере">🟩 RustDesk</a>` : ''}
+        ${`<button class="btn sm" data-cmd="rustdesk-install" title="Скачать MSI RustDesk (официальный с сайта разработчика, или свой — ссылка в Настройках) и установить молча. Если заданы адрес сервера и ключ (Настройки → «Подключение агентов»), запишет их в конфиг RustDesk и перезапустит службу. После установки ID появится в карточке «Система». При обновлении агента на этом ПК сервер запрашивает установку RustDesk автоматически, если он не установлен (агент 1.0.90+)">⬇ Установить RustDesk</button>`}
+        ${r.rustdeskId ? `<span class="rd-open"><a class="btn sm" href="rustdesk://connection/new/${esc(r.rustdeskId)}" data-rd="${esc(r.rustdeskId)}" title="Открыть RustDesk и подставить ID ${esc(r.rustdeskId)} в окно подключения (программа должна быть установлена на этом компьютере). Если протокол не настроен и программа не откроется — ID автоматически скопируется">🟩 RustDesk</a><span class="small muted">ID: <span class="mono copy" data-copy="${esc(r.rustdeskId)}" title="Нажмите, чтобы скопировать ID клиента">${esc(r.rustdeskId)}</span></span></span>` : ''}
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
@@ -4524,9 +4540,10 @@ function route() {
 }
 window.addEventListener('hashchange', route);
 
-// Responsive tables: every table is wrapped into a horizontally scrollable box. A table
-// that does not fit first gets a compact style; if it still does not fit, its rows are
-// shown as cards ("label: value"), so nothing is cut at any window size.
+// Responsive tables: every table is wrapped into a box that does not overflow the card
+// (overflow-x: clip — auto делал бы .tw скролл-контейнером и ломал sticky-шапки).
+// A table that does not fit first gets a compact style; if it still does not fit, its rows
+// are shown as cards ("label: value"), so nothing is cut at any window size.
 function fitTables() {
   document.querySelectorAll('table').forEach(t => {
     let w = t.parentElement;
@@ -4541,8 +4558,8 @@ function fitTables() {
       [...t.rows].slice(1).forEach(r => [...r.cells].forEach((c, i) => { if (!c.hasAttribute('data-label')) c.setAttribute('data-label', c.colSpan > 1 ? '' : names[i] || ''); }));
       t.dataset.lbl = '1';
     }
-    if (!w.clientWidth) return; // hidden
-    w.classList.remove('stack', 'tight');
+    if (!w.clientWidth) { w.classList.add('pending'); return; } // hidden: .tw скроллится до пересчёта
+    w.classList.remove('stack', 'tight', 'pending');
     if (t.scrollWidth <= w.clientWidth + 2) return;
     w.classList.add('tight');
     if (t.scrollWidth > w.clientWidth + 2) { w.classList.remove('tight'); w.classList.add('stack'); }

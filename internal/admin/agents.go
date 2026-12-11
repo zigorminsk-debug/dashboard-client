@@ -237,7 +237,15 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 		keepHeavy(r, rec.Report)
 	}
 	keepSoftware(r, rec.Report)
+	oldVer := ""
+	if rec.Report != nil {
+		oldVer = rec.Report.AgentVersion
+	}
+	if r.AgentVersion == "" {
+		r.AgentVersion = oldVer // частичный отчёт без версии не должен сбрасывать сравнение
+	}
 	rec.Report = r
+	a.autoRustDeskLocked(rec, oldVer)
 	a.takeSecLogLocked(rec, r, now)
 	if ic := r.InitChecks; ic != nil {
 		if ic.At != rec.InitChecksAt && rec.Source == "" {
@@ -566,6 +574,35 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 				Severity: "warning", Title: title + ": критические события в журнале", Message: msg, OneShot: true})
 		}
 	}
+}
+
+// autoRustDeskLocked (1.0.125): агент обновился на этом ПК (в отчёте другая
+// версия), а RustDesk не установлен (нет ID) — сервер сам ставит в очередь
+// rustdesk-install, как кнопка «⬇ Установить RustDesk»: тихая установка MSI,
+// ссылка/сервер/ключ из Настроек. Одна попытка на обновление (при повторе той
+// же версии и при установленном RustDesk — не ставим); не-Windows и версии
+// ниже 1.0.90 (команда не поддерживается) пропускаются.
+func (a *App) autoRustDeskLocked(rec *AgentRec, oldVer string) {
+	r := rec.Report
+	if r == nil || oldVer == "" || r.AgentVersion == "" || oldVer == r.AgentVersion {
+		return
+	}
+	if r.RustDeskID != "" || !strings.Contains(strings.ToLower(r.OS), "windows") {
+		return
+	}
+	if versionLess(r.AgentVersion, "1.0.90") {
+		return
+	}
+	for _, c := range a.commands {
+		if c.AgentID == rec.ID && c.Action == "rustdesk-install" {
+			return // уже в очереди
+		}
+	}
+	if _, _, err := a.queueLocked(rec.ID, "rustdesk-install", "", nil); err != nil {
+		return // нет разрешённых команд, сервер не настроен и т.п.
+	}
+	a.logLocked("info", rec.ClientID, a.agentTitle(rec)+": агент обновлён до "+r.AgentVersion+", RustDesk не установлен — установка запрошена автоматически",
+		"Ссылка MSI, сервер и ключ — из Настроек («Подключение агентов»). Установка тихая; после неё ID появится в карточке «Система».")
 }
 
 func fmtTime(t time.Time) string {
