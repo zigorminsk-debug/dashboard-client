@@ -680,6 +680,9 @@ func keepHeavy(r, old *report.Report) {
 	r.Antivirus, r.TopProcs, r.Temps, r.Errors = old.Antivirus, old.TopProcs, old.Temps, old.Errors
 	r.Backups, r.BackupsChecked, r.Apps, r.Databases, r.DBError, r.HyperV =
 		old.Backups, old.BackupsChecked, old.Apps, old.Databases, old.DBError, old.HyperV
+	// ID удалённого доступа собирает тяжёлый сбор — без этого частичный отчёт
+	// (первый отчёт нового агента, check установщика) затирал бы их в панели
+	r.RustDeskID, r.AnyDeskID = old.RustDeskID, old.AnyDeskID
 	r.Partial = old.Partial
 }
 
