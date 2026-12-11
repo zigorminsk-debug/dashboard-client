@@ -91,7 +91,12 @@ try { $rd = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Se
 # типовые пути и обе кавычки: раньше искали только в двух файлах без config\);
 # 1.0.114 — служба пишет профиль в AppData\Roaming (LocalService), опции и
 # новые сборки — в RustDesk2.toml, кавычки могут отсутствовать
+# RustDesk ≥1.2 больше не пишет открытый id — только enc_id (NaCl secretbox,
+# ключ MachineGuid): отдаём enc_id + MachineGuid + pk key_pair, расшифровывает
+# Go (rustdesk_id.go); старые сборки с открытым id работают как раньше
 $id = ''
+$encs = @()
+$pk = ''
 foreach ($f in @(
   "$env:ProgramData\RustDesk\config\RustDesk.toml",
   "$env:ProgramData\RustDesk\RustDesk.toml",
@@ -108,9 +113,20 @@ foreach ($f in @(
   "$env:ProgramFiles\RustDesk\config\RustDesk.toml",
   "${env:ProgramFiles(x86)}\RustDesk\config\RustDesk.toml"
 )) {
-  if (Test-Path -LiteralPath $f) { $c = [IO.File]::ReadAllText($f); if ($c -match "(?m)^\s*id\s*=\s*[\x27\x22]?(\d{4,20})\b") { $id = $Matches[1]; break } }
+  if (Test-Path -LiteralPath $f) {
+    $c = [IO.File]::ReadAllText($f)
+    if ($c -match "(?m)^\s*id\s*=\s*[\x27\x22]?(\d{4,20})\b") { $id = $Matches[1]; break }
+    if ($c -match "(?m)^\s*enc_id\s*=\s*[\x27\x22]([^\x27\x22]+)[\x27\x22]") { $encs += $Matches[1] }
+    if ($pk -eq '' -and $c -match "key_pair\s*=\s*\[\s*\[[^\]]*\]\s*,\s*\[([^\]]*)\]") { $pk = $Matches[1] -replace '\s', '' }
+  }
 }
-if ($id) { O 'RID' @{rust=$id} }
+if ($id) {
+  O 'RID' @{rust=$id}
+} elseif ($encs.Count) {
+  $encs = @($encs | Select-Object -Unique)
+  $guid = (Get-ItemProperty 'HKLM:\SOFTWARE\Microsoft\Cryptography' -Name MachineGuid -ErrorAction SilentlyContinue).MachineGuid
+  if ($guid) { O 'RID' @{enc=($encs -join '|'); guid=$guid; pk=$pk} }
+}
 $aid = ''
 $adDir = "$env:ProgramData\AnyDesk"
 if (Test-Path -LiteralPath $adDir) {
@@ -328,6 +344,9 @@ func collectHeavy() *heavyData {
 			h.RDP = &report.RdpStatus{Enabled: kv["deny"] == "0", NLA: kv["nla"] == "1", Port: int(inum(kv["port"]))}
 		case "RID":
 			h.RustDeskID = kv["rust"]
+			if h.RustDeskID == "" {
+				h.RustDeskID = decryptRustDeskID(kv["enc"], kv["guid"], kv["pk"])
+			}
 		case "AID":
 			h.AnyDeskID = kv["any"]
 		case "TEMP":
