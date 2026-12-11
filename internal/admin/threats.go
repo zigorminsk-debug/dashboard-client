@@ -328,6 +328,13 @@ func procList(top []report.ProcActivity, cpu bool) string {
 				}
 				s += ", порты " + strings.Join(ps, ", ")
 			}
+			if len(p.RemoteAddrs) > 0 {
+				addrs := p.RemoteAddrs
+				if len(addrs) > 3 {
+					addrs = addrs[:3] // the alert stays readable; the rest is in the «Соединения» table
+				}
+				s += ", адреса: " + strings.Join(addrs, ", ")
+			}
 		}
 		var marks []string
 		if p.UserDir {

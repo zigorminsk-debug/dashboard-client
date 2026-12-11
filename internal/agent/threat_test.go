@@ -250,6 +250,10 @@ func TestThreatMonitorRules(t *testing.T) {
 	if len(a.CPUTop) == 0 || a.CPUTop[0].CPU != 50 || len(a.NetTop) == 0 || a.NetTop[0].Name != "spam.exe" {
 		t.Errorf("tops: %+v %+v", a.CPUTop, a.NetTop)
 	}
+	// the top process must carry the addresses its connections go to (1.0.125)
+	if len(a.NetTop[0].RemoteAddrs) != 5 || !strings.HasSuffix(a.NetTop[0].RemoteAddrs[0], ":25") {
+		t.Errorf("net top addrs: %+v", a.NetTop[0].RemoteAddrs)
+	}
 	// events stay one day, states disappear with the process
 	before := len(tm.events)
 	raw := mk(4, 2400, 3e9)
@@ -281,6 +285,29 @@ func keysOf(m map[string]report.ThreatFinding) []string {
 		out = append(out, k)
 	}
 	return out
+}
+
+func TestTopAddrs(t *testing.T) {
+	m := map[string]int{"198.51.100.2:25": 1, "198.51.100.1:25": 1, "203.0.113.7:80": 40}
+	got := topAddrs(m, 5)
+	want := []string{"203.0.113.7:80 ×40", "198.51.100.1:25", "198.51.100.2:25"}
+	if len(got) != len(want) {
+		t.Fatalf("topAddrs: %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("topAddrs[%d] = %q, want %q", i, got[i], want[i])
+		}
+	}
+	if len(topAddrs(m, 2)) != 2 {
+		t.Errorf("limit ignored: %v", topAddrs(m, 2))
+	}
+	if a := netAddr("2001:db8::1", 443); a != "[2001:db8::1]:443" {
+		t.Errorf("netAddr v6 = %q", a)
+	}
+	if a := netAddr("10.0.0.1", 445); a != "10.0.0.1:445" {
+		t.Errorf("netAddr v4 = %q", a)
+	}
 }
 
 func TestMasqueradeAndUserDir(t *testing.T) {

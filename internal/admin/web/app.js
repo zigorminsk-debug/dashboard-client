@@ -4227,7 +4227,7 @@ function secBehaviour(v) {
   if (act) {
     h += `<div class="small muted" style="margin-top:6px">Сеть: передача ${act.netOk ? num(act.outMbps) + ' Мбит/с, ' + num(act.outPps) + ' пак/с' : '—'}, приём ${act.netOk ? num(act.inMbps) + ' Мбит/с' : '—'} · соединений ${act.conns}, внешних адресов ${act.remoteIps}, безответных попыток ${act.synSent} · изменённых файлов в общих папках за 5 мин: ${act.fileChanges} · процессов ${act.procs}</div>`;
     if ((act.cpuTop || []).length) h += `<div class="tw"><table class="small" style="margin-top:4px"><tr><th>Процессор (за 5 мин)</th><th>ЦП</th><th>Память</th></tr>${act.cpuTop.map(p => `<tr>${proc(p)}<td><b>${num(p.cpu)}%</b>${marks(p)}</td><td>${p.memMB ? num(p.memMB) + ' МБ' : ''}</td></tr>`).join('')}</table></div>`;
-    if ((act.netTop || []).length) h += `<div class="tw"><table class="small" style="margin-top:4px"><tr><th>Соединения</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th></tr>${act.netTop.map(p => `<tr>${proc(p)}<td>${p.conns}${marks(p)}</td><td>${p.remoteIps}</td><td class="mono" style="min-width:84px">${(p.ports || []).join(', ')}</td></tr>`).join('')}</table></div>`;
+    if ((act.netTop || []).length) h += `<div class="tw"><table class="small" style="margin-top:4px"><tr><th>Соединения</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th><th>Адреса</th></tr>${act.netTop.map(p => `<tr>${proc(p)}<td>${p.conns}${marks(p)}</td><td>${p.remoteIps}</td><td class="mono" style="min-width:84px">${(p.ports || []).join(', ')}</td><td class="mono" style="min-width:150px;word-break:break-all">${(p.remoteAddrs || []).map(esc).join('<br>') || '—'}</td></tr>`).join('')}</table></div>`;
   }
   return h;
 }

@@ -452,9 +452,12 @@ type ProcActivity struct {
 	MemMB     float64 `json:"memMB,omitempty"`
 	Conns     int     `json:"conns,omitempty"`
 	RemoteIPs int     `json:"remoteIps,omitempty"`
-	Ports     []int   `json:"ports,omitempty"`   // most used remote ports
-	New       bool    `json:"new,omitempty"`     // first seen less than a day ago
-	UserDir   bool    `json:"userDir,omitempty"` // runs from a folder writable by users (Temp, AppData, Public…)
+	Ports     []int   `json:"ports,omitempty"` // most used remote ports
+	// top outgoing endpoints "ip:port" (with " ×n" when several connections
+	// go to the same one) — so an anomaly alert says WHERE the traffic goes
+	RemoteAddrs []string `json:"remoteAddrs,omitempty"`
+	New         bool     `json:"new,omitempty"`     // first seen less than a day ago
+	UserDir     bool     `json:"userDir,omitempty"` // runs from a folder writable by users (Temp, AppData, Public…)
 }
 
 // ThreatFinding is a sign of malware found by the agent.
