@@ -4570,8 +4570,30 @@ function setHTML(box, html) {
   box.innerHTML = html; box.__html = html;
   S.viewVer = (S.viewVer || 0) + 1; // сбросить кэш кандидатов якоря (scrollInfo)
   if (open.length) box.querySelectorAll('details').forEach(d => { const k = openKey(d, box); if (k && open.includes(k) && !d.open) d.open = true; });
+  updateStick(); // высоты липких шапок могли измениться (перенос строк)
   return true;
 }
+// Высоты липких слоёв шапок при прокрутке (app.css: .toolbar, .tabs,
+// заголовки карточек, шапки таблиц). Считаются после каждой перерисовки
+// и при изменении окна: на узлом экране шапка и вкладки переносятся в
+// несколько строк — фиксированная высота врала бы и прятала данные.
+function updateStick() {
+  const tb = document.querySelector('#view .toolbar');
+  const tabs = document.querySelector('#view .tabs');
+  const h2 = document.querySelector('#view .card h2');
+  const h3 = document.querySelector('#view .card h3');
+  const s1 = tb ? tb.offsetHeight : 0;
+  const s2 = s1 + (tabs ? tabs.offsetHeight : 0);
+  let hh = 32; // запас, если заголовков ещё нет
+  for (const el of [h2, h3]) {
+    if (el) hh = Math.max(hh, el.offsetHeight + (parseFloat(getComputedStyle(el).marginBottom) || 0));
+  }
+  const rs = document.documentElement.style;
+  rs.setProperty('--stick', s1 + 'px');
+  rs.setProperty('--stick2', s2 + 'px');
+  rs.setProperty('--hh', Math.round(hh) + 'px');
+}
+window.addEventListener('resize', updateStick);
 function setView(html) { if (setHTML($('#view'), html)) S.viewWritten = true; }
 // «место на экране»: какой блок был у верхней кромки и насколько он был ниже
 // неё; после пересборки возвращаем именно этот блок на то же место — отскока
