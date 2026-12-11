@@ -5,14 +5,13 @@ package agent
 import (
 	"bytes"
 	"context"
-	"encoding/base64"
+	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
 	"strings"
 	"syscall"
 	"time"
-	"unicode/utf16"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
@@ -240,19 +239,26 @@ O 'END' @{ok=1}
 `
 
 func runPowerShell(script string, timeout time.Duration) ([]byte, error) {
-	u := utf16.Encode([]rune(script))
-	b := make([]byte, len(u)*2)
-	for i, v := range u {
-		b[i*2], b[i*2+1] = byte(v), byte(v>>8)
-	}
-	enc := base64.StdEncoding.EncodeToString(b)
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	ps := filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`)
 	if _, err := os.Stat(ps); err != nil {
 		ps = "powershell.exe"
 	}
-	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", enc)
+	args := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"}
+	if psUseFile(ps, script) {
+		// The script does not fit the command line as -EncodedCommand
+		// (32767 limit): write it to a temp .ps1 and run with -File.
+		path := filepath.Join(os.TempDir(), fmt.Sprintf("nm-ps-%d.ps1", time.Now().UnixNano()))
+		if err := os.WriteFile(path, psFile(script), 0600); err != nil {
+			return nil, fmt.Errorf("не удалось записать скрипт: %w", err)
+		}
+		defer os.Remove(path) // нет файла — не ошибка
+		args = append(args, "-File", path)
+	} else {
+		args = append(args, "-EncodedCommand", psEncoded(script))
+	}
+	cmd := exec.CommandContext(ctx, ps, args...)
 	// do not hang on pipes held open by child processes after the timeout
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
