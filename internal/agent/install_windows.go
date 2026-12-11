@@ -66,7 +66,12 @@ func probeSMB(target string) error {
 	if h, _, err := net.SplitHostPort(target); err == nil {
 		host = h
 	}
-	return probeSMBVerdict(target, host, smbProbeReal)
+	// probeSMBVerdict returns *installErr: a plain nil there would be a
+	// typed nil in the error interface («err != nil» on success — 1.0.122)
+	if v := probeSMBVerdict(target, host, smbProbeReal); v != nil {
+		return v
+	}
+	return nil
 }
 
 // connect: an SMB session to ADMIN$ with the login (WNetAddConnection2 — the

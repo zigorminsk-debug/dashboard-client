@@ -373,6 +373,23 @@ func TestProbeSMBVerdict(t *testing.T) {
 	}
 }
 
+// typed-nil (1.0.122): probeSMB returns *installErr as error — a plain nil
+// verdict used to become (*installErr)(nil) in the interface («err != nil»
+// on a successful probe), and explainInstall dereferenced it — a panic.
+func TestExplainInstallTypedNil(t *testing.T) {
+	var e error = (*installErr)(nil)
+	if e == nil {
+		t.Fatal("the typed nil is not nil by interface — that is the bug")
+	}
+	// must not panic and must fall through to the generic message
+	if msg, _ := explainInstall(e, "pc"); msg == "" {
+		t.Fatal("a message is required")
+	}
+	if msg, _ := explainInstall(nil, "pc"); msg == "" {
+		t.Fatal("nil error must not panic either")
+	}
+}
+
 // Сеть, набранная руками вместо компьютера, — понятная подсказка про поле
 // «Сеть вручную», а не безличное «недопустимый адрес».
 func TestInstallTypedNetworkHint(t *testing.T) {

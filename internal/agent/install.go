@@ -473,9 +473,18 @@ func probeSMBVerdict(target, host string, f smbProbeFns) *installErr {
 
 // explainInstall: the message and the advice for the administrator.
 func explainInstall(err error, target string) (string, string) {
+	if err == nil {
+		return "сбой установки без описания ошибки", ""
+	}
 	var ie *installErr
+	// errors.As also matches a typed nil (*installErr)(nil) — dereferencing
+	// it (ie.msg below, or err.Error() after) panics: 1.0.122 returned one
+	// from probeSMB on a successful probe
 	if errors.As(err, &ie) {
-		return ie.msg, ie.hint
+		if ie != nil {
+			return ie.msg, ie.hint
+		}
+		return "сбой установки без описания ошибки", ""
 	}
 	s := err.Error()
 	l := strings.ToLower(s)
