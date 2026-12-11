@@ -440,3 +440,55 @@ func TestHealTargetsAndHealFail(t *testing.T) {
 		t.Fatal("stale heal record must be pruned")
 	}
 }
+
+// «Кто отключил службы»: the stopped-services event names the stop command
+// from the process-creation log (4688 carries the user) and the last logon
+// before the stops; without them it says so instead of naming nobody.
+func TestStopsWho(t *testing.T) {
+	at := time.Date(2026, 11, 29, 15, 40, 0, 0, time.UTC)
+	mk := func(cmds []rawCmd, logon func(time.Time) (report.LogonEvent, bool)) report.ThreatFinding {
+		tm := newThreatMonitor("")
+		tm.logonBefore = logon
+		r := &threatRaw{At: at, NumCPU: 4, NetOK: true}
+		r.Stops = []rawEvent{
+			{Time: at, ID: 7036, Detail: "Veeam Backup Service"},
+			{Time: at, ID: 7036, Detail: "SQL Server (MSSQLSERVER)"},
+			{Time: at, ID: 7036, Detail: "Служба теневого копирования тома"},
+		}
+		r.Cmds = cmds
+		tm.update(r, 0, at)
+		for _, f := range tm.findings() {
+			if strings.HasPrefix(f.Key, "stops:") {
+				return f
+			}
+		}
+		t.Fatal("no stops event")
+		return report.ThreatFinding{}
+	}
+	// a stop command a minute before the stops, with the user, plus the logon
+	f := mk([]rawCmd{
+		{Time: at.Add(-time.Minute), PID: 500, PPID: 400, Proc: `C:\Windows\System32\cmd.exe`,
+			Cmd: `cmd /c net stop VeeamAgentMgr`, User: `DOM\ivanov`, Src: "4688"},
+		{Time: at.Add(-40 * time.Minute), PID: 501, Proc: `C:\Temp\x.exe`,
+			Cmd: `sc stop windefend`, User: `DOM\petr`, Src: "4688"}, // outside the window
+	}, func(want time.Time) (report.LogonEvent, bool) {
+		if want != at {
+			t.Errorf("logonBefore: %v", want)
+		}
+		return report.LogonEvent{T: at.Add(-30 * time.Minute), User: `DOM\sergey`, Kind: "rdp", IP: "192.168.1.50"}, true
+	})
+	if !strings.Contains(f.Detail, `net stop VeeamAgentMgr`) || !strings.Contains(f.Detail, `DOM\ivanov`) {
+		t.Errorf("stop command: %+v", f)
+	}
+	if strings.Contains(f.Detail, `DOM\petr`) {
+		t.Errorf("a command outside the window must be ignored: %+v", f)
+	}
+	if !strings.Contains(f.Detail, "Последний вход") || !strings.Contains(f.Detail, `DOM\sergey`) || !strings.Contains(f.Detail, "RDP") {
+		t.Errorf("logon: %+v", f)
+	}
+	// no command and no logon: the event says what is missing
+	f = mk(nil, nil)
+	if !strings.Contains(f.Detail, "не найти") {
+		t.Errorf("no sources: %+v", f)
+	}
+}

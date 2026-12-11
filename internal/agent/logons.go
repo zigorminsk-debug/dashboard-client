@@ -168,6 +168,19 @@ func (m *LogonMonitor) sent() {
 	m.mu.Unlock()
 }
 
+// before is the latest logon at or before t — «кто был залогинен, когда
+// остановили службы» for threat.go (the ring is kept sorted by mergeLogons).
+func (m *LogonMonitor) before(t time.Time) (report.LogonEvent, bool) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	for i := len(m.ring) - 1; i >= 0; i-- {
+		if !m.ring[i].T.After(t) {
+			return m.ring[i], true
+		}
+	}
+	return report.LogonEvent{}, false
+}
+
 // logonsKey is the identity of an event for the dedup on both sides.
 func logonsKey(t time.Time, user, kind, ip string) string {
 	return t.UTC().Format(time.RFC3339) + "|" + user + "|" + kind + "|" + ip

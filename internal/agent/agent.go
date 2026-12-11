@@ -189,8 +189,13 @@ func Run(stop <-chan struct{}) error {
 	go scanner.Loop(stop)
 	meter := newNetMeter()
 	go meter.Loop(stop)
+	lg := newLogonMonitor(Dir()) // the logon history: console and RDP (logons.go)
+	lg.collect = collectLogonsOS
 	sec := newSecMonitor()
 	secMon = sec
+	if sec.threat != nil {
+		sec.threat.logonBefore = lg.before // «кто остановил службы» → последний вход
+	}
 	go sec.Loop(stop)
 	wu := newWUMonitor(Dir()) // Windows Update (winupdate.go)
 	wuMon = wu
@@ -198,8 +203,6 @@ func Run(stop <-chan struct{}) error {
 	sw := newSWMonitor(Dir()) // installed programs and activation (software.go)
 	swMon = sw
 	go sw.Loop(stop)
-	lg := newLogonMonitor(Dir()) // the logon history: console and RDP (logons.go)
-	lg.collect = collectLogonsOS
 	go lg.Loop(stop)
 	rl := newRelay(id.MachineID) // the main agent of the network (relay.go)
 	rl.setConfig(cfg)

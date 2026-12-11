@@ -4577,23 +4577,35 @@ function setHTML(box, html) {
 // заголовки карточек, шапки таблиц). Считаются после каждой перерисовки
 // и при изменении окна: на узлом экране шапка и вкладки переносятся в
 // несколько строк — фиксированная высота врала бы и прятала данные.
+// --hh у каждой карточки свой (1.0.123): шапка таблицы встаёт под
+// заголовком своей карточки, а не первой на странице (на 4K ≥1900px
+// .detail в две колонки — заголовки колонок разные).
 function updateStick() {
   const tb = document.querySelector('#view .toolbar');
   const tabs = document.querySelector('#view .tabs');
-  const h2 = document.querySelector('#view .card h2');
-  const h3 = document.querySelector('#view .card h3');
   const s1 = tb ? tb.offsetHeight : 0;
   const s2 = s1 + (tabs ? tabs.offsetHeight : 0);
-  let hh = 32; // запас, если заголовков ещё нет
-  for (const el of [h2, h3]) {
-    if (el) hh = Math.max(hh, el.offsetHeight + (parseFloat(getComputedStyle(el).marginBottom) || 0));
-  }
   const rs = document.documentElement.style;
   rs.setProperty('--stick', s1 + 'px');
   rs.setProperty('--stick2', s2 + 'px');
-  rs.setProperty('--hh', Math.round(hh) + 'px');
+  const hh = el => el ? el.offsetHeight + (parseFloat(getComputedStyle(el).marginBottom) || 0) : 0;
+  let def = 32; // запас, если заголовков ещё нет
+  for (const el of [document.querySelector('#view .card h2'), document.querySelector('#view .card h3')]) {
+    def = Math.max(def, hh(el));
+  }
+  rs.setProperty('--hh', Math.round(def) + 'px');
+  document.querySelectorAll('#view .card').forEach(card => {
+    // липнет .row с h2 (app.css), иначе сам h2, иначе h3 — как в CSS
+    const head = card.querySelector(':scope > .row:has(> h2), :scope > h2, :scope > h3') ||
+      card.querySelector('h2, h3');
+    card.style.setProperty('--hh', Math.round(Math.max(32, hh(head))) + 'px');
+  });
 }
 window.addEventListener('resize', updateStick);
+// шрифты и полная загрузка страницы меняют высоты строк уже после
+// setHTML — пересчитываем, когда они готовы
+if (document.fonts && document.fonts.ready) document.fonts.ready.then(updateStick);
+window.addEventListener('load', updateStick);
 function setView(html) { if (setHTML($('#view'), html)) S.viewWritten = true; }
 // «место на экране»: какой блок был у верхней кромки и насколько он был ниже
 // неё; после пересборки возвращаем именно этот блок на то же место — отскока

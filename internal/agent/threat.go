@@ -442,6 +442,10 @@ type threatMonitor struct {
 	procAudit, cmdLine bool
 	sysmon             bool
 	auditTried         time.Time
+
+	// who to ask about the last logon before an event (agent.go wires the
+	// logon history — «кто остановил службы»); nil where there is none
+	logonBefore func(t time.Time) (report.LogonEvent, bool)
 }
 
 func newThreatMonitor(statePath string) *threatMonitor {
@@ -739,9 +743,12 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 			Detail: trimRunesA(d.Detail, 300), Event: true, Time: d.Time}, now)
 	}
 	if svc := backupStops(raw.Stops); len(svc) >= 3 {
-		t.addEvent(report.ThreatFinding{Key: "stops:" + shortHash(strings.Join(svc, ","), raw.At.Truncate(time.Hour).String()), Kind: "tamper", Sev: "warning",
+		f := report.ThreatFinding{Key: "stops:" + shortHash(strings.Join(svc, ","), raw.At.Truncate(time.Hour).String()), Kind: "tamper", Sev: "warning",
 			Title:  fmt.Sprintf("остановлены службы резервного копирования / баз данных / защиты (%d)", len(svc)),
-			Detail: "Остановлены: " + strings.Join(svc, ", ") + ". Шифровальщики останавливают такие службы перед шифрованием, чтобы освободить файлы баз и копий.", Event: true, Time: raw.At}, now)
+			Detail: "Остановлены: " + strings.Join(svc, ", ") + ". Шифровальщики останавливают такие службы перед шифрованием, чтобы освободить файлы баз и копий.",
+			Event:  true, Time: raw.At}
+		t.stopsWho(raw, &f)
+		t.addEvent(f, now)
 	}
 	keepEv := t.events[:0]
 	for _, e := range t.events {
@@ -949,6 +956,87 @@ func backupStops(ev []rawEvent) []string {
 	}
 	sort.Strings(out)
 	return out
+}
+
+// stopCmdRe: a command that stops a service (sc/net stop, Stop-Service).
+// The process-creation log (Security 4688, Sysmon) records it with the user.
+var stopCmdRe = regexp.MustCompile(`(?i)(\b(?:sc|net)(?:\.exe)?["']?\s+stop\s|\bstop-service\b)`)
+
+// stopsWho answers «кто отключил» for the stopped-services event: the stop
+// command from this snapshot's process-creation log closest to the stops
+// (the user is written in it) and the last logon before them (the logon
+// history, wired from agent.go). Both are best effort — the audit may be
+// off and a stop through services.msc leaves no command at all, so the
+// event says so instead of naming nobody.
+func (t *threatMonitor) stopsWho(raw *threatRaw, f *report.ThreatFinding) {
+	// the moment of the stops: the newest 7036 in the snapshot, else now
+	var at time.Time
+	for _, e := range raw.Stops {
+		if e.Time.After(at) {
+			at = e.Time
+		}
+	}
+	if at.IsZero() {
+		at = raw.At
+	}
+	if at.IsZero() {
+		return
+	}
+	lo, hi := at.Add(-15*time.Minute), at.Add(5*time.Minute)
+	var best *rawCmd
+	for i := range raw.Cmds {
+		c := &raw.Cmds[i]
+		if c.Time.IsZero() || !stopCmdRe.MatchString(c.Cmd) {
+			continue
+		}
+		if c.Time.Before(lo) || c.Time.After(hi) {
+			continue
+		}
+		if best == nil {
+			best = c
+			continue
+		}
+		// the closest to the stops; a command before them wins a tie
+		d, db := c.Time.Sub(at), best.Time.Sub(at)
+		if d < 0 {
+			d = -d
+		}
+		if db < 0 {
+			db = -db
+		}
+		if d < db || d == db && c.Time.Before(best.Time) {
+			best = c
+		}
+	}
+	if best != nil {
+		s := " Остановлено командой: «" + orDashA(trimCmd(best.Cmd)) + "»"
+		if best.User != "" {
+			s += " — пользователь " + best.User
+		} else {
+			s += " — пользователь неизвестен"
+		}
+		s += " (" + best.Time.Local().Format("02.01 15:04") + ")"
+		f.Detail += s + "."
+	} else {
+		f.Detail += " Команду остановки в журнале процессов не найти: остановили через «Службы» (services.msc) либо аудит 4688/Sysmon выключен."
+	}
+	if t.logonBefore != nil {
+		if e, ok := t.logonBefore(at); ok && !e.T.IsZero() {
+			kind := "консоль"
+			switch e.Kind {
+			case "rdp":
+				kind = "RDP"
+			case "console":
+			default:
+				kind = e.Kind
+			}
+			ip := ""
+			if e.IP != "" {
+				ip = ", " + e.IP
+			}
+			f.Detail += fmt.Sprintf(" Последний вход до остановки: %s (%s%s), %s.", orDashA(e.User), kind, ip, e.T.Local().Format("02.01 15:04"))
+		}
+	}
 }
 
 func sortFindings(f []report.ThreatFinding) {
