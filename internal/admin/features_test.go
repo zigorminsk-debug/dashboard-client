@@ -1477,3 +1477,42 @@ func TestResponsiveLayout(t *testing.T) {
 		}
 	}
 }
+
+// Липкие шапки при прокрутке (1.0.120): шапка страницы, вкладки
+// клиента, заголовки карточек и шапки таблиц цепляются слоями — всегда
+// видно, какой тип данных смотришь; высоты слоёв считает updateStick.
+func TestStickyHeaders(t *testing.T) {
+	css, err := os.ReadFile("web/app.css")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"#view .toolbar { position: sticky; top: 0; z-index: 30;",
+		"#view .tabs { position: sticky; top: var(--stick, 0px);",
+		"#view .card h2, #view .card h3 { position: sticky; top: var(--stick2, 0px);",
+		"#view .card .row:has(> h2)", // строка с бейджем липнет целиком
+		"main table th { position: sticky; top: calc(var(--stick2, 0px) + var(--hh, 42px));",
+		".g-toc { position: sticky; top: calc(var(--stick, 0px) + 12px);",
+		".set-toc { position: sticky; top: calc(var(--stick, 0px) + 8px);",
+		".bulkbar { position: sticky; top: var(--stick, 0px);",
+		"min-height: 42px", // равная высота липких h2/h3
+	} {
+		if !strings.Contains(string(css), want) {
+			t.Fatalf("app.css: нет %q", want)
+		}
+	}
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		"function updateStick",
+		"setProperty('--stick2'",
+		"updateStick();", // вызов после каждой перерисовки (setHTML)
+		"addEventListener('resize', updateStick)",
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
