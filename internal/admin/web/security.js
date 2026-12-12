@@ -38,6 +38,67 @@ function secProcState(x) {
   if (!act || act.procAudit == null) return '';
   return act.sysmon || (act.procAudit && act.cmdLineAudit) ? 'ok' : 'off';
 }
+// --- контроль действий: группировка по клиентам (1.0.130) -------------------
+// uaGroups: отказы и шары по клиентам; у групп без id — «Без клиента».
+function uaGroups(d) {
+  const names = {};
+  (S.st?.clients || []).forEach(c => names[c.id] = c.name);
+  const m = new Map();
+  const put = (arr, key) => (arr || []).forEach(x => {
+    const id = x.clientId || '';
+    if (!m.has(id)) m.set(id, { id, name: names[id] || x.client || (id || 'Без клиента'), denies: [], shares: [] });
+    m.get(id)[key].push(x);
+  });
+  put(d.denies, 'denies');
+  put(d.shares, 'shares');
+  return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+}
+const uaPlural = n => {
+  const n10 = n % 10, n100 = n % 100;
+  if (n10 === 1 && n100 !== 11) return 'запись';
+  if (n10 >= 2 && n10 <= 4 && (n100 < 12 || n100 > 14)) return 'записи';
+  return 'записей';
+};
+// uaDeniesTable / uaSharesTable: общие таблицы для карточки, списка клиентов
+// и страницы клиента (по 30 строк, как было в карточке).
+function uaDeniesTable(dn) {
+  if (!dn.length) return '<div class="small muted">Повторных отказов в доступе не зафиксировано (агенты не присылали отказов — или аудит доступа к файлам выключен).</div>';
+  return `<h3>Повторные отказы в доступе (${dn.length})</h3><table class="small"><tr><th>Сервер</th><th>Пользователь</th><th>Файл или папка</th><th>Попыток</th><th>Первая — последняя</th></tr>` +
+    dn.slice(0, 30).map(x => `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td>${esc(x.user || '—')}</td><td class="mono" style="word-break:break-all">${esc(x.path)}</td><td><b>${x.count}</b></td><td>${fmtTime(x.first)} — ${fmtTime(x.last)}</td></tr>`).join('') +
+    `</table>${dn.length > 30 ? `<div class="muted small">… и ещё ${dn.length - 30}</div>` : ''}`;
+}
+function uaSharesTable(sh) {
+  if (!sh.length) return '<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент NetMonitor на Windows-сервере.</div>';
+  return `<h3>Общие папки (сетевые шары) — пользователи с доступом (${sh.length})</h3><table class="small"><tr><th>Сервер</th><th>Шара</th><th>Папка</th><th>Пользователи с доступом</th></tr>` +
+    sh.slice(0, 30).map(x => `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td><b>${esc(x.name)}</b></td><td class="mono" style="word-break:break-all">${esc(x.path)}</td><td>${(x.users || []).length ? x.users.map(u => `<span class="badge ${u.deny ? 'err' : 'info'}" title="${esc(u.right || '')}">${esc(u.user)}${u.deny ? ' ✗' : ''}</span>`).join(' ') : '<span class="muted">нет пользователей</span>'}</td></tr>`).join('') +
+    `</table>${sh.length > 30 ? `<div class="muted small">… и ещё ${sh.length - 30}</div>` : ''}`;
+}
+// uaGroupHTML: свёрнутая группа клиента; по имени клиента — новая вкладка
+// со всеми его шарами и отчётом (data-uac-open, обработчик ниже).
+function uaGroupHTML(g) {
+  const total = g.denies.length + g.shares.length;
+  const open = g.id
+    ? `<a href="#/security/clients/${encodeURIComponent(g.id)}" data-uac-open="${esc(g.id)}"><b>${esc(g.name)}</b></a>`
+    : `<b>${esc(g.name)}</b>`;
+  let h = `<details data-keep><summary>📁 ${open} <span class="muted">· ${total} ${uaPlural(total)}</span></summary>`;
+  h += g.id
+    ? `<div class="row" style="margin:8px 0 4px"><a class="btn sm" data-uac-open="${esc(g.id)}">↗ Шары и отчёт клиента — в новой вкладке</a><span class="small muted">внутри группы — списки этого клиента</span></div>`
+    : `<div class="small muted" style="margin:8px 0">События без привязки к клиенту.</div>`;
+  h += uaSharesTable(g.shares) + uaDeniesTable(g.denies);
+  return h + '</details>';
+}
+// data-uac-open: новая вкладка браузера; если popup заблокирован — страница
+// клиента в текущей вкладке.
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('[data-uac-open]');
+  if (!b) return;
+  e.preventDefault();
+  e.stopPropagation();
+  const hash = '#/security/clients/' + b.dataset.uacOpen;
+  const w = window.open(location.pathname + location.search + hash, '_blank');
+  if (!w) location.hash = hash;
+});
+
 views.security = {
   mount(arg) {
     const cl = S.st?.clients || [];
@@ -47,7 +108,7 @@ views.security = {
       <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">🔑 Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>
       <div class="card section" id="sec-card"><div class="row"><h2 style="margin:0">Серверы</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="sec-bad" ${S.secBad === true ? 'checked' : ''}> только замечания</label></div><div id="sec" class="muted small">Загрузка…</div></div>
-      <div class="card section" id="ua-card"><div class="row"><h2 style="margin:0">👤 Контроль действий пользователей</h2><span class="grow"></span><a class="btn sm" href="/api/security/users/report" title="Интерактивный HTML-отчёт: поиск и сортировка таблиц, скачивается файлом">📄 HTML-отчёт</a></div><div id="ua" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="ua-card"><div class="row"><h2 style="margin:0">👤 Контроль действий пользователей</h2><span class="grow"></span><a class="btn sm" href="#/security/clients" title="Все списки свёрнуты по клиенту; по клик — новая вкладка с его шарами и отчётом">📁 Клиенты</a><a class="btn sm" href="/api/security/users/report" title="Интерактивный HTML-отчёт: поиск и сортировка таблиц, скачивается файлом">📄 HTML-отчёт</a></div><div id="ua" class="muted small">Загрузка…</div></div>
       <div class="card section" id="bl-card"><div class="row"><h2 style="margin:0">Чёрный список для MikroTik</h2><span class="grow"></span>
         <select id="bl-client" style="width:auto"><option value="all">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${S.blClient === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         <label class="small" title="Через сколько дней роутер сам удалит адрес (timeout). 0 — не удалять: список обновляется повторным импортом">срок на роутере, дн. <input type="number" id="bl-timeout" min="0" max="3650" value="${S.blTimeout || 0}" style="width:70px"></label></div>
@@ -219,30 +280,81 @@ views.security = {
       this.bl(); this.form();
     });
   },
-  // 1.0.129: повторные отказы в доступе и инвентарь общих папок
+  // 1.0.129/1.0.130: повторные отказы и инвентарь шар — списки свёрнуты по клиенту
   async ua() {
     this.uaAt = Date.now();
     let d;
     try { d = await api('GET', 'security/users'); } catch (e) { if ($('#ua')) $('#ua').textContent = e.message; return; }
     const el = $('#ua'); if (!el) return;
-    const dn = d.denies || [], sh = d.shares || [];
     let h = '';
     if ((d.auditOff || []).length) h += `<div class="small" style="background:#fff6e5;border:1px solid #f0d9a8;border-radius:8px;padding:8px 10px;margin:6px 0">⚠ Аудит доступа к файлам, похоже, выключен: <b>${esc(d.auditOff.join(', '))}</b> — отказы в доступе не записываются. Включите «Аудит доступа к файлам» (успех и отказ): редактирование групповой политики → Конфигурация компьютера → Конфигурация Windows → Безопасность Windows → Локальные политики → Параметры аудита.</div>`;
-    if (dn.length) {
-      h += `<h3>Повторные отказы в доступе (${dn.length})</h3><table class="small"><tr><th>Сервер</th><th>Пользователь</th><th>Файл или папка</th><th>Попыток</th><th>Первая — последняя</th></tr>` +
-        dn.slice(0, 30).map(x => `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td>${esc(x.user || '—')}</td><td class="mono" style="word-break:break-all">${esc(x.path)}</td><td><b>${x.count}</b></td><td>${fmtTime(x.first)} — ${fmtTime(x.last)}</td></tr>`).join('') +
-        `</table>${dn.length > 30 ? `<div class="muted small">… и ещё ${dn.length - 30}</div>` : ''}`;
-    } else {
-      h += `<div class="small muted">Повторных отказов в доступе не зафиксировано (агенты не присылали отказов — или аудит доступа к файлам выключен).</div>`;
+    const groups = uaGroups(d);
+    h += groups.length
+      ? groups.map(uaGroupHTML).join('')
+      : '<div class="small muted">Событий за 30 дней нет: агенты не присылали отказов и не инвентаризировали общие папки.</div>';
+    // setHTML: открытые группы клиентов не закрываются при перерисовке опросом
+    setHTML(el, h);
+  },
+};
+
+// --- страницы группировки по клиентам (1.0.130) ----------------------------
+// #/security/clients — все клиенты со свёрнутыми списками; по имени клиента
+// открывается новая вкладка (#/security/clients/<id>): все шары + отчёт.
+views.uac = {
+  async mount() {
+    setView(`<div class="toolbar"><h1>📁 Клиенты — контроль действий</h1><span class="grow"></span><a class="btn" href="#/security">🛡 Безопасность</a></div>
+      <p class="small muted">Все списки свёрнуты по клиенту. Нажатие на имя клиента открывает новую вкладку: все сетевые шары клиента и его отчёт. Внутри группы — списки только этого клиента.</p>
+      <div class="card section" id="uac-card"><div id="uac" class="muted small">Загрузка…</div></div>`);
+    await this.refresh();
+  },
+  async refresh() {
+    const el = $('#uac'); if (!el) return;
+    let d;
+    try { d = await api('GET', 'security/users'); } catch (e) { if ($('#uac')) $('#uac').textContent = e.message; return; }
+    const el2 = $('#uac'); if (!el2) return;
+    const groups = uaGroups(d);
+    // setHTML: открытые группы (details[open]) переживают перерисовку опросом
+    setHTML(el2, groups.length
+      ? groups.map(uaGroupHTML).join('')
+      : '<div class="muted">Событий за 30 дней нет.</div>');
+  },
+};
+
+// #/security/clients/<id> — «новая вкладка» по клику на клиента: все шары
+// клиента и его отчёт (HTML-отчёт скачивается фильтрованным ?client=).
+views.uacr = {
+  async mount(cid) {
+    this.cid = cid;
+    const c = (S.st?.clients || []).find(x => x.id === cid);
+    if (!c) {
+      setView(`<div class="empty">Клиент не найден<br><br><a href="#/security/clients">← Все клиенты</a></div>`);
+      return;
     }
-    if (sh.length) {
-      h += `<h3>Общие папки (сетевые шары) — пользователи с доступом (${sh.length})</h3><table class="small"><tr><th>Сервер</th><th>Шара</th><th>Папка</th><th>Пользователи с доступом</th></tr>` +
-        sh.slice(0, 30).map(x => `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td><b>${esc(x.name)}</b></td><td class="mono" style="word-break:break-all">${esc(x.path)}</td><td>${(x.users || []).length ? x.users.map(u => `<span class="badge ${u.deny ? 'err' : 'info'}" title="${esc(u.right || '')}">${esc(u.user)}${u.deny ? ' ✗' : ''}</span>`).join(' ') : '<span class="muted">нет пользователей</span>'}</td></tr>`).join('') +
-        `</table>${sh.length > 30 ? `<div class="muted small">… и ещё ${sh.length - 30}</div>` : ''}`;
-    } else {
-      h += `<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент NetMonitor на Windows-сервере.</div>`;
+    setView(`<div class="toolbar"><h1>📁 ${esc(c.name)} — шары и отчёт</h1><span class="grow"></span>
+      <a class="btn" href="#/security/clients">← Клиенты</a><a class="btn" href="#/security">🛡 Безопасность</a></div>
+      <div class="row" style="margin-bottom:10px"><button class="btn primary" id="uacr-rep" title="Интерактивный HTML-отчёт только по этому клиенту, скачивается файлом">📄 HTML-отчёт по клиенту</button><span class="small muted">все шары клиента — ниже</span></div>
+      <div class="card section" id="uacr-card"><div id="uacr" class="muted small">Загрузка…</div></div>`);
+    $('#uacr-rep').onclick = () => { location.href = '/api/security/users/report?client=' + encodeURIComponent(cid); };
+    await this.refresh();
+  },
+  async refresh() {
+    const el = $('#uacr'); if (!el) return;
+    const cid = this.cid;
+    const c = (S.st?.clients || []).find(x => x.id === cid);
+    let d;
+    try { d = await api('GET', 'security/users'); } catch (e) { if ($('#uacr')) $('#uacr').textContent = e.message; return; }
+    const el2 = $('#uacr'); if (!el2) return;
+    const dn = (d.denies || []).filter(x => x.clientId === cid);
+    const sh = (d.shares || []).filter(x => x.clientId === cid);
+    let h = '';
+    if (c && (d.auditOff || []).some(s => s.startsWith(c.name + ' · '))) {
+      const off = d.auditOff.filter(s => s.startsWith(c.name + ' · '));
+      h += `<div class="small" style="background:#fff6e5;border:1px solid #f0d9a8;border-radius:8px;padding:8px 10px;margin:6px 0">⚠ Аудит доступа к файлам, похоже, выключен: <b>${esc(off.join(', '))}</b> — отказы в доступе не записываются. Включите «Аудит доступа к файлам» (успех и отказ): редактирование групповой политики → Конфигурация компьютера → Конфигурация Windows → Безопасность Windows → Локальные политики → Параметры аудита.</div>`;
     }
-    el.innerHTML = h;
+    h += `<h3 style="margin-top:0">Все сетевые шары клиента (${sh.length})</h3>`;
+    h += sh.length ? uaSharesTable(sh).replace(/^<h3>[^<]*<\/h3>/, '') : '<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент NetMonitor на Windows-сервере.</div>';
+    h += uaDeniesTable(dn);
+    setHTML(el2, h);
   },
 };
 // consoleUserModal: a new account (u = null), a new password (pass) or the clients and the note

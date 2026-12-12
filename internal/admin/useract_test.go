@@ -123,3 +123,67 @@ func TestSecurityUsersAPI(t *testing.T) {
 		}
 	}
 }
+
+// 1.0.130: HTML-отчёт ?client= — только серверы этого клиента; неизвестный
+// клиент — 404. Списки в карточке группируются по clientId (сервер его
+// отдаёт в каждой строке).
+func TestSecurityUsersClientReport(t *testing.T) {
+	a := newTestApp(t)
+	t0 := time.Now().UTC().Add(-time.Hour)
+	mk := func(path string) *SecState {
+		return &SecState{
+			Access: map[string]*AccessSeen{
+				"k": {User: `DOM\ivan`, Path: path, Count: 3, First: t0, Last: t0},
+			},
+			Shares:   []report.SecShare{{Name: "Docs", Path: `D:\Docs`}},
+			SharesAt: t0,
+		}
+	}
+	a.agents["a1"] = &AgentRec{ID: "a1", Hostname: "srv1", ClientID: "c1", Sec: mk(`C:\Secret\a.xlsx`)}
+	a.agents["a2"] = &AgentRec{ID: "a2", Hostname: "srv2", ClientID: "c2", Sec: mk(`C:\Secret\b.xlsx`)}
+	a.data.Clients = []*Client{{ID: "c1", Name: "ООО Ромашка"}, {ID: "c2", Name: "ИП Петров"}}
+
+	// без фильтра — оба клиента
+	rec := httptest.NewRecorder()
+	a.apiSecurityUsersReport(rec, httptest.NewRequest("GET", "/api/security/users/report", nil))
+	if rec.Code != 200 {
+		t.Fatalf("report: %d", rec.Code)
+	}
+	for _, want := range []string{"srv1", "srv2", "a.xlsx", "b.xlsx"} {
+		if !strings.Contains(rec.Body.String(), want) {
+			t.Fatalf("full report misses %q", want)
+		}
+	}
+
+	// ?client=c1 — только Ромашка, заголовок с её именем
+	rec = httptest.NewRecorder()
+	a.apiSecurityUsersReport(rec, httptest.NewRequest("GET", "/api/security/users/report?client=c1", nil))
+	if rec.Code != 200 {
+		t.Fatalf("client report: %d %s", rec.Code, rec.Body)
+	}
+	body := rec.Body.String()
+	if !strings.Contains(body, "ООО Ромашка") || !strings.Contains(body, "srv1") || !strings.Contains(body, "a.xlsx") {
+		t.Fatalf("client report misses client data")
+	}
+	if strings.Contains(body, "srv2") || strings.Contains(body, "b.xlsx") {
+		t.Fatalf("client report leaks another client")
+	}
+
+	// неизвестный клиент — 404
+	rec = httptest.NewRecorder()
+	a.apiSecurityUsersReport(rec, httptest.NewRequest("GET", "/api/security/users/report?client=nope", nil))
+	if rec.Code != 404 {
+		t.Fatalf("unknown client: %d", rec.Code)
+	}
+
+	// JSON без фильтра отдаёт clientId в каждой строке — группировка на клиенте
+	rec = httptest.NewRecorder()
+	a.apiSecurityUsers(rec, httptest.NewRequest("GET", "/api/security/users", nil))
+	var d userActData
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil {
+		t.Fatalf("json: %v", err)
+	}
+	if len(d.Denies) != 2 || d.Denies[0].ClientID == "" || d.Denies[1].ClientID == "" {
+		t.Fatalf("denies clientId: %+v", d.Denies)
+	}
+}
