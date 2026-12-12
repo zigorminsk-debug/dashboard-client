@@ -3,9 +3,9 @@ name: Проверка релиза
 # Запускается, когда релиз публикуют или меняют (в том числе когда в черновик
 # прикрепляют файлы и нажимают Update/Publish). Защита от ошибок при ручной
 # подписи (A-01, docs/RELEASE-SIGNING.md):
-#  1. удаляет из релиза всё, кроме файлов с номером версии, SHA256SUMS.txt и
-#     SHA256SUMS.txt.sig — в первую очередь случайно прикреплённый закрытый ключ
-#     netmonitor-sign.key;
+#  1. удаляет из релиза всё, кроме файлов с номером версии, расширения
+#     NetMonitorExtension-<версия>.zip, SHA256SUMS.txt и SHA256SUMS.txt.sig —
+#     в первую очередь случайно прикреплённый закрытый ключ netmonitor-sign.key;
 #  2. возвращает метку vX.Y.Z, если релиз опубликован с «untagged-…»;
 #  3. у опубликованного релиза проверяет подпись (ключами из программы этой
 #     версии) и контрольные суммы всех exe — ту же проверку, что делают
@@ -52,7 +52,7 @@ jobs:
           echo "## Релиз NetMonitor $ver (id $RID, $( [ "$draft" = true ] && echo черновик || echo опубликован ))" >> "$GITHUB_STEP_SUMMARY"
 
           # 1. только разрешённые файлы
-          allowed="^((NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
+          allowed="^((NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|NetMonitorExtension-${ver//./[.]}[.]zip|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
           leaked=false
           while IFS=$'\t' read -r id an; do
             [ -n "$id" ] || continue
@@ -63,7 +63,7 @@ jobs:
                 echo "::error title=Закрытый ключ в релизе::Файл $an удалён из релиза $ver. Это закрытый ключ подписи — его нельзя прикреплять. Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с этим файлом, ключ надо сменить (docs/RELEASE-SIGNING.md → Смена ключа)."
                 echo "- ❌ **удалён $an — закрытый ключ подписи!** Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с ним, ключ нужно сменить." >> "$GITHUB_STEP_SUMMARY"
               else
-                echo "::warning title=Лишний файл::Файл $an удалён из релиза $ver: в релизе только файлы с номером версии, SHA256SUMS.txt и SHA256SUMS.txt.sig"
+                echo "::warning title=Лишний файл::Файл $an удалён из релиза $ver: в релизе только файлы с номером версии, NetMonitorExtension-$ver.zip, SHA256SUMS.txt и SHA256SUMS.txt.sig"
                 echo "- удалён лишний файл $an" >> "$GITHUB_STEP_SUMMARY"
               fi
             fi
@@ -89,6 +89,26 @@ jobs:
         if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
         with:
           ref: ${{ steps.rel.outputs.tag }}
+
+      # zip расширения (build.yml кладёт его в черновик); если его нет —
+      # собираем из extension/ этой же версии и прикрепляем: релиз всегда
+      # отдаёт расширение для Chrome вместе с программой.
+      - name: Расширение Chrome в релизе
+        if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
+        shell: bash
+        env:
+          VER: ${{ steps.rel.outputs.ver }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          if [ -f "NetMonitorExtension-$VER.zip" ]; then exit 0; fi
+          if [ ! -f extension/manifest.json ]; then
+            echo "::notice title=Расширение пропущено::в релизе $VER нет папки extension (старая версия)"
+            exit 0
+          fi
+          zip -qr "NetMonitorExtension-$VER.zip" extension
+          gh release upload "$TAG" "NetMonitorExtension-$VER.zip"
+          echo "::notice title=Расширение добавлено::NetMonitorExtension-$VER.zip прикреплён к релизу $VER"
+          echo "- ✅ добавлен NetMonitorExtension-$VER.zip" >> "$GITHUB_STEP_SUMMARY"
 
       # проверяющая программа берётся из той же версии, что и этот файл проверки
       # (в старых релизах её нет); доверенные ключи — из версии релиза, как у
