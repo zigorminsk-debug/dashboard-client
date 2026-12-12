@@ -33,28 +33,40 @@ jobs:
         run: |
           set -euo pipefail
           mkdir rel && cd rel
-          gh api "repos/$GITHUB_REPOSITORY/releases/$BAD/assets" \
-            --jq '.[] | select(.name=="SHA256SUMS.txt.sig") | .url' \
-            | xargs -I{} gh api -H "Accept: application/octet-stream" {} > SHA256SUMS.txt.sig
-          gh api "repos/$GITHUB_REPOSITORY/releases/$GOOD/assets" \
-            --jq '.[] | select(.name=="SHA256SUMS.txt") | .url' \
-            | xargs -I{} gh api -H "Accept: application/octet-stream" {} > SHA256SUMS.txt
+          if gh api "repos/$GITHUB_REPOSITORY/releases/$BAD" >/dev/null 2>&1; then
+            # состояние гонки: битый релиз ещё есть — чиним
+            gh api "repos/$GITHUB_REPOSITORY/releases/$BAD/assets" \
+              --jq '.[] | select(.name=="SHA256SUMS.txt.sig") | .url' \
+              | xargs -I{} gh api -H "Accept: application/octet-stream" {} > SHA256SUMS.txt.sig
+            gh api "repos/$GITHUB_REPOSITORY/releases/$GOOD/assets" \
+              --jq '.[] | select(.name=="SHA256SUMS.txt") | .url' \
+              | xargs -I{} gh api -H "Accept: application/octet-stream" {} > SHA256SUMS.txt
+            test -s SHA256SUMS.txt && test -s SHA256SUMS.txt.sig
+            # та же проверка подписи, что в release-check.yml: подпись должна быть
+            # от SHA256SUMS.txt ИМЕННО этой сборки — иначе остановиться
+            go run ../tools/verifysig "$VER" SHA256SUMS.txt SHA256SUMS.txt.sig
+            # прикрепить подпись к черновику с файлами сборки
+            UP=$(gh api "repos/$GITHUB_REPOSITORY/releases/$GOOD" --jq .upload_url)
+            UP=${UP%\{*}
+            curl -sS -f -X POST \
+              -H "Authorization: Bearer $GH_TOKEN" \
+              -H "Content-Type: application/octet-stream" \
+              --data-binary @SHA256SUMS.txt.sig \
+              "$UP?name=SHA256SUMS.txt.sig" > /dev/null
+            # удалить битый релиз (в нём только подпись)
+            gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$BAD" || true
+            # опубликовать полный (метка v1.0.132 уже есть на нужном коммите)
+            gh release edit "v$VER" --draft=false
+          fi
+          # финальная проверка — та же, что делает «Проверка релиза»
+          # (release-событие от токена CI не триггерится — проверяем здесь):
+          # подпись верна + контрольные суммы всех файлов совпадают
+          gh release download "v$VER" -R "$GITHUB_REPOSITORY"
           ls -la
           test -s SHA256SUMS.txt && test -s SHA256SUMS.txt.sig
-          # та же проверка подписи, что в release-check.yml: подпись должна быть
-          # от SHA256SUMS.txt ИМЕННО этой сборки — иначе остановиться
           go run ../tools/verifysig "$VER" SHA256SUMS.txt SHA256SUMS.txt.sig
-          # прикрепить подпись к черновику с файлами сборки
-          UP=$(gh api "repos/$GITHUB_REPOSITORY/releases/$GOOD" --jq .upload_url)
-          UP=${UP%\{*}
-          curl -sS -f -X POST \
-            -H "Authorization: Bearer $GH_TOKEN" \
-            -H "Content-Type: application/octet-stream" \
-            --data-binary @SHA256SUMS.txt.sig \
-            "$UP?name=SHA256SUMS.txt.sig" > /dev/null
-          # удалить битый релиз (в нём только подпись)
-          gh api -X DELETE "repos/$GITHUB_REPOSITORY/releases/$BAD" || true
-          # опубликовать полный (метка v1.0.132 уже есть на нужном коммите)
-          gh release edit "v$VER" --draft=false
+          sha256sum -c SHA256SUMS.txt
+          n=$(grep -c ': OK$' <<<"$(sha256sum -c SHA256SUMS.txt 2>&1)")
+          echo "контрольные суммы: $n файлов совпадают"
           gh release view "v$VER" --json isDraft,assets \
             --jq '"published=" + (.isDraft|not|tostring) + " assets=" + ([.assets[].name]|join(","))'
