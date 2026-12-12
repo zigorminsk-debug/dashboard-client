@@ -47,6 +47,7 @@ views.security = {
       <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">🔑 Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>
       <div class="card section" id="sec-card"><div class="row"><h2 style="margin:0">Серверы</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="sec-bad" ${S.secBad === true ? 'checked' : ''}> только замечания</label></div><div id="sec" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="ua-card"><div class="row"><h2 style="margin:0">👤 Контроль действий пользователей</h2><span class="grow"></span><a class="btn sm" href="/api/security/users/report" title="Интерактивный HTML-отчёт: поиск и сортировка таблиц, скачивается файлом">📄 HTML-отчёт</a></div><div id="ua" class="muted small">Загрузка…</div></div>
       <div class="card section" id="bl-card"><div class="row"><h2 style="margin:0">Чёрный список для MikroTik</h2><span class="grow"></span>
         <select id="bl-client" style="width:auto"><option value="all">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${S.blClient === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         <label class="small" title="Через сколько дней роутер сам удалит адрес (timeout). 0 — не удалять: список обновляется повторным импортом">срок на роутере, дн. <input type="number" id="bl-timeout" min="0" max="3650" value="${S.blTimeout || 0}" style="width:70px"></label></div>
@@ -55,13 +56,14 @@ views.security = {
     $('#sec-bad').onchange = e => { S.secBad = e.target.checked; this.sec(); };
     $('#bl-client').onchange = e => { S.blClient = e.target.value; this.bl(); };
     $('#bl-timeout').onchange = e => { S.blTimeout = Math.max(0, Math.min(3650, +e.target.value || 0)); this.bl(); };
-    this.alerts(); this.form(); this.sec(); this.bl(); this.cu();
+    this.alerts(); this.form(); this.sec(); this.bl(); this.cu(); this.ua();
     // #/security/console — straight to the logins of the console (menu button, search, agent page)
     if (arg === 'console') setTimeout(() => { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
   },
   refresh() { // the settings form is not redrawn while being edited
     this.alerts(); this.sec();
     if (Date.now() - (this.cuAt || 0) > 15000) this.cu();
+    if (Date.now() - (this.uaAt || 0) > 15000) this.ua();
   },
   // logins of the local console of the main agents (1.0.45, consoleusers.go): created, deleted
   // and given new passwords only here; NetMonitor keeps only the hashes and sends them to the agents
@@ -216,6 +218,31 @@ views.security = {
       await act(() => api('POST', 'security/blacklist/exclude', { ip }), 'Адрес исключён');
       this.bl(); this.form();
     });
+  },
+  // 1.0.129: повторные отказы в доступе и инвентарь общих папок
+  async ua() {
+    this.uaAt = Date.now();
+    let d;
+    try { d = await api('GET', 'security/users'); } catch (e) { if ($('#ua')) $('#ua').textContent = e.message; return; }
+    const el = $('#ua'); if (!el) return;
+    const dn = d.denies || [], sh = d.shares || [];
+    let h = '';
+    if ((d.auditOff || []).length) h += `<div class="small" style="background:#fff6e5;border:1px solid #f0d9a8;border-radius:8px;padding:8px 10px;margin:6px 0">⚠ Аудит доступа к файлам, похоже, выключен: <b>${esc(d.auditOff.join(', '))}</b> — отказы в доступе не записываются. Включите «Аудит доступа к файлам» (успех и отказ): редактирование групповой политики → Конфигурация компьютера → Конфигурация Windows → Безопасность Windows → Локальные политики → Параметры аудита.</div>`;
+    if (dn.length) {
+      h += `<h3>Повторные отказы в доступе (${dn.length})</h3><table class="small"><tr><th>Сервер</th><th>Пользователь</th><th>Файл или папка</th><th>Попыток</th><th>Первая — последняя</th></tr>` +
+        dn.slice(0, 30).map(x => `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td>${esc(x.user || '—')}</td><td class="mono" style="word-break:break-all">${esc(x.path)}</td><td><b>${x.count}</b></td><td>${fmtTime(x.first)} — ${fmtTime(x.last)}</td></tr>`).join('') +
+        `</table>${dn.length > 30 ? `<div class="muted small">… и ещё ${dn.length - 30}</div>` : ''}`;
+    } else {
+      h += `<div class="small muted">Повторных отказов в доступе не зафиксировано (агенты не присылали отказов — или аудит доступа к файлам выключен).</div>`;
+    }
+    if (sh.length) {
+      h += `<h3>Общие папки (сетевые шары) — пользователи с доступом (${sh.length})</h3><table class="small"><tr><th>Сервер</th><th>Шара</th><th>Папка</th><th>Пользователи с доступом</th></tr>` +
+        sh.slice(0, 30).map(x => `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td><b>${esc(x.name)}</b></td><td class="mono" style="word-break:break-all">${esc(x.path)}</td><td>${(x.users || []).length ? x.users.map(u => `<span class="badge ${u.deny ? 'err' : 'info'}" title="${esc(u.right || '')}">${esc(u.user)}${u.deny ? ' ✗' : ''}</span>`).join(' ') : '<span class="muted">нет пользователей</span>'}</td></tr>`).join('') +
+        `</table>${sh.length > 30 ? `<div class="muted small">… и ещё ${sh.length - 30}</div>` : ''}`;
+    } else {
+      h += `<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент NetMonitor на Windows-сервере.</div>`;
+    }
+    el.innerHTML = h;
   },
 };
 // consoleUserModal: a new account (u = null), a new password (pass) or the clients and the note

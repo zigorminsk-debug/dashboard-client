@@ -252,6 +252,16 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysm
   if ($me -ne 0 -and $cr -eq $me) { continue }
   O 'CMD' @{t=(ISO $e.TimeCreated); pid=$d['ProcessId']; ppid=$cr; proc=$img; cmd=(CUT $cl 2000); user=$d['User']; parent=[string]$d['ParentImage']; src='sysmon'}
 }
+# 1.0.129: действия задач планировщика — скрипт по расписанию это запуск
+try {
+  foreach ($t in @(Get-ScheduledTask -ErrorAction Stop)) {
+    foreach ($a in @($t.Actions)) {
+      $ex = [string]$a.Execute
+      if ($ex -eq '') { continue }
+      O 'TASK' @{exec=$ex; args=([string]$a.Arguments); task=($t.TaskPath + $t.TaskName)}
+    }
+  }
+} catch {}
 O 'END' @{}
 `
 

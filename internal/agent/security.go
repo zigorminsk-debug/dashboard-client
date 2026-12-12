@@ -116,6 +116,11 @@ type secMonitor struct {
 	// execution alerts within a minute instead of threatEvery
 	collectScripts func(sinceMin int) *threatRaw
 	scriptAt       time.Time
+	// user activity (1.0.129): denied-access events already counted
+	denyRecs  map[int64]bool
+	denyOrder []int64
+	// denyTotals: сколько отказов всего накоплено по ключу пользователь|объект
+	denyTotals map[string]int
 }
 
 func newSecMonitor() *secMonitor {
@@ -123,7 +128,7 @@ func newSecMonitor() *secMonitor {
 		statePath: filepath.Join(Dir(), "canary.json"), collect: collectSecurityOS, hide: hideFile, extraDirs: extraCanaryDirs,
 		slog: newSecLog(SecLogDir()), slPath: filepath.Join(Dir(), "seclog-state.json"),
 		threat: newThreatMonitor(filepath.Join(Dir(), "threat-state.json")), collectThreat: collectThreatOS,
-		collectScripts: collectScriptsOS}
+		collectScripts: collectScriptsOS, denyRecs: map[int64]bool{}}
 	m.load()
 	m.slState, _ = loadSecLogState(m.slPath)
 	if m.slState.KeepDays > 0 {
@@ -238,6 +243,7 @@ func (m *secMonitor) Loop(stop <-chan struct{}) {
 			nextOS = now.Add(secEvery)
 			rep, shares := m.collect()
 			m.mu.Lock()
+			m.mergeUserAct(rep) // отказы в доступе: дедуп по RecordId, окно (1.0.129)
 			if rep != nil {
 				m.osRep = rep
 			}
@@ -751,6 +757,71 @@ func garbled(path string, want [][]byte) bool {
 // attach puts the latest security data into the report; notifications
 // hidden by the noise filters of NetMonitor are left out (they are only in
 // the local log, marked as hidden).
+// mergeUserAct (1.0.129): denied-access events arrive raw (RecordId, time,
+// user, object); count each event once, aggregate the new ones per object
+// and user, and alert when the same object is refused repeatedly.
+// Called with m.mu held.
+func (m *secMonitor) mergeUserAct(r *report.SecReport) {
+	if r == nil {
+		return
+	}
+	raw := r.DenyRaw
+	r.DenyRaw = nil
+	if len(raw) == 0 {
+		return
+	}
+	if m.denyRecs == nil {
+		m.denyRecs = map[int64]bool{}
+	}
+	type agg struct {
+		user, path  string
+		n           int
+		first, last time.Time
+	}
+	by := map[string]*agg{}
+	for _, e := range raw {
+		if e.Rec == 0 || e.Obj == "" || m.denyRecs[e.Rec] {
+			continue
+		}
+		m.denyRecs[e.Rec] = true
+		m.denyOrder = append(m.denyOrder, e.Rec)
+		k := strings.ToLower(e.User) + "\x00" + strings.ToLower(e.Obj)
+		a := by[k]
+		if a == nil {
+			a = &agg{user: e.User, path: e.Obj}
+			by[k] = a
+		}
+		a.n++
+		if !e.T.IsZero() && (a.first.IsZero() || e.T.Before(a.first)) {
+			a.first = e.T
+		}
+		if e.T.After(a.last) {
+			a.last = e.T
+		}
+	}
+	if len(m.denyOrder) > 6000 {
+		half := len(m.denyOrder) / 2
+		for _, rec := range m.denyOrder[:half] {
+			delete(m.denyRecs, rec)
+		}
+		m.denyOrder = append([]int64(nil), m.denyOrder[half:]...)
+	}
+	if m.denyTotals == nil {
+		m.denyTotals = map[string]int{}
+	}
+	for _, a := range by {
+		r.Denies = append(r.Denies, report.SecDeny{User: a.user, Path: a.path, Count: a.n, First: a.first, Last: a.last, Win: r.At})
+		k := strings.ToLower(a.user) + "\x00" + strings.ToLower(a.path)
+		if len(m.denyTotals) >= 1000 {
+			m.denyTotals = map[string]int{} // пересчёт с нуля, чтобы карта не росла бесконечно
+		}
+		m.denyTotals[k] += a.n
+		if m.denyTotals[k] >= 3 && m.threat != nil {
+			m.threat.accessEvent(a.user, a.path, m.denyTotals[k], a.first, a.last, time.Now())
+		}
+	}
+}
+
 func (m *secMonitor) attach(rep *report.Report) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -773,6 +844,8 @@ func (m *secMonitor) snapshotLocked() *report.SecReport {
 		s.Attacks = append([]report.SecFail(nil), m.osRep.Attacks...)
 		s.Logons = append([]report.SecLogon(nil), m.osRep.Logons...)
 		s.Events = append([]report.SecEvent(nil), m.osRep.Events...)
+		s.Denies = append([]report.SecDeny(nil), m.osRep.Denies...)
+		s.Shares = append([]report.SecShare(nil), m.osRep.Shares...)
 	} else {
 		if len(m.canaries) == 0 && len(m.events) == 0 && len(m.ransom) == 0 && (m.threat == nil || m.threat.activity == nil && len(m.threat.events) == 0) {
 			return nil

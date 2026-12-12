@@ -181,6 +181,37 @@ if ($ts) { O 'RDP' @{deny=$ts.fDenyTSConnections; port=$rt.PortNumber; nla=$rt.U
 foreach ($s in @(Get-WmiObject Win32_Share -Filter 'Type=0')) {
   if ($s -and $s.Path -and @('SYSVOL', 'NETLOGON', 'print$') -notcontains $s.Name) { O 'SHARE' @{name=$s.Name; path=$s.Path} }
 }
+# 1.0.129: отказы в доступе к файлам и папкам (аудит доступа к объектам;
+# любой4656 в журнале за месяц означает, что аудит включён)
+$w = $now.AddMinutes(-7)
+$da = 0
+try { $da = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4656} -MaxEvents 1).Count } catch {}
+foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4656; StartTime=$w} -MaxEvents 2000)) {
+  if (-not $e) { continue }
+  $d = @{}
+  try { $d = ED $e } catch { continue }
+  if (((V $d['Status']).ToLower()) -ne '0xc0000022') { continue }
+  $obj = V $d['ObjectName']
+  if ($obj -eq '') { continue }
+  O 'DENYE' @{rec=$e.RecordId; t=(ISO $e.TimeCreated); user=(DU $d 'Subject'); obj=$obj}
+}
+O 'DENYAUD' @{any=$da}
+# 1.0.129: инвентаризация сетевых шар — папка и список пользователей с доступом
+try {
+  foreach ($s in @(Get-SmbShare -ErrorAction Stop)) {
+    if (-not $s -or -not $s.Path -or $s.Name -like '*$*') { continue }
+    $us = @()
+    try {
+      foreach ($a in @(Get-SmbShareAccess -Name $s.Name -ErrorAction Stop)) {
+        $who = [string]$a.IdentityName
+        if ($who -eq '' -or $us.Count -ge 40) { continue }
+        $us += ($who + ':' + [string]$a.AccessRight + '/' + [string]$a.AccessControlType)
+      }
+    } catch {}
+    O 'SHR' @{name=$s.Name; path=$s.Path; users=[string]::Join('|', $us)}
+  }
+} catch {}
+O 'SHRAT' @{t=(ISO $now)}
 O 'END' @{}
 `
 

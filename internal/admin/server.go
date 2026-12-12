@@ -436,6 +436,12 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiSecFilters(w, r, seg)
 	case seg[0] == "security" && len(seg) >= 2 && len(seg) <= 3 && seg[1] == "scripts":
 		a.apiSecScripts(w, r, seg)
+	case seg[0] == "security" && len(seg) >= 2 && len(seg) <= 3 && seg[1] == "users":
+		if len(seg) == 3 && seg[2] == "report" {
+			a.apiSecurityUsersReport(w, r)
+		} else {
+			a.apiSecurityUsers(w, r)
+		}
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "seclog" && (m == "GET" || m == "POST"):
 		a.apiAgentSecLog(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "seclog-days" && m == "POST":
