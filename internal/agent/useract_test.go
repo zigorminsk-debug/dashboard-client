@@ -16,6 +16,7 @@ func TestParseUserAct(t *testing.T) {
 		"DENYE\trec=102\tt=2026-11-29T10:01:00Z\tuser=DOM\\ivan\tobj=C:\\Secret\\pay.xlsx",
 		"DENYAUD\tany=5",
 		"SHR\tname=Docs\tpath=D:\\Docs\tusers=DOM\\alice:Change/Allow|Everyone:Read/Deny",
+		"SHR\tname=Конструктора\tpath=G:\\Конструктора\tusers=DOM\\boss:Modify, Synchronize/Allow|BUILTIN\\Administrators:FullControl/Allow",
 		"SHRAT\tt=2026-11-29T10:00:00Z",
 	}, "\n")
 	r, _ := parseSecurity(out, time.Now())
@@ -28,7 +29,7 @@ func TestParseUserAct(t *testing.T) {
 	if r.AccessAudit == nil || !*r.AccessAudit {
 		t.Fatalf("AccessAudit: %v", r.AccessAudit)
 	}
-	if len(r.Shares) != 1 {
+	if len(r.Shares) != 2 {
 		t.Fatalf("Shares: %d", len(r.Shares))
 	}
 	s := r.Shares[0]
@@ -40,6 +41,17 @@ func TestParseUserAct(t *testing.T) {
 	}
 	if s.Users[1].User != "Everyone" || s.Users[1].Right != "Read" || !s.Users[1].Deny {
 		t.Fatalf("user1: %+v", s.Users[1])
+	}
+	// 1.0.130: NTFS-ACL папки в том же формате — право с запятыми
+	s2 := r.Shares[1]
+	if s2.Name != "Конструктора" || len(s2.Users) != 2 {
+		t.Fatalf("share2: %+v", s2)
+	}
+	if !strings.Contains(s2.Users[0].User, "boss") || s2.Users[0].Right != "Modify, Synchronize" || s2.Users[0].Deny {
+		t.Fatalf("ntfs user0: %+v", s2.Users[0])
+	}
+	if !strings.Contains(s2.Users[1].User, "Administrators") || s2.Users[1].Right != "FullControl" {
+		t.Fatalf("ntfs user1: %+v", s2.Users[1])
 	}
 	if r.SharesAt.IsZero() {
 		t.Fatal("SharesAt is zero")

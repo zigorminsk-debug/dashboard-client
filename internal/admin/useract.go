@@ -317,7 +317,7 @@ tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,Menlo,Consolas,m
 	}
 
 	// shares
-	fmt.Fprintf(&b, `<h2>Общие папки (сетевые шары) и пользователи с доступом</h2>`)
+	fmt.Fprintf(&b, `<h2>Сетевые диски (общие папки) и пользователи с доступом</h2>`)
 	if len(d.Shares) == 0 {
 		b.WriteString(`<div class="muted">Инвентарь пуст: агенты Windows ещё не присылали список общих папок.</div>`)
 	} else {

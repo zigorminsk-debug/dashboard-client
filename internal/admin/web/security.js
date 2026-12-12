@@ -69,7 +69,7 @@ function uaDeniesTable(dn) {
 }
 function uaSharesTable(sh) {
   if (!sh.length) return '<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент NetMonitor на Windows-сервере.</div>';
-  return `<h3>Общие папки (сетевые шары) — пользователи с доступом (${sh.length})</h3><table class="small"><tr><th>Сервер</th><th>Шара</th><th>Папка</th><th>Пользователи с доступом</th></tr>` +
+  return `<h3>Сетевые диски (общие папки) — пользователи с доступом (${sh.length})</h3><table class="small"><tr><th>Сервер</th><th>Шара</th><th>Папка</th><th>Пользователи с доступом</th></tr>` +
     sh.slice(0, 30).map(x => `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td><b>${esc(x.name)}</b></td><td class="mono" style="word-break:break-all">${esc(x.path)}</td><td>${(x.users || []).length ? x.users.map(u => `<span class="badge ${u.deny ? 'err' : 'info'}" title="${esc(u.right || '')}">${esc(u.user)}${u.deny ? ' ✗' : ''}</span>`).join(' ') : '<span class="muted">нет пользователей</span>'}</td></tr>`).join('') +
     `</table>${sh.length > 30 ? `<div class="muted small">… и ещё ${sh.length - 30}</div>` : ''}`;
 }
@@ -303,7 +303,7 @@ views.security = {
 views.uac = {
   async mount() {
     setView(`<div class="toolbar"><h1>📁 Клиенты — контроль действий</h1><span class="grow"></span><a class="btn" href="#/security">🛡 Безопасность</a></div>
-      <p class="small muted">Все списки свёрнуты по клиенту. Нажатие на имя клиента открывает новую вкладку: все сетевые шары клиента и его отчёт. Внутри группы — списки только этого клиента.</p>
+      <p class="small muted">Все списки свёрнуты по клиенту. Нажатие на имя клиента открывает новую вкладку: все сетевые диски (общие папки) клиента и его отчёт. Внутри группы — списки только этого клиента.</p>
       <div class="card section" id="uac-card"><div id="uac" class="muted small">Загрузка…</div></div>`);
     await this.refresh();
   },
@@ -351,7 +351,7 @@ views.uacr = {
       const off = d.auditOff.filter(s => s.startsWith(c.name + ' · '));
       h += `<div class="small" style="background:#fff6e5;border:1px solid #f0d9a8;border-radius:8px;padding:8px 10px;margin:6px 0">⚠ Аудит доступа к файлам, похоже, выключен: <b>${esc(off.join(', '))}</b> — отказы в доступе не записываются. Включите «Аудит доступа к файлам» (успех и отказ): редактирование групповой политики → Конфигурация компьютера → Конфигурация Windows → Безопасность Windows → Локальные политики → Параметры аудита.</div>`;
     }
-    h += `<h3 style="margin-top:0">Все сетевые шары клиента (${sh.length})</h3>`;
+    h += `<h3 style="margin-top:0">Все сетевые диски клиента (${sh.length})</h3>`;
     h += sh.length ? uaSharesTable(sh).replace(/^<h3>[^<]*<\/h3>/, '') : '<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент NetMonitor на Windows-сервере.</div>';
     h += uaDeniesTable(dn);
     setHTML(el2, h);
