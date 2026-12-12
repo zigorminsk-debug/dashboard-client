@@ -1247,7 +1247,7 @@ async function hostAgentDetails(h, id) {
   const SEC = { ok: ['ok', 'норма'], warn: ['warn', 'внимание'], bad: ['err', 'угроза'] };
   const sec = !v || v.off || v.status === 'none' || !SEC[v.status] ? '' :
     `<div class="small" style="margin-top:6px"><b>Безопасность:</b> <span class="badge ${SEC[v.status][0]}">${SEC[v.status][1]}</span>${v.failed ? ` · неудачных входов за час: <b>${+v.failed}</b>` : ''}
-      ${(v.problems || []).length ? `<div style="color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${v.problems.slice(0, 4).map(esc).join('<br>')}</div>` : ''}</div>`;
+      ${(v.problems || []).length ? `<div style="color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${problemsHTML(v.problems, 4)}</div>` : ''}</div>`;
   const stopped = (r.apps || []).filter(x => !/running/i.test(x.state || '') && (/auto/i.test(x.startMode || '') || x.watched || x.state === 'NotFound')); // as on the server page
   const apps = stopped.length ? `<div class="small" style="margin-top:6px"><b>Остановлены:</b> <span class="errc">${stopped.slice(0, 6).map(x => esc(x.display || x.name)).join(', ')}</span></div>` : '';
   box.className = '';
@@ -1672,6 +1672,28 @@ function groupAlerts(list) {
     else g.rest.push(a);
   });
   out.forEach(g => g.rest.sort((x, y) => String(y.since || '').localeCompare(String(x.since || ''))));
+  return out;
+}
+// problemsHTML (1.0.133): одинаковые строки списка проблем — одна + счётчик ×N.
+// Стена «За сутки: Антивирус обнаружил угрозы…» на странице агента — десятки
+// одинаковых записей журнала; cap — уже по группам.
+function problemsHTML(list, cap) {
+  const m = new Map();
+  (list || []).forEach(x => m.set(x, (m.get(x) || 0) + 1));
+  let rows = [...m.entries()];
+  if (cap && rows.length > cap) rows = rows.slice(0, cap);
+  return rows.map(([t, n]) => esc(t) + (n > 1 ? ` <span class="badge info" title="Повторялось ${n} раз — строки одинаковы">×${n}</span>` : '')).join('<br>');
+}
+// journalGroups (1.0.133): одинаковые подряд записи журнала (важность+текст) —
+// одна строка со временем самой свежей и ×N; остальные — скрытые строки под
+// ней, раскрываются кликом по ×N (список идёт от свежих к старым).
+function journalGroups(list) {
+  const out = [];
+  (list || []).forEach(n => {
+    const g = out[out.length - 1];
+    if (g && g.sev === n.sev && g.text === n.text) { g.n++; g.rest.push(n); }
+    else out.push({ sev: n.sev, text: n.text, time: n.time, n: 1, rest: [] });
+  });
   return out;
 }
 // alertsHTML: обёртка alertHTML — свёрнутые одинаковые (1.0.132). opt — объект
@@ -4219,7 +4241,7 @@ function secCard(v, a) {
   const sevC = { critical: 'critical', warning: 'warning', info: 'info' };
   const remote = (v.logons || []).slice().sort((x, y) => new Date(y.time) - new Date(x.time));
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Безопасность</h2><span class="badge ${B[0]}">${B[1]}</span></div>
-    ${(v.problems || []).length ? `<div class="small" style="margin-top:6px;color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${v.problems.map(esc).join('<br>')}</div>` : ''}
+    ${(v.problems || []).length ? `<div class="small" style="margin-top:6px;color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${problemsHTML(v.problems)}</div>` : ''}
     <div class="kv" style="margin-top:8px">
       <div>Неудачных входов за час</div><div><b class="${fails.some(f => f.kind === 'attack') ? 'errc' : ''}">${v.failed}</b> <span class="muted small">порог атаки — ${v.threshold} с адреса</span></div>
       <div>Администраторы</div><div>${v.adminsOk ? (v.admins || []).map(m => esc(m.name)).join(', ') || '—' : '<span class="muted">не удалось получить</span>'}</div>
@@ -4233,7 +4255,7 @@ function secCard(v, a) {
     ${(v.ransom || []).length ? `<h3 class="errc">Признаки шифровальщика</h3><div class="small">${v.ransom.map(x => `<b>${esc(x.folder)}</b>: ${(x.notes || []).length ? 'записки о выкупе ' + esc(x.notes.map(n => n.split(/[\\/]/).pop()).join(', ')) + '; ' : ''}${x.encFiles ? 'зашифрованных файлов ' + x.encFiles + '; ' : ''}${x.garbled ? 'недавно изменённых документов с зашифрованным содержимым ' + x.garbled + ' (' + esc((x.garbledSamples || []).map(n => n.split(/[\\/]/).pop()).join(', ')) + '); ' : ''}${x.newExtFiles ? 'файлов с новым расширением .' + esc(x.newExt) + ': ' + x.newExtFiles : ''}`).join('<br>')}</div>` : ''}
     ${secBehaviour(v)}
     ${cn.length ? `<h3>Контрольные файлы-приманки</h3><table class="small">${cn.map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${canTxt[c.state] || esc(c.state)}${c.info ? `<div class="muted">${esc(c.info)}</div>` : ''}</td></tr>`).join('')}</table>` : ''}
-    ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${v.journal.slice(0, 15).map(n => `<tr><td style="width:96px">${fmtTime(n.time)}</td><td><span class="sev ${sevC[n.sev] || ''}">${n.sev === 'critical' ? 'КРИТ.' : n.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(n.text)}</td></tr>`).join('')}</table>` : ''}
+    ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${journalGroups(v.journal).slice(0, 15).map(g => { const badge = `<span class="sev ${sevC[g.sev] || ''}">${g.sev === 'critical' ? 'КРИТ.' : g.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span>`; return `<tr><td style="width:96px">${fmtTime(g.time)}</td><td>${badge}</td><td>${esc(g.text)}${g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}</td></tr>` + g.rest.map(r => `<tr class="jdx" hidden><td style="width:96px">${fmtTime(r.time)}</td><td>${badge}</td><td>${esc(r.text)}</td></tr>`).join(''); }).join('')}</table>` : ''}
     <h3>Журнал на сервере и фильтры шума <a class="small" href="#/security" style="font-weight:normal">все серверы и настройки — «Безопасность»</a></h3>
     <div class="small">Уведомления безопасности записываются и на самом сервере: хранятся <b>${v.logDays} дн.</b> ${v.logOwn ? '(свой срок этого сервера)' : '(как в настройках)'}${v.filtered ? ` · в последнем отчёте скрыто фильтрами: <b>${v.filtered}</b>` : ''}${(v.filters || []).length ? ` · фильтров: ${v.filters.length}` : ''}</div>
     <div class="row" style="margin-top:6px"><button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
@@ -4385,11 +4407,29 @@ function secLogRows() {
   const rank = { info: 0, warning: 1, critical: 2 }, min = rank[U.sev] || 0, q = (U.q || '').toLowerCase();
   return (d.entries || []).filter(e => (rank[e.sev] || 0) >= min && (!q || (e.text + ' ' + (e.subj || '') + ' ' + (e.hidden || '')).toLowerCase().includes(q)));
 }
+// secLogGroups (1.0.133): одинаковые подряд записи журнала сервера (важность,
+// вид, объект, текст) — одна строка с ×N; остальные — скрытые строки под ней
+// (раскрытие — клик по ×N). Экспорт в CSV идёт по сырому списку — без групп.
+function secLogGroups(rows) {
+  const out = [];
+  rows.forEach((e, i) => {
+    const g = out[out.length - 1];
+    if (g && g.e.sev === e.sev && g.e.kind === e.kind && g.e.text === e.text &&
+      (g.e.subj || '') === (e.subj || '') && (g.e.hidden || '') === (e.hidden || '')) {
+      g.n++; g.rest.push({ e, i });
+    } else out.push({ e, i, n: 1, rest: [] });
+  });
+  return out;
+}
 function secLogTable(a) {
   const d = secLogUI.data, rows = secLogRows();
   const sevC = { critical: 'critical', warning: 'warning', info: 'info' };
   return `<div class="small muted">Получено ${fmtTime(secLogUI.at, true)}: за ${d.days} дн. записей ${d.total}${d.hidden ? `, скрытых фильтрами ${d.hidden}` : ''}${d.truncated ? ' (показаны последние ' + d.entries.length + ')' : ''} · на сервере хранится ${d.keepDays} дн.${d.error ? ' · ошибка: ' + esc(d.error) : ''}</div>
-    ${rows.length ? `<table class="small">${moreBlock(rows.slice(0, 1500).map((e, i) => `<tr${e.hidden ? ' style="opacity:.6"' : ''}><td style="width:118px">${fmtTime(e.time, true)}</td><td><span class="sev ${sevC[e.sev] || ''}">${e.sev === 'critical' ? 'КРИТ.' : e.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(e.text)}${e.hidden ? `<div class="muted">🔇 скрыто: ${esc(e.hidden)}</div>` : ''}</td><td>${SEC_KINDS[e.kind] && !e.hidden && e.subj ? `<button class="btn sm" data-slhide="${i}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}</td></tr>`), 'записи', 50)}</table>` : '<div class="muted small" style="margin-top:6px">Записей нет.</div>'}`;
+    ${rows.length ? `<table class="small">${moreBlock(secLogGroups(rows.slice(0, 1500)).map(g => {
+      const e = g.e;
+      const tr = (x, idx, hidden) => `<tr${x.hidden ? ' style="opacity:.6"' : ''}${hidden ? ' class="jdx" hidden' : ''}><td style="width:118px">${fmtTime(x.time, true)}</td><td><span class="sev ${sevC[x.sev] || ''}">${x.sev === 'critical' ? 'КРИТ.' : x.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(x.text)}${x.hidden ? `<div class="muted">🔇 скрыто: ${esc(x.hidden)}</div>` : ''}</td><td>${!hidden && SEC_KINDS[x.kind] && !x.hidden && x.subj ? `<button class="btn sm" data-slhide="${idx}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}${!hidden && g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}</td></tr>`;
+      return tr(e, g.i, false) + g.rest.map(r => tr(r.e, r.i, true)).join('');
+    }), 'записи', 50)}</table>` : '<div class="muted small" style="margin-top:6px">Записей нет.</div>'}`;
 }
 function secLogRender(a) {
   const box = $('#sl-body'); if (!box) return;
@@ -4632,6 +4672,18 @@ document.addEventListener('click', e => {
   e.stopPropagation();
   const box = n.closest('.al-grp') && n.closest('.al-grp').querySelector('.al-dups');
   if (box) box.hidden = !box.hidden;
+}, true);
+// ×N в журнале безопасности — раскрыть/скрыть одинаковые записи (1.0.133)
+document.addEventListener('click', e => {
+  const n = e.target.closest && e.target.closest('.al-jn');
+  if (!n) return;
+  e.stopPropagation();
+  const tr = n.closest('tr');
+  let el = tr && tr.nextElementSibling;
+  while (el && el.classList.contains('jdx')) {
+    el.hidden = !el.hidden;
+    el = el.nextElementSibling;
+  }
 }, true);
 
 // Responsive tables: every table is wrapped into a box that does not overflow the card
