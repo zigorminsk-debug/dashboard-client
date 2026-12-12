@@ -56,6 +56,27 @@ type SecState struct {
 	// ActAt: the time of the last activity stored in the history.
 	ThreatSeen map[string]time.Time `json:"threatSeen,omitempty"`
 	ActAt      time.Time            `json:"actAt,omitempty"`
+	// Scripts (1.0.128): script executions seen on this server — the
+	// «Скрипты» list of the card; the allowlist itself is Settings.ScriptAllow.
+	Scripts map[string]*ScriptSeen `json:"scripts,omitempty"`
+}
+
+// ScriptSeen: one script of the «Скрипты» list (kind=script findings).
+type ScriptSeen struct {
+	Path   string    `json:"path"`
+	Hash   string    `json:"hash,omitempty"`
+	Parent string    `json:"parent,omitempty"`
+	Sev    string    `json:"sev"` // the most severe execution seen
+	First  time.Time `json:"first"`
+	Last   time.Time `json:"last"`
+	Count  int       `json:"count"`
+}
+
+// ScriptView: a seen script with its allowlist state for the card.
+type ScriptView struct {
+	ScriptSeen
+	Allowed bool   `json:"allowed"`
+	AllowID string `json:"allowId,omitempty"`
 }
 
 // SecNote is an entry of the security journal of an agent.
@@ -514,7 +535,7 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 
 	// 6. signs of malware found by the agent's rules (threats.go)
 	if !s.SecThreatOff {
-		a.analyzeThreatsLocked(st, r, prefix, raise, now)
+		a.analyzeThreatsLocked(st, r, prefix, s.ScriptAllow, raise, now)
 	}
 }
 
@@ -599,6 +620,7 @@ type SecView struct {
 	Activity   *report.Activity       `json:"activity,omitempty"`
 	Threats    []report.ThreatFinding `json:"threats,omitempty"`
 	Anomalies  []AnomalyView          `json:"anomalies,omitempty"`
+	Scripts    []ScriptView           `json:"scripts,omitempty"` // контроль исполнения скриптов (1.0.128)
 	ThreatOff  bool                   `json:"threatOff,omitempty"`
 	AnomalyOff bool                   `json:"anomalyOff,omitempty"`
 }
@@ -701,6 +723,11 @@ func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
 			if t.Event && now.Sub(t.Time) > 24*time.Hour {
 				continue
 			}
+			if t.Kind == "script" { // allowed scripts are inventory, not problems (1.0.128)
+				if _, ok := report.ScriptAllowHit(s.ScriptAllow, t.Script, t.Hash); ok {
+					continue
+				}
+			}
 			p := threatHead(t.Kind) + ": " + t.Title
 			if t.Sev == "critical" {
 				bad(p)
@@ -708,6 +735,18 @@ func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
 				warn(p)
 			}
 		}
+	}
+	// the «Скрипты» list (1.0.128): every execution counts, allowed or not
+	for _, sc := range st.Scripts {
+		if sc == nil || now.Sub(sc.Last) > 30*24*time.Hour {
+			continue
+		}
+		id, allowed := report.ScriptAllowHit(s.ScriptAllow, sc.Path, sc.Hash)
+		v.Scripts = append(v.Scripts, ScriptView{ScriptSeen: *sc, Allowed: allowed, AllowID: id})
+	}
+	sort.Slice(v.Scripts, func(i, j int) bool { return v.Scripts[i].Last.After(v.Scripts[j].Last) })
+	if len(v.Scripts) > 30 {
+		v.Scripts = v.Scripts[:30]
 	}
 	if !s.AnomalyOff {
 		v.Anomalies = a.agentAnomaliesLocked(rec, s, now)
@@ -776,7 +815,7 @@ func (a *App) apiSecurity(w http.ResponseWriter) {
 			lan = append(lan, v)
 		}
 	}
-	writeJSON(w, map[string]interface{}{"items": items, "lan": lan, "threshold": secFailThreshold(s), "off": s.SecOff})
+	writeJSON(w, map[string]interface{}{"items": items, "lan": lan, "threshold": secFailThreshold(s), "off": s.SecOff, "scriptAllow": s.ScriptAllow})
 }
 
 // securityText is the answer to /security in Telegram.

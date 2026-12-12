@@ -112,13 +112,18 @@ type secMonitor struct {
 	collectThreat func(sinceMin int) *threatRaw // nil: no collection
 	threatAt      time.Time
 	fileChanges   int // files changed in the folders during the last ransomEvery
+	// the light script check (1.0.128): every minute, so a new script
+	// execution alerts within a minute instead of threatEvery
+	collectScripts func(sinceMin int) *threatRaw
+	scriptAt       time.Time
 }
 
 func newSecMonitor() *secMonitor {
 	m := &secMonitor{canaries: map[string]*canaryState{}, Wake: make(chan struct{}, 1),
 		statePath: filepath.Join(Dir(), "canary.json"), collect: collectSecurityOS, hide: hideFile, extraDirs: extraCanaryDirs,
 		slog: newSecLog(SecLogDir()), slPath: filepath.Join(Dir(), "seclog-state.json"),
-		threat: newThreatMonitor(filepath.Join(Dir(), "threat-state.json")), collectThreat: collectThreatOS}
+		threat: newThreatMonitor(filepath.Join(Dir(), "threat-state.json")), collectThreat: collectThreatOS,
+		collectScripts: collectScriptsOS}
 	m.load()
 	m.slState, _ = loadSecLogState(m.slPath)
 	if m.slState.KeepDays > 0 {
@@ -216,6 +221,7 @@ func (m *secMonitor) Loop(stop <-chan struct{}) {
 	}
 	nextOS := time.Now().Add(30 * time.Second)
 	nextTh := time.Now().Add(90 * time.Second)
+	nextSc := time.Now().Add(45 * time.Second) // script check (1.0.128)
 	t := time.NewTicker(canaryEvery)
 	defer t.Stop()
 	for {
@@ -243,6 +249,10 @@ func (m *secMonitor) Loop(stop <-chan struct{}) {
 		if !off && !now.Before(nextTh) {
 			nextTh = now.Add(threatEvery)
 			m.runThreat(now)
+		}
+		if !off && !now.Before(nextSc) {
+			nextSc = now.Add(time.Minute)
+			m.runScripts(now)
 		}
 		m.check(now)
 		m.journal(now)
@@ -299,6 +309,52 @@ func (m *secMonitor) runThreat(now time.Time) {
 	for k := range crit() {
 		if !before[k] {
 			log.Printf("Признаки вредоносной программы: %s", k)
+			select {
+			case m.Wake <- struct{}{}:
+			default:
+			}
+			break
+		}
+	}
+}
+
+// runScripts (1.0.128): a light script-execution check every minute — a new
+// script raises its alert within a minute instead of threatEvery; the heavy
+// snapshot of runThreat keeps its own5-minute cadence.
+func (m *secMonitor) runScripts(now time.Time) {
+	m.mu.Lock()
+	off := m.opts.Off || m.opts.ThreatOff || m.threat == nil || m.collectScripts == nil
+	if off {
+		m.mu.Unlock()
+		return
+	}
+	since := 2
+	if !m.scriptAt.IsZero() {
+		since = int(now.Sub(m.scriptAt).Minutes()) + 2 // overlap: the events are deduped by key
+	}
+	m.mu.Unlock()
+	raw := m.collectScripts(since)
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if raw == nil {
+		return
+	}
+	m.scriptAt = now
+	before := map[string]bool{}
+	for _, f := range m.threat.findings() {
+		if f.Sev == "critical" {
+			before[f.Key] = true
+		}
+	}
+	for _, c := range raw.Cmds {
+		if c.PPID != 0 && c.PPID == m.threat.selfPID || m.threat.selfExe != "" && strings.EqualFold(c.Parent, m.threat.selfExe) {
+			continue // our own collector scripts
+		}
+		m.threat.scriptEvent(c, parentBase(c, nil), now)
+	}
+	for _, f := range m.threat.findings() {
+		if f.Kind == "script" && f.Sev == "critical" && !before[f.Key] {
+			log.Printf("Признаки вредоносной программы: %s", f.Key)
 			select {
 			case m.Wake <- struct{}{}:
 			default:

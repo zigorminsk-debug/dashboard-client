@@ -412,6 +412,126 @@ func parentBase(c rawCmd, procs map[int]string) string {
 	return ""
 }
 
+// 1.0.128: контроль исполнения скриптов — какой файл-скрипт (.ps1, .bat,
+// .vbs …) запущен, кто запустил и чему равен хеш содержимого. Правила ниже
+// отделяют ЗАПУСК скрипта от чтения/копирования и от -Command (там путь —
+// текст команды, а не исполняемый файл).
+var (
+	scriptExt      = `(?:ps1|psm1|bat|cmd|vbs|vbe|js|jse|wsf|hta)`
+	scriptQuotedRe = regexp.MustCompile(`(?i)"([^"\r\n]+\.` + scriptExt + `)(?:"|$)`)
+	scriptAbsRe    = regexp.MustCompile(`(?i)((?:[a-z]:\\|\\\\)[^\s"']+\.` + scriptExt + `)(?:$|[\s"')\]])`)
+	scriptFileArg  = regexp.MustCompile(`(?i)(?:^|\s)-(?:file|f)\s+"?([^\s"]+\.(?:ps1|psm1))"?(?:\s|$)`)
+	psTextArgRe    = regexp.MustCompile(`(?i)(?:^|\s)-(?:command|encodedcommand|enc|e|c)\s`)
+	cmdFileOpRe    = regexp.MustCompile(`(?i)(?:^|/c\s+|/k\s+|&&\s*|&\s*|call\s+)(?:""\s*)?(copy|move|ren|rename|del|erase|type|more|echo|mkdir|md|rd|rmdir|attrib|icacls|takeown|xcopy|robocopy|find|sort|comp)\b`)
+	cmdRelScriptRe = regexp.MustCompile(`(?i)(?:^|/c\s+|/k\s+|call\s+)(?:"")?([a-z_][\w.-]*\.(?:bat|cmd|ps1))(?:$|[\s"'])`)
+)
+
+// scriptExecPath: the script file a command executes, or "" when the command
+// does not run a script file (reading, copying, -Command text…).
+func scriptExecPath(proc, cmd string) string {
+	cmd = strings.TrimSpace(cmd)
+	if cmd == "" {
+		return ""
+	}
+	base := strings.ToLower(filepath.Base(winBase(proc)))
+	switch base {
+	case "cmd.exe", "cmd":
+		if cmdFileOpRe.MatchString(cmd) {
+			return "" // copy/move/type … a.ps1 — файлоперация, не запуск
+		}
+	case "powershell.exe", "pwsh.exe", "powershell", "pwsh":
+		// -Command/-Enc выполняют ТЕКСТ: путь внутри — не запуск файла
+		if psTextArgRe.MatchString(cmd) {
+			return ""
+		}
+		if m := scriptFileArg.FindStringSubmatch(cmd); m != nil {
+			return m[1]
+		}
+	case "wscript.exe", "cscript.exe", "mshta.exe", "hh.exe", "rundll32.exe", "regsvr32.exe",
+		"wscript", "cscript", "mshta", "hh", "rundll32", "regsvr32":
+		// хосты скриптов: аргумент — и есть файл
+	default:
+		return "" // не интерпретатор: путь в командной строке — не запуск скрипта
+	}
+	if m := scriptQuotedRe.FindStringSubmatch(cmd); m != nil {
+		return m[1]
+	}
+	if m := scriptAbsRe.FindStringSubmatch(cmd); m != nil {
+		return m[1]
+	}
+	if base == "cmd.exe" || base == "cmd" {
+		if m := cmdRelScriptRe.FindStringSubmatch(cmd); m != nil {
+			return m[1] // cmd /c backup.bat — относительное имя
+		}
+	}
+	return ""
+}
+
+// hashScriptFile: sha256 of the script content; "" when it cannot be read
+// (a network path, a missing file, more than 1 MB).
+func hashScriptFile(path string) string {
+	p := strings.TrimSpace(path)
+	if p == "" || strings.HasPrefix(p, `\\`) { // UNC-шный сетевой путь не читаем
+		return ""
+	}
+	fi, err := os.Stat(p)
+	if err != nil || fi.IsDir() || fi.Size() > 1<<20 {
+		return ""
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return ""
+	}
+	sum := sha256.Sum256(b)
+	return hex.EncodeToString(sum[:])
+}
+
+// scriptEvent: a script file was executed (kind=script, 1.0.128). The key
+// pins the content hash — a changed file at the same path is a new finding.
+func (t *threatMonitor) scriptEvent(c rawCmd, parent string, now time.Time) {
+	sp := scriptExecPath(c.Proc, c.Cmd)
+	if sp == "" {
+		return
+	}
+	hash := hashScriptFile(sp)
+	sev := "warning"
+	low := strings.ToLower(sp)
+	if parent != "" && (exploitDocs[parent] || exploitWeb[parent]) {
+		sev = "critical" // документ/браузер запустил скрипт — контекст эксплойта
+	}
+	if strings.Contains(low, `\temp\`) {
+		sev = "critical" // скрипт из временной папки
+	}
+	detail := "Скрипт: " + sp
+	if hash != "" {
+		detail += ", sha256 " + hash[:12]
+	} else {
+		detail += ", содержимое не прочитано"
+	}
+	if parent != "" {
+		detail += "; запущен из " + parent
+	}
+	if c.User != "" {
+		detail += "; пользователь " + c.User
+	}
+	t.addEvent(report.ThreatFinding{
+		Key:    "script:" + shortHash(strings.ToLower(sp)+"|"+hash),
+		Kind:   "script",
+		Sev:    sev,
+		Title:  "запуск скрипта: " + filepath.Base(winBase(sp)),
+		Detail: detail,
+		PID:    c.PID,
+		Proc:   filepath.Base(winBase(c.Proc)),
+		Path:   c.Proc,
+		Cmd:    trimCmd(c.Cmd),
+		Script: sp,
+		Hash:   hash,
+		Parent: parent,
+		Event:  true,
+		Time:   c.Time,
+	}, now)
+}
+
 // matchCmd applies the command rules (also to the decoded text of an
 // encoded PowerShell command).
 func matchCmd(cmd string) *cmdRule {
@@ -797,9 +917,11 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 		// a document/browser that spawned a shell while we watch (1.0.127)
 		if p.PPID != t.selfPID && p.PPID != 0 {
 			lc := rawCmd{Proc: firstNonEmpty(p.Path, p.Name), Cmd: p.Cmd, PID: p.PID, PPID: p.PPID, Src: "live"}
-			if r := exploitRule(lc, parentBase(lc, procNames)); r != nil {
+			parent := parentBase(lc, procNames)
+			if r := exploitRule(lc, parent); r != nil {
 				t.event(lc, r, now)
 			}
+			t.scriptEvent(lc, parent, now) // контроль исполнения скриптов (1.0.128)
 		}
 		// a command running right now
 		if r := matchCmd(p.Cmd); r != nil && p.PPID != t.selfPID && r.kind != "miner" { // a running miner is a state above
@@ -817,9 +939,11 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 		if c.PPID != 0 && c.PPID == t.selfPID || t.selfExe != "" && strings.EqualFold(c.Parent, t.selfExe) {
 			continue
 		}
-		if r := exploitRule(c, parentBase(c, procNames)); r != nil { // контекст запуска: документ/браузер → шелл (1.0.127)
+		parent := parentBase(c, procNames)
+		if r := exploitRule(c, parent); r != nil { // контекст запуска: документ/браузер → шелл (1.0.127)
 			t.event(c, r, now)
 		}
+		t.scriptEvent(c, parent, now) // контроль исполнения скриптов (1.0.128)
 		if r := matchCmd(c.Cmd); r != nil {
 			t.event(c, r, now)
 		} else if n := strings.ToLower(filepath.Base(winBase(c.Proc))); minerNameRe.MatchString(n) {
@@ -993,7 +1117,9 @@ func (t *threatMonitor) addEvent(f report.ThreatFinding, now time.Time) {
 	if _, ok := t.seenEv[f.Key]; ok {
 		return
 	}
-	if f.Cmd != "" {
+	// находки скриптов опознаются по СОДЕРЖИМОМУ файла (ключ содержит хеш):
+	// та же команда с изменённым скриптом — уже другая находка.
+	if f.Kind != "script" && f.Cmd != "" {
 		if _, ok := t.seenEv[dup]; ok {
 			return
 		}

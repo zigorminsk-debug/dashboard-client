@@ -164,6 +164,9 @@ type Settings struct {
 	// /api/security/filters only, the settings page keeps the stored value.
 	SecLogDays int                `json:"secLogDays"`
 	SecFilters []report.SecFilter `json:"secFilters"`
+	// ScriptAllow: exceptions of the script control (1.0.128) — changed on
+	// /api/security/scripts only, the settings page keeps the stored value.
+	ScriptAllow []report.ScriptAllow `json:"scriptAllow"`
 	// Mail: outgoing mail over SMTP (mail.go, 1.0.48) — the inventory report
 	// button «Отправить по почте» and the settings check. MailPass is kept in
 	// the same file as TelegramToken (the data folder of this Windows
@@ -474,6 +477,9 @@ func fixSettings(s *Settings) {
 	}
 	if s.SecFilters == nil {
 		s.SecFilters = []report.SecFilter{}
+	}
+	if s.ScriptAllow == nil {
+		s.ScriptAllow = []report.ScriptAllow{}
 	}
 	if s.CertWarnDays < 1 {
 		s.CertWarnDays = def.CertWarnDays

@@ -463,7 +463,7 @@ type ProcActivity struct {
 // ThreatFinding is a sign of malware found by the agent.
 type ThreatFinding struct {
 	Key    string `json:"key"`  // stable: the same finding has the same key
-	Kind   string `json:"kind"` // miner | ransomware | ddos | scan | spam | masquerade | lolbin | credential | tamper | persist | exploit
+	Kind   string `json:"kind"` // miner | ransomware | ddos | scan | spam | masquerade | lolbin | credential | tamper | persist | exploit | script
 	Sev    string `json:"sev"`  // warning | critical
 	Title  string `json:"title"`
 	Detail string `json:"detail"`
@@ -471,6 +471,11 @@ type ThreatFinding struct {
 	Proc   string `json:"proc,omitempty"`
 	Path   string `json:"path,omitempty"`
 	Cmd    string `json:"cmd,omitempty"` // command line, passwords masked, trimmed
+	// Script, Hash, Parent: kind=script (1.0.128) — the executed script file,
+	// the sha256 of its content (empty when unreadable) and the parent process.
+	Script string `json:"script,omitempty"`
+	Hash   string `json:"hash,omitempty"`
+	Parent string `json:"parent,omitempty"`
 	// Event: a one-time event (a command that was run) at Time; otherwise a
 	// state that lasts while the finding is in the reports (since Time).
 	Event bool      `json:"event,omitempty"`
@@ -479,7 +484,7 @@ type ThreatFinding struct {
 
 // FilterFields: what a «threat» noise filter is compared with.
 func (f ThreatFinding) FilterFields() []string {
-	return []string{f.Path, f.Proc, f.Cmd, f.Key, f.Title}
+	return []string{f.Path, f.Proc, f.Cmd, f.Key, f.Title, f.Script}
 }
 
 // SecFail is password guessing from one address during the last hour.

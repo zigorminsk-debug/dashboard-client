@@ -380,6 +380,8 @@ func threatHead(kind string) string {
 		return "эксплойт"
 	case "persist":
 		return "автозагрузка"
+	case "script":
+		return "запуск скрипта"
 	case "healfail":
 		return "ЛЕЧЕНИЕ НЕ ПОМОГЛО"
 	}
@@ -406,6 +408,8 @@ func threatAdvice(kind string) string {
 		return "Документ или страница запустила подозрительную программу — так работают эксплойты. Не открывайте этот файл повторно, проверьте его и почту/браузер антивирусом, обновите Office и браузер, посмотрите, что появилось во временной папке и в автозагрузке."
 	case "persist":
 		return "Программа прописалась в автозагрузку и будет запускаться при каждом входе. Найдите запись в списке (реестр Run/RunOnce или папка «Автозагрузка»), уберите её и проверьте файл, на который она ссылается; если запись поставила установка программы — подтвердите её."
+	case "script":
+		return "Если этот скрипт запускали не вы и не ваши скрипты — проверьте его содержимое и кто его создал; если запуск нужен и повторится — добавьте его в исключения карточки «Скрипты» (тогда новые запуски не будут тревожить)."
 	case "healfail":
 		return "Обработка командой «Лечение угрозы» не помогла — программа снова работает. Не откладывайте: изолируйте сервер от сети, проверьте файл другим антивирусом (VirusTotal), смените пароли администраторов и выясните, как программа попала на сервер."
 	}
@@ -444,7 +448,7 @@ func firstNonEmptyA(a ...string) string {
 // analyzeThreatsLocked: an event (a command that was run) gives a one-time
 // alert; a lasting state (a running miner, a flood) an alert that is closed
 // when the agent no longer finds it.
-func (a *App) analyzeThreatsLocked(st *SecState, r *report.SecReport, prefix string, raise func(key, sev, t, msg string, oneShot bool), now time.Time) {
+func (a *App) analyzeThreatsLocked(st *SecState, r *report.SecReport, prefix string, allow []report.ScriptAllow, raise func(key, sev, t, msg string, oneShot bool), now time.Time) {
 	if st.ThreatSeen == nil {
 		st.ThreatSeen = map[string]time.Time{}
 	}
@@ -454,6 +458,17 @@ func (a *App) analyzeThreatsLocked(st *SecState, r *report.SecReport, prefix str
 		title := threatHead(t.Kind) + ": " + t.Title
 		msg := threatMessage(t)
 		_, seen := st.ThreatSeen[t.Key]
+		if t.Kind == "script" { // контроль исполнения скриптов (1.0.128)
+			scriptSeenLocked(st, t, now)
+			if _, ok := report.ScriptAllowHit(allow, t.Script, t.Hash); ok {
+				// разрешён списком исключений: учёт есть, тревоги нет
+				if !seen {
+					st.note(now, t.Sev, "threat", title+". "+t.Detail+" — разрешён списком исключений")
+				}
+				st.ThreatSeen[t.Key] = now
+				continue
+			}
+		}
 		if t.Event {
 			if seen {
 				continue
@@ -479,6 +494,44 @@ func (a *App) analyzeThreatsLocked(st *SecState, r *report.SecReport, prefix str
 	}
 }
 
+// scriptSeenLocked (1.0.128): the «Скрипты» list — every execution counts,
+// allowed or not; 30 days, up to 300 entries per server.
+func scriptSeenLocked(st *SecState, t report.ThreatFinding, now time.Time) {
+	if t.Script == "" {
+		return
+	}
+	k := strings.ToLower(t.Script)
+	if st.Scripts == nil {
+		st.Scripts = map[string]*ScriptSeen{}
+	}
+	s := st.Scripts[k]
+	if s == nil {
+		for kk, v := range st.Scripts { // сначала уходят записи старше месяца
+			if now.Sub(v.Last) > 30*24*time.Hour {
+				delete(st.Scripts, kk)
+			}
+		}
+		if len(st.Scripts) >= 300 {
+			return
+		}
+		s = &ScriptSeen{Path: t.Script, First: now}
+		st.Scripts[k] = s
+	}
+	s.Count++
+	s.Last = now
+	if t.Hash != "" {
+		s.Hash = t.Hash
+	}
+	if t.Parent != "" {
+		s.Parent = t.Parent
+	}
+	if t.Sev == "critical" {
+		s.Sev = "critical"
+	} else if s.Sev == "" {
+		s.Sev = "warning"
+	}
+}
+
 // maxThreats: findings taken from one report; the texts come from the
 // server being watched (process names, command lines) and are cut.
 const maxThreats = 50
@@ -495,6 +548,7 @@ func limitThreats(in []report.ThreatFinding) []report.ThreatFinding {
 		}
 		t.Title, t.Detail, t.Cmd = trimRunes(t.Title, 200), trimRunes(t.Detail, 600), trimRunes(t.Cmd, 300)
 		t.Proc, t.Path = trimRunes(t.Proc, 260), trimRunes(t.Path, 260)
+		t.Script, t.Hash, t.Parent = trimRunes(t.Script, 300), trimRunes(t.Hash, 80), trimRunes(t.Parent, 260)
 	}
 	return in
 }
