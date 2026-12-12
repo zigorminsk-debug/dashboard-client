@@ -4549,11 +4549,15 @@ function route() {
   else if (name === 'edit' && id) { v = 'edit'; arg = id; }
   else if (name === 'new') { v = 'edit'; }
   else if (name === 'agent' && id) { v = 'agent'; arg = id; }
+  // страницы группировки по клиентам контроля действий (1.0.130):
+  // #/security/clients — список, #/security/clients/<id> — клиент
+  else if (name === 'security' && id === 'clients' && sub) { v = 'uacr'; arg = sub; }
+  else if (name === 'security' && id === 'clients') { v = 'uac'; }
   else if (views[name]) { v = name; arg = id; }
   S.view = v;
   S.gen++;
   $('#view').classList.toggle('wide', v === 'dash' || v === 'agents' || v === 'agent');
-  const navKey = { client: 'dash', edit: 'dash', agent: 'agents', software: 'inventory' }[v] || v;
+  const navKey = { client: 'dash', edit: 'dash', agent: 'agents', software: 'inventory', uac: 'security', uacr: 'security' }[v] || v;
   closeModal();
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === navKey));
   $('main').scrollTop = 0;
@@ -4569,6 +4573,20 @@ function route() {
   });
 }
 window.addEventListener('hashchange', route);
+
+// Окно приложения одно (1.0.130): раньше по иконке в меню можно было открыть
+// вторую копию — ctrl/⌘/shift+клик, средняя кнопка, «открыть в новой вкладке»
+// из контекстного меню (долгое нажатие на телефоне). Иконка ведёт только в
+// текущую вкладку.
+function navIcon(e) {
+  return e.target.closest && e.target.closest('#nav a[href^="#/"]');
+}
+document.addEventListener('click', e => {
+  if (navIcon(e) && (e.ctrlKey || e.metaKey || e.shiftKey || e.altKey)) e.preventDefault();
+});
+document.addEventListener('mousedown', e => { if (e.button === 1 && navIcon(e)) e.preventDefault(); });
+document.addEventListener('auxclick', e => { if (e.button === 1 && navIcon(e)) e.preventDefault(); });
+document.addEventListener('contextmenu', e => { if (navIcon(e)) e.preventDefault(); });
 
 // Responsive tables: every table is wrapped into a box that does not overflow the card
 // (overflow-x: clip — auto делал бы .tw скролл-контейнером и ломал sticky-шапки).

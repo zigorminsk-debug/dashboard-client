@@ -176,11 +176,13 @@ type userActData struct {
 	AuditOff []string    `json:"auditOff,omitempty"` // hosts without the object-access audit
 }
 
-// userActLocked: the user-activity data of all agents (a.mu held).
-func (a *App) userActLocked() userActData {
+// userActLocked: the user-activity data of the agents (a.mu held);
+// clientID != "" — только данные этого клиента (страница «Клиенты» и
+// HTML-отчёт ?client=, 1.0.130).
+func (a *App) userActLocked(clientID string) userActData {
 	d := userActData{At: time.Now().UTC()}
 	for _, rec := range a.agents {
-		if rec.Sec == nil {
+		if rec.Sec == nil || (clientID != "" && rec.ClientID != clientID) {
 			continue
 		}
 		cn := a.clientName(rec.ClientID)
@@ -227,7 +229,7 @@ func (a *App) apiSecurityUsers(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	a.mu.RLock()
-	d := a.userActLocked()
+	d := a.userActLocked("")
 	a.mu.RUnlock()
 	writeJSON(w, d)
 }
@@ -239,16 +241,31 @@ func (a *App) apiSecurityUsersReport(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
+	// ?client=<id> — только этот клиент (кнопка «HTML-отчёт» на странице
+	// клиента, 1.0.130); неизвестный id — 404.
+	clientID := r.URL.Query().Get("client")
 	a.mu.RLock()
-	d := a.userActLocked()
+	d := a.userActLocked(clientID)
+	cn := ""
+	if clientID != "" {
+		cn = a.clientName(clientID)
+	}
 	a.mu.RUnlock()
+	if clientID != "" && cn == "" {
+		writeErr(w, 404, "клиент не найден")
+		return
+	}
+	title := "Контроль действий пользователей"
+	if cn != "" {
+		title = "Клиент «" + cn + "» — контроль действий пользователей"
+	}
 
 	var b strings.Builder
 	e := html.EscapeString
 	now := time.Now()
 	fmt.Fprintf(&b, `<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Контроль действий пользователей — NetMonitor</title><style>
+<title>%s — NetMonitor</title><style>
 body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:24px;background:#f5f6f8;color:#1c2430}
 h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:26px 0 8px}
 .sub{color:#5b6675;font-size:12px;margin-bottom:16px}
@@ -264,9 +281,9 @@ tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,Menlo,Consolas,m
 .muted{color:#5b6675}.deny{color:#b3261e}.tag{display:inline-block;background:#eef1f4;border-radius:6px;padding:1px 7px;font-size:12px;margin:1px 3px 1px 0}
 .foot{color:#8a94a1;font-size:11px;margin-top:24px}
 </style></head><body>
-<h1>Контроль действий пользователей</h1>
+<h1>%s</h1>
 <div class="sub">NetMonitor · сформирован %s (местное время)</div>
-`, e(now.Format("02.01.2006 15:04")))
+`, e(title), e(title), e(now.Format("02.01.2006 15:04")))
 
 	// summary
 	fmt.Fprintf(&b, `<div class="sum"><div class="card"><b>%d</b><span>объектов с отказами в доступе</span></div>
