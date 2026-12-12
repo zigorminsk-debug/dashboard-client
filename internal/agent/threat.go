@@ -96,7 +96,10 @@ type threatRaw struct {
 	Cmds      []rawCmd
 	Defender  []rawEvent
 	Stops     []rawEvent // Detail = service name
-	Errors    []string
+	// 1.0.127: снимок автозагрузки — база для поиска новых записей (persist)
+	Autoruns   map[string]string // ключ записи → её значение
+	AutorunsOK bool              // скрипт перечислил её полностью (маркер ok=1)
+	Errors     []string
 	// audit settings (read once an hour)
 	AuditKnown   bool
 	ProcAudit    bool
@@ -187,6 +190,16 @@ func parseThreat(out string, at time.Time) *threatRaw {
 			r.BytesOut, r.BytesIn = unum(m["bs"]), unum(m["br"])
 			r.PktOut, r.PktIn = unum(m["ps"]), unum(m["pr"])
 			r.NetOK = r.BytesOut+r.BytesIn > 0
+		case "AR":
+			m := kv()
+			if m["ok"] == "1" {
+				r.AutorunsOK = true
+			} else if m["k"] != "" {
+				if r.Autoruns == nil {
+					r.Autoruns = make(map[string]string)
+				}
+				r.Autoruns[m["k"]] = m["v"]
+			}
 		case "CMD":
 			m := kv()
 			r.Cmds = append(r.Cmds, rawCmd{Time: pt(m["t"]), PID: int(inum(m["pid"])), PPID: int(inum(m["ppid"])), Proc: m["proc"], Cmd: m["cmd"], User: m["user"], Parent: m["parent"], Src: m["src"]})
@@ -340,6 +353,65 @@ func decodeEncoded(cmd string) string {
 	return string(utf16.Decode(u))
 }
 
+// 1.0.127: раннее обнаружение эксплойтов — контекст запуска, а не содержимое
+// команды. matchCmd смотрит, ЧТО запущено; здесь — КТО запустил: цепочка
+// «открыл документ/страницу → шелл» работает даже без kw-слов в самой команде
+// (типичный офисный эксплойт: winword.exe → powershell.exe).
+var exploitDocs = map[string]bool{ // офис и PDF: открыл документ
+	"winword.exe": true, "excel.exe": true, "powerpnt.exe": true,
+	"msaccess.exe": true, "outlook.exe": true, "onenote.exe": true,
+	"visio.exe": true, "publisher.exe": true,
+	"acrord32.exe": true, "acrobat.exe": true,
+}
+var exploitWeb = map[string]bool{ // браузеры и почтовые клиенты: открыл страницу/письмо
+	"msedge.exe": true, "chrome.exe": true, "firefox.exe": true,
+	"iexplore.exe": true, "opera.exe": true, "brave.exe": true,
+	"thunderbird.exe": true,
+}
+var exploitShells = map[string]bool{ // чем эксплойт добивает систему (LOLBins)
+	"powershell.exe": true, "pwsh.exe": true,
+	"cmd.exe": true, "wscript.exe": true, "cscript.exe": true,
+	"mshta.exe": true, "rundll32.exe": true, "regsvr32.exe": true,
+	"wmic.exe": true, "certutil.exe": true, "bitsadmin.exe": true,
+	"msiexec.exe": true, "msbuild.exe": true, "installutil.exe": true,
+	"regasm.exe": true, "regsvcs.exe": true, "csi.exe": true,
+	"hh.exe": true, "verclsid.exe": true,
+}
+
+// exploitRule: ребёнок-шелл, запущенный из документа или браузера. critical для
+// документов (так работают эксплойты Office/PDF), warning — для браузера.
+func exploitRule(c rawCmd, parent string) *cmdRule {
+	child := strings.ToLower(filepath.Base(winBase(c.Proc)))
+	if parent == "" || !exploitShells[child] {
+		return nil
+	}
+	sev := ""
+	switch {
+	case exploitDocs[parent]:
+		sev = "critical"
+	case exploitWeb[parent]:
+		sev = "warning"
+	default:
+		return nil
+	}
+	return &cmdRule{"exploit", "exploit", sev, "эксплойт: " + parent + " запустил " + child, nil}
+}
+
+// parentBase: имя родителя — из события (ParentImage / ParentProcessName) или
+// по PPID из списка живых процессов: у живых процессов Parent пустой, а событие
+// есть не всегда (4688/Sysmon включены не везде, см. collect).
+func parentBase(c rawCmd, procs map[int]string) string {
+	if c.Parent != "" {
+		return strings.ToLower(filepath.Base(winBase(c.Parent)))
+	}
+	if c.PPID != 0 {
+		if n, ok := procs[c.PPID]; ok {
+			return strings.ToLower(filepath.Base(winBase(n)))
+		}
+	}
+	return ""
+}
+
 // matchCmd applies the command rules (also to the decoded text of an
 // encoded PowerShell command).
 func matchCmd(cmd string) *cmdRule {
@@ -417,6 +489,10 @@ type threatState struct {
 	// If the same file runs again within a day, update() raises one
 	// «healfail» event — the treatment did not help (1.0.90).
 	Healed map[string]int64 `json:"healed,omitempty"`
+	// 1.0.127: автозагрузка — кадр последнего полного снимка; новая запись =
+	// признак вируса (persist). Первый снимок — база, чтобы не залить находками.
+	Autoruns     map[string]string `json:"autoruns,omitempty"`     // ключ → значение
+	AutorunsSeen bool              `json:"autorunsSeen,omitempty"` // снимок снят хотя бы раз
 }
 
 type threatMonitor struct {
@@ -621,6 +697,12 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 	}
 	nowU := now.Unix()
 	startedU := t.st.Started.Unix()
+	// PPID → имя родителя: у живых процессов Parent пустой, событие есть не
+	// всегда — цепочки «документ → шелл» ищем и по одному только PPID.
+	procNames := make(map[int]string, len(raw.Procs))
+	for _, p := range raw.Procs {
+		procNames[p.PID] = p.Name
+	}
 	for _, p := range raw.Procs {
 		if p.PID == 0 || p.PID == t.selfPID {
 			continue
@@ -712,6 +794,13 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 				add(mk("peers:"+id, "ddos", "warning", fmt.Sprintf("соединения с %d внешними адресами", len(pn.pubIPs)), fmt.Sprintf("%s одновременно соединён с %d адресами в интернете и сам ничего не принимает. Так ведут себя боты (DDoS, прокси, P2P).", p.Name, len(pn.pubIPs))))
 			}
 		}
+		// a document/browser that spawned a shell while we watch (1.0.127)
+		if p.PPID != t.selfPID && p.PPID != 0 {
+			lc := rawCmd{Proc: firstNonEmpty(p.Path, p.Name), Cmd: p.Cmd, PID: p.PID, PPID: p.PPID, Src: "live"}
+			if r := exploitRule(lc, parentBase(lc, procNames)); r != nil {
+				t.event(lc, r, now)
+			}
+		}
 		// a command running right now
 		if r := matchCmd(p.Cmd); r != nil && p.PPID != t.selfPID && r.kind != "miner" { // a running miner is a state above
 			t.event(rawCmd{Time: p.Start, PID: p.PID, PPID: p.PPID, Proc: firstNonEmpty(p.Path, p.Name), Cmd: p.Cmd, Src: "live"}, r, now)
@@ -727,6 +816,9 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 	for _, c := range raw.Cmds {
 		if c.PPID != 0 && c.PPID == t.selfPID || t.selfExe != "" && strings.EqualFold(c.Parent, t.selfExe) {
 			continue
+		}
+		if r := exploitRule(c, parentBase(c, procNames)); r != nil { // контекст запуска: документ/браузер → шелл (1.0.127)
+			t.event(c, r, now)
 		}
 		if r := matchCmd(c.Cmd); r != nil {
 			t.event(c, r, now)
@@ -752,6 +844,40 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 			Event:  true, Time: raw.At}
 		t.stopsWho(raw, &f)
 		t.addEvent(f, now)
+	}
+	// 1.0.127: новые записи автозагрузки — вирус прописался запускаться при
+	// входе. Первый полный снимок — база (иначе залито бы всем, что уже есть);
+	// скрипт без маркера ok=1 снимок не подтверждает и базу не трогает:
+	// сбой скрипта не должен выглядеть как «всё исчезло».
+	if raw.AutorunsOK {
+		if t.st.AutorunsSeen {
+			for k, v := range raw.Autoruns {
+				if _, ok := t.st.Autoruns[k]; ok {
+					continue
+				}
+				name := k
+				if strings.HasPrefix(name, "file:") {
+					name = strings.TrimPrefix(name, "file:")
+				} else if i := strings.IndexByte(name, ':'); i >= 0 {
+					name = name[i+1:]
+				}
+				t.addEvent(report.ThreatFinding{
+					Key:    "persist:" + shortHash(k+"|"+v),
+					Kind:   "persist",
+					Sev:    "warning",
+					Title:  "новая запись автозагрузки: " + name,
+					Detail: fmt.Sprintf("Автозагрузка: %s = %s. Так вирусы запускаются при каждом входе. Если запись ставила установка программы — подтвердите её; иначе проверьте файл антивирусом.", k, v),
+					Event:  true,
+					Time:   raw.At,
+				}, now)
+			}
+		}
+		na := raw.Autoruns
+		if na == nil {
+			na = map[string]string{}
+		}
+		t.st.Autoruns = na
+		t.st.AutorunsSeen = true
 	}
 	keepEv := t.events[:0]
 	for _, e := range t.events {

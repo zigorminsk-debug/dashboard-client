@@ -4217,7 +4217,7 @@ function secCard(v, a) {
 
 // behaviour of the server: findings of the agent's rules, activity compared
 // with the usual level (threats.go), the busiest processes
-const THREAT_KIND = { miner: 'майнер', ransomware: 'шифровальщик', ddos: 'DDoS-бот', scan: 'сканирование / червь', spam: 'спам-бот', masquerade: 'маскировка', lolbin: 'подозрительная команда', credential: 'кража паролей', tamper: 'отключение защиты' };
+const THREAT_KIND = { miner: 'майнер', ransomware: 'шифровальщик', ddos: 'DDoS-бот', scan: 'сканирование / червь', spam: 'спам-бот', masquerade: 'маскировка', lolbin: 'подозрительная команда', credential: 'кража паролей', tamper: 'отключение защиты', exploit: 'эксплойт', persist: 'автозагрузка' };
 function secBehaviour(v) {
   if (v.threatOff && v.anomalyOff) return '<h3>Поведение сервера</h3><div class="small muted">Проверки поведения и аномалий выключены в меню «Безопасность».</div>';
   const th = v.threats || [], an = v.anomalies || [], act = v.activity;
