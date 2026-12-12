@@ -463,7 +463,7 @@ type ProcActivity struct {
 // ThreatFinding is a sign of malware found by the agent.
 type ThreatFinding struct {
 	Key    string `json:"key"`  // stable: the same finding has the same key
-	Kind   string `json:"kind"` // miner | ransomware | ddos | scan | spam | masquerade | lolbin | credential | tamper | persist
+	Kind   string `json:"kind"` // miner | ransomware | ddos | scan | spam | masquerade | lolbin | credential | tamper | persist | exploit
 	Sev    string `json:"sev"`  // warning | critical
 	Title  string `json:"title"`
 	Detail string `json:"detail"`

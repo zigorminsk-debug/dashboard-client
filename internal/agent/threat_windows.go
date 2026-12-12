@@ -82,16 +82,23 @@ if ($ok -eq 0) {
 }
 
 $kw = '(vss' + 'admin|wm' + 'ic|bcd' + 'edit|wb' + 'admin|disk' + 'shadow|cip' + 'her|fs' + 'util|wevt' + 'util|mppref' + 'erence|wind' + 'efend|antisp' + 'yware|net' + 'sh|cert' + 'util|bits' + 'admin|msh' + 'ta|regs' + 'vr32|run' + 'dll32|proc' + 'dump|coms' + 'vcs|mimi' + 'katz|seku' + 'rlsa|lsa' + 'dump|ntds|reg(\.exe)?["'']?\s+sa' + 've|shadow' + 'copy|downl' + 'oad|webcl' + 'ient|invoke-web' + 'request|\s-e(c|nc|ncodedcommand)?\s|xm' + 'rig|min' + 'er|strat' + 'um|crypto' + 'night|rand' + 'omx|donate-' + 'level)'
+# 1.0.127: цепочка «документ/браузер → шелл» (эксплойт): родитель-офис/PDF/
+# браузер и ребёнок-шелл. Сплит по кускам — этот файл не должен целиком
+# лежать в бинарнике как один литерал (см. синтаксис строк в этом же файле).
+$expPar = '(?i)(^|\\)(wi' + 'nword|ex' + 'cel|pow' + 'erpnt|msac' + 'cess|out' + 'look|one' + 'note|vis' + 'io|pub' + 'lisher|acr' + 'ord32|acro' + 'bat|msed' + 'ge|chr' + 'ome|fire' + 'fox|iex' + 'plore|ope' + 'ra|br' + 'ave|thun' + 'derbird)(\.exe)?$'
+$expChl = '(?i)(^|\\)(po' + 'wershell|pw' + 'sh|cmd|ws' + 'cript|cs' + 'cript|msht' + 'a|rundll' + '32|regsvr' + '32|wmi' + 'c|certu' + 'til|bits' + 'admin|msi' + 'exec|msb' + 'uild|inst' + 'allutil|rega' + 'sm|regsv' + 'cs|csi|hh|ve' + 'rclsid)(\.exe)?$'
 $cmds = 0
 foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688; StartTime=$since} -MaxEvents 3000)) {
   if (-not $e -or $cmds -ge 200) { continue }
   $pp = $e.Properties
   if ($pp.Count -lt 8) { continue }
   $img = [string]$pp[5].Value; $cl = ''; if ($pp.Count -gt 8) { $cl = [string]$pp[8].Value }
-  if (($img + ' ' + $cl) -notmatch $kw) { continue }
+  $par = ''; if ($pp.Count -gt 13) { $par = [string]$pp[13].Value }
+  # 1.0.127: без kw-слов ловим цепочку «документ/браузер → шелл» — родителя
+  # задаёт само событие, дальше решает Go (exploitRule).
+  if (($img + ' ' + $cl) -notmatch $kw -and -not ($par -match $expPar -and $img -match $expChl)) { continue }
   $cr = HX $pp[7].Value
   if ($me -ne 0 -and $cr -eq $me) { continue }
-  $par = ''; if ($pp.Count -gt 13) { $par = [string]$pp[13].Value }
   $cmds++
   O 'CMD' @{t=(ISO $e.TimeCreated); pid=(HX $pp[4].Value); ppid=$cr; proc=$img; cmd=(CUT $cl 2000); user=([string]$pp[2].Value + '\' + [string]$pp[1].Value); parent=$par; src='4688'}
 }
@@ -99,7 +106,8 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysm
   if (-not $e -or $cmds -ge 400) { continue }
   $d = ED $e
   $img = [string]$d['Image']; $cl = [string]$d['CommandLine']
-  if (($img + ' ' + $cl) -notmatch $kw) { continue }
+  $par = [string]$d['ParentImage']
+  if (($img + ' ' + $cl) -notmatch $kw -and -not ($par -match $expPar -and $img -match $expChl)) { continue }
   $cr = 0; try { $cr = [int64]$d['ParentProcessId'] } catch {}
   if ($me -ne 0 -and $cr -eq $me) { continue }
   $cmds++
@@ -115,6 +123,33 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Wind
   } else { $det = CUT $e.Message 300 }
   O 'DEF' @{t=(ISO $e.TimeCreated); id=$e.Id; detail=$det}
 }
+# 1.0.127: снимок автозагрузки — где вирус прописывается, чтобы запускаться
+# при входе. Маркер ok=1 выставляется ТОЛЬКО после полного перечисления:
+# без него состояние не трогаем (сбой скрипта не должен выглядеть как
+# «всё исчезло»). Папки «Автозагрузка» ищем у всех пользователей — сервис
+# работает от SYSTEM, $env:APPDATA указывал бы на профиль системы.
+try {
+  $arms = @()
+  $rh = 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\'
+  $rc = 'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\'
+  foreach ($hp in @(@('LM', $rh + 'Run'), @('LMO', $rh + 'RunOnce'), @('LM32', $rh + 'WOW6432Node\Run'), @('CU', $rc + 'Run'), @('CUO', $rc + 'RunOnce'))) {
+    try {
+      $kvp = Get-ItemProperty -Path $hp[1] -ErrorAction Stop
+      foreach ($rp in $kvp.PSObject.Properties) {
+        if ($rp.Name -like 'PS*') { continue }
+        $arms += ('AR' + [char]9 + 'k=' + $hp[0] + ':' + [string]$rp.Name + [char]9 + 'v=' + [string]$rp.Value)
+      }
+    } catch { }
+  }
+  foreach ($sp in @('C:\Users\*\AppData\Roaming\Microsoft\Windows\Start Menu\Programs\Startup', 'C:\ProgramData\Microsoft\Windows\Start Menu\Programs\Startup')) {
+    foreach ($f in Get-ChildItem $sp -ErrorAction SilentlyContinue) {
+      if ($f.PSIsContainer) { continue }
+      $arms += ('AR' + [char]9 + 'k=file:' + [string]$f.FullName + [char]9 + 'v=' + [string]$f.FullName)
+    }
+  }
+  foreach ($ln in $arms) { O $ln }
+  O ('AR' + [char]9 + 'ok=1')
+} catch { }
 foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='System'; Id=7036; StartTime=$since} -MaxEvents 500)) {
   if (-not $e) { continue }
   $pp = $e.Properties

@@ -596,6 +596,10 @@ func ThreatKindName(kind string) string {
 		return "Кража паролей"
 	case "tamper":
 		return "Отключение защиты"
+	case "exploit":
+		return "Эксплойт"
+	case "persist":
+		return "Автозагрузка"
 	}
 	return "Подозрительная активность"
 }
