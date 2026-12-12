@@ -31,17 +31,19 @@ async function poll() {
   let req;
   try { req = await r.json(); } catch (e) { return; }
   if (!req || !req.id) return;
-  await chrome.storage.local.set({ active: { id: req.id, kind: req.kind, ts: Date.now() } });
-  const url = AI_URL + encodeURIComponent(req.prompt || '');
-  // одна вкладка ИИ: если уже открыта — переключаем её, не плодим вкладки
-  const tabs = await chrome.tabs.query({ url: 'https://www.google.com/*' });
+  const vt = req.kind === 'vt';
+  await chrome.storage.local.set({ active: { id: req.id, kind: req.kind, ts: Date.now(), name: req.name || '', content: req.content || '' } });
+  // vt — страница загрузки VirusTotal; иначе — Google в режиме ИИ
+  const url = vt ? 'https://www.virustotal.com/gui/home/upload' : AI_URL + encodeURIComponent(req.prompt || '');
+  // одна вкладка на сервис: если уже открыта — переключаем её, не плодим вкладки
+  const tabs = await chrome.tabs.query({ url: vt ? 'https://www.virustotal.com/*' : 'https://www.google.com/*' });
   if (tabs.length) await chrome.tabs.update(tabs[0].id, { url, active: true });
   else await chrome.tabs.create({ url });
 }
 
-// ответ из content.js → панель
+// ответ из content.js (Google или VirusTotal) → панель
 chrome.runtime.onMessage.addListener((msg, _sender, send) => {
-  if (!msg || msg.nmResult !== true) return;
+  if (!msg || (msg.nmResult !== true && msg.nmVT !== true)) return;
   sendResult(msg).then(() => send({ ok: true })).catch(() => send({ ok: false }));
   return true; // асинхронный ответ
 });

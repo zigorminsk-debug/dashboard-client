@@ -2,6 +2,7 @@ package admin
 
 import (
 	"net/http"
+	"path/filepath"
 	"strings"
 	"time"
 )
@@ -13,8 +14,9 @@ import (
 // ошибке. Наружу (в Google) уходит ТОЛЬКО текст ошибки или сам скрипт
 // задания планировщика — без клиентов, узлов и прочего контекста.
 
-// AIReq — одна задача канала: error (текст ошибки из тревоги) или script
-// (скрипт задания, запрашивается у агента командой script-get).
+// AIReq — одна задача канала: error (текст ошибки из тревоги), script
+// (скрипт задания на анализ ИИ) или vt (тот же файл — на проверку в
+// VirusTotal); script и vt запрашиваются у агента командой script-get.
 type AIReq struct {
 	ID      string    `json:"id"`
 	Kind    string    `json:"kind"`           // error | script
@@ -46,7 +48,7 @@ func aiPOSTOK(r *http.Request) bool {
 	return r.Method == http.MethodPost && r.Header.Get("X-NetMonitor") == "1"
 }
 
-// apiAIAsk: POST {kind:"error", text, ref} или {kind:"script", agentId, path}.
+// apiAIAsk: POST {kind:"error", text, ref} или {kind:"script"|"vt", agentId, path}.
 // Для script сервер сам запрашивает скрипт у агента (script-get) и ставит
 // задачу в очередь, когда текст получен.
 func (a *App) apiAIAsk(w http.ResponseWriter, r *http.Request) {
@@ -70,8 +72,8 @@ func (a *App) apiAIAsk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	in.Kind, in.Ref = strings.TrimSpace(in.Kind), strings.TrimSpace(in.Ref)
-	if in.Kind != "error" && in.Kind != "script" {
-		writeErr(w, 400, "kind: error или script")
+	if in.Kind != "error" && in.Kind != "script" && in.Kind != "vt" {
+		writeErr(w, 400, "kind: error, script или vt")
 		return
 	}
 	a.mu.Lock()
@@ -97,7 +99,11 @@ func (a *App) apiAIAsk(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		if q.Ref == "" {
-			q.Ref = "script:" + q.Path
+			if q.Kind == "vt" {
+				q.Ref = "vt:" + q.Path
+			} else {
+				q.Ref = "script:" + q.Path
+			}
 		}
 		cl, err := a.queueCommandLocked(q.AgentID, "script-get", q.Path)
 		if err != nil {
@@ -134,6 +140,10 @@ func (a *App) apiAIPending(w http.ResponseWriter, r *http.Request) {
 			continue
 		}
 		q.State, q.Picked = "sent", now
+		if q.Kind == "vt" {
+			writeJSON(w, map[string]string{"id": q.ID, "kind": "vt", "name": filepath.Base(q.Path), "content": q.Text})
+			return
+		}
 		prompt := q.Text
 		if q.Kind == "script" {
 			prompt = "Проанализируй скрипт задания планировщика Windows: найди вредоносную логику, ошибки и опасные вызовы, дай рекомендации по устранению.\n\n" + q.Text

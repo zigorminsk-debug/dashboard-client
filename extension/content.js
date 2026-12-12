@@ -7,6 +7,7 @@
   const o = await chrome.storage.local.get('active');
   const act = o.active;
   if (!act || !act.id) return;
+  if (act.kind === 'vt') return; // этим занимается vt.js на virustotal.com
   if (Date.now() - (act.ts || 0) > 5 * 60 * 1000) return; // устарело — не наша вкладка
   if (!location.search.includes('udm=50')) return;
 
