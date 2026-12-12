@@ -1,0 +1,48 @@
+// NetMonitor ИИ — контентный скрипт на страницах Google.
+// Ждёт ответа в режиме ИИ (AI Mode / AI Overview), забирает текст и отправляет
+// в панель NetMonitor (/api/ai/result). Работает только для вкладки, которую
+// открыло расширение (active в storage, свежий ts, udm=50).
+
+(async () => {
+  const o = await chrome.storage.local.get('active');
+  const act = o.active;
+  if (!act || !act.id) return;
+  if (Date.now() - (act.ts || 0) > 5 * 60 * 1000) return; // устарело — не наша вкладка
+  if (!location.search.includes('udm=50')) return;
+
+  // страница согласия Google: пробуем пройти без вмешательства
+  if (location.host === 'consent.google.com') {
+    const b = document.querySelector('#rejectAll, #submitApprove, button[data-consent-answer]');
+    if (b) b.click();
+  }
+
+  const started = Date.now();
+  function grab() {
+    // VwiC3b — классический AI Overview; data-md — блоки AI Mode/Gemini.
+    // Берём самый длинный блок: ответ обычно самый крупный на странице.
+    for (const sel of ['div.VwiC3b', 'main [data-md]', '#rcnt [data-md]']) {
+      let best = '';
+      for (const el of document.querySelectorAll(sel)) {
+        const t = (el.innerText || '').trim();
+        if (t.length > best.length) best = t;
+      }
+      if (best.length > 80) return best.slice(0, 12000);
+    }
+    return '';
+  }
+
+  const timer = setInterval(async () => {
+    const text = grab();
+    const timeout = Date.now() - started > 90000;
+    if (!text && !timeout) return;
+    clearInterval(timer);
+    await chrome.storage.local.remove('active');
+    for (let i = 0; i < 3; i++) {
+      try {
+        const r = await chrome.runtime.sendMessage({ nmResult: true, id: act.id, answer: text, ok: !!text });
+        if (r && r.ok) return;
+      } catch (e) { /* сервис-воркер просыпается — повторяем */ }
+      await new Promise(res => setTimeout(res, 1500));
+    }
+  }, 1500);
+})();

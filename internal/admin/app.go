@@ -119,7 +119,8 @@ type App struct {
 	events   []LogEvent
 	agents   map[string]*AgentRec
 	update   UpdateInfo
-	soundOff bool // temporary mute from the tray
+	soundOff bool     // temporary mute from the tray
+	ai       []*AIReq // очередь AI-канала (aipanel.go): ждёт отправки в Chrome
 	// grace/graceUntil: пауза сигналов и уведомлений после обновления
 	// программы (grace.go, 1.0.66) — до связи с агентами снимка, ≤ 5 минут.
 	grace      *updateGrace

@@ -285,11 +285,44 @@ function aiBtn(text) {
 }
 // capture-phase: не даём клику по кнопке всплыть в навигацию строки (data-go)
 document.addEventListener('click', e => {
-  const b = e.target.closest && e.target.closest('.ai-ask');
+  const t = e.target;
+  const c = t.closest && t.closest('.aichrome');
+  if (c) { e.preventDefault(); e.stopPropagation(); aiChromeSend(c); return; }
+  const b = t.closest && t.closest('.ai-ask');
   if (!b) return;
   e.preventDefault(); e.stopPropagation();
   aiAsk(b.dataset.ai || '');
 }, true);
+// 1.0.135: «🧩 В Chrome» — в расширение уходит ТОЛЬКО текст ошибки (без
+// клиентов и контекста); рекомендации возвращаются в state.ai.answers и
+// показываются прямо в ошибке (aiAnsHTML).
+function aiAnsHTML(ref) {
+  const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
+  if (!ans) return '';
+  return `<div class="ai-ans small" style="margin-top:4px;border-left:3px solid var(--accent,#2f8fff);padding:4px 8px;background:rgba(47,143,255,.08);border-radius:0 6px 6px 0"><b>💡 Рекомендации ИИ:</b><br>${esc(ans).replace(/\n/g, '<br>')}</div>`;
+}
+function aiScriptModal(path, ans) {
+  modal(`<h2>🔬 Анализ скрипта</h2><div class="small muted" style="word-break:break-all">${esc(path)}</div>
+    <div style="margin-top:10px;white-space:pre-wrap">${esc(ans)}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Закрыть</button></div>`);
+}
+function aiChromeSend(el) {
+  const path = el.dataset.aiscript;
+  if (path) {
+    const ref = 'script:' + path;
+    const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
+    if (ans) { aiScriptModal(path, ans); return; }
+    api('POST', 'ai/ask', { kind: 'script', agentId: el.dataset.agent || '', path, ref })
+      .then(() => toast('Скрипт запрошен у агента — уйдёт в Chrome на анализ, результат откроется этой кнопкой'))
+      .catch(e => toast(e.message, 'err'));
+    return;
+  }
+  const ref = el.dataset.aichrome || '';
+  const text = el.dataset.aichromeText || '';
+  api('POST', 'ai/ask', { kind: 'error', ref, text })
+    .then(() => toast('Текст ошибки отправлен в Chrome (режим ИИ) — рекомендации появятся здесь'))
+    .catch(e => toast(e.message, 'err'));
+}
 function confirmBox(text, okText = 'Удалить') {
   return new Promise(res => {
     modal(`<h2>Подтверждение</h2><p>${esc(text)}</p><div class="row" style="justify-content:flex-end"><button class="btn" id="cb-no">Отмена</button><button class="btn danger solid" id="cb-yes">${esc(okText)}</button></div>`);
@@ -1749,6 +1782,7 @@ function alertHTML(a, opt) {
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
     <div>${alIcon(a)}</div>
     <div class="grow"><div class="t">${esc(a.title)}${opt.dup > 1 ? `<span class="badge info al-dup-n" title="Одинаковых уведомлений: ${opt.dup} — показано самое свежее. Щёлкните, чтобы увидеть остальные">×${opt.dup}</span>` : ''}</div><div class="small al-msg${(a.message || '').length > 160 ? ' clamped' : ''}"${(a.message || '').length > 160 ? ' title="Щёлкните — показать полностью"' : ''}>${esc(a.message)}${(a.message || '').length > 160 ? ' <span class="al-x">▾</span>' : ''}</div>
+      ${aiAnsHTML(a.id)}
       ${isCall && a.callPhone ? `<div class="small">📞 <a href="tel:${esc(a.callPhone.replace(/[^+\\d]/g, ''))}" title="Позвонить пользователю">${esc(a.callPhone)}</a> <span class="copy" data-copy="${esc(a.callPhone)}" title="Копировать телефон">копировать</span>${rdId ? ` <a href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID клиента; если программа не откроется — ID скопируется">🔗 RustDesk ${esc(rdId)}</a>` : ''}</div>` : ''}
       <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${sn ? ' · <span class="badge work">⏰ отложено до ' + fmtTime(a.snoozeUntil) + '</span>' : a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
       ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
@@ -1761,6 +1795,7 @@ function alertHTML(a, opt) {
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
     ${aiBtn(a.message)}
+    ${a.message ? `<button class="btn sm aichrome" data-aichrome="${esc(a.id)}" data-aichrome-text="${esc(a.message)}" title="Отправить ТОЛЬКО текст этой ошибки в Chrome (режим ИИ Google) и получить рекомендации прямо сюда">🧩 В Chrome</button>` : ''}
     ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
     ${a.active && !isCall && rdId ? `<a class="btn sm" href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID ${esc(rdId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a>` : ''}
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
@@ -4349,7 +4384,7 @@ function secCard(v, a) {
     ${fails.length ? `<h3>Неудачные входы за час</h3><table class="small"><tr><th>Адрес</th><th>Попыток</th><th>Учётные записи</th><th></th></tr>${fails.slice(0, 10).map(f => `<tr><td class="mono">${esc(f.ip || '—')}${f.workstation ? `<div class="muted">${esc(f.workstation)}</div>` : ''}</td><td><b>${f.count}</b><div class="muted">${(f.types || []).map(t => t === 10 ? 'RDP' : t === 3 ? 'сеть' : 'тип ' + t).join(', ')}</div></td><td>${esc((f.users || []).join(', ') || '—')}</td><td>${kindTxt[f.kind || '']}</td></tr>`).join('')}</table>` : ''}
     ${remote.length ? `<h3>Удалённые входы за сутки</h3><table class="small">${remote.slice(0, 10).map(l => `<tr><td>${fmtTime(l.time)}</td><td>${esc(l.user)}</td><td class="mono">${esc(l.ip || '—')}</td><td>${l.type === 10 ? 'RDP' : 'сеть'}${l.count > 1 ? ' ×' + l.count : ''}${l.afterFails ? ` <span class="badge err">после ${l.afterFails} неудачных</span>` : ''}</td></tr>`).join('')}</table>` : ''}
     ${(v.ransom || []).length ? `<h3 class="errc">Признаки шифровальщика</h3><div class="small">${v.ransom.map(x => `<b>${esc(x.folder)}</b>: ${(x.notes || []).length ? 'записки о выкупе ' + esc(x.notes.map(n => n.split(/[\\/]/).pop()).join(', ')) + '; ' : ''}${x.encFiles ? 'зашифрованных файлов ' + x.encFiles + '; ' : ''}${x.garbled ? 'недавно изменённых документов с зашифрованным содержимым ' + x.garbled + ' (' + esc((x.garbledSamples || []).map(n => n.split(/[\\/]/).pop()).join(', ')) + '); ' : ''}${x.newExtFiles ? 'файлов с новым расширением .' + esc(x.newExt) + ': ' + x.newExtFiles : ''}`).join('<br>')}</div>` : ''}
-    ${secBehaviour(v)}
+    ${secBehaviour(v, a)}
     ${cn.length ? `<h3>Контрольные файлы-приманки</h3><table class="small">${cn.map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${canTxt[c.state] || esc(c.state)}${c.info ? `<div class="muted">${esc(c.info)}</div>` : ''}</td></tr>`).join('')}</table>` : ''}
     ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${journalGroups(v.journal).slice(0, 15).map(g => { const badge = `<span class="sev ${sevC[g.sev] || ''}">${g.sev === 'critical' ? 'КРИТ.' : g.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span>`; return `<tr><td style="width:96px">${fmtTime(g.time)}</td><td>${badge}</td><td>${esc(g.text)}${g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(g.text) : ''}</td></tr>` + g.rest.map(r => `<tr class="jdx" hidden><td style="width:96px">${fmtTime(r.time)}</td><td>${badge}</td><td>${esc(r.text)}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(r.text) : ''}</td></tr>`).join(''); }).join('')}</table>` : ''}
     <h3>Журнал на сервере и фильтры шума <a class="small" href="#/security" style="font-weight:normal">все серверы и настройки — «Безопасность»</a></h3>
@@ -4362,7 +4397,7 @@ function secCard(v, a) {
 // behaviour of the server: findings of the agent's rules, activity compared
 // with the usual level (threats.go), the busiest processes
 const THREAT_KIND = { miner: 'майнер', ransomware: 'шифровальщик', ddos: 'DDoS-бот', scan: 'сканирование / червь', spam: 'спам-бот', masquerade: 'маскировка', lolbin: 'подозрительная команда', credential: 'кража паролей', tamper: 'отключение защиты', exploit: 'эксплойт', persist: 'автозагрузка', script: 'скрипт', access: 'доступ' };
-function secBehaviour(v) {
+function secBehaviour(v, a) {
   if (v.threatOff && v.anomalyOff) return '<h3>Поведение сервера</h3><div class="small muted">Проверки поведения и аномалий выключены в меню «Безопасность».</div>';
   const th = v.threats || [], an = v.anomalies || [], act = v.activity;
   if (!th.length && !an.length && !act) return '<h3>Поведение сервера</h3><div class="small muted">Данные о поведении (процессы, сеть, файлы) присылает агент 1.0.33 и новее — первые данные через 5–10 минут после обновления.</div>';
@@ -4379,7 +4414,7 @@ function secBehaviour(v) {
   const sc = v.scripts || [];
   if (sc.length) {
     h += '<div style="margin-top:10px"><b>📜 Скрипты: контроль исполнения</b> <span class="muted small">— каждый запуск файла-скрипта; новый без исключения поднимает тревогу</span></div>';
-    h += `<div class="tw"><table class="small"><tr><th>Скрипт</th><th>Родитель</th><th>Последний запуск</th><th>Запусков</th><th>Статус</th></tr>${sc.slice(0, 15).map((x, i) => `<tr><td class="mono brk" style="word-break:break-all;min-width:220px">${esc(x.path)}${x.hash ? `<div class="muted">sha256 ${esc(x.hash.slice(0, 12))}…</div>` : ''}</td><td>${esc(x.parent || '—')}</td><td>${fmtTime(x.last)}</td><td>${x.count}</td><td>${x.allowed ? `<span class="badge ok" title="Исключение действует">✓ разрешён</span> <button class="btn sm" data-scdel="${esc(x.allowId || '')}">Убрать</button>` : `<span class="sev warning" title="Ни одно исключение не покрывает этот скрипт">⚠ новый</span> <button class="btn sm" data-scall="${i}">Разрешить</button>`}</td></tr>`).join('')}</table></div>`;
+    h += `<div class="tw"><table class="small"><tr><th>Скрипт</th><th>Родитель</th><th>Последний запуск</th><th>Запусков</th><th>Статус</th></tr>${sc.slice(0, 15).map((x, i) => `<tr><td class="mono brk" style="word-break:break-all;min-width:220px">${esc(x.path)}${x.hash ? `<div class="muted">sha256 ${esc(x.hash.slice(0, 12))}…</div>` : ''}</td><td>${esc(x.parent || '—')}</td><td>${fmtTime(x.last)}</td><td>${x.count}</td><td>${x.allowed ? `<span class="badge ok" title="Исключение действует">✓ разрешён</span> <button class="btn sm" data-scdel="${esc(x.allowId || '')}">Убрать</button>` : `<span class="sev warning" title="Ни одно исключение не покрывает этот скрипт">⚠ новый</span> <button class="btn sm" data-scall="${i}">Разрешить</button>`}${a ? ` <button class="btn sm aichrome" data-aiscript="${esc(x.path)}" data-agent="${esc(a.id)}" title="Запросить скрипт у агента и отправить на анализ в Chrome (режим ИИ): вредоносная логика, ошибки, рекомендации">${S.st?.ai?.answers && S.st.ai.answers['script:' + x.path] ? '💡 Готово' : '🔬 ИИ'}</button>` : ''}</td></tr>`).join('')}</table></div>`;
     window._scRows = sc;
   }
   if (an.length && !v.anomalyOff) {

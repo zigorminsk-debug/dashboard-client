@@ -1,0 +1,222 @@
+package admin
+
+import (
+	"net/http"
+	"strings"
+	"time"
+)
+
+// ---------------------------------------------------------------- AI-канал (1.0.135)
+//
+// Расширение Chrome (extension/) опрашивает панель, открывает Google в режиме
+// ИИ с текстом ошибки и возвращает рекомендации — они показываются прямо в
+// ошибке. Наружу (в Google) уходит ТОЛЬКО текст ошибки или сам скрипт
+// задания планировщика — без клиентов, узлов и прочего контекста.
+
+// AIReq — одна задача канала: error (текст ошибки из тревоги) или script
+// (скрипт задания, запрашивается у агента командой script-get).
+type AIReq struct {
+	ID      string    `json:"id"`
+	Kind    string    `json:"kind"`           // error | script
+	Ref     string    `json:"ref,omitempty"`  // id тревоги или «script:<путь>»
+	Text    string    `json:"text,omitempty"` // готовый текст для Google
+	AgentID string    `json:"agentId,omitempty"`
+	Path    string    `json:"path,omitempty"`
+	CmdID   string    `json:"cmdId,omitempty"`
+	State   string    `json:"state"` // ready | wait-script | sent | done | failed
+	Created time.Time `json:"created"`
+	Picked  time.Time `json:"-"`
+}
+
+const aiQueueMax = 50
+
+// aiCORS: расширение живёт на chrome-extension:// — отражаем Origin его
+// запросов; OPTIONS (CORS-preflight) отвечаем сами и без тела.
+func aiCORS(w http.ResponseWriter, r *http.Request) bool {
+	if o := r.Header.Get("Origin"); o != "" {
+		w.Header().Set("Access-Control-Allow-Origin", o)
+		w.Header().Set("Vary", "Origin")
+	}
+	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+	w.Header().Set("Access-Control-Allow-Headers", "X-NetMonitor, Content-Type")
+	return r.Method == http.MethodOptions
+}
+
+func aiPOSTOK(r *http.Request) bool {
+	return r.Method == http.MethodPost && r.Header.Get("X-NetMonitor") == "1"
+}
+
+// apiAIAsk: POST {kind:"error", text, ref} или {kind:"script", agentId, path}.
+// Для script сервер сам запрашивает скрипт у агента (script-get) и ставит
+// задачу в очередь, когда текст получен.
+func (a *App) apiAIAsk(w http.ResponseWriter, r *http.Request) {
+	if aiCORS(w, r) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !aiPOSTOK(r) {
+		writeErr(w, 403, "csrf")
+		return
+	}
+	var in struct {
+		Kind    string `json:"kind"`
+		Text    string `json:"text"`
+		Ref     string `json:"ref"`
+		AgentID string `json:"agentId"`
+		Path    string `json:"path"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	in.Kind, in.Ref = strings.TrimSpace(in.Kind), strings.TrimSpace(in.Ref)
+	if in.Kind != "error" && in.Kind != "script" {
+		writeErr(w, 400, "kind: error или script")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	// одна живая задача на ref: повторный клик заменяет старую
+	for i, q := range a.ai {
+		if in.Ref != "" && q.Ref == in.Ref && (q.State == "ready" || q.State == "wait-script" || q.State == "sent") {
+			a.ai = append(a.ai[:i], a.ai[i+1:]...)
+			break
+		}
+	}
+	q := &AIReq{ID: newID(), Kind: in.Kind, Ref: in.Ref, State: "ready", Created: time.Now()}
+	if in.Kind == "error" {
+		q.Text = trimRunes(strings.TrimSpace(in.Text), 4000)
+		if q.Text == "" {
+			writeErr(w, 400, "пустой текст ошибки")
+			return
+		}
+	} else {
+		q.AgentID, q.Path = strings.TrimSpace(in.AgentID), strings.TrimSpace(in.Path)
+		if q.AgentID == "" || q.Path == "" {
+			writeErr(w, 400, "нужны agentId и path")
+			return
+		}
+		if q.Ref == "" {
+			q.Ref = "script:" + q.Path
+		}
+		cl, err := a.queueCommandLocked(q.AgentID, "script-get", q.Path)
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		q.CmdID, q.State = cl.ID, "wait-script"
+	}
+	a.ai = append(a.ai, q)
+	if len(a.ai) > aiQueueMax {
+		a.ai = a.ai[len(a.ai)-aiQueueMax:]
+	}
+	writeJSON(w, map[string]interface{}{"ok": true, "id": q.ID, "state": q.State})
+}
+
+// apiAIPending: GET — расширение забирает готовую задачу. После выдачи
+// (state=sent) не отдаём повторно 3 минуты — если вкладка не открылась,
+// задача возвращается в очередь.
+func (a *App) apiAIPending(w http.ResponseWriter, r *http.Request) {
+	if aiCORS(w, r) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	for _, q := range a.ai {
+		if q.State == "sent" && now.Sub(q.Picked) > 3*time.Minute {
+			q.State = "ready"
+		}
+	}
+	for _, q := range a.ai {
+		if q.State != "ready" {
+			continue
+		}
+		q.State, q.Picked = "sent", now
+		prompt := q.Text
+		if q.Kind == "script" {
+			prompt = "Проанализируй скрипт задания планировщика Windows: найди вредоносную логику, ошибки и опасные вызовы, дай рекомендации по устранению.\n\n" + q.Text
+		}
+		writeJSON(w, map[string]string{"id": q.ID, "kind": q.Kind, "prompt": prompt})
+		return
+	}
+	writeJSON(w, map[string]string{})
+}
+
+// apiAIResult: POST {id, answer, ok} — рекомендации из Chrome. Ответ
+// сохраняется по ref (id тревоги) и уходит в state: ошибка показывает его
+// прямо у себя.
+func (a *App) apiAIResult(w http.ResponseWriter, r *http.Request) {
+	if aiCORS(w, r) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !aiPOSTOK(r) {
+		writeErr(w, 403, "csrf")
+		return
+	}
+	var in struct {
+		ID     string `json:"id"`
+		Answer string `json:"answer"`
+		OK     bool   `json:"ok"`
+	}
+	if err := readJSON(r, &in); err != nil {
+		writeErr(w, 400, err.Error())
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, q := range a.ai {
+		if q.ID != in.ID {
+			continue
+		}
+		if in.OK && strings.TrimSpace(in.Answer) != "" {
+			q.State = "done"
+			if q.Ref != "" {
+				if a.data.AIMap == nil {
+					a.data.AIMap = map[string]string{}
+				}
+				a.data.AIMap[q.Ref] = trimRunes(strings.TrimSpace(in.Answer), 8000)
+				a.requestSave()
+			}
+		} else {
+			q.State = "failed"
+		}
+		writeJSON(w, map[string]bool{"ok": true})
+		return
+	}
+	writeErr(w, 404, "задача не найдена (панель перезапускалась?)")
+}
+
+// aiScriptDoneLocked: агент прислал скрипт (script-get) — текст готов.
+// Вызывается под a.mu (storeResultsLocked).
+func (a *App) aiScriptDoneLocked(cmdID, output string, ok bool) {
+	for _, q := range a.ai {
+		if q.CmdID != cmdID || q.State != "wait-script" {
+			continue
+		}
+		if !ok || strings.TrimSpace(output) == "" {
+			q.State = "failed"
+			return
+		}
+		q.Text, q.State = output, "ready"
+		return
+	}
+}
+
+// aiStateLocked — часть stateJSONFor (под a.mu.RLock): ответы по ошибкам и
+// счётчик очереди.
+func (a *App) aiStateLocked() map[string]interface{} {
+	ans := a.data.AIMap
+	if ans == nil {
+		ans = map[string]string{}
+	}
+	n := 0
+	for _, q := range a.ai {
+		if q.State == "ready" || q.State == "wait-script" || q.State == "sent" {
+			n++
+		}
+	}
+	return map[string]interface{}{"answers": ans, "queued": n}
+}

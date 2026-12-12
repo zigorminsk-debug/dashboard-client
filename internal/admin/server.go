@@ -120,21 +120,36 @@ func (a *App) guiHandler() http.Handler {
 				return
 			}
 			tok := a.Settings().GUIToken
-			if t := r.URL.Query().Get("t"); t != "" && keyEq(t, tok) {
-				http.SetCookie(w, &http.Cookie{Name: "nm_token", Value: tok, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: time.Now().AddDate(5, 0, 0)})
-				http.Redirect(w, r, "/", http.StatusFound)
-				return
-			}
-			c, err := r.Cookie("nm_token")
-			if err != nil || !keyEq(c.Value, tok) {
-				w.Header().Set("Content-Type", "text/html; charset=utf-8")
-				w.WriteHeader(http.StatusUnauthorized)
-				io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>NetMonitor</title><body style="font-family:Segoe UI,sans-serif;padding:40px;background:#0f1722;color:#e6edf3"><h2>NetMonitor</h2><p>Откройте панель через значок NetMonitor в области уведомлений (возле часов).</p></body>`)
-				return
-			}
-			if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != "GET" && r.Header.Get("X-NetMonitor") != "1" {
-				http.Error(w, "csrf", http.StatusForbidden)
-				return
+			// AI-канал (aipanel.go): расширение Chrome шлёт токен в query —
+			// cookie SameSite=Strict браузер не приложит к chrome-extension://,
+			// а redirect ломал бы fetch. OPTIONS (CORS-preflight) пускаем без
+			// токена: тела нет, отвечаем только заголовками CORS.
+			aiExt := strings.HasPrefix(r.URL.Path, "/api/ai/")
+			switch {
+			case aiExt && r.Method == http.MethodOptions:
+				// без авторизации
+			case aiExt && r.URL.Query().Get("t") != "" && keyEq(r.URL.Query().Get("t"), tok):
+				if r.Method != "GET" && r.Header.Get("X-NetMonitor") != "1" {
+					http.Error(w, "csrf", http.StatusForbidden)
+					return
+				}
+			default:
+				if t := r.URL.Query().Get("t"); t != "" && keyEq(t, tok) {
+					http.SetCookie(w, &http.Cookie{Name: "nm_token", Value: tok, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: time.Now().AddDate(5, 0, 0)})
+					http.Redirect(w, r, "/", http.StatusFound)
+					return
+				}
+				c, err := r.Cookie("nm_token")
+				if err != nil || !keyEq(c.Value, tok) {
+					w.Header().Set("Content-Type", "text/html; charset=utf-8")
+					w.WriteHeader(http.StatusUnauthorized)
+					io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>NetMonitor</title><body style="font-family:Segoe UI,sans-serif;padding:40px;background:#0f1722;color:#e6edf3"><h2>NetMonitor</h2><p>Откройте панель через значок NetMonitor в области уведомлений (возле часов).</p></body>`)
+					return
+				}
+				if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != "GET" && r.Header.Get("X-NetMonitor") != "1" {
+					http.Error(w, "csrf", http.StatusForbidden)
+					return
+				}
 			}
 		}
 		r.Header.Del("X-NM-Role")
@@ -198,6 +213,12 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	switch {
 	case p == "state" && m == "GET":
 		writeJSON(w, a.stateJSONFor(r.Header.Get("X-NM-Role") == "view"))
+	case p == "ai/ask" && m == "POST":
+		a.apiAIAsk(w, r)
+	case p == "ai/pending" && m == "GET":
+		a.apiAIPending(w, r)
+	case p == "ai/result" && m == "POST":
+		a.apiAIResult(w, r)
 	case p == "clients" && m == "POST":
 		a.apiSaveClient(w, r)
 	case seg[0] == "local":
@@ -918,6 +939,7 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 		"heartbeat": a.heartbeat,
 		"incidents": a.openIncidentCountLocked(),
 		"deadlines": a.deadlinesDueLocked(now),
+		"ai":        a.aiStateLocked(),
 		"standby":   a.standbyCopyLocked(),
 	}
 }
