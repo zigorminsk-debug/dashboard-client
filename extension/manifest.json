@@ -1,19 +1,25 @@
 {
   "manifest_version": 3,
   "name": "NetMonitor ИИ",
-  "version": "1.0.0",
-  "description": "Отправляет текст ошибок NetMonitor в Google (режим ИИ) и возвращает рекомендации прямо в ошибку панели",
+  "version": "1.1.0",
+  "description": "Отправляет текст ошибок NetMonitor в Google (режим ИИ) и VirusTotal, возвращает рекомендации и вердикты прямо в ошибку панели",
   "permissions": ["alarms", "storage", "tabs"],
   "host_permissions": [
     "http://127.0.0.1/*",
     "http://localhost/*",
-    "https://www.google.com/*"
+    "https://www.google.com/*",
+    "https://www.virustotal.com/*"
   ],
   "background": { "service_worker": "bg.js" },
   "content_scripts": [
     {
       "matches": ["https://www.google.com/*"],
       "js": ["content.js"],
+      "run_at": "document_idle"
+    },
+    {
+      "matches": ["https://www.virustotal.com/*"],
+      "js": ["vt.js"],
       "run_at": "document_idle"
     }
   ],

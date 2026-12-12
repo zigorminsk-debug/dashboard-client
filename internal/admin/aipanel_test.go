@@ -146,3 +146,46 @@ func TestAIAskDedupe(t *testing.T) {
 		t.Fatalf("задач с ref=al-9: %d, ждали 1", n)
 	}
 }
+
+// TestAIPanelVT — VirusTotal: файл читается с агента (script-get), pending
+// отдаёт имя и содержимое для загрузки на virustotal.com.
+func TestAIPanelVT(t *testing.T) {
+	a := newTestApp(t)
+	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "pc1"}
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"vt","agentId":"ag1","path":"C:/tasks/upd.ps1"}`))
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiAIAsk(w, r)
+	if w.Code != 200 {
+		t.Fatalf("ask vt: %d %s", w.Code, w.Body.String())
+	}
+
+	a.mu.Lock()
+	var q *AIReq
+	for _, x := range a.ai {
+		if x.Kind == "vt" {
+			q = x
+		}
+	}
+	if q == nil || q.State != "wait-script" || q.Ref != "vt:C:/tasks/upd.ps1" {
+		a.mu.Unlock()
+		t.Fatalf("vt-очередь: %#v", q)
+	}
+	cmdID := q.CmdID
+	a.aiScriptDoneLocked(cmdID, "Get-Content evil.ps1 | iex", true)
+	a.mu.Unlock()
+
+	w = httptest.NewRecorder()
+	a.apiAIPending(w, httptest.NewRequest("GET", "/api/ai/pending", nil))
+	var pend map[string]string
+	if err := json.Unmarshal(w.Body.Bytes(), &pend); err != nil {
+		t.Fatalf("pending json: %v (%s)", err, w.Body.String())
+	}
+	if pend["kind"] != "vt" || pend["name"] != "upd.ps1" || pend["content"] != "Get-Content evil.ps1 | iex" {
+		t.Fatalf("pending vt: %#v", pend)
+	}
+	if pend["prompt"] != "" {
+		t.Fatalf("у vt не должно быть prompt: %q", pend["prompt"])
+	}
+}

@@ -294,6 +294,16 @@ function aiScriptBtn(text, agentId) {
   const done = S.st?.ai?.answers && S.st.ai.answers['script:' + path];
   return `<button class="btn sm aichrome" data-aiscript="${esc(path)}" data-agent="${esc(agentId)}" title="Скачать скрипт с агента и отправить содержимое в Google (режим ИИ): вредоносная логика, ошибки и рекомендации">${done ? '💡 Разобран' : '🧩 Скрипт → ИИ'}</button>`;
 }
+// VirusTotal: тот же файл-угроза, что и «Скрипт → ИИ», — на проверку на
+// virustotal.com (расширение само грузит файл); ответ — в эту же строку.
+function vtBtn(text, agentId) {
+  const m = String(text || '').match(/[A-Za-z]:[\\/][^"'`\s;|<>,)]+\.(ps1|bat|cmd|vbs|js|wsf|jse|py|hta|sh)\b/i);
+  if (!m || !agentId) return '';
+  const path = m[0];
+  const ref = 'vt:' + path;
+  const done = S.st?.ai?.answers && S.st.ai.answers[ref];
+  return `<button class="btn sm aichrome" data-vt="${esc(path)}" data-agent="${esc(agentId)}" title="Проверить файл в VirusTotal: расширение загрузит его на virustotal.com и вернёт вердикт сюда. Анонимный предел — 4 загрузки в сутки">${done ? '🛡 VT ✓' : '🛡 VT'}</button>`;
+}
 // capture-phase: не даём клику по кнопке всплыть в навигацию строки (data-go)
 document.addEventListener('click', e => {
   const t = e.target;
@@ -312,12 +322,22 @@ function aiAnsHTML(ref) {
   if (!ans) return '';
   return `<div class="ai-ans small" style="margin-top:4px;border-left:3px solid var(--accent,#2f8fff);padding:4px 8px;background:rgba(47,143,255,.08);border-radius:0 6px 6px 0"><b>💡 Рекомендации ИИ:</b><br>${esc(ans).replace(/\n/g, '<br>')}</div>`;
 }
-function aiScriptModal(path, ans) {
-  modal(`<h2>🔬 Анализ скрипта</h2><div class="small muted" style="word-break:break-all">${esc(path)}</div>
+function aiScriptModal(path, ans, title) {
+  modal(`<h2>${esc(title || '🔬 Анализ скрипта')}</h2><div class="small muted" style="word-break:break-all">${esc(path)}</div>
     <div style="margin-top:10px;white-space:pre-wrap">${esc(ans)}</div>
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Закрыть</button></div>`);
 }
 function aiChromeSend(el) {
+  const vp = el.dataset.vt;
+  if (vp) {
+    const vref = 'vt:' + vp;
+    const vans = S.st?.ai?.answers && S.st.ai.answers[vref];
+    if (vans) { aiScriptModal(vp, vans, '🛡 VirusTotal'); return; }
+    api('POST', 'ai/ask', { kind: 'vt', agentId: el.dataset.agent || '', path: vp, ref: vref })
+      .then(() => toast('Файл поставлен в очередь на VirusTotal (анонимный предел — 4 загрузки в сутки)'))
+      .catch(e => toast(e.message, 'err'));
+    return;
+  }
   const path = el.dataset.aiscript;
   if (path) {
     const ref = 'script:' + path;
@@ -1744,7 +1764,7 @@ function problemsHTML(list, cap, agentId) {
   (list || []).forEach(x => m.set(x, (m.get(x) || 0) + 1));
   let rows = [...m.entries()];
   if (cap && rows.length > cap) rows = rows.slice(0, cap);
-  return rows.map(([t, n]) => esc(t) + aiBtn(t) + aiScriptBtn(t, agentId) + (n > 1 ? ` <span class="badge info" title="Повторялось ${n} раз — строки одинаковы">×${n}</span>` : '')).join('<br>');
+  return rows.map(([t, n]) => esc(t) + aiBtn(t) + aiScriptBtn(t, agentId) + vtBtn(t, agentId) + (n > 1 ? ` <span class="badge info" title="Повторялось ${n} раз — строки одинаковы">×${n}</span>` : '')).join('<br>');
 }
 // journalGroups (1.0.133): одинаковые подряд записи журнала (важность+текст) —
 // одна строка со временем самой свежей и ×N; остальные — скрытые строки под
@@ -3012,7 +3032,7 @@ function incidentRow(i, withClient) {
   const tg = alertTarget(i); // the same fields as an alert: clientId, hostId, agentId
   return `<div class="incident ${i.severity} ${i.active ? 'open' : ''}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     <div class="ic">${i.active ? (i.severity === 'critical' ? '🔴' : '🟡') : i.closed === 'silent' ? '⚪' : '✅'}</div>
-    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}${aiBtn(i.message)}${aiScriptBtn(i.message, i.agentId)}</div>
+    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}${aiBtn(i.message)}${aiScriptBtn(i.message, i.agentId)}${vtBtn(i.message, i.agentId)}</div>
       <div class="small muted">${fmtTime(i.start)} — ${i.active ? 'продолжается' : fmtTime(i.end)} · ${dur(d)}${i.ackedAt ? ' · подтверждено через ' + dur((new Date(i.ackedAt) - new Date(i.start)) / 1000) : ''}${i.closed === 'silent' ? ' · закрыт без уведомления (обслуживание/зависимость)' : ''}${withClient && i.client ? ` · <a href="#/client/${i.clientId}">${esc(i.client)}</a>` : ''}</div>
       ${i.takenBy ? `<div class="small"><span class="badge taken">🛠 ${esc(i.takenBy)}</span></div>` : ''}
       ${i.diagnosis ? `<div class="small diag-inc">🔎 ${esc(i.diagnosis)}</div>` : ''}
