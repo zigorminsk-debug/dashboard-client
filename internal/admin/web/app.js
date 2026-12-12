@@ -272,6 +272,57 @@ document.addEventListener('click', e => {
     }
   }, 1500);
 });
+
+// 1.0.134: «🤖 ИИ» — отправить текст ошибки в Google в режиме ИИ (AI Mode).
+// В запрос уходит ТОЛЬКО сама ошибка — без заголовков, клиентов и контекста.
+function aiAsk(text) {
+  const q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 1500);
+  if (q) window.open('https://www.google.com/search?udm=50&q=' + encodeURIComponent(q), '_blank', 'noopener');
+}
+function aiBtn(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t ? `<button class="btn sm ai-ask" data-ai="${esc(t)}" title="Отправить текст этой ошибки в Google (режим ИИ): что это значит и как чинить">🤖 ИИ</button>` : '';
+}
+// capture-phase: не даём клику по кнопке всплыть в навигацию строки (data-go)
+document.addEventListener('click', e => {
+  const t = e.target;
+  const c = t.closest && t.closest('.aichrome');
+  if (c) { e.preventDefault(); e.stopPropagation(); aiChromeSend(c); return; }
+  const b = t.closest && t.closest('.ai-ask');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  aiAsk(b.dataset.ai || '');
+}, true);
+// 1.0.135: «🧩 В Chrome» — в расширение уходит ТОЛЬКО текст ошибки (без
+// клиентов и контекста); рекомендации возвращаются в state.ai.answers и
+// показываются прямо в ошибке (aiAnsHTML).
+function aiAnsHTML(ref) {
+  const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
+  if (!ans) return '';
+  return `<div class="ai-ans small" style="margin-top:4px;border-left:3px solid var(--accent,#2f8fff);padding:4px 8px;background:rgba(47,143,255,.08);border-radius:0 6px 6px 0"><b>💡 Рекомендации ИИ:</b><br>${esc(ans).replace(/\n/g, '<br>')}</div>`;
+}
+function aiScriptModal(path, ans) {
+  modal(`<h2>🔬 Анализ скрипта</h2><div class="small muted" style="word-break:break-all">${esc(path)}</div>
+    <div style="margin-top:10px;white-space:pre-wrap">${esc(ans)}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Закрыть</button></div>`);
+}
+function aiChromeSend(el) {
+  const path = el.dataset.aiscript;
+  if (path) {
+    const ref = 'script:' + path;
+    const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
+    if (ans) { aiScriptModal(path, ans); return; }
+    api('POST', 'ai/ask', { kind: 'script', agentId: el.dataset.agent || '', path, ref })
+      .then(() => toast('Скрипт запрошен у агента — уйдёт в Chrome на анализ, результат откроется этой кнопкой'))
+      .catch(e => toast(e.message, 'err'));
+    return;
+  }
+  const ref = el.dataset.aichrome || '';
+  const text = el.dataset.aichromeText || '';
+  api('POST', 'ai/ask', { kind: 'error', ref, text })
+    .then(() => toast('Текст ошибки отправлен в Chrome (режим ИИ) — рекомендации появятся здесь'))
+    .catch(e => toast(e.message, 'err'));
+}
 function confirmBox(text, okText = 'Удалить') {
   return new Promise(res => {
     modal(`<h2>Подтверждение</h2><p>${esc(text)}</p><div class="row" style="justify-content:flex-end"><button class="btn" id="cb-no">Отмена</button><button class="btn danger solid" id="cb-yes">${esc(okText)}</button></div>`);
@@ -1682,7 +1733,7 @@ function problemsHTML(list, cap) {
   (list || []).forEach(x => m.set(x, (m.get(x) || 0) + 1));
   let rows = [...m.entries()];
   if (cap && rows.length > cap) rows = rows.slice(0, cap);
-  return rows.map(([t, n]) => esc(t) + (n > 1 ? ` <span class="badge info" title="Повторялось ${n} раз — строки одинаковы">×${n}</span>` : '')).join('<br>');
+  return rows.map(([t, n]) => esc(t) + aiBtn(t) + (n > 1 ? ` <span class="badge info" title="Повторялось ${n} раз — строки одинаковы">×${n}</span>` : '')).join('<br>');
 }
 // journalGroups (1.0.133): одинаковые подряд записи журнала (важность+текст) —
 // одна строка со временем самой свежей и ×N; остальные — скрытые строки под
@@ -1724,12 +1775,14 @@ function alertHTML(a, opt) {
   const cag = isCall ? callAgent(a) : null; // агент заявки: свой или подобранный (1.0.77)
   // ID для ссылки 🔗: из заявки (заморожен при создании — установка часто
   // заканчивается ПОСЛЕ) или живой у агента, как только отчёт его принёс (1.0.111)
-  const rdId = a.callRustDeskId || (cag && cag.rustdeskId) || '';
+  const agRd = (S.st?.agents || []).find(x => x.id === a.agentId);
+  const rdId = a.callRustDeskId || (cag && cag.rustdeskId) || (agRd && agRd.rustdeskId) || '';
   const afix = alertFix(a);
   return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}${isCall ? ' call' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''} data-al="${esc(a.id)}">
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
     <div>${alIcon(a)}</div>
     <div class="grow"><div class="t">${esc(a.title)}${opt.dup > 1 ? `<span class="badge info al-dup-n" title="Одинаковых уведомлений: ${opt.dup} — показано самое свежее. Щёлкните, чтобы увидеть остальные">×${opt.dup}</span>` : ''}</div><div class="small al-msg${(a.message || '').length > 160 ? ' clamped' : ''}"${(a.message || '').length > 160 ? ' title="Щёлкните — показать полностью"' : ''}>${esc(a.message)}${(a.message || '').length > 160 ? ' <span class="al-x">▾</span>' : ''}</div>
+      ${aiAnsHTML(a.id)}
       ${isCall && a.callPhone ? `<div class="small">📞 <a href="tel:${esc(a.callPhone.replace(/[^+\\d]/g, ''))}" title="Позвонить пользователю">${esc(a.callPhone)}</a> <span class="copy" data-copy="${esc(a.callPhone)}" title="Копировать телефон">копировать</span>${rdId ? ` <a href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID клиента; если программа не откроется — ID скопируется">🔗 RustDesk ${esc(rdId)}</a>` : ''}</div>` : ''}
       <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${sn ? ' · <span class="badge work">⏰ отложено до ' + fmtTime(a.snoozeUntil) + '</span>' : a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
       ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
@@ -1741,8 +1794,10 @@ function alertHTML(a, opt) {
       ${qa ? `<div class="row al-qa">${qa}</div>` : ''}
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
+    ${aiBtn(a.message)}
+    ${a.message ? `<button class="btn sm aichrome" data-aichrome="${esc(a.id)}" data-aichrome-text="${esc(a.message)}" title="Отправить ТОЛЬКО текст этой ошибки в Chrome (режим ИИ Google) и получить рекомендации прямо сюда">🧩 В Chrome</button>` : ''}
     ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
-    ${a.active && !isCall && alertCanAsk(a) ? `<button class="btn sm" data-help-ask="${esc(a.agentId)}" title="Удалённое управление как AnyDesk (1.0.73): на экране этого компьютера появится окно «Разрешить?» — после «Да» откроется панель управления: экран, мышь, клавиатура, терминал, чат. Без сторонних программ">🔓 Запросить доступ</button>` : ''}
+    ${a.active && !isCall && rdId ? `<a class="btn sm" href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID ${esc(rdId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a>` : ''}
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
@@ -1853,7 +1908,6 @@ function bindAlerts(root) {
   });
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
   $$(root + ' [data-help-start]').forEach(b => b.onclick = e => { e.stopPropagation(); helpStart(b.dataset.helpStart, b.dataset.helpCall); });
-  $$(root + ' [data-help-ask]').forEach(b => b.onclick = e => { e.stopPropagation(); const ag = (S.st?.agents || []).find(x => x.id === b.dataset.helpAsk); helpAskModal(b.dataset.helpAsk, ag ? (ag.hostname || ag.id) : b.dataset.helpAsk); }); // 1.0.76: запрос доступа прямо из тревоги
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' [data-afix]').forEach(b => b.onclick = async e => {
@@ -3324,6 +3378,82 @@ function netMap(hosts, clientName, avail) {
     <p class="small muted">Цвет полоски слева — сеть: роутер и устройства за ним (те же цвета на радаре). Связи задаются в редактировании узла: поле «Зависит от». Если вышестоящий узел (обычно роутер) недоступен, тревоги по устройствам за ним объединяются в одну: «офис недоступен».</p>`;
 }
 
+// 1.0.134: «📊 Отчёт» журнала инцидентов — ВСЕ записи за период. Страница
+// ограничена 500 строками (плитка «500 инцидентов» — это лимит, а не счётчик);
+// отчёт выгружает журнал кусками offset=5000, пока сервер не отдаст всё.
+// Интерактивный HTML (поиск, фильтры, сортировка, печать) — автономный файл,
+// открывается в любом браузере без сервера.
+async function incidentsReport(opt) {
+  const rows = [];
+  const base = 'incidents?limit=5000&days=' + (opt.days || 0) + '&client=' + encodeURIComponent(opt.client || '') + '&q=' + encodeURIComponent(opt.q || '');
+  for (let off = 0; rows.length < 100000; off += 5000) {
+    const chunk = await api('GET', base + '&offset=' + off, undefined, 60000);
+    if (!Array.isArray(chunk) || !chunk.length) break;
+    rows.push.apply(rows, chunk);
+    if (chunk.length < 5000) break;
+  }
+  if (!rows.length) { toast('За выбранный период инцидентов нет'); return; }
+  const data = rows.map(i => ({
+    t: i.title || '', m: i.message || '', c: i.client || '', sev: i.severity || 'warning',
+    open: !!i.active, st: i.active ? 'открыт' : (i.closed === 'silent' ? 'закрыт без уведомления' : 'закрыт'),
+    s: i.start || '', d: Math.round(i.durationSec || 0),
+    tb: i.takenBy || '', dg: i.diagnosis || '',
+    cm: (i.comments || []).map(c => (c.time ? fmtTime(c.time) + ': ' : '') + (c.text || '')).join(' | '),
+  }));
+  const j = JSON.stringify(data).replace(/<\//g, '<\\/');
+  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<title>Журнал инцидентов — отчёт</title>
+<style>
+body{font:14px/1.45 system-ui,sans-serif;margin:0;background:#0f141a;color:#dde5ee}
+header{padding:14px 18px;background:#17202b;border-bottom:1px solid #263343}
+h1{font-size:18px;margin:0 0 8px}.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,button{background:#0f141a;color:#dde5ee;border:1px solid #33465c;border-radius:6px;padding:6px 9px;font:inherit}
+table{border-collapse:collapse;width:100%}th,td{padding:6px 9px;border-bottom:1px solid #22303f;vertical-align:top;text-align:left}
+th{background:#17202b;cursor:pointer;user-select:none;position:sticky;top:0}th:hover{color:#7fd0ff}
+tr:hover td{background:#141c25}.sev{font-weight:700}.sev.critical{color:#ff6b6b}.sev.warning{color:#ffb454}
+.muted{color:#8fa3b8}.mono{font-family:ui-monospace,monospace}
+@media print{body{background:#fff;color:#000}.ctl{display:none}th{position:static}}
+</style></head><body>
+<header><h1>Журнал инцидентов — интерактивный отчёт</h1>
+<div class="ctl"><input id="q" placeholder="Поиск: событие, клиент, комментарий…" style="min-width:280px">
+<select id="sev"><option value="">все важности</option><option value="critical">критические</option><option value="warning">важные</option></select>
+<select id="st"><option value="">все статусы</option><option value="open">открытые</option><option value="closed">закрытые</option></select>
+<span id="cnt" class="muted"></span><span style="flex:1"></span><button id="prn">🖨 Печать / PDF</button></div></header>
+<table><thead><tr><th data-k="s">Когда</th><th data-k="d">Длит.</th><th data-k="sev">Важность</th><th data-k="st">Статус</th><th data-k="c">Клиент</th><th data-k="t">Событие</th><th data-k="tb">В работе</th></tr></thead><tbody id="tb"></tbody></table>
+${'<' + 'script>'}
+var D=${j},sortK='s',sortD=-1;
+function esc(x){return String(x==null?'':x).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function fmt(t){return t?new Date(t).toLocaleString('ru-RU'):''}
+function dur(s){s=Math.max(0,Math.round(s));var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' ч '+m+' м':m?m+' м':s+' с'}
+function render(){
+ var q=(document.getElementById('q').value||'').toLowerCase(),sv=document.getElementById('sev').value,st=document.getElementById('st').value;
+ var rows=D.filter(function(r){
+  if(sv&&r.sev!==sv)return false;
+  if(st==='open'&&!r.open)return false;
+  if(st==='closed'&&r.open)return false;
+  if(q&&(r.t+' '+r.m+' '+r.c+' '+r.tb+' '+r.dg+' '+r.cm).toLowerCase().indexOf(q)<0)return false;
+  return true;});
+ rows.sort(function(a,b){var x=a[sortK],y=b[sortK];if(typeof x==='number')return(x-y)*sortD;return String(x||'').localeCompare(String(y||''),'ru')*sortD});
+ document.getElementById('cnt').textContent='показано '+rows.length+' из '+D.length;
+ document.getElementById('tb').innerHTML=rows.map(function(r){
+  return '<tr><td class="mono">'+fmt(r.s)+'</td><td>'+dur(r.d)+'</td><td class="sev '+esc(r.sev)+'">'+(r.sev==='critical'?'КРИТ.':'ВАЖНО')+'</td><td>'+(r.open?'🔴 открыт':'✅ '+esc(r.st))+'</td><td>'+esc(r.c)+'</td><td><b>'+esc(r.t)+'</b>'+(r.m?'<div class="muted">'+esc(r.m)+'</div>':'')+(r.dg?'<div class="muted">🔎 '+esc(r.dg)+'</div>':'')+(r.cm?'<div class="muted">💬 '+esc(r.cm)+'</div>':'')+'</td><td>'+esc(r.tb||'—')+'</td></tr>';}).join('');
+}
+document.getElementById('prn').onclick=function(){window.print()};
+document.getElementById('q').oninput=render;
+document.getElementById('sev').onchange=render;
+document.getElementById('st').onchange=render;
+Array.prototype.forEach.call(document.querySelectorAll('th'),function(th){th.onclick=function(){var k=th.dataset.k;if(sortK===k)sortD=-sortD;else{sortK=k;sortD=1}render()}});
+render();
+</script></body></html>`;
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'incidents-' + new Date().toISOString().slice(0, 10) + '.html';
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  toast('Отчёт сохранён: ' + rows.length + ' инцидентов');
+}
+
 // ---------------------------------------------------------------- incidents view
 views.incidents = {
   client: '', q: '', days: 30,
@@ -3333,12 +3463,13 @@ views.incidents = {
       <input class="search" id="iq" placeholder="Поиск по тексту и комментариям…" value="${esc(this.q)}">
       <select id="icl" style="width:220px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <select id="idays" style="width:140px">${[[7, '7 дней'], [30, '30 дней'], [90, '90 дней'], [365, 'Год']].map(([d, t]) => `<option value="${d}" ${d === this.days ? 'selected' : ''}>${t}</option>`).join('')}</select>
-      <select id="isort" style="width:auto" title="Порядок">${[['new', 'Сначала новые'], ['old', 'Сначала старые'], ['long', 'Самые долгие'], ['open', 'Сначала открытые'], ['client', 'По клиенту']].map(([v, t]) => `<option value="${v}" ${(this.sort || 'new') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <select id="isort" style="width:auto" title="Порядок">${[['new', 'Сначала новые'], ['old', 'Сначала старые'], ['long', 'Самые долгие'], ['open', 'Сначала открытые'], ['client', 'По клиенту']].map(([v, t]) => `<option value="${v}" ${(this.sort || 'new') === v ? 'selected' : ''}>${t}</option>`).join('')}</select><button class="btn" id="i-rep" title="Весь журнал за период — без лимита 500 строк: записи выгружаются постранично. Интерактивный HTML-отчёт: поиск, фильтры важности и статуса, сортировка по кликабельным заголовкам, печать в PDF">📊 Отчёт</button></div>
       <div id="live"></div>`);
     $('#iq').oninput = e => { this.q = e.target.value; this.refresh(); };
     $('#icl').onchange = e => { this.client = e.target.value; this.refresh(); };
     $('#idays').onchange = e => { this.days = +e.target.value; this.refresh(); };
     $('#isort').onchange = e => { this.sort = e.target.value; this.refresh(); };
+    $('#i-rep').onclick = () => incidentsReport({ days: this.days, client: this.client, q: this.q }).catch(e => toast(e.message || e, 'err'));
     this.refresh();
   },
   async refresh() {
@@ -4253,9 +4384,9 @@ function secCard(v, a) {
     ${fails.length ? `<h3>Неудачные входы за час</h3><table class="small"><tr><th>Адрес</th><th>Попыток</th><th>Учётные записи</th><th></th></tr>${fails.slice(0, 10).map(f => `<tr><td class="mono">${esc(f.ip || '—')}${f.workstation ? `<div class="muted">${esc(f.workstation)}</div>` : ''}</td><td><b>${f.count}</b><div class="muted">${(f.types || []).map(t => t === 10 ? 'RDP' : t === 3 ? 'сеть' : 'тип ' + t).join(', ')}</div></td><td>${esc((f.users || []).join(', ') || '—')}</td><td>${kindTxt[f.kind || '']}</td></tr>`).join('')}</table>` : ''}
     ${remote.length ? `<h3>Удалённые входы за сутки</h3><table class="small">${remote.slice(0, 10).map(l => `<tr><td>${fmtTime(l.time)}</td><td>${esc(l.user)}</td><td class="mono">${esc(l.ip || '—')}</td><td>${l.type === 10 ? 'RDP' : 'сеть'}${l.count > 1 ? ' ×' + l.count : ''}${l.afterFails ? ` <span class="badge err">после ${l.afterFails} неудачных</span>` : ''}</td></tr>`).join('')}</table>` : ''}
     ${(v.ransom || []).length ? `<h3 class="errc">Признаки шифровальщика</h3><div class="small">${v.ransom.map(x => `<b>${esc(x.folder)}</b>: ${(x.notes || []).length ? 'записки о выкупе ' + esc(x.notes.map(n => n.split(/[\\/]/).pop()).join(', ')) + '; ' : ''}${x.encFiles ? 'зашифрованных файлов ' + x.encFiles + '; ' : ''}${x.garbled ? 'недавно изменённых документов с зашифрованным содержимым ' + x.garbled + ' (' + esc((x.garbledSamples || []).map(n => n.split(/[\\/]/).pop()).join(', ')) + '); ' : ''}${x.newExtFiles ? 'файлов с новым расширением .' + esc(x.newExt) + ': ' + x.newExtFiles : ''}`).join('<br>')}</div>` : ''}
-    ${secBehaviour(v)}
+    ${secBehaviour(v, a)}
     ${cn.length ? `<h3>Контрольные файлы-приманки</h3><table class="small">${cn.map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${canTxt[c.state] || esc(c.state)}${c.info ? `<div class="muted">${esc(c.info)}</div>` : ''}</td></tr>`).join('')}</table>` : ''}
-    ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${journalGroups(v.journal).slice(0, 15).map(g => { const badge = `<span class="sev ${sevC[g.sev] || ''}">${g.sev === 'critical' ? 'КРИТ.' : g.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span>`; return `<tr><td style="width:96px">${fmtTime(g.time)}</td><td>${badge}</td><td>${esc(g.text)}${g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}</td></tr>` + g.rest.map(r => `<tr class="jdx" hidden><td style="width:96px">${fmtTime(r.time)}</td><td>${badge}</td><td>${esc(r.text)}</td></tr>`).join(''); }).join('')}</table>` : ''}
+    ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${journalGroups(v.journal).slice(0, 15).map(g => { const badge = `<span class="sev ${sevC[g.sev] || ''}">${g.sev === 'critical' ? 'КРИТ.' : g.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span>`; return `<tr><td style="width:96px">${fmtTime(g.time)}</td><td>${badge}</td><td>${esc(g.text)}${g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(g.text) : ''}</td></tr>` + g.rest.map(r => `<tr class="jdx" hidden><td style="width:96px">${fmtTime(r.time)}</td><td>${badge}</td><td>${esc(r.text)}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(r.text) : ''}</td></tr>`).join(''); }).join('')}</table>` : ''}
     <h3>Журнал на сервере и фильтры шума <a class="small" href="#/security" style="font-weight:normal">все серверы и настройки — «Безопасность»</a></h3>
     <div class="small">Уведомления безопасности записываются и на самом сервере: хранятся <b>${v.logDays} дн.</b> ${v.logOwn ? '(свой срок этого сервера)' : '(как в настройках)'}${v.filtered ? ` · в последнем отчёте скрыто фильтрами: <b>${v.filtered}</b>` : ''}${(v.filters || []).length ? ` · фильтров: ${v.filters.length}` : ''}</div>
     <div class="row" style="margin-top:6px"><button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
@@ -4266,7 +4397,7 @@ function secCard(v, a) {
 // behaviour of the server: findings of the agent's rules, activity compared
 // with the usual level (threats.go), the busiest processes
 const THREAT_KIND = { miner: 'майнер', ransomware: 'шифровальщик', ddos: 'DDoS-бот', scan: 'сканирование / червь', spam: 'спам-бот', masquerade: 'маскировка', lolbin: 'подозрительная команда', credential: 'кража паролей', tamper: 'отключение защиты', exploit: 'эксплойт', persist: 'автозагрузка', script: 'скрипт', access: 'доступ' };
-function secBehaviour(v) {
+function secBehaviour(v, a) {
   if (v.threatOff && v.anomalyOff) return '<h3>Поведение сервера</h3><div class="small muted">Проверки поведения и аномалий выключены в меню «Безопасность».</div>';
   const th = v.threats || [], an = v.anomalies || [], act = v.activity;
   if (!th.length && !an.length && !act) return '<h3>Поведение сервера</h3><div class="small muted">Данные о поведении (процессы, сеть, файлы) присылает агент 1.0.33 и новее — первые данные через 5–10 минут после обновления.</div>';
@@ -4283,7 +4414,7 @@ function secBehaviour(v) {
   const sc = v.scripts || [];
   if (sc.length) {
     h += '<div style="margin-top:10px"><b>📜 Скрипты: контроль исполнения</b> <span class="muted small">— каждый запуск файла-скрипта; новый без исключения поднимает тревогу</span></div>';
-    h += `<div class="tw"><table class="small"><tr><th>Скрипт</th><th>Родитель</th><th>Последний запуск</th><th>Запусков</th><th>Статус</th></tr>${sc.slice(0, 15).map((x, i) => `<tr><td class="mono brk" style="word-break:break-all;min-width:220px">${esc(x.path)}${x.hash ? `<div class="muted">sha256 ${esc(x.hash.slice(0, 12))}…</div>` : ''}</td><td>${esc(x.parent || '—')}</td><td>${fmtTime(x.last)}</td><td>${x.count}</td><td>${x.allowed ? `<span class="badge ok" title="Исключение действует">✓ разрешён</span> <button class="btn sm" data-scdel="${esc(x.allowId || '')}">Убрать</button>` : `<span class="sev warning" title="Ни одно исключение не покрывает этот скрипт">⚠ новый</span> <button class="btn sm" data-scall="${i}">Разрешить</button>`}</td></tr>`).join('')}</table></div>`;
+    h += `<div class="tw"><table class="small"><tr><th>Скрипт</th><th>Родитель</th><th>Последний запуск</th><th>Запусков</th><th>Статус</th></tr>${sc.slice(0, 15).map((x, i) => `<tr><td class="mono brk" style="word-break:break-all;min-width:220px">${esc(x.path)}${x.hash ? `<div class="muted">sha256 ${esc(x.hash.slice(0, 12))}…</div>` : ''}</td><td>${esc(x.parent || '—')}</td><td>${fmtTime(x.last)}</td><td>${x.count}</td><td>${x.allowed ? `<span class="badge ok" title="Исключение действует">✓ разрешён</span> <button class="btn sm" data-scdel="${esc(x.allowId || '')}">Убрать</button>` : `<span class="sev warning" title="Ни одно исключение не покрывает этот скрипт">⚠ новый</span> <button class="btn sm" data-scall="${i}">Разрешить</button>`}${a ? ` <button class="btn sm aichrome" data-aiscript="${esc(x.path)}" data-agent="${esc(a.id)}" title="Запросить скрипт у агента и отправить на анализ в Chrome (режим ИИ): вредоносная логика, ошибки, рекомендации">${S.st?.ai?.answers && S.st.ai.answers['script:' + x.path] ? '💡 Готово' : '🔬 ИИ'}</button>` : ''}</td></tr>`).join('')}</table></div>`;
     window._scRows = sc;
   }
   if (an.length && !v.anomalyOff) {
@@ -4427,7 +4558,7 @@ function secLogTable(a) {
   return `<div class="small muted">Получено ${fmtTime(secLogUI.at, true)}: за ${d.days} дн. записей ${d.total}${d.hidden ? `, скрытых фильтрами ${d.hidden}` : ''}${d.truncated ? ' (показаны последние ' + d.entries.length + ')' : ''} · на сервере хранится ${d.keepDays} дн.${d.error ? ' · ошибка: ' + esc(d.error) : ''}</div>
     ${rows.length ? `<table class="small">${moreBlock(secLogGroups(rows.slice(0, 1500)).map(g => {
       const e = g.e;
-      const tr = (x, idx, hidden) => `<tr${x.hidden ? ' style="opacity:.6"' : ''}${hidden ? ' class="jdx" hidden' : ''}><td style="width:118px">${fmtTime(x.time, true)}</td><td><span class="sev ${sevC[x.sev] || ''}">${x.sev === 'critical' ? 'КРИТ.' : x.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(x.text)}${x.hidden ? `<div class="muted">🔇 скрыто: ${esc(x.hidden)}</div>` : ''}</td><td>${!hidden && SEC_KINDS[x.kind] && !x.hidden && x.subj ? `<button class="btn sm" data-slhide="${idx}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}${!hidden && g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}</td></tr>`;
+      const tr = (x, idx, hidden) => `<tr${x.hidden ? ' style="opacity:.6"' : ''}${hidden ? ' class="jdx" hidden' : ''}><td style="width:118px">${fmtTime(x.time, true)}</td><td><span class="sev ${sevC[x.sev] || ''}">${x.sev === 'critical' ? 'КРИТ.' : x.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(x.text)}${x.hidden ? `<div class="muted">🔇 скрыто: ${esc(x.hidden)}</div>` : ''}</td><td>${!hidden && (x.sev === 'critical' || x.sev === 'warning') ? aiBtn(x.text) : ''}${!hidden && SEC_KINDS[x.kind] && !x.hidden && x.subj ? `<button class="btn sm" data-slhide="${idx}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}${!hidden && g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}</td></tr>`;
       return tr(e, g.i, false) + g.rest.map(r => tr(r.e, r.i, true)).join('');
     }), 'записи', 50)}</table>` : '<div class="muted small" style="margin-top:6px">Записей нет.</div>'}`;
 }
@@ -4938,7 +5069,7 @@ async function watchBlock() {
 function evGroups(evs) {
   const g = new Map();
   evs.forEach(e => { const k = e.log + '|' + e.source + '|' + e.id; const x = g.get(k); if (x) x.n++; else g.set(k, { e, n: 1 }); });
-  return [...g.values()].map(x => `<tr><td class="small">${fmtTime(x.e.time)}<div><span class="sev ${x.e.level === 1 ? 'critical' : 'warning'}">${x.e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(x.e.source)}</b><div class="muted">${esc(x.e.log)} · ID ${x.e.id}</div></td><td class="small brk">${esc(x.e.message)}${x.n > 1 ? ` <span class="badge err" title="Одинаковых событий (журнал, источник, ID) за 24 часа: ${x.n}. Время последнего — в строке">×${x.n}</span>` : ''}</td></tr>`);
+  return [...g.values()].map(x => `<tr><td class="small">${fmtTime(x.e.time)}<div><span class="sev ${x.e.level === 1 ? 'critical' : 'warning'}">${x.e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(x.e.source)}</b><div class="muted">${esc(x.e.log)} · ID ${x.e.id}</div></td><td class="small brk">${esc(x.e.message)}${x.n > 1 ? ` <span class="badge err" title="Одинаковых событий (журнал, источник, ID) за 24 часа: ${x.n}. Время последнего — в строке">×${x.n}</span>` : ''} ${aiBtn(x.e.message)}</td></tr>`);
 }
 // important Windows events (server rules): reboot, BSOD, disk, crashes ...
 function keyEventsCard(list) {
@@ -4947,7 +5078,7 @@ function keyEventsCard(list) {
   list.forEach(e => (groups[e.rule] = groups[e.rule] || []).push(e));
   return `<div class="card"><h2>Важные события за 24 часа</h2>${Object.values(groups).map(g => {
     const e = g[0];
-    return `<div class="kev ${e.sev}"><div class="row" style="gap:8px"><span class="sev ${e.sev}">${e.sev === 'critical' ? 'СБОЙ' : 'ВНИМАНИЕ'}</span><b>${esc(e.title)}</b>
+    return `<div class="kev ${e.sev}"><div class="row" style="gap:8px"><span class="sev ${e.sev}">${e.sev === 'critical' ? 'СБОЙ' : 'ВНИМАНИЕ'}</span><b>${esc(e.title)}</b> ${aiBtn(e.title)}
       <span class="grow"></span><span class="small muted">${g.length > 1 ? g.length + (g.length % 10 >= 2 && g.length % 10 <= 4 && (g.length % 100 < 12 || g.length % 100 > 14) ? ' раза' : ' раз') + ', последнее ' : ''}${fmtTime(e.time)}</span></div>
       <div class="small">${esc(e.advice)}</div>
       <details class="small"><summary class="muted">События (${g.length})</summary>${g.slice(0, 10).map(x => `<div class="kev-ev"><span class="muted">${fmtTime(x.time)} · ${esc(x.source)} ${x.id}</span> ${esc(x.message)}</div>`).join('')}${g.length > 10 ? `<div class="muted small">… и ещё ${g.length - 10} за сутки — см. журнал событий</div>` : ''}</details></div>`;

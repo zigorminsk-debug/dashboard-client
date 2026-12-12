@@ -29,10 +29,10 @@ func diskAlert(a *App, key string) string {
 func TestDiskRulesESXi(t *testing.T) {
 	a := newTestApp(t)
 	now := time.Now()
-	x := &report.Hardware{Host: "ESXi.ufontana.local", Product: "VMware ESXi 7.0.3", CollectedAt: now,
+	x := &report.Hardware{Host: "ESXi.example.local", Product: "VMware ESXi 7.0.3", CollectedAt: now,
 		Datastores: []report.HWDatastore{{Name: "SSD", Type: "VMFS", Capacity: 1000 << 30, Free: 30 << 30, OK: true},
 			{Name: "HDD", Type: "VMFS", Capacity: 2000 << 30, Free: 20 << 30, OK: true}}}
-	rec := &AgentRec{ID: "hw1", Hostname: "ESXi.ufontana.local", Source: "hardware", FirstSeen: now, LastSeen: now, Report: hwReport(x)}
+	rec := &AgentRec{ID: "hw1", Hostname: "ESXi.example.local", Source: "hardware", FirstSeen: now, LastSeen: now, Report: hwReport(x)}
 	a.mu.Lock()
 	a.agents["hw1"] = rec
 	a.analyzeLocked(rec, a.data.Settings)

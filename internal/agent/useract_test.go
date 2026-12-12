@@ -17,6 +17,7 @@ func TestParseUserAct(t *testing.T) {
 		"DENYAUD\tany=5",
 		"SHR\tname=Docs\tpath=D:\\Docs\tusers=DOM\\alice:Change/Allow|Everyone:Read/Deny",
 		"SHR\tname=Конструктора\tpath=G:\\Конструктора\tusers=DOM\\boss:Modify, Synchronize/Allow|BUILTIN\\Administrators:FullControl/Allow",
+		"SHR\tname=Отдел$	path=D:\\Отдел$	users=DOM\\petr:Read/Allow",
 		"SHRAT\tt=2026-11-29T10:00:00Z",
 	}, "\n")
 	r, _ := parseSecurity(out, time.Now())
@@ -29,7 +30,7 @@ func TestParseUserAct(t *testing.T) {
 	if r.AccessAudit == nil || !*r.AccessAudit {
 		t.Fatalf("AccessAudit: %v", r.AccessAudit)
 	}
-	if len(r.Shares) != 2 {
+	if len(r.Shares) != 3 {
 		t.Fatalf("Shares: %d", len(r.Shares))
 	}
 	s := r.Shares[0]
@@ -52,6 +53,14 @@ func TestParseUserAct(t *testing.T) {
 	}
 	if !strings.Contains(s2.Users[1].User, "Administrators") || s2.Users[1].Right != "FullControl" {
 		t.Fatalf("ntfs user1: %+v", s2.Users[1])
+	}
+	// 1.0.133: скрытая шара Имя$ (фильтр по имени снят — все шары с путём)
+	s3 := r.Shares[2]
+	if s3.Name != "Отдел$" || s3.Path != `D:\Отдел$` || len(s3.Users) != 1 {
+		t.Fatalf("hidden share: %+v", s3)
+	}
+	if s3.Users[0].User != `DOM\petr` || s3.Users[0].Right != "Read" || s3.Users[0].Deny {
+		t.Fatalf("hidden share user: %+v", s3.Users[0])
 	}
 	if r.SharesAt.IsZero() {
 		t.Fatal("SharesAt is zero")

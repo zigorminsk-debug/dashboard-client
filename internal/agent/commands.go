@@ -32,11 +32,37 @@ func Execute(c report.Command, col *Collector) report.CommandResult {
 		}
 		out += "Ошибка: " + err.Error()
 	}
-	if len(out) > 4000 {
-		out = out[:4000] + "…"
+	limit := 4000
+	if c.Action == "script-get" { // содержимое скрипта — почти целиком для анализа
+		limit = 60000
+	}
+	if len(out) > limit {
+		out = out[:limit] + "…"
 	}
 	res.Output = strings.TrimSpace(out)
 	return res
+}
+
+// scriptGet читает скрипт задания планировщика для анализа. Как и весь
+// остальной набор команд — фиксированный: только абсолютный путь и только
+// расширения скриптов, не произвольные файлы.
+func scriptGet(p string) (string, error) {
+	if p == "" || !filepath.IsAbs(p) {
+		return "", fmt.Errorf("нужен полный путь к скрипту")
+	}
+	switch strings.ToLower(filepath.Ext(p)) {
+	case ".ps1", ".bat", ".cmd", ".vbs", ".js", ".wsf", ".jse", ".py", ".sh", ".hta":
+	default:
+		return "", fmt.Errorf("файлы с расширением %s не читаются", filepath.Ext(p))
+	}
+	b, err := os.ReadFile(p)
+	if err != nil {
+		return "", err
+	}
+	if len(b) > 60000 {
+		b = b[:60000]
+	}
+	return string(b), nil
 }
 
 func execute(c report.Command, col *Collector) (string, error) {
@@ -86,6 +112,8 @@ func execute(c report.Command, col *Collector) (string, error) {
 		return reboot(true)
 	case "flush-dns":
 		return flushDNS()
+	case "script-get": // содержимое скрипта задания планировщика — на анализ ИИ (1.0.135)
+		return scriptGet(strings.TrimSpace(c.Arg))
 	case "rdp-on":
 		return rdpOn()
 	case "rdp-nla-on":

@@ -1,43 +1,24 @@
 # diag-server.ps1 - diagnostics of the NetMonitor server (read only).
-# Runs on the self-hosted runner of the server machine (workflow diag-server).
-# Reports via the GitHub Contents API (proven in run 1): docs/diag-report.md
-# and docs/diag-run.log. Both files are committed even on partial failures.
+# Local tool: the report and the trace are saved to %TEMP% (netmonitor-*).
+# Nothing is committed to the repository — the diag-server workflow and
+# docs/diag-* dumps were removed (clean-up of the repository history).
 $ErrorActionPreference = 'Continue'
 $trace = New-Object System.Collections.Generic.List[string]
 
 function Add-Trace([string]$s) { $trace.Add($s) | Out-Null; Write-Host $s }
 
-# ---- github api helper ----
+# ---- local save helper: %TEMP%, never the repository ----
 function Put-File([string]$path, [string]$text) {
-    $res = 'FAIL: no token'
+    $name = [System.IO.Path]::GetFileName($path)
+    $out = Join-Path ([System.IO.Path]::GetTempPath()) ('netmonitor-' + $name)
     try {
-        $tok = $env:GH_TOKEN
-        if (-not $tok) { throw 'GH_TOKEN is empty' }
-        $bytes = [System.Text.Encoding]::UTF8.GetBytes($text)
-        $b64 = [Convert]::ToBase64String($bytes)
-        $hdr = @{}
-        $hdr['Authorization'] = 'Bearer ' + $tok
-        $hdr['Accept'] = 'application/vnd.github+json'
-        $hdr['User-Agent'] = 'netmonitor-diag'
-        $api = 'https://api.github.com/repos/zigorminsk-debug/dashboard-client/contents/' + $path
-        $sha = $null
-        try {
-            $ex = Invoke-RestMethod -Uri $api -Headers $hdr -Method GET
-            $sha = $ex.sha
-        } catch { }
-        $body = @{}
-        $body['message'] = 'diag: ' + $path + ' [skip ci]'
-        $body['content'] = $b64
-        $body['branch'] = 'main'
-        if ($sha) { $body['sha'] = $sha }
-        $json = ConvertTo-Json $body
-        Invoke-RestMethod -Uri $api -Headers $hdr -Method PUT -Body $json | Out-Null
-        $res = 'OK'
+        [System.IO.File]::WriteAllText($out, $text, (New-Object System.Text.UTF8Encoding $false))
+        Add-Trace ('SAVED ' + $out)
+        return 'OK'
     } catch {
-        $res = 'FAIL: ' + $_.Exception.Message
+        Add-Trace ('SAVE FAIL ' + $path + ': ' + $_.Exception.Message)
+        return 'FAIL'
     }
-    Add-Trace ('PUT ' + $path + ': ' + $res)
-    return $res
 }
 
 # ---- diagnostics content ----
@@ -135,7 +116,7 @@ try {
             Get-ChildItem 'C:\Users' -Directory -ErrorAction SilentlyContinue | ForEach-Object { $profs += $_.Name }
             Add-Report ('Profiles seen by the runner service: ' + ($profs -join ', '))
             Add-Report 'NOTE: the runner service runs as NETWORK SERVICE which cannot read user profiles (ACL).'
-            Add-Report 'FIX: switch the runner service to log on as the NetMonitor user (services.msc -> actions.runner...SRV-NETMON -> Log On -> DESKTOP-RNCO16C\Igor), then restart the service.'
+            Add-Report 'FIX: switch the runner service to log on as the NetMonitor user (services.msc -> actions.runner...SRV-NETMON -> Log On -> DESKTOP-RUNNER\user), then restart the service.'
         } catch {
             Add-Report ('(profiles: ' + $_.Exception.Message + ')')
         }
@@ -393,11 +374,11 @@ Add-Report '```'
 Add-Report ''
 Add-Trace 'rustdesk section done'
 
-# ---- publish: log first (always), then the report ----
+# ---- save to %TEMP%: log first, then the report ----
 $stamp = 'run at ' + (Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '; trace:'
 Put-File 'docs/diag-run.log' (($trace -join "`r`n"))
 $report = ($out -join "`r`n")
 Put-File 'docs/diag-report.md' $report
 Add-Trace 'script finished'
-Put-File 'docs/diag-run.log' (($trace -join "`r`n") + "`r`n(report also committed above)")
+Put-File 'docs/diag-run.log' (($trace -join "`r`n") + "`r`n(report saved to %TEMP%)")
 exit 0

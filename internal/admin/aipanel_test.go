@@ -1,0 +1,148 @@
+package admin
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+// TestAIPanel — канал расширения Chrome (aipanel.go): очередь текста ошибок,
+// выдача через pending (ровно текст ошибки, без контекста), возврат ответа и
+// показ в state; скрипт запрашивается у агента командой script-get.
+func TestAIPanel(t *testing.T) {
+	a := newTestApp(t)
+
+	// 1) ошибка → в очередь
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"error","ref":"al-1","text":"  Server HTTP 500  "}`))
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiAIAsk(w, r)
+	if w.Code != 200 {
+		t.Fatalf("ask: %d %s", w.Code, w.Body.String())
+	}
+
+	// 2) pending отдаёт ровно текст ошибки (пробелы обрезаны — и только текст)
+	w = httptest.NewRecorder()
+	a.apiAIPending(w, httptest.NewRequest("GET", "/api/ai/pending", nil))
+	body := w.Body.String()
+	if !strings.Contains(body, `"prompt":"Server HTTP 500"`) {
+		t.Fatalf("pending должен отдать только текст ошибки: %s", body)
+	}
+	var pend struct {
+		ID string `json:"id"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &pend); err != nil || pend.ID == "" {
+		t.Fatalf("pending id: %q %v", body, err)
+	}
+
+	// выданная задача не отдаётся повторно
+	w = httptest.NewRecorder()
+	a.apiAIPending(w, httptest.NewRequest("GET", "/api/ai/pending", nil))
+	if got := strings.TrimSpace(w.Body.String()); got != "{}" {
+		t.Fatalf("повторный pending: %s", got)
+	}
+
+	// 3) ответ из Chrome → сохраняется по ref и уходит в state
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("POST", "/api/ai/result", bytes.NewBufferString(`{"id":"`+pend.ID+`","answer":"Перезапустите IIS","ok":true}`))
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiAIResult(w, r)
+	if w.Code != 200 {
+		t.Fatalf("result: %d %s", w.Code, w.Body.String())
+	}
+	if got := a.data.AIMap["al-1"]; got != "Перезапустите IIS" {
+		t.Fatalf("AIMap[al-1] = %q", got)
+	}
+	st := a.stateJSONFor(false).(map[string]interface{})
+	ai := st["ai"].(map[string]interface{})
+	ans := ai["answers"].(map[string]string)
+	if ans["al-1"] != "Перезапустите IIS" {
+		t.Fatalf("state.ai.answers: %#v", ans)
+	}
+
+	// 4) скрипт: очередь команды агенту
+	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "pc1"}
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"script","agentId":"ag1","path":"C:/tasks/backup.ps1"}`))
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiAIAsk(w, r)
+	if w.Code != 200 {
+		t.Fatalf("script ask: %d %s", w.Code, w.Body.String())
+	}
+	a.mu.Lock()
+	var q *AIReq
+	for _, x := range a.ai {
+		if x.Kind == "script" {
+			q = x
+		}
+	}
+	if q == nil || q.State != "wait-script" || q.CmdID == "" {
+		a.mu.Unlock()
+		t.Fatalf("script-очередь: %#v", q)
+	}
+	cmdID := q.CmdID
+	a.mu.Unlock()
+
+	// агент неизвестен → ошибка, не очередь
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"script","agentId":"nope","path":"C:/x.ps1"}`))
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiAIAsk(w, r)
+	if w.Code != 400 {
+		t.Fatalf("нет агента: %d", w.Code)
+	}
+
+	// 5) скрипт получен от агента → ready и уходит в pending на анализ
+	a.mu.Lock()
+	a.aiScriptDoneLocked(cmdID, "Remove-Item C:\\* -Recurse", true)
+	a.mu.Unlock()
+	w = httptest.NewRecorder()
+	a.apiAIPending(w, httptest.NewRequest("GET", "/api/ai/pending", nil))
+	body = w.Body.String()
+	if !strings.Contains(body, "Remove-Item") || !strings.Contains(body, "скрипт задания") {
+		t.Fatalf("pending скрипта: %s", body)
+	}
+
+	// 6) CSRF: POST без X-NetMonitor — 403
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"error","text":"x"}`))
+	a.apiAIAsk(w, r)
+	if w.Code != 403 {
+		t.Fatalf("csrf: %d", w.Code)
+	}
+
+	// 7) CORS-preflight расширения
+	w = httptest.NewRecorder()
+	r = httptest.NewRequest("OPTIONS", "/api/ai/pending", nil)
+	r.Header.Set("Origin", "chrome-extension://abcdef")
+	if !aiCORS(w, r) {
+		t.Fatalf("OPTIONS должен быть распознан")
+	}
+	if w.Header().Get("Access-Control-Allow-Origin") != "chrome-extension://abcdef" {
+		t.Fatalf("CORS: %q", w.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
+// TestAIAskDedupe — повторный клик по той же ошибке не плодит задачи.
+func TestAIAskDedupe(t *testing.T) {
+	a := newTestApp(t)
+	for i := 0; i < 3; i++ {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"error","ref":"al-9","text":"ping"}`))
+		r.Header.Set("X-NetMonitor", "1")
+		a.apiAIAsk(w, r)
+	}
+	a.mu.Lock()
+	n := 0
+	for _, q := range a.ai {
+		if q.Ref == "al-9" {
+			n++
+		}
+	}
+	a.mu.Unlock()
+	if n != 1 {
+		t.Fatalf("задач с ref=al-9: %d, ждали 1", n)
+	}
+}

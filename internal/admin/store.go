@@ -450,6 +450,9 @@ type dataFile struct {
 	MailScans map[string]*MailScanResult `json:"mailScans,omitempty"`
 	// Rules: автодействия по правилам (rules.go, п.11 плана).
 	Rules []*Rule `json:"rules,omitempty"`
+	// AIMap: рекомендации ИИ по ошибкам (aipanel.go, расширение Chrome) —
+	// ref (id тревоги или «script:<путь>») → ответ, показывается в ошибке.
+	AIMap map[string]string `json:"aiAnswers,omitempty"`
 }
 
 const dataVersion = 2

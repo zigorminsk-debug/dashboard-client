@@ -338,6 +338,7 @@ var allowedCommands = map[string]string{
 	"wu-install":       "Установка обновлений Windows",
 	"wu-cancel":        "Отмена установки обновлений Windows",
 	"sw-scan":          "Опись установленных программ",
+	"script-get":       "Чтение скрипта задания (анализ ИИ)",
 	"msg":              "Сообщение пользователям на экран",
 	"rdp-on":           "Включить удалённый рабочий стол (RDP)",
 	"rdp-nla-on":       "Включить проверку NLA в RDP",
@@ -507,6 +508,9 @@ func (a *App) storeResultsLocked(rec *AgentRec, results []report.CommandResult) 
 	for _, res := range results {
 		r := res
 		a.commandStatusLocked(rec.ID, r.ID, "done", &r)
+		if r.Action == "script-get" {
+			a.aiScriptDoneLocked(r.ID, r.Output, r.OK)
+		}
 		state := "выполнена"
 		if !r.OK {
 			state = "ОШИБКА"
