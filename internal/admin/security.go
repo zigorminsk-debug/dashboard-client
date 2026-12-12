@@ -65,6 +65,11 @@ type SecState struct {
 	Access   map[string]*AccessSeen `json:"access,omitempty"`
 	Shares   []report.SecShare      `json:"shares,omitempty"`
 	SharesAt time.Time              `json:"sharesAt,omitempty"`
+	// Tasks/TasksAt (1.0.132): инвентарь заданий планировщика (Windows —
+	// Get-ScheduledTask, Linux — cron/systemd); diff даёт тревоги о новых и
+	// изменённых заданиях (persistence шифровальщика).
+	Tasks   []report.SecTask `json:"tasks,omitempty"`
+	TasksAt time.Time        `json:"tasksAt,omitempty"`
 }
 
 // ScriptSeen: one script of the «Скрипты» list (kind=script findings).
@@ -541,6 +546,10 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 
 	// user activity control (1.0.129): отказы в доступе и общие папки
 	a.analyzeUserActLocked(st, r, now)
+
+	// scheduled tasks (1.0.132): инвентарь заданий планировщика — diff,
+	// тревоги о новых/изменённых заданиях и заметки журнала
+	a.analyzeTasksLocked(st, r, prefix, raise, now)
 
 	// 6. signs of malware found by the agent's rules (threats.go)
 	if !s.SecThreatOff {

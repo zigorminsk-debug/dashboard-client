@@ -503,7 +503,7 @@ views.dash = {
     if (typeof bindAway === 'function') bindAway('#live');
     masonry();
     $$('#live .ccard').forEach(el => el.onclick = e => {
-      if (e.target.closest('a,button,[data-copy]')) return;
+      if (e.target.closest('a,button,[data-copy]') || getSelection().toString()) return;
       const go = e.target.closest('[data-go]'); // a problem row opens the host / server itself
       location.hash = go ? go.dataset.go : '#/client/' + el.dataset.id;
     });
@@ -810,7 +810,7 @@ views.client = {
       if (el && rdBefore[i] && el.value !== rdVal[i]) el.value = rdVal[i];
     });
     const ca = $('#cl-alerts'); // the problems come first, above the contacts and the notes (1.0.43)
-    if (ca) { setHTML(ca, al.slice().sort(alSort).map(x => alertHTML(x)).join('')); bindAlerts('#cl-alerts'); }
+    if (ca) { setHTML(ca, alertsHTML(al.slice().sort(alSort))); bindAlerts('#cl-alerts'); }
     $$('#cl-live [data-relay-on]').forEach(b => b.onclick = () => act(() => api('POST', `agents/${b.dataset.relayOn}/relay`, { port: RELAY_PORT }), 'Агент станет главным со следующим отчётом (около минуты)').then(() => poll()));
     if (this.tab === 'lan') this.loadLan(c);
     $$('#cl-live [data-host]').forEach(b => b.onclick = () => hostInfo(hosts.find(h => h.id === b.dataset.host)));
@@ -1178,7 +1178,7 @@ function hostInfo(h) {
   const hal = (S.st?.alerts || []).filter(a => a.active && a.hostId === h.id).sort(alSort);
   const hcl = (S.st?.clients || []).find(c => (c.hosts || []).some(x => x.id === h.id));
   modal(`<h2>${kindIcon(h.kind)} ${esc(h.name)}</h2>
-  ${hal.length ? `<div class="hi-alerts">${hal.map(a => alertHTML(a)).join('')}</div>` : ''}
+  ${hal.length ? `<div class="hi-alerts">${alertsHTML(hal)}</div>` : ''}
   <div class="row hi-top"><span id="hi-qa">${quickActions(h)}</span>${hcl && !hcl.paused && canMute() ? `<button class="btn sm" id="hi-pause" title="Обслуживание клиента «${esc(hcl.name)}» на 1 час: проверки и уведомления приостановлены">⏸ Обслуживание 1 ч</button>` : ''}</div>
   <div class="kv">
     ${kv('Тип', (KINDS[h.kind] || KINDS.other)[1])}${kv('Модель', h.model)}${kv('Подключение', CONN[h.conn] + (isVpnConn(h) ? ': ' + vpnTitle(h.vpn) : h.conn === 'agent' ? ' — ' + (h.agent || 'любой агент клиента') : ''))}
@@ -1659,6 +1659,31 @@ function callAgent(a) {
   if (!hit && own.length === 1) hit = own[0];
   return hit || null;
 }
+// groupAlerts (1.0.132): одинаковые уведомления (заголовок+текст+активность) —
+// одна строка: самое свежее (по since) + счётчик повторений; остальные — в .al-dups.
+// Снимает «стену» одинаковых портянок: раньше каждое повторение рисовалось строкой.
+function groupAlerts(list) {
+  const m = new Map(), out = [];
+  (list || []).forEach(a => {
+    const k = JSON.stringify([a.title || '', a.message || '', !!a.active]);
+    const g = m.get(k);
+    if (!g) { const x = { main: a, rest: [] }; m.set(k, x); out.push(x); }
+    else if (!a.since || !g.main.since || a.since > g.main.since) { g.rest.push(g.main); g.main = a; }
+    else g.rest.push(a);
+  });
+  out.forEach(g => g.rest.sort((x, y) => String(y.since || '').localeCompare(String(x.since || ''))));
+  return out;
+}
+// alertsHTML: обёртка alertHTML — свёрнутые одинаковые (1.0.132). opt — объект
+// или функция от главного уведомления (для «Тревог»: свои чекбоксы у каждого).
+function alertsHTML(list, opt) {
+  return groupAlerts(list).map(g => {
+    const o = typeof opt === 'function' ? opt(g.main) : Object.assign({}, opt || {});
+    o.dup = g.rest.length + 1;
+    const dups = g.rest.length ? `<div class="al-dups" hidden>${g.rest.map(a => `<div class="small al-dup">${fmtTime(a.since)} · ${esc(a.title || '')}${a.acked ? ' <span class="badge">подтверждено</span>' : ''}${a.active && a.id ? ` <button class="btn sm" data-ack="${esc(a.id)}" title="Подтвердить это повторение">✓</button>` : ''}</div>`).join('')}</div>` : '';
+    return `<div class="al-grp">${alertHTML(g.main, o)}${dups}</div>`;
+  }).join('');
+}
 function alertHTML(a, opt) {
   opt = opt && typeof opt === 'object' ? opt : {};
   const tg = alertTarget(a);
@@ -1682,7 +1707,7 @@ function alertHTML(a, opt) {
   return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}${isCall ? ' call' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''} data-al="${esc(a.id)}">
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
     <div>${alIcon(a)}</div>
-    <div class="grow"><div class="t">${esc(a.title)}</div><div class="small">${esc(a.message)}</div>
+    <div class="grow"><div class="t">${esc(a.title)}${opt.dup > 1 ? `<span class="badge info al-dup-n" title="Одинаковых уведомлений: ${opt.dup} — показано самое свежее. Щёлкните, чтобы увидеть остальные">×${opt.dup}</span>` : ''}</div><div class="small al-msg${(a.message || '').length > 160 ? ' clamped' : ''}"${(a.message || '').length > 160 ? ' title="Щёлкните — показать полностью"' : ''}>${esc(a.message)}${(a.message || '').length > 160 ? ' <span class="al-x">▾</span>' : ''}</div>
       ${isCall && a.callPhone ? `<div class="small">📞 <a href="tel:${esc(a.callPhone.replace(/[^+\\d]/g, ''))}" title="Позвонить пользователю">${esc(a.callPhone)}</a> <span class="copy" data-copy="${esc(a.callPhone)}" title="Копировать телефон">копировать</span>${rdId ? ` <a href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID клиента; если программа не откроется — ID скопируется">🔗 RustDesk ${esc(rdId)}</a>` : ''}</div>` : ''}
       <div class="small muted">с ${fmtTime(a.since)}${a.active ? ' · ' + dur((Date.now() - new Date(a.since)) / 1000) : a.resolvedAt ? ' по ' + fmtTime(a.resolvedAt) : ''}${sn ? ' · <span class="badge work">⏰ отложено до ' + fmtTime(a.snoozeUntil) + '</span>' : a.acked && a.active && !a.takenBy ? ' · подтверждено' : ''}${a.silent ? ' · 🌙 тихие часы' : ''} ${cl ? '· ' + cl : ''}</div>
       ${a.takenBy ? `<div class="small"><span class="badge taken" title="${a.takenAt ? 'с ' + fmtTime(a.takenAt) : ''}">🛠 в работе: ${esc(a.takenBy)}</span></div>` : ''}
@@ -2158,7 +2183,7 @@ views.agent = {
       ${a.source !== 'zabbix' && !a.checksSet ? `<div class="alert info"><div>⚙</div><div><div class="t">${Date.now() - new Date(a.firstSeen) < 72 * 3600e3 ? 'Новый сервер: выберите, что мониторить' : 'Выберите, что мониторить на этом сервере'}</div><div class="small">Отметьте галочками группы проверок (диски, службы, журнал, резервные копии, безопасность…) и службы этого сервера, за которыми нужно следить. Шумные службы (например, падающая каждые несколько секунд) можно снять одним щелчком. <button class="btn sm primary" id="ag-watch2" style="margin-left:6px">Выбрать</button></div></div></div>` : ''}
       ${a.dupAt && Date.now() - new Date(a.dupAt) < 3600e3 ? `<div class="alert warning"><div>⚠</div><div><div class="t">Под этим именем отчёты присылают два разных компьютера</div><div class="small">${esc(a.dupInfo || '')}. Обычно это серверы с одинаковым именем у разных клиентов или копия виртуальной машины вместе с агентом. ${a.machineId ? 'Компьютеру, подключившемуся позже, выдан новый идентификатор — он появится в списке отдельной строкой.' : 'Обновите агенты до 1.0.18 (кнопка «⬆ Обновить все агенты» на странице «Агенты»): у каждого компьютера будет свой идентификатор по UUID материнской платы. До обновления второй компьютер показывается отдельной строкой по адресу.'}</div></div></div>` : ''}
       ${d.vmHost ? `<div class="card small" style="padding:8px 12px;margin-bottom:12px">🧱 Работает на <a href="#/agent/${esc(d.vmHost.agentId)}"><b>${esc(d.vmHost.name)}</b></a> (виртуальная машина «${esc(d.vmHost.vm)}») · ${hwB(d.vmHost.state || 'unknown', d.vmHost.text)}</div>` : ''}
-      ${(d.alerts || []).map(alertHTML).join('')}
+      ${alertsHTML(d.alerts || [])}
       <div class="tiles">
         <div class="tile ${r.cpu > 90 ? 'err' : ''}"><b>${pct(r.cpu)}</b><span>ЦП (макс. ${pct(r.cpuMax)}), ядер: ${r.cores || '—'}</span>${lineChart(a.cpuHistory, 300, 36)}</div>
         <div class="tile ${r.memPct > 92 ? 'err' : ''}"><b>${pct(r.memPct)}</b><span>ОЗУ: свободно ${gb(r.memFree || 0)} из ${gb(r.memTotal || 0)}</span>${lineChart(a.memHistory, 300, 36, 'var(--info)')}</div>
@@ -2280,20 +2305,20 @@ views.alerts = {
     const active = base.filter(AL_TEST[this.f] || AL_TEST.all).sort(ord);
     const ids = new Set(active.map(a => a.id));
     [...this.sel].forEach(id => { if (!ids.has(id)) this.sel.delete(id); });
-    const one = a => alertHTML(a, { full: true, sel: true, checked: this.sel.has(a.id) });
+    const oneOpt = a => ({ full: true, sel: true, checked: this.sel.has(a.id) }); // opt для alertsHTML (1.0.132)
     let body;
     if (this.group && active.length) {
       const groups = {};
       active.forEach(a => (groups[a.clientId || ''] = groups[a.clientId || ''] || []).push(a));
       body = Object.entries(groups).sort((x, y) => Math.min(...x[1].map(alRank)) - Math.min(...y[1].map(alRank)) || (cname(x[0]) || '\uffff').localeCompare(cname(y[0]) || '\uffff', 'ru'))
         .map(([cid, list]) => { const cv = (S.st?.clients || []).find(c => c.id === cid);
-          return `<div class="al-group"><h3>${cv ? `<a href="#/client/${esc(cid)}">${esc(cv.name)}</a>` : 'Без клиента'} <span class="muted small">${list.length}</span>${cv && cv.phone ? ` <a class="small" href="tel:${esc(cv.phone.replace(/[^+\d]/g, ''))}">📞 ${esc(cv.phone)}</a>` : ''}</h3>${list.map(one).join('')}</div>`; }).join('');
-    } else body = active.map(one).join('');
+          return `<div class="al-group"><h3>${cv ? `<a href="#/client/${esc(cid)}">${esc(cv.name)}</a>` : 'Без клиента'} <span class="muted small">${list.length}</span>${cv && cv.phone ? ` <a class="small" href="tel:${esc(cv.phone.replace(/[^+\d]/g, ''))}">📞 ${esc(cv.phone)}</a>` : ''}</h3>${alertsHTML(list, oneOpt)}</div>`; }).join('');
+    } else body = alertsHTML(active, oneOpt);
     const resolved = al.filter(a => !a.active && !isCallA(a) && this.match(a)).slice(0, 40);
     setHTML($('#live'), `<div class="row" style="margin:4px 0 6px"><h3 class="grow" style="margin:0">Активные (${active.length}${active.length !== base.length ? ' из ' + base.length : ''})</h3>
         ${active.length ? `<label class="chk small"><input type="checkbox" id="al-all" ${active.length && active.every(a => this.sel.has(a.id)) ? 'checked' : ''}> отметить все показанные</label>` : ''}</div>
       ${body || `<div class="card muted">${base.length ? 'Под этот фильтр ничего не подходит' : 'Всё работает ✅'}</div>`}
-      <h3>Недавно устранённые</h3>${resolved.map(a => alertHTML(a)).join('') || '<div class="muted">—</div>'}`);
+      <h3>Недавно устранённые</h3>${alertsHTML(resolved) || '<div class="muted">—</div>'}`);
     bindAlerts('#live');
     $$('#live [data-sel]').forEach(c => c.onchange = () => { c.checked ? this.sel.add(c.dataset.sel) : this.sel.delete(c.dataset.sel); this.bulk(); });
     const all = $('#al-all'); if (all) all.onchange = () => { active.forEach(a => all.checked ? this.sel.add(a.id) : this.sel.delete(a.id)); this.refresh(); };
@@ -2351,7 +2376,7 @@ views.helpme = {
       .map(([cid, g]) => {
         const c = cv(cid);
         const items = g.sort((x, y) => (Number(y.active) - Number(x.active)) || (new Date(y.since) - new Date(x.since)));
-        return `<div class="al-group"><h3>${c ? `<a href="#/client/${esc(cid)}">${esc(c.name)}</a>` : 'Без клиента'} <span class="muted small">${g.length}</span>${c && c.phone ? ` <a class="small" href="tel:${esc(c.phone.replace(/[^+\\d]/g, ''))}">📞 ${esc(c.phone)}</a>` : ''}</h3>${items.map(a => alertHTML(a)).join('')}</div>`;
+        return `<div class="al-group"><h3>${c ? `<a href="#/client/${esc(cid)}">${esc(c.name)}</a>` : 'Без клиента'} <span class="muted small">${g.length}</span>${c && c.phone ? ` <a class="small" href="tel:${esc(c.phone.replace(/[^+\\d]/g, ''))}">📞 ${esc(c.phone)}</a>` : ''}</h3>${alertsHTML(items)}</div>`;
       }).join('');
     setHTML($('#live'), `${body || '<div class="card muted">Заявок нет ✅ — пользователи ничего не прислали.</div>'}
       <p class="small muted">Заявки приходят с ярлыка «Позвать администратора» на компьютерах пользователей: сообщение, снимок экрана и телефон (обязателен, приводится к международному формату). Новая заявка — свой звуковой сигнал «динь-дон» и счётчик в меню; в общий список «Тревоги» заявки не попадают. Проверить сигнал: Настройки → «Уведомления и звук» → «▶ Заявка».</p>`);
@@ -3044,7 +3069,7 @@ function hwAgentPage(d, cl, sm) {
       <button class="btn sm" id="ag-watch" title="Отключить группы тревог для этого сервера">⚙ Что мониторить${cats.length ? ` <span class="badge">${cats.length} откл.</span>` : ''}</button></div>
     ${a.pollErr ? `<div class="alert warning"><div>⚠</div><div><div class="t">Последний опрос не удался</div><div class="small">${esc(a.pollErr)}${/сертификат/.test(a.pollErr) ? ' <button class="btn sm" id="hw-resetpin" style="margin-left:6px">Сбросить сертификат</button>' : ''}</div></div></div>` : ''}
     ${(x.notes || []).map(n => `<div class="alert warning"><div>ℹ</div><div class="small">${esc(n)}</div></div>`).join('')}
-    ${(d.alerts || []).map(alertHTML).join('')}
+    ${alertsHTML(d.alerts || [])}
     <div class="tiles">
       <div class="tile ${HWB[sm.hwState] === 'err' ? 'err' : ''}"><b>${esc((sm.hwText || 'RAID: нет данных').replace(/^RAID: /, ''))}</b><span>состояние RAID</span></div>
       <div class="tile"><b>${vols.length}${bad(vols) ? ` <small class="errc" style="font-size:15px">· проблем ${bad(vols)}</small>` : ''}</b><span>логических дисков (массивов)</span></div>
@@ -4588,6 +4613,27 @@ document.addEventListener('mousedown', e => { if (e.button === 1 && navIcon(e)) 
 document.addEventListener('auxclick', e => { if (e.button === 1 && navIcon(e)) e.preventDefault(); });
 document.addEventListener('contextmenu', e => { if (navIcon(e)) e.preventDefault(); });
 
+// 1.0.132: свёртка уведомлений — одна строка текста (клик разворачивает) и
+// счётчик одинаковых ×N (показывает остальные повторения). Capture-фаза +
+// stopPropagation: клик не должен уходить в data-go-навигацию уведомления.
+document.addEventListener('click', e => {
+  const m = e.target.closest && e.target.closest('.al-msg.clamped');
+  if (!m) return;
+  const sl = window.getSelection ? window.getSelection() : null;
+  if (sl && !sl.isCollapsed) return; // идёт выделение текста — не мешаем
+  e.stopPropagation();
+  m.classList.toggle('open');
+  const x = m.querySelector('.al-x');
+  if (x) x.textContent = m.classList.contains('open') ? '▴' : '▾';
+}, true);
+document.addEventListener('click', e => {
+  const n = e.target.closest && e.target.closest('.al-dup-n');
+  if (!n) return;
+  e.stopPropagation();
+  const box = n.closest('.al-grp') && n.closest('.al-grp').querySelector('.al-dups');
+  if (box) box.hidden = !box.hidden;
+}, true);
+
 // Responsive tables: every table is wrapped into a box that does not overflow the card
 // (overflow-x: clip — auto делал бы .tw скролл-контейнером и ломал sticky-шапки).
 // A table that does not fit first gets a compact style; if it still does not fit, its rows
@@ -4781,7 +4827,10 @@ async function poll() {
     // «не вставлялись», а «Сохранить» уходил с пустыми полями.
     const ae = document.activeElement;
     const typing = !!ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable);
-    if (!S.editing && !typing && S.view && views[S.view].refresh && S.view !== 'events' && S.view !== 'incidents' && $('#modal').classList.contains('hidden')) {
+    // Не перерисовываем, пока выделен текст (1.0.132): раньше live-refresh
+    // затирал выделение каждые 3 с — копировать из интерфейса было нельзя.
+    const sl = window.getSelection ? window.getSelection() : null;
+    if (!S.editing && !typing && !(sl && String(sl)) && S.view && views[S.view].refresh && S.view !== 'events' && S.view !== 'incidents' && $('#modal').classList.contains('hidden')) {
       const g = S.gen;
       await refreshKeep(views[S.view]);
       if (g !== S.gen) return;

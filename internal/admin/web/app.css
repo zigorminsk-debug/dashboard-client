@@ -143,6 +143,16 @@ tr.clickable { cursor: pointer; } tr.clickable:hover td { background: var(--card
 .alert.acked { opacity: .65; }
 .alert.resolved { border-left-color: var(--ok); opacity: .7; }
 .alert .t { font-weight: 600; }
+/* 1.0.132: свёрнутые уведомления — одна строка текста + счётчик одинаковых ×N */
+.al-grp { margin-bottom: 8px; }
+.al-grp > .alert { margin-bottom: 0; }
+.al-msg.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; cursor: pointer; }
+.al-msg.clamped.open { display: block; }
+.al-msg .al-x { display: inline-block; font-size: 10px; transition: transform .15s; }
+.al-msg.open .al-x { transform: rotate(180deg); }
+.al-dups { margin: 2px 0 6px; padding: 4px 0 4px 34px; border-left: 2px solid rgba(128,148,178,.35); }
+.al-dup { margin: 2px 0; }
+.al-dup-n { cursor: pointer; margin-left: 6px; }
 .banner { background: var(--err); color: #fff; padding: 9px 22px; display: flex; gap: 12px; align-items: center; font-weight: 600; }
 .banner .btn { background: rgba(255,255,255,.15); border-color: rgba(255,255,255,.4); color: #fff; }
 .banner.fo { background: #b4232f; font-weight: 500; }

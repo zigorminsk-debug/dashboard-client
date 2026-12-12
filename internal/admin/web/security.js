@@ -30,7 +30,7 @@ const SEC_AUDIT_CMDS = [
   'wevtutil sl Security /ms:268435456',
 ];
 // active alerts of the security and threats groups of the agents (watchsel.go)
-const SEC_ALERT_RE = /^agent:[^:]+:(brute|ransom)$|^agent:[^:]+:(breach|newuser|newadmin|canary|logclear|lockouts|shadows|avthreat|threat|anomaly):/;
+const SEC_ALERT_RE = /^agent:[^:]+:(brute|ransom)$|^agent:[^:]+:(breach|newuser|newadmin|canary|logclear|lockouts|shadows|avthreat|threat|anomaly|task|taskchg):/;
 const secAlerts = st => (st?.alerts || []).filter(a => a.active && SEC_ALERT_RE.test(a.key || ''));
 // audit state of a server: '' unknown, 'ok', 'off'
 function secProcState(x) {
@@ -46,11 +46,12 @@ function uaGroups(d) {
   const m = new Map();
   const put = (arr, key) => (arr || []).forEach(x => {
     const id = x.clientId || '';
-    if (!m.has(id)) m.set(id, { id, name: names[id] || x.client || (id || 'Без клиента'), denies: [], shares: [] });
+    if (!m.has(id)) m.set(id, { id, name: names[id] || x.client || (id || 'Без клиента'), denies: [], shares: [], tasks: [] });
     m.get(id)[key].push(x);
   });
   put(d.denies, 'denies');
   put(d.shares, 'shares');
+  put(d.tasks, 'tasks');
   return [...m.values()].sort((a, b) => a.name.localeCompare(b.name, 'ru'));
 }
 const uaPlural = n => {
@@ -73,10 +74,22 @@ function uaSharesTable(sh) {
     sh.slice(0, 30).map(x => `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td><b>${esc(x.name)}</b></td><td class="mono" style="word-break:break-all">${esc(x.path)}</td><td>${(x.users || []).length ? x.users.map(u => `<span class="badge ${u.deny ? 'err' : 'info'}" title="${esc(u.right || '')}">${esc(u.user)}${u.deny ? ' ✗' : ''}</span>`).join(' ') : '<span class="muted">нет пользователей</span>'}</td></tr>`).join('') +
     `</table>${sh.length > 30 ? `<div class="muted small">… и ещё ${sh.length - 30}</div>` : ''}`;
 }
+// uaTasksTable (1.0.132): задания планировщика (Windows-задачи и cron/systemd)
+// — инвентарь сервера: что, кто и когда запускается по расписанию.
+function uaTasksTable(tk) {
+  if (!tk.length) return '<div class="small muted">Задания планировщика ещё не инвентаризированы — снимок собирается раз в 5 минут.</div>';
+  return `<h3>Задания планировщика (${tk.length})</h3><table class="small"><tr><th>Сервер</th><th>Задание</th><th>Действие</th><th>Кто запускает</th><th>Последний запуск</th></tr>` +
+    tk.slice(0, 30).map(x => {
+      let last = x.last ? fmtTime(x.last) : '<span class="muted">не запускалось</span>';
+      if (x.result && x.result !== '0') last += ' <span class="badge err" title="код возврата задания">!</span>';
+      return `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td class="mono" style="word-break:break-all" title="${esc(x.path)}">${esc(x.path)}</td><td class="mono" style="word-break:break-all" title="${esc(x.args || '')}">${esc((x.exec || '') + (x.args ? ' ' + x.args : ''))}</td><td>${esc(x.user || '—')}</td><td>${last}</td></tr>`;
+    }).join('') +
+    `</table>${tk.length > 30 ? `<div class="muted small">… и ещё ${tk.length - 30}</div>` : ''}`;
+}
 // uaGroupHTML: свёрнутая группа клиента; по имени клиента — новая вкладка
 // со всеми его шарами и отчётом (data-uac-open, обработчик ниже).
 function uaGroupHTML(g) {
-  const total = g.denies.length + g.shares.length;
+  const total = g.denies.length + g.shares.length + g.tasks.length;
   const open = g.id
     ? `<a href="#/security/clients/${encodeURIComponent(g.id)}" data-uac-open="${esc(g.id)}"><b>${esc(g.name)}</b></a>`
     : `<b>${esc(g.name)}</b>`;
@@ -84,7 +97,7 @@ function uaGroupHTML(g) {
   h += g.id
     ? `<div class="row" style="margin:8px 0 4px"><a class="btn sm" data-uac-open="${esc(g.id)}">↗ Шары и отчёт клиента — в новой вкладке</a><span class="small muted">внутри группы — списки этого клиента</span></div>`
     : `<div class="small muted" style="margin:8px 0">События без привязки к клиенту.</div>`;
-  h += uaSharesTable(g.shares) + uaDeniesTable(g.denies);
+  h += uaSharesTable(g.shares) + uaTasksTable(g.tasks) + uaDeniesTable(g.denies);
   return h + '</details>';
 }
 // data-uac-open: новая вкладка браузера; если popup заблокирован — страница
@@ -167,7 +180,7 @@ views.security = {
   alerts() {
     const el = $('#sec-alerts'); if (!el) return;
     const al = secAlerts(S.st);
-    el.innerHTML = al.length ? `<div class="card section"><h2>Тревоги безопасности (${al.length})</h2>${al.slice(0, 20).map(a => `<div class="small" style="margin:4px 0"><span class="sev ${a.severity === 'critical' ? 'critical' : 'warning'}">${a.severity === 'critical' ? 'КРИТ.' : 'ВАЖНО'}</span> ${a.agentId ? `<a href="#/agent/${esc(a.agentId)}"><b>${esc(a.title)}</b></a>` : `<b>${esc(a.title)}</b>`} <span class="muted">${fmtTime(a.since)}</span>${a.message ? `<div class="muted">${esc(a.message)}</div>` : ''}</div>`).join('')}${al.length > 20 ? `<div class="small muted">… и ещё ${al.length - 20} — на странице «Тревоги»</div>` : ''}</div>` : '';
+    el.innerHTML = al.length ? `<div class="card section"><h2>Тревоги безопасности (${al.length})</h2>${al.slice(0, 20).map(a => `<div class="small" style="margin:4px 0"><span class="sev ${a.severity === 'critical' ? 'critical' : 'warning'}">${a.severity === 'critical' ? 'КРИТ.' : 'ВАЖНО'}</span> ${a.agentId ? `<a href="#/agent/${esc(a.agentId)}"><b>${esc(a.title)}</b></a>` : `<b>${esc(a.title)}</b>`} <span class="muted">${fmtTime(a.since)}</span>${a.message ? `<div class="muted al-msg${a.message.length > 160 ? ' clamped' : ''}">${esc(a.message)}${a.message.length > 160 ? ' <span class="al-x">▾</span>' : ''}</div>` : ''}</div>`).join('')}${al.length > 20 ? `<div class="small muted">… и ещё ${al.length - 20} — на странице «Тревоги»</div>` : ''}</div>` : '';
   },
   // the security settings live on this page (the «Безопасность» section of Settings before 1.0.35)
   async form() {
@@ -291,7 +304,7 @@ views.security = {
     const groups = uaGroups(d);
     h += groups.length
       ? groups.map(uaGroupHTML).join('')
-      : '<div class="small muted">Событий за 30 дней нет: агенты не присылали отказов и не инвентаризировали общие папки.</div>';
+      : '<div class="small muted">Событий за 30 дней нет: агенты не присылали отказов, общие папки и задания планировщика не инвентаризированы.</div>';
     // setHTML: открытые группы клиентов не закрываются при перерисовке опросом
     setHTML(el, h);
   },
@@ -332,7 +345,7 @@ views.uacr = {
     }
     setView(`<div class="toolbar"><h1>📁 ${esc(c.name)} — шары и отчёт</h1><span class="grow"></span>
       <a class="btn" href="#/security/clients">← Клиенты</a><a class="btn" href="#/security">🛡 Безопасность</a></div>
-      <div class="row" style="margin-bottom:10px"><button class="btn primary" id="uacr-rep" title="Интерактивный HTML-отчёт только по этому клиенту, скачивается файлом">📄 HTML-отчёт по клиенту</button><span class="small muted">все шары клиента — ниже</span></div>
+      <div class="row" style="margin-bottom:10px"><button class="btn primary" id="uacr-rep" title="Интерактивный HTML-отчёт только по этому клиенту, скачивается файлом">📄 HTML-отчёт по клиенту</button><span class="small muted">шары, задания планировщика и отказы клиента — ниже</span></div>
       <div class="card section" id="uacr-card"><div id="uacr" class="muted small">Загрузка…</div></div>`);
     $('#uacr-rep').onclick = () => { location.href = '/api/security/users/report?client=' + encodeURIComponent(cid); };
     await this.refresh();
@@ -346,6 +359,7 @@ views.uacr = {
     const el2 = $('#uacr'); if (!el2) return;
     const dn = (d.denies || []).filter(x => x.clientId === cid);
     const sh = (d.shares || []).filter(x => x.clientId === cid);
+    const tk = (d.tasks || []).filter(x => x.clientId === cid);
     let h = '';
     if (c && (d.auditOff || []).some(s => s.startsWith(c.name + ' · '))) {
       const off = d.auditOff.filter(s => s.startsWith(c.name + ' · '));
@@ -353,6 +367,7 @@ views.uacr = {
     }
     h += `<h3 style="margin-top:0">Все сетевые диски клиента (${sh.length})</h3>`;
     h += sh.length ? uaSharesTable(sh).replace(/^<h3>[^<]*<\/h3>/, '') : '<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент NetMonitor на Windows-сервере.</div>';
+    h += uaTasksTable(tk);
     h += uaDeniesTable(dn);
     setHTML(el2, h);
   },

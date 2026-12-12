@@ -144,6 +144,105 @@ func shareUsersText(s report.SecShare) string {
 	return "доступ: " + strings.Join(parts, ", ")
 }
 
+// analyzeTasksLocked (1.0.132): инвентарь заданий планировщика. Первый снимок —
+// база, без тревог (как с общими папками). Дальше diff: новое задание —
+// классический persistence шифровальщика → тревога; изменённое действие →
+// тревога; удаление → заметка в журнале. Ключ тревоги — путь задания.
+func (a *App) analyzeTasksLocked(st *SecState, r *report.SecReport, prefix string, raise func(key, sev, t, msg string, oneShot bool), now time.Time) {
+	if r.TasksAt.IsZero() || r.TasksAt.Equal(st.TasksAt) {
+		return
+	}
+	if !st.TasksAt.IsZero() {
+		om := map[string]report.SecTask{}
+		for _, t := range st.Tasks {
+			om[strings.ToLower(t.Path)] = t
+		}
+		cm := map[string]report.SecTask{}
+		for _, t := range r.Tasks {
+			cm[strings.ToLower(t.Path)] = t
+		}
+		var notes []string
+		add := func(text string) {
+			if len(notes) < 8 {
+				notes = append(notes, text)
+			}
+		}
+		for k, t := range cm {
+			o, ok := om[k]
+			if !ok {
+				add("Появилось задание планировщика «" + t.Path + "»: " + taskText(t))
+				sev := "warning"
+				if taskSuspicious(t) {
+					sev = "critical"
+				}
+				raise(prefix+"task:"+strings.ToLower(t.Path), sev, "новое задание планировщика: "+t.Path, taskMsg(t, sev), true)
+				continue
+			}
+			if taskKey(o) != taskKey(t) {
+				add("Изменено задание планировщика «" + t.Path + "»: " + taskText(t))
+				sev := "warning"
+				if taskSuspicious(t) {
+					sev = "critical"
+				}
+				raise(prefix+"taskchg:"+strings.ToLower(t.Path), sev, "изменено задание планировщика: "+t.Path, taskMsg(t, sev), true)
+			}
+		}
+		for k, o := range om {
+			if _, ok := cm[k]; !ok {
+				add("Удалено задание планировщика «" + o.Path + "»: " + taskText(o))
+			}
+		}
+		sort.Strings(notes)
+		for _, n := range notes {
+			st.note(now, "info", "task", n)
+		}
+	}
+	st.Tasks = append([]report.SecTask(nil), r.Tasks...)
+	st.TasksAt = r.TasksAt
+}
+
+// taskKey: что считать «действием задания» при сравнении снимков.
+func taskKey(t report.SecTask) string {
+	return strings.ToLower(strings.TrimSpace(t.Exec + "|" + t.Args + "|" + t.Dir + "|" + t.User))
+}
+
+func taskText(t report.SecTask) string {
+	var parts []string
+	if act := strings.TrimSpace(t.Exec + " " + t.Args); act != "" {
+		parts = append(parts, act)
+	}
+	if t.User != "" {
+		parts = append(parts, "запускает "+t.User)
+	}
+	if t.Src == "cron" || t.Src == "systemd" {
+		parts = append(parts, t.Src)
+	}
+	if len(parts) == 0 {
+		return "действие не указано"
+	}
+	return strings.Join(parts, "; ")
+}
+
+// taskSuspicious: сильные признаки вредоносного действия (обход, скрытый
+// запуск, скачивание) — новое/изменённое задание с такой командой = critical.
+func taskSuspicious(t report.SecTask) bool {
+	s := strings.ToLower(t.Exec + " " + t.Args + " " + t.Dir)
+	for _, bad := range []string{"-encodedcommand", "-enc ", "mshta", "bitsadmin", "certutil -urlcache", "frombase64string", "-w hidden", "-windowstyle hidden"} {
+		if strings.Contains(s, bad) {
+			return true
+		}
+	}
+	return false
+}
+
+func taskMsg(t report.SecTask, sev string) string {
+	msg := "Задание «" + t.Path + "»: " + taskText(t) + ". "
+	if sev == "critical" {
+		return msg + "Команда похожа на вредоносную (скрытый или обходной запуск). Если задание создавали не вы — проверьте его немедленно, удалите (taskschd.msc) и выясните, откуда оно."
+	}
+	return msg + "Если задание создавали не вы — это способ закрепить доступ (persistence): проверьте действие и создателя, лишнее удалите (taskschd.msc)."
+}
+
 // --- views for the card and the report ---------------------------------
 
 type denyView struct {
@@ -169,10 +268,21 @@ type shareView struct {
 	At       time.Time             `json:"at"`
 }
 
+// taskView (1.0.132): одно задание планировщика для карточки и отчёта.
+type taskView struct {
+	Client   string `json:"client"`
+	ClientID string `json:"clientId"`
+	Agent    string `json:"agent"`
+	Host     string `json:"host"`
+	report.SecTask
+	At time.Time `json:"at"`
+}
+
 type userActData struct {
 	At       time.Time   `json:"at"`
 	Denies   []denyView  `json:"denies"`
 	Shares   []shareView `json:"shares"`
+	Tasks    []taskView  `json:"tasks"`
 	AuditOff []string    `json:"auditOff,omitempty"` // hosts without the object-access audit
 }
 
@@ -203,6 +313,14 @@ func (a *App) userActLocked(clientID string) userActData {
 				d.AuditOff = append(d.AuditOff, cn+" · "+rec.Hostname)
 			}
 		}
+		if !rec.Sec.TasksAt.IsZero() {
+			for _, t := range rec.Sec.Tasks {
+				d.Tasks = append(d.Tasks, taskView{
+					Client: cn, ClientID: rec.ClientID, Agent: rec.ID, Host: rec.Hostname,
+					SecTask: t, At: rec.Sec.TasksAt,
+				})
+			}
+		}
 	}
 	sort.Slice(d.Denies, func(i, j int) bool {
 		if d.Denies[i].Count != d.Denies[j].Count {
@@ -218,6 +336,15 @@ func (a *App) userActLocked(clientID string) userActData {
 			return d.Shares[i].Host < d.Shares[j].Host
 		}
 		return d.Shares[i].Name < d.Shares[j].Name
+	})
+	sort.Slice(d.Tasks, func(i, j int) bool {
+		if d.Tasks[i].Client != d.Tasks[j].Client {
+			return d.Tasks[i].Client < d.Tasks[j].Client
+		}
+		if d.Tasks[i].Host != d.Tasks[j].Host {
+			return d.Tasks[i].Host < d.Tasks[j].Host
+		}
+		return d.Tasks[i].Path < d.Tasks[j].Path
 	})
 	return d
 }
@@ -288,8 +415,9 @@ tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,Menlo,Consolas,m
 	// summary
 	fmt.Fprintf(&b, `<div class="sum"><div class="card"><b>%d</b><span>объектов с отказами в доступе</span></div>
 <div class="card"><b>%d</b><span>общих папок в инвентаре</span></div>
+<div class="card"><b>%d</b><span>заданий планировщика</span></div>
 <div class="card"><b>%d</b><span>серверов с данными</span></div></div>`,
-		len(d.Denies), len(d.Shares), len(d.Shares)+len(d.Denies))
+		len(d.Denies), len(d.Shares), len(d.Tasks), len(d.Shares)+len(d.Denies))
 	if len(d.AuditOff) > 0 {
 		fmt.Fprintf(&b, `<div class="warn">⚠ На этих серверах аудит доступа к файлам, похоже, выключен — отказы в доступе не записываются: %s.<br>
 Включите: редактирование групповой политики → Конфигурация компьютера → Конфигурация Windows → Безопасность Windows → Локальные политики → Параметры аудита → Аудит доступа к файлам → «Успех и отказ» (или auditpol /set /subcategory:"File System" /success:enable /failure:enable).</div>`,
@@ -342,6 +470,36 @@ tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,Menlo,Consolas,m
 			}
 			fmt.Fprintf(&b, `<tr><td>%s<div class="muted">%s</div></td><td><b>%s</b></td><td class="mono">%s</td><td>%s</td><td>%s</td></tr>`,
 				e(x.Host), e(x.Client), e(x.Name), e(x.Path), us.String(), e(fmtTimeRep(x.At)))
+		}
+		b.WriteString(`</tbody></table>`)
+	}
+
+	// scheduled tasks (1.0.132)
+	fmt.Fprintf(&b, `<h2>Задания планировщика</h2>`)
+	if len(d.Tasks) == 0 {
+		b.WriteString(`<div class="muted">Инвентарь пуст: агенты ещё не присылали задания планировщика (Windows — Get-ScheduledTask, Linux — cron/systemd).</div>`)
+	} else {
+		fmt.Fprintf(&b, `<input id="q-tk" placeholder="Поиск: задание, действие, пользователь, сервер…" oninput="flt('tk')">
+<table id="tk"><thead><tr>
+<th onclick="srt('tk',0)">Сервер</th><th onclick="srt('tk',1)">Задание</th>
+<th onclick="srt('tk',2)">Действие</th><th onclick="srt('tk',3)">Кто запускает</th>
+<th onclick="srt('tk',4)">Последний запуск</th></tr></thead><tbody>`)
+		for _, x := range d.Tasks {
+			last := "—"
+			if x.Last != "" {
+				if tm, err := time.Parse(time.RFC3339, x.Last); err == nil {
+					last = fmtTimeRep(tm)
+				}
+			}
+			if x.Result != "" && x.Result != "0" {
+				last += " (код " + x.Result + ")"
+			}
+			user := x.User
+			if user == "" {
+				user = "—"
+			}
+			fmt.Fprintf(&b, `<tr><td>%s<div class="muted">%s</div></td><td class="mono">%s</td><td class="mono">%s</td><td>%s</td><td>%s</td></tr>`,
+				e(x.Host), e(x.Client), e(x.Path), e(strings.TrimSpace(x.Exec+" "+x.Args)), e(user), e(last))
 		}
 		b.WriteString(`</tbody></table>`)
 	}

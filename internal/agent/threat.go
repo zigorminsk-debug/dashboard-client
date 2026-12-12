@@ -105,6 +105,10 @@ type threatRaw struct {
 	ProcAudit    bool
 	CmdLineAudit bool
 	Sysmon       bool
+	// Scheduled-task inventory (1.0.132): TasksOK = the collector reported a
+	// complete inventory this round (possibly empty); Tasks = the inventory.
+	Tasks   []report.SecTask
+	TasksOK bool
 }
 
 // parseThreat parses the output of psThreat (see threat_windows.go).
@@ -138,6 +142,26 @@ func parseThreat(out string, at time.Time) *threatRaw {
 			if ex := m["exec"]; ex != "" {
 				r.Cmds = append(r.Cmds, rawCmd{Time: at, Proc: ex, Cmd: strings.TrimSpace(ex + " " + m["args"]), Parent: m["task"], Src: "task"})
 			}
+		case "TINV":
+			// инвентарь задания планировщика (1.0.132): одна строка — одно
+			// действие задачи; задание попадает и в инвентарь, и в поток
+			// действий (scriptEvent проверяет скрипт, как раньше TASK).
+			m := kv()
+			path := m["path"]
+			if path == "" {
+				continue
+			}
+			if ex := m["exec"]; ex != "" {
+				r.Cmds = append(r.Cmds, rawCmd{Time: at, Proc: ex, Cmd: strings.TrimSpace(ex + " " + m["args"]), Parent: path, Src: "task"})
+			}
+			r.Tasks = append(r.Tasks, report.SecTask{
+				Path: path, User: m["user"], Run: m["run"], State: m["state"],
+				Exec: m["exec"], Args: m["args"], Dir: m["dir"],
+				Last: m["last"], Next: m["next"], Result: m["result"], Src: "windows",
+			})
+		case "TINVK":
+			// маркер: инвентарь собран полностью (даже если заданий нет)
+			r.TasksOK = true
 		case "P":
 			m := kv()
 			cpu, _ := strconv.ParseFloat(m["cpu"], 64)
