@@ -272,6 +272,24 @@ document.addEventListener('click', e => {
     }
   }, 1500);
 });
+
+// 1.0.134: «🤖 ИИ» — отправить текст ошибки в Google в режиме ИИ (AI Mode).
+// В запрос уходит ТОЛЬКО сама ошибка — без заголовков, клиентов и контекста.
+function aiAsk(text) {
+  const q = String(text || '').replace(/\s+/g, ' ').trim().slice(0, 1500);
+  if (q) window.open('https://www.google.com/search?udm=50&q=' + encodeURIComponent(q), '_blank', 'noopener');
+}
+function aiBtn(text) {
+  const t = String(text || '').replace(/\s+/g, ' ').trim();
+  return t ? `<button class="btn sm ai-ask" data-ai="${esc(t)}" title="Отправить текст этой ошибки в Google (режим ИИ): что это значит и как чинить">🤖 ИИ</button>` : '';
+}
+// capture-phase: не даём клику по кнопке всплыть в навигацию строки (data-go)
+document.addEventListener('click', e => {
+  const b = e.target.closest && e.target.closest('.ai-ask');
+  if (!b) return;
+  e.preventDefault(); e.stopPropagation();
+  aiAsk(b.dataset.ai || '');
+}, true);
 function confirmBox(text, okText = 'Удалить') {
   return new Promise(res => {
     modal(`<h2>Подтверждение</h2><p>${esc(text)}</p><div class="row" style="justify-content:flex-end"><button class="btn" id="cb-no">Отмена</button><button class="btn danger solid" id="cb-yes">${esc(okText)}</button></div>`);
@@ -1682,7 +1700,7 @@ function problemsHTML(list, cap) {
   (list || []).forEach(x => m.set(x, (m.get(x) || 0) + 1));
   let rows = [...m.entries()];
   if (cap && rows.length > cap) rows = rows.slice(0, cap);
-  return rows.map(([t, n]) => esc(t) + (n > 1 ? ` <span class="badge info" title="Повторялось ${n} раз — строки одинаковы">×${n}</span>` : '')).join('<br>');
+  return rows.map(([t, n]) => esc(t) + aiBtn(t) + (n > 1 ? ` <span class="badge info" title="Повторялось ${n} раз — строки одинаковы">×${n}</span>` : '')).join('<br>');
 }
 // journalGroups (1.0.133): одинаковые подряд записи журнала (важность+текст) —
 // одна строка со временем самой свежей и ×N; остальные — скрытые строки под
@@ -1724,7 +1742,8 @@ function alertHTML(a, opt) {
   const cag = isCall ? callAgent(a) : null; // агент заявки: свой или подобранный (1.0.77)
   // ID для ссылки 🔗: из заявки (заморожен при создании — установка часто
   // заканчивается ПОСЛЕ) или живой у агента, как только отчёт его принёс (1.0.111)
-  const rdId = a.callRustDeskId || (cag && cag.rustdeskId) || '';
+  const agRd = (S.st?.agents || []).find(x => x.id === a.agentId);
+  const rdId = a.callRustDeskId || (cag && cag.rustdeskId) || (agRd && agRd.rustdeskId) || '';
   const afix = alertFix(a);
   return `<div class="alert ${a.severity} ${a.acked ? 'acked' : ''} ${a.active ? '' : 'resolved'}${tg ? ' al-go' : ''}${isCall ? ' call' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''} data-al="${esc(a.id)}">
     ${opt.sel && a.active ? `<label class="al-sel" title="Отметить для групповых действий"><input type="checkbox" data-sel="${esc(a.id)}" ${opt.checked ? 'checked' : ''}></label>` : ''}
@@ -1741,8 +1760,9 @@ function alertHTML(a, opt) {
       ${qa ? `<div class="row al-qa">${qa}</div>` : ''}
       ${commentsHTML(a.comments)}</div>
     <div class="al-btns">
+    ${aiBtn(a.message)}
     ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
-    ${a.active && !isCall && alertCanAsk(a) ? `<button class="btn sm" data-help-ask="${esc(a.agentId)}" title="Удалённое управление как AnyDesk (1.0.73): на экране этого компьютера появится окно «Разрешить?» — после «Да» откроется панель управления: экран, мышь, клавиатура, терминал, чат. Без сторонних программ">🔓 Запросить доступ</button>` : ''}
+    ${a.active && !isCall && rdId ? `<a class="btn sm" href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID ${esc(rdId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a>` : ''}
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
     ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
     ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
@@ -1853,7 +1873,6 @@ function bindAlerts(root) {
   });
   $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
   $$(root + ' [data-help-start]').forEach(b => b.onclick = e => { e.stopPropagation(); helpStart(b.dataset.helpStart, b.dataset.helpCall); });
-  $$(root + ' [data-help-ask]').forEach(b => b.onclick = e => { e.stopPropagation(); const ag = (S.st?.agents || []).find(x => x.id === b.dataset.helpAsk); helpAskModal(b.dataset.helpAsk, ag ? (ag.hostname || ag.id) : b.dataset.helpAsk); }); // 1.0.76: запрос доступа прямо из тревоги
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' [data-afix]').forEach(b => b.onclick = async e => {
@@ -4255,7 +4274,7 @@ function secCard(v, a) {
     ${(v.ransom || []).length ? `<h3 class="errc">Признаки шифровальщика</h3><div class="small">${v.ransom.map(x => `<b>${esc(x.folder)}</b>: ${(x.notes || []).length ? 'записки о выкупе ' + esc(x.notes.map(n => n.split(/[\\/]/).pop()).join(', ')) + '; ' : ''}${x.encFiles ? 'зашифрованных файлов ' + x.encFiles + '; ' : ''}${x.garbled ? 'недавно изменённых документов с зашифрованным содержимым ' + x.garbled + ' (' + esc((x.garbledSamples || []).map(n => n.split(/[\\/]/).pop()).join(', ')) + '); ' : ''}${x.newExtFiles ? 'файлов с новым расширением .' + esc(x.newExt) + ': ' + x.newExtFiles : ''}`).join('<br>')}</div>` : ''}
     ${secBehaviour(v)}
     ${cn.length ? `<h3>Контрольные файлы-приманки</h3><table class="small">${cn.map(c => `<tr><td class="mono">${esc(c.path)}</td><td>${canTxt[c.state] || esc(c.state)}${c.info ? `<div class="muted">${esc(c.info)}</div>` : ''}</td></tr>`).join('')}</table>` : ''}
-    ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${journalGroups(v.journal).slice(0, 15).map(g => { const badge = `<span class="sev ${sevC[g.sev] || ''}">${g.sev === 'critical' ? 'КРИТ.' : g.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span>`; return `<tr><td style="width:96px">${fmtTime(g.time)}</td><td>${badge}</td><td>${esc(g.text)}${g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}</td></tr>` + g.rest.map(r => `<tr class="jdx" hidden><td style="width:96px">${fmtTime(r.time)}</td><td>${badge}</td><td>${esc(r.text)}</td></tr>`).join(''); }).join('')}</table>` : ''}
+    ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${journalGroups(v.journal).slice(0, 15).map(g => { const badge = `<span class="sev ${sevC[g.sev] || ''}">${g.sev === 'critical' ? 'КРИТ.' : g.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span>`; return `<tr><td style="width:96px">${fmtTime(g.time)}</td><td>${badge}</td><td>${esc(g.text)}${g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(g.text) : ''}</td></tr>` + g.rest.map(r => `<tr class="jdx" hidden><td style="width:96px">${fmtTime(r.time)}</td><td>${badge}</td><td>${esc(r.text)}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(r.text) : ''}</td></tr>`).join(''); }).join('')}</table>` : ''}
     <h3>Журнал на сервере и фильтры шума <a class="small" href="#/security" style="font-weight:normal">все серверы и настройки — «Безопасность»</a></h3>
     <div class="small">Уведомления безопасности записываются и на самом сервере: хранятся <b>${v.logDays} дн.</b> ${v.logOwn ? '(свой срок этого сервера)' : '(как в настройках)'}${v.filtered ? ` · в последнем отчёте скрыто фильтрами: <b>${v.filtered}</b>` : ''}${(v.filters || []).length ? ` · фильтров: ${v.filters.length}` : ''}</div>
     <div class="row" style="margin-top:6px"><button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
@@ -4427,7 +4446,7 @@ function secLogTable(a) {
   return `<div class="small muted">Получено ${fmtTime(secLogUI.at, true)}: за ${d.days} дн. записей ${d.total}${d.hidden ? `, скрытых фильтрами ${d.hidden}` : ''}${d.truncated ? ' (показаны последние ' + d.entries.length + ')' : ''} · на сервере хранится ${d.keepDays} дн.${d.error ? ' · ошибка: ' + esc(d.error) : ''}</div>
     ${rows.length ? `<table class="small">${moreBlock(secLogGroups(rows.slice(0, 1500)).map(g => {
       const e = g.e;
-      const tr = (x, idx, hidden) => `<tr${x.hidden ? ' style="opacity:.6"' : ''}${hidden ? ' class="jdx" hidden' : ''}><td style="width:118px">${fmtTime(x.time, true)}</td><td><span class="sev ${sevC[x.sev] || ''}">${x.sev === 'critical' ? 'КРИТ.' : x.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(x.text)}${x.hidden ? `<div class="muted">🔇 скрыто: ${esc(x.hidden)}</div>` : ''}</td><td>${!hidden && SEC_KINDS[x.kind] && !x.hidden && x.subj ? `<button class="btn sm" data-slhide="${idx}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}${!hidden && g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}</td></tr>`;
+      const tr = (x, idx, hidden) => `<tr${x.hidden ? ' style="opacity:.6"' : ''}${hidden ? ' class="jdx" hidden' : ''}><td style="width:118px">${fmtTime(x.time, true)}</td><td><span class="sev ${sevC[x.sev] || ''}">${x.sev === 'critical' ? 'КРИТ.' : x.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span></td><td>${esc(x.text)}${x.hidden ? `<div class="muted">🔇 скрыто: ${esc(x.hidden)}</div>` : ''}</td><td>${!hidden && (x.sev === 'critical' || x.sev === 'warning') ? aiBtn(x.text) : ''}${!hidden && SEC_KINDS[x.kind] && !x.hidden && x.subj ? `<button class="btn sm" data-slhide="${idx}" title="Это не угроза — больше не присылать такие уведомления">🔇</button>` : ''}${!hidden && g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}</td></tr>`;
       return tr(e, g.i, false) + g.rest.map(r => tr(r.e, r.i, true)).join('');
     }), 'записи', 50)}</table>` : '<div class="muted small" style="margin-top:6px">Записей нет.</div>'}`;
 }
@@ -4938,7 +4957,7 @@ async function watchBlock() {
 function evGroups(evs) {
   const g = new Map();
   evs.forEach(e => { const k = e.log + '|' + e.source + '|' + e.id; const x = g.get(k); if (x) x.n++; else g.set(k, { e, n: 1 }); });
-  return [...g.values()].map(x => `<tr><td class="small">${fmtTime(x.e.time)}<div><span class="sev ${x.e.level === 1 ? 'critical' : 'warning'}">${x.e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(x.e.source)}</b><div class="muted">${esc(x.e.log)} · ID ${x.e.id}</div></td><td class="small brk">${esc(x.e.message)}${x.n > 1 ? ` <span class="badge err" title="Одинаковых событий (журнал, источник, ID) за 24 часа: ${x.n}. Время последнего — в строке">×${x.n}</span>` : ''}</td></tr>`);
+  return [...g.values()].map(x => `<tr><td class="small">${fmtTime(x.e.time)}<div><span class="sev ${x.e.level === 1 ? 'critical' : 'warning'}">${x.e.level === 1 ? 'КРИТ.' : 'ОШИБКА'}</span></div></td><td class="small"><b>${esc(x.e.source)}</b><div class="muted">${esc(x.e.log)} · ID ${x.e.id}</div></td><td class="small brk">${esc(x.e.message)}${x.n > 1 ? ` <span class="badge err" title="Одинаковых событий (журнал, источник, ID) за 24 часа: ${x.n}. Время последнего — в строке">×${x.n}</span>` : ''} ${aiBtn(x.e.message)}</td></tr>`);
 }
 // important Windows events (server rules): reboot, BSOD, disk, crashes ...
 function keyEventsCard(list) {
@@ -4947,7 +4966,7 @@ function keyEventsCard(list) {
   list.forEach(e => (groups[e.rule] = groups[e.rule] || []).push(e));
   return `<div class="card"><h2>Важные события за 24 часа</h2>${Object.values(groups).map(g => {
     const e = g[0];
-    return `<div class="kev ${e.sev}"><div class="row" style="gap:8px"><span class="sev ${e.sev}">${e.sev === 'critical' ? 'СБОЙ' : 'ВНИМАНИЕ'}</span><b>${esc(e.title)}</b>
+    return `<div class="kev ${e.sev}"><div class="row" style="gap:8px"><span class="sev ${e.sev}">${e.sev === 'critical' ? 'СБОЙ' : 'ВНИМАНИЕ'}</span><b>${esc(e.title)}</b> ${aiBtn(e.title)}
       <span class="grow"></span><span class="small muted">${g.length > 1 ? g.length + (g.length % 10 >= 2 && g.length % 10 <= 4 && (g.length % 100 < 12 || g.length % 100 > 14) ? ' раза' : ' раз') + ', последнее ' : ''}${fmtTime(e.time)}</span></div>
       <div class="small">${esc(e.advice)}</div>
       <details class="small"><summary class="muted">События (${g.length})</summary>${g.slice(0, 10).map(x => `<div class="kev-ev"><span class="muted">${fmtTime(x.time)} · ${esc(x.source)} ${x.id}</span> ${esc(x.message)}</div>`).join('')}${g.length > 10 ? `<div class="muted small">… и ещё ${g.length - 10} за сутки — см. журнал событий</div>` : ''}</details></div>`;
