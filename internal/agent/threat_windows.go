@@ -87,6 +87,9 @@ $kw = '(vss' + 'admin|wm' + 'ic|bcd' + 'edit|wb' + 'admin|disk' + 'shadow|cip' +
 # лежать в бинарнике как один литерал (см. синтаксис строк в этом же файле).
 $expPar = '(?i)(^|\\)(wi' + 'nword|ex' + 'cel|pow' + 'erpnt|msac' + 'cess|out' + 'look|one' + 'note|vis' + 'io|pub' + 'lisher|acr' + 'ord32|acro' + 'bat|msed' + 'ge|chr' + 'ome|fire' + 'fox|iex' + 'plore|ope' + 'ra|br' + 'ave|thun' + 'derbird)(\.exe)?$'
 $expChl = '(?i)(^|\\)(po' + 'wershell|pw' + 'sh|cmd|ws' + 'cript|cs' + 'cript|msht' + 'a|rundll' + '32|regsvr' + '32|wmi' + 'c|certu' + 'til|bits' + 'admin|msi' + 'exec|msb' + 'uild|inst' + 'allutil|rega' + 'sm|regsv' + 'cs|csi|hh|ve' + 'rclsid)(\.exe)?$'
+# 1.0.128: запуск файла-скрипта (.ps1, .bat, .vbs …) — контроль исполнения;
+# без kw-слов в команде, ловим по расширению, решает Go (scriptExecPath).
+$scrRe = '(?i)\.(ps1|psm1|bat|cmd|vbs|vbe|js|jse|wsf|hta)([\s"''|]|$)'
 $cmds = 0
 foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688; StartTime=$since} -MaxEvents 3000)) {
   if (-not $e -or $cmds -ge 200) { continue }
@@ -95,8 +98,9 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688; St
   $img = [string]$pp[5].Value; $cl = ''; if ($pp.Count -gt 8) { $cl = [string]$pp[8].Value }
   $par = ''; if ($pp.Count -gt 13) { $par = [string]$pp[13].Value }
   # 1.0.127: без kw-слов ловим цепочку «документ/браузер → шелл» — родителя
-  # задаёт само событие, дальше решает Go (exploitRule).
-  if (($img + ' ' + $cl) -notmatch $kw -and -not ($par -match $expPar -and $img -match $expChl)) { continue }
+  # задаёт само событие, дальше решает Go (exploitRule). 1.0.128: то же для
+  # запусков скриптов ($scrRe) — контроль исполнения.
+  if (($img + ' ' + $cl) -notmatch $kw -and $cl -notmatch $scrRe -and -not ($par -match $expPar -and $img -match $expChl)) { continue }
   $cr = HX $pp[7].Value
   if ($me -ne 0 -and $cr -eq $me) { continue }
   $cmds++
@@ -107,7 +111,7 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysm
   $d = ED $e
   $img = [string]$d['Image']; $cl = [string]$d['CommandLine']
   $par = [string]$d['ParentImage']
-  if (($img + ' ' + $cl) -notmatch $kw -and -not ($par -match $expPar -and $img -match $expChl)) { continue }
+  if (($img + ' ' + $cl) -notmatch $kw -and $cl -notmatch $scrRe -and -not ($par -match $expPar -and $img -match $expChl)) { continue }
   $cr = 0; try { $cr = [int64]$d['ParentProcessId'] } catch {}
   if ($me -ne 0 -and $cr -eq $me) { continue }
   $cmds++
@@ -207,6 +211,65 @@ func collectThreatOS(sinceMin int) *threatRaw {
 		r.Errors = append(r.Errors, "PowerShell: "+err.Error())
 	}
 	if len(r.Procs) == 0 {
+		return nil
+	}
+	return r
+}
+
+// psScripts (1.0.128): only the script-execution events of psThreat — the
+// light check of the minute loop, so a new script alerts within a minute
+// instead of threatEvery. Emits the same CMD lines; __SINCE__ is replaced
+// with the number of minutes.
+const psScripts = `
+$ErrorActionPreference = 'SilentlyContinue'
+$T = [char]9
+function O($s, $h) { $l = $s; foreach ($k in $h.Keys) { $v = $h[$k]; if ($v -eq $null) { $v = '' }; $l += $T + $k + '=' + (([string]$v) -replace '[\t\r\n]+', ' ') }; Write-Output $l }
+function ISO($d) { if ($d) { return $d.ToUniversalTime().ToString('o') }; return '' }
+function CUT($s, $n) { $s = [string]$s; if ($s.Length -gt $n) { return $s.Substring(0, $n) }; return $s }
+function ED($e) { $h = @{}; try { $x = [xml]$e.ToXml(); foreach ($n in @($x.Event.EventData.Data)) { if ($n -and $n.Name) { $h[[string]$n.Name] = [string]$n.InnerText } } } catch {}; return $h }
+function HX($s) { try { $s = [string]$s; if ($s -match '^0x') { return [Convert]::ToInt64($s.Substring(2), 16) }; return [int64]$s } catch { return 0 } }
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+$since = (Get-Date).AddMinutes(-__SINCE__)
+$me = 0; try { $me = [int](Get-WmiObject Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId } catch {}
+$scrRe = '(?i)\.(ps1|psm1|bat|cmd|vbs|vbe|js|jse|wsf|hta)([\s"''|]|$)'
+foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688; StartTime=$since} -MaxEvents 600)) {
+  if (-not $e) { continue }
+  $pp = $e.Properties
+  if ($pp.Count -lt 8) { continue }
+  $img = [string]$pp[5].Value; $cl = ''; if ($pp.Count -gt 8) { $cl = [string]$pp[8].Value }
+  if ($cl -notmatch $scrRe) { continue }
+  $cr = HX $pp[7].Value
+  if ($me -ne 0 -and $cr -eq $me) { continue }
+  $par = ''; if ($pp.Count -gt 13) { $par = [string]$pp[13].Value }
+  O 'CMD' @{t=(ISO $e.TimeCreated); pid=(HX $pp[4].Value); ppid=$cr; proc=$img; cmd=(CUT $cl 2000); user=([string]$pp[2].Value + '\' + [string]$pp[1].Value); parent=$par; src='4688'}
+}
+foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysmon/Operational'; Id=1; StartTime=$since} -MaxEvents 600)) {
+  if (-not $e) { continue }
+  $d = ED $e
+  $img = [string]$d['Image']; $cl = [string]$d['CommandLine']
+  if ($cl -notmatch $scrRe) { continue }
+  $cr = 0; try { $cr = [int64]$d['ParentProcessId'] } catch {}
+  if ($me -ne 0 -and $cr -eq $me) { continue }
+  O 'CMD' @{t=(ISO $e.TimeCreated); pid=$d['ProcessId']; ppid=$cr; proc=$img; cmd=(CUT $cl 2000); user=$d['User']; parent=[string]$d['ParentImage']; src='sysmon'}
+}
+O 'END' @{}
+`
+
+// collectScriptsOS (1.0.128): the light script check of the minute loop.
+func collectScriptsOS(sinceMin int) *threatRaw {
+	if sinceMin < 2 {
+		sinceMin = 2
+	}
+	if sinceMin > 15 {
+		sinceMin = 15
+	}
+	script := strings.Replace(psScripts, "__SINCE__", strconv.Itoa(sinceMin), 1)
+	out, err := runPowerShell(script, 50*time.Second)
+	r := parseThreat(string(out), time.Now())
+	if err != nil && len(out) == 0 {
+		r.Errors = append(r.Errors, "PowerShell: "+err.Error())
+	}
+	if len(r.Cmds) == 0 {
 		return nil
 	}
 	return r

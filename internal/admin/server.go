@@ -434,6 +434,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiBlacklist(w, r, strings.TrimPrefix(p, "security/blacklist."))
 	case seg[0] == "security" && len(seg) >= 2 && len(seg) <= 3 && seg[1] == "filters":
 		a.apiSecFilters(w, r, seg)
+	case seg[0] == "security" && len(seg) >= 2 && len(seg) <= 3 && seg[1] == "scripts":
+		a.apiSecScripts(w, r, seg)
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "seclog" && (m == "GET" || m == "POST"):
 		a.apiAgentSecLog(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "seclog-days" && m == "POST":
@@ -1521,6 +1523,7 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = old.FailoverKey, old.StandbyOff, old.FailoverOff, old.FailoverAfterSec
 	s.OnCall = old.OnCall             // changed on /api/oncall
 	s.SecFilters = old.SecFilters     // changed on /api/security/filters
+	s.ScriptAllow = old.ScriptAllow   // changed on /api/security/scripts
 	s.ConsoleUsers = old.ConsoleUsers // changed on /api/console-users
 	if r.Header.Get("X-NM-Role") != "" {
 		// audit A-07: the program started by the Winbox button is a setting

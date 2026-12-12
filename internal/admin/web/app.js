@@ -2219,6 +2219,7 @@ views.agent = {
     };
     bindRelay(a, () => this.refresh());
     bindSecLog(a, d.security, () => refreshKeep(this));
+    bindScripts(a, () => refreshKeep(this));
     $('#ag-del').onclick = async () => { if (await confirmBox('Удалить агента из списка?')) { await act(() => api('DELETE', 'agents/' + a.id), 'Удалено'); location.hash = '#/agents'; } };
   }
 };
@@ -4217,7 +4218,7 @@ function secCard(v, a) {
 
 // behaviour of the server: findings of the agent's rules, activity compared
 // with the usual level (threats.go), the busiest processes
-const THREAT_KIND = { miner: 'майнер', ransomware: 'шифровальщик', ddos: 'DDoS-бот', scan: 'сканирование / червь', spam: 'спам-бот', masquerade: 'маскировка', lolbin: 'подозрительная команда', credential: 'кража паролей', tamper: 'отключение защиты', exploit: 'эксплойт', persist: 'автозагрузка' };
+const THREAT_KIND = { miner: 'майнер', ransomware: 'шифровальщик', ddos: 'DDoS-бот', scan: 'сканирование / червь', spam: 'спам-бот', masquerade: 'маскировка', lolbin: 'подозрительная команда', credential: 'кража паролей', tamper: 'отключение защиты', exploit: 'эксплойт', persist: 'автозагрузка', script: 'скрипт' };
 function secBehaviour(v) {
   if (v.threatOff && v.anomalyOff) return '<h3>Поведение сервера</h3><div class="small muted">Проверки поведения и аномалий выключены в меню «Безопасность».</div>';
   const th = v.threats || [], an = v.anomalies || [], act = v.activity;
@@ -4231,6 +4232,12 @@ function secBehaviour(v) {
     h += `<div class="tw"><table class="small">${th.slice(0, 15).map(t => `<tr><td style="width:96px">${fmtTime(t.time)}${t.event ? '' : '<div class="muted">длится</div>'}</td><td><span class="sev ${t.sev === 'critical' ? 'critical' : 'warning'}">${esc(THREAT_KIND[t.kind] || t.kind)}</span></td><td class="brk"><b>${esc(t.title)}</b><div>${esc(t.detail || '')}</div>${t.cmd ? `<div class="mono muted" style="word-break:break-all">${esc(t.cmd)}</div>` : ''}${t.pid ? `<div class="muted">PID ${t.pid}${t.path ? ' · ' + esc(t.path) : ''}</div>` : ''}</td></tr>`).join('')}</table></div>`;
   } else if (!v.threatOff && act) {
     h += '<div class="small okc">Признаков майнеров, шифровальщиков, ботов и кражи паролей не найдено.</div>';
+  }
+  const sc = v.scripts || [];
+  if (sc.length) {
+    h += '<div style="margin-top:10px"><b>📜 Скрипты: контроль исполнения</b> <span class="muted small">— каждый запуск файла-скрипта; новый без исключения поднимает тревогу</span></div>';
+    h += `<div class="tw"><table class="small"><tr><th>Скрипт</th><th>Родитель</th><th>Последний запуск</th><th>Запусков</th><th>Статус</th></tr>${sc.slice(0, 15).map((x, i) => `<tr><td class="mono brk" style="word-break:break-all;min-width:220px">${esc(x.path)}${x.hash ? `<div class="muted">sha256 ${esc(x.hash.slice(0, 12))}…</div>` : ''}</td><td>${esc(x.parent || '—')}</td><td>${fmtTime(x.last)}</td><td>${x.count}</td><td>${x.allowed ? `<span class="badge ok" title="Исключение действует">✓ разрешён</span> <button class="btn sm" data-scdel="${esc(x.allowId || '')}">Убрать</button>` : `<span class="sev warning" title="Ни одно исключение не покрывает этот скрипт">⚠ новый</span> <button class="btn sm" data-scall="${i}">Разрешить</button>`}</td></tr>`).join('')}</table></div>`;
+    window._scRows = sc;
   }
   if (an.length && !v.anomalyOff) {
     const learning = an.every(x => x.learning || x.noData);
@@ -4246,6 +4253,29 @@ function secBehaviour(v) {
     if ((act.netTop || []).length) h += `<div class="tw"><table class="small" style="margin-top:4px"><tr><th>Соединения</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th><th>Адреса</th></tr>${act.netTop.map(p => `<tr>${proc(p)}<td>${p.conns}${marks(p)}</td><td>${p.remoteIps}</td><td class="mono" style="min-width:84px">${(p.ports || []).join(', ')}</td><td class="mono" style="min-width:150px;word-break:break-all">${(p.remoteAddrs || []).map(esc).join('<br>') || '—'}</td></tr>`).join('')}</table></div>`;
   }
   return h;
+}
+
+// контроль исполнения скриптов (1.0.128): «Разрешить» добавляет исключение
+// с хешем содержимого — изменённый файл по тому же пути снова поднимет
+// тревогу; «Убрать» исключение удаляет.
+function bindScripts(a, refresh) {
+  $$('#view [data-scall]').forEach(b => b.onclick = async () => {
+    const x = (window._scRows || [])[+b.dataset.scall];
+    if (!x) return;
+    if (!await confirmBox(`Разрешить запуск скрипта?\n${x.path}\n\nНовые запуски этого файла больше не будут поднимать тревогу. Если файл изменят — тревога поднимется снова.`, 'Разрешить')) return;
+    try {
+      await act(() => api('POST', 'security/scripts', { path: x.path, hash: x.hash || '', note: 'разрешён из карточки' }), 'Разрешён');
+      refresh();
+    } catch (e) { toast(e.message, 'err'); }
+  });
+  $$('#view [data-scdel]').forEach(b => b.onclick = async () => {
+    if (!b.dataset.scdel) return;
+    if (!await confirmBox('Убрать исключение? Следующий запуск скрипта снова поднимет тревогу.', 'Убрать')) return;
+    try {
+      await act(() => api('DELETE', 'security/scripts/' + encodeURIComponent(b.dataset.scdel)), 'Исключение убрано');
+      refresh();
+    } catch (e) { toast(e.message, 'err'); }
+  });
 }
 
 // ---------------------------------------------------------------- local security log of a server, noise filters

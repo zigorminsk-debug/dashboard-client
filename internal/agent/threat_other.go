@@ -8,4 +8,6 @@ import "errors"
 // tests) there is nothing to collect.
 func collectThreatOS(sinceMin int) *threatRaw { return nil }
 
+func collectScriptsOS(sinceMin int) *threatRaw { return nil }
+
 func enableProcAudit() error { return errors.New("только Windows") }

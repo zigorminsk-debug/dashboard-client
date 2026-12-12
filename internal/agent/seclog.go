@@ -600,6 +600,8 @@ func ThreatKindName(kind string) string {
 		return "Эксплойт"
 	case "persist":
 		return "Автозагрузка"
+	case "script":
+		return "Неизвестный скрипт"
 	}
 	return "Подозрительная активность"
 }
