@@ -37,6 +37,55 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } c
 $any = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625} -MaxEvents 1).Count
 O 'AUD' @{set=$aud; any=$any}
 
+# 1.0.129/1.0.130/1.0.133: инвентаризация сетевых дисков — ВСЕ общие папки с
+# путём, как в net share: скрытые (Имя$), админские (C$/D$/ADMIN$); IPC$ без
+# пути не попадает (прежний фильтр на «Имя$» выбрасывал почти всё — в отчёте
+# было ~1% шар). Стоит в НАЧАЛЕ скрипта: тяжёлые запросы к Security-журналу
+# ниже могут не уложиться в таймаут — блок стоял в конце, при таймауте SHRAT
+# не печатался и шары не сохранялись вовсе.
+# Пользователи с доступом: ACL шары (Get-SmbShareAccess) ПЛЮС NTFS-ACL самой
+# папки (ограничение часто стоит только на NTFS — без этого «нет пользователей»),
+# без дублей, до 40 записей. Get-SmbShare есть не везде (старые серверы) —
+# запасной путь Win32_Share.
+$shrOK = $false
+$shr = @()
+try {
+  $shr = @(Get-SmbShare -ErrorAction Stop | Where-Object { $_ -and $_.Path })
+  $shrOK = $true
+} catch {}
+if (-not $shrOK) {
+  try {
+    $shr = @(Get-WmiObject Win32_Share | Where-Object { $_ -and $_.Path })
+    $shrOK = $true
+  } catch {}
+}
+foreach ($s in $shr) {
+  $us = @()
+  try {
+    foreach ($a in @(Get-SmbShareAccess -Name $s.Name -ErrorAction Stop)) {
+      $who = [string]$a.IdentityName
+      if ($who -eq '' -or $us.Count -ge 40) { continue }
+      $us += ($who + ':' + [string]$a.AccessRight + '/' + [string]$a.AccessControlType)
+    }
+  } catch {}
+  try {
+    if ($us.Count -lt 40 -and $s.Path -and (Test-Path -LiteralPath $s.Path)) {
+      foreach ($a in @((Get-Acl -LiteralPath $s.Path -ErrorAction Stop).Access)) {
+        if ($us.Count -ge 40) { break }
+        $who = [string]$a.IdentityReference
+        if ($who -eq '' -or $who -eq 'NT AUTHORITY\SYSTEM') { continue }
+        $dup = $false
+        foreach ($e in $us) { if (($e.Split(':'))[0].ToLower() -eq $who.ToLower()) { $dup = $true; break } }
+        if ($dup) { continue }
+        $us += ($who + ':' + [string]$a.FileSystemRights + '/' + [string]$a.AccessControlType)
+      }
+    }
+  } catch {}
+  O 'SHR' @{name=$s.Name; path=$s.Path; users=[string]::Join('|', $us)}
+}
+if (-not $shrOK) { O 'ERR' @{msg='shares: не удалось получить список общих папок (Get-SmbShare и Win32_Share)'} }
+O 'SHRAT' @{t=(ISO $now)}
+
 $fails = @{}; $total = 0; $capped = 0
 $ev = @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4625; StartTime=$h1} -MaxEvents 3000)
 if ($ev.Count -ge 3000) { $capped = 1 }
@@ -196,49 +245,6 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4656; St
   O 'DENYE' @{rec=$e.RecordId; t=(ISO $e.TimeCreated); user=(DU $d 'Subject'); obj=$obj}
 }
 O 'DENYAUD' @{any=$da}
-# 1.0.129/1.0.130: инвентаризация сетевых дисков — общие папки на серверах.
-# Пользователи с доступом: ACL шары (Get-SmbShareAccess) ПЛЮС NTFS-ACL самой
-# папки (ограничение часто стоит только на NTFS — без этого «нет пользователей»),
-# без дублей, до 40 записей. Get-SmbShare есть не везде (старые серверы) —
-# запасной путь Win32_Share.
-$shrOK = $false
-$shr = @()
-try {
-  $shr = @(Get-SmbShare -ErrorAction Stop | Where-Object { $_ -and $_.Path -and $_.Name -notlike '*$*' })
-  $shrOK = $true
-} catch {}
-if (-not $shrOK) {
-  try {
-    $shr = @(Get-WmiObject Win32_Share -Filter 'Type=0' | Where-Object { $_ -and $_.Path -and $_.Name -notlike '*$*' })
-    $shrOK = $true
-  } catch {}
-}
-foreach ($s in $shr) {
-  $us = @()
-  try {
-    foreach ($a in @(Get-SmbShareAccess -Name $s.Name -ErrorAction Stop)) {
-      $who = [string]$a.IdentityName
-      if ($who -eq '' -or $us.Count -ge 40) { continue }
-      $us += ($who + ':' + [string]$a.AccessRight + '/' + [string]$a.AccessControlType)
-    }
-  } catch {}
-  try {
-    if ($us.Count -lt 40 -and $s.Path -and (Test-Path -LiteralPath $s.Path)) {
-      foreach ($a in @((Get-Acl -LiteralPath $s.Path -ErrorAction Stop).Access)) {
-        if ($us.Count -ge 40) { break }
-        $who = [string]$a.IdentityReference
-        if ($who -eq '' -or $who -eq 'NT AUTHORITY\SYSTEM') { continue }
-        $dup = $false
-        foreach ($e in $us) { if (($e.Split(':'))[0].ToLower() -eq $who.ToLower()) { $dup = $true; break } }
-        if ($dup) { continue }
-        $us += ($who + ':' + [string]$a.FileSystemRights + '/' + [string]$a.AccessControlType)
-      }
-    }
-  } catch {}
-  O 'SHR' @{name=$s.Name; path=$s.Path; users=[string]::Join('|', $us)}
-}
-if (-not $shrOK) { O 'ERR' @{msg='shares: не удалось получить список общих папок (Get-SmbShare и Win32_Share)'} }
-O 'SHRAT' @{t=(ISO $now)}
 O 'END' @{}
 `
 
