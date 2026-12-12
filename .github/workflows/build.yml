@@ -273,6 +273,14 @@ jobs:
           name: NetMonitor-${{ env.VERSION }}
           path: dist
 
+      # Расширение для Chrome + инструкция — тем же релизом, что и программа:
+      # zip c папкой extension/ (скрипты расширения и README.md с инструкцией).
+      - name: Расширение Chrome (скрипты + инструкция)
+        run: |
+          test -f extension/manifest.json && test -f extension/README.md
+          zip -r "dist/NetMonitorExtension-$VERSION.zip" extension
+          unzip -l "dist/NetMonitorExtension-$VERSION.zip"
+
       - name: Описание изменений
         run: |
           prev=$(git tag -l 'v*' --sort=-v:refname | head -1)
@@ -293,6 +301,7 @@ jobs:
             echo "- **NetMonitorAgent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
             echo "- **NetMonitor-$VERSION.exe**, **NetMonitorAgent-$VERSION.exe**, **NetMonitorAgent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
             echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
+          echo "- **NetMonitorExtension-$VERSION.zip** — расширение для Chrome (режим ИИ) + инструкция: распакуйте, chrome://extensions → «Режим разработчика» → «Загрузить распакованное» (README.md внутри)"
             if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
               echo "- **SHA256SUMS.txt.sig** — подпись администратора (Ed25519): без неё установленные копии обновление не примут"
             fi

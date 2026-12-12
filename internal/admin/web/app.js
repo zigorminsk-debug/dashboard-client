@@ -283,6 +283,17 @@ function aiBtn(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   return t ? `<button class="btn sm ai-ask" data-ai="${esc(t)}" title="Отправить текст этой ошибки в Google (режим ИИ): что это значит и как чинить">🤖 ИИ</button>` : '';
 }
+// Путь к скрипту-угрозе в тексте события → кнопка «🧩 Скрипт → ИИ»: файл
+// читается с агента командой script-get и уходит в Google (режим ИИ) через
+// расширение Chrome; ответ открывается модалкой по кнопке (канал aipanel.go).
+// В тексте нет пути к файлу (amsi:\…\powershell.exe) — кнопки нет.
+function aiScriptBtn(text, agentId) {
+  const m = String(text || '').match(/[A-Za-z]:[\\/][^"'`\s;|<>,)]+\.(ps1|bat|cmd|vbs|js|wsf|jse|py|hta|sh)\b/i);
+  if (!m || !agentId) return '';
+  const path = m[0];
+  const done = S.st?.ai?.answers && S.st.ai.answers['script:' + path];
+  return `<button class="btn sm aichrome" data-aiscript="${esc(path)}" data-agent="${esc(agentId)}" title="Скачать скрипт с агента и отправить содержимое в Google (режим ИИ): вредоносная логика, ошибки и рекомендации">${done ? '💡 Разобран' : '🧩 Скрипт → ИИ'}</button>`;
+}
 // capture-phase: не даём клику по кнопке всплыть в навигацию строки (data-go)
 document.addEventListener('click', e => {
   const t = e.target;
@@ -1298,7 +1309,7 @@ async function hostAgentDetails(h, id) {
   const SEC = { ok: ['ok', 'норма'], warn: ['warn', 'внимание'], bad: ['err', 'угроза'] };
   const sec = !v || v.off || v.status === 'none' || !SEC[v.status] ? '' :
     `<div class="small" style="margin-top:6px"><b>Безопасность:</b> <span class="badge ${SEC[v.status][0]}">${SEC[v.status][1]}</span>${v.failed ? ` · неудачных входов за час: <b>${+v.failed}</b>` : ''}
-      ${(v.problems || []).length ? `<div style="color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${problemsHTML(v.problems, 4)}</div>` : ''}</div>`;
+      ${(v.problems || []).length ? `<div style="color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${problemsHTML(v.problems, 4, id)}</div>` : ''}</div>`;
   const stopped = (r.apps || []).filter(x => !/running/i.test(x.state || '') && (/auto/i.test(x.startMode || '') || x.watched || x.state === 'NotFound')); // as on the server page
   const apps = stopped.length ? `<div class="small" style="margin-top:6px"><b>Остановлены:</b> <span class="errc">${stopped.slice(0, 6).map(x => esc(x.display || x.name)).join(', ')}</span></div>` : '';
   box.className = '';
@@ -1728,12 +1739,12 @@ function groupAlerts(list) {
 // problemsHTML (1.0.133): одинаковые строки списка проблем — одна + счётчик ×N.
 // Стена «За сутки: Антивирус обнаружил угрозы…» на странице агента — десятки
 // одинаковых записей журнала; cap — уже по группам.
-function problemsHTML(list, cap) {
+function problemsHTML(list, cap, agentId) {
   const m = new Map();
   (list || []).forEach(x => m.set(x, (m.get(x) || 0) + 1));
   let rows = [...m.entries()];
   if (cap && rows.length > cap) rows = rows.slice(0, cap);
-  return rows.map(([t, n]) => esc(t) + aiBtn(t) + (n > 1 ? ` <span class="badge info" title="Повторялось ${n} раз — строки одинаковы">×${n}</span>` : '')).join('<br>');
+  return rows.map(([t, n]) => esc(t) + aiBtn(t) + aiScriptBtn(t, agentId) + (n > 1 ? ` <span class="badge info" title="Повторялось ${n} раз — строки одинаковы">×${n}</span>` : '')).join('<br>');
 }
 // journalGroups (1.0.133): одинаковые подряд записи журнала (важность+текст) —
 // одна строка со временем самой свежей и ×N; остальные — скрытые строки под
@@ -3001,7 +3012,7 @@ function incidentRow(i, withClient) {
   const tg = alertTarget(i); // the same fields as an alert: clientId, hostId, agentId
   return `<div class="incident ${i.severity} ${i.active ? 'open' : ''}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     <div class="ic">${i.active ? (i.severity === 'critical' ? '🔴' : '🟡') : i.closed === 'silent' ? '⚪' : '✅'}</div>
-    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}</div>
+    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}${aiBtn(i.message)}${aiScriptBtn(i.message, i.agentId)}</div>
       <div class="small muted">${fmtTime(i.start)} — ${i.active ? 'продолжается' : fmtTime(i.end)} · ${dur(d)}${i.ackedAt ? ' · подтверждено через ' + dur((new Date(i.ackedAt) - new Date(i.start)) / 1000) : ''}${i.closed === 'silent' ? ' · закрыт без уведомления (обслуживание/зависимость)' : ''}${withClient && i.client ? ` · <a href="#/client/${i.clientId}">${esc(i.client)}</a>` : ''}</div>
       ${i.takenBy ? `<div class="small"><span class="badge taken">🛠 ${esc(i.takenBy)}</span></div>` : ''}
       ${i.diagnosis ? `<div class="small diag-inc">🔎 ${esc(i.diagnosis)}</div>` : ''}
@@ -4372,7 +4383,7 @@ function secCard(v, a) {
   const sevC = { critical: 'critical', warning: 'warning', info: 'info' };
   const remote = (v.logons || []).slice().sort((x, y) => new Date(y.time) - new Date(x.time));
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Безопасность</h2><span class="badge ${B[0]}">${B[1]}</span></div>
-    ${(v.problems || []).length ? `<div class="small" style="margin-top:6px;color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${problemsHTML(v.problems)}</div>` : ''}
+    ${(v.problems || []).length ? `<div class="small" style="margin-top:6px;color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${problemsHTML(v.problems, 0, a && a.id)}</div>` : ''}
     <div class="kv" style="margin-top:8px">
       <div>Неудачных входов за час</div><div><b class="${fails.some(f => f.kind === 'attack') ? 'errc' : ''}">${v.failed}</b> <span class="muted small">порог атаки — ${v.threshold} с адреса</span></div>
       <div>Администраторы</div><div>${v.adminsOk ? (v.admins || []).map(m => esc(m.name)).join(', ') || '—' : '<span class="muted">не удалось получить</span>'}</div>
