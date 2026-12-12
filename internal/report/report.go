@@ -410,6 +410,53 @@ type SecReport struct {
 	// baselines of NetMonitor; Threats — what the agent's rules found.
 	Activity *Activity       `json:"activity,omitempty"`
 	Threats  []ThreatFinding `json:"threats,omitempty"`
+	// User activity control (1.0.129): repeated denials of access to files
+	// and folders (Windows Security log4656, «Audit object access») and the
+	// inventory of shared folders with the users that have access to them.
+	// Denies are new attempts since the previous report (Win — the batch
+	// time, the server counts each batch once); DenyRaw is the agent-side
+	// event stream, never serialized.
+	Denies      []SecDeny    `json:"denies,omitempty"`
+	DenyRaw     []SecDenyRaw `json:"-"`
+	AccessAudit *bool        `json:"accessAudit,omitempty"` // the Security log records object access
+	Shares      []SecShare   `json:"shares,omitempty"`
+	SharesAt    time.Time    `json:"sharesAt,omitempty"`
+}
+
+// SecDeny (1.0.129): denied access attempts to one object by one user —
+// the batch collected since the previous report.
+type SecDeny struct {
+	User  string    `json:"user"`
+	Path  string    `json:"path"`
+	Count int       `json:"count"`
+	First time.Time `json:"first"`
+	Last  time.Time `json:"last"`
+	Win   time.Time `json:"win"` // the batch time: the server counts it once
+}
+
+// SecDenyRaw (1.0.129): one denied-access event of the Security log —
+// the agent aggregates these into SecDeny; never sent to the server.
+type SecDenyRaw struct {
+	Rec  int64     `json:"-"`
+	T    time.Time `json:"-"`
+	User string    `json:"-"`
+	Obj  string    `json:"-"`
+}
+
+// SecShare (1.0.129): a shared folder and the users with access to it
+// (Get-SmbShare / Get-SmbShareAccess).
+type SecShare struct {
+	Name  string         `json:"name"`
+	Path  string         `json:"path"`
+	Users []SecShareUser `json:"users,omitempty"`
+}
+
+// SecShareUser: one principal of a share's ACL. Deny = an explicit deny
+// entry (it wins over allow in Windows).
+type SecShareUser struct {
+	User  string `json:"user"`
+	Right string `json:"right"` // Read | Change | Full
+	Deny  bool   `json:"deny,omitempty"`
 }
 
 // Activity is the behaviour of the server during the last interval
@@ -463,7 +510,7 @@ type ProcActivity struct {
 // ThreatFinding is a sign of malware found by the agent.
 type ThreatFinding struct {
 	Key    string `json:"key"`  // stable: the same finding has the same key
-	Kind   string `json:"kind"` // miner | ransomware | ddos | scan | spam | masquerade | lolbin | credential | tamper | persist | exploit | script
+	Kind   string `json:"kind"` // miner | ransomware | ddos | scan | spam | masquerade | lolbin | credential | tamper | persist | exploit | script | access
 	Sev    string `json:"sev"`  // warning | critical
 	Title  string `json:"title"`
 	Detail string `json:"detail"`

@@ -76,6 +76,38 @@ func parseSecurity(out string, now time.Time) (*report.SecReport, []string) {
 			if r.RDP.Port == 0 {
 				r.RDP.Port = 3389
 			}
+		case "DENYE":
+			if rec := inum(kv["rec"]); rec > 0 {
+				r.DenyRaw = append(r.DenyRaw, report.SecDenyRaw{Rec: rec, T: pt("t"), User: kv["user"], Obj: kv["obj"]})
+			}
+		case "DENYAUD":
+			yes := inum(kv["any"]) > 0
+			r.AccessAudit = &yes
+		case "SHR":
+			if p := kv["path"]; p != "" {
+				s := report.SecShare{Name: kv["name"], Path: p}
+				for _, u := range strings.Split(kv["users"], "|") {
+					u = strings.TrimSpace(u)
+					if u == "" {
+						continue
+					}
+					user, right := u, ""
+					if i := strings.LastIndex(u, ":"); i >= 0 {
+						user, right = u[:i], u[i+1:]
+					}
+					su := report.SecShareUser{User: user}
+					if parts := strings.SplitN(right, "/", 2); len(parts) == 2 {
+						su.Right = parts[0]
+						su.Deny = strings.Contains(strings.ToLower(parts[1]), "deny")
+					} else {
+						su.Right = right
+					}
+					s.Users = append(s.Users, su)
+				}
+				r.Shares = append(r.Shares, s)
+			}
+		case "SHRAT":
+			r.SharesAt = pt("t")
 		case "SHARE":
 			if p := kv["path"]; p != "" {
 				shares = append(shares, p)

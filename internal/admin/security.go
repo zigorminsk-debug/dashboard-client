@@ -59,6 +59,12 @@ type SecState struct {
 	// Scripts (1.0.128): script executions seen on this server — the
 	// «Скрипты» list of the card; the allowlist itself is Settings.ScriptAllow.
 	Scripts map[string]*ScriptSeen `json:"scripts,omitempty"`
+	// Access (1.0.129): повторные отказы в доступе к файлам и папкам,
+	// агрегированные по пользователю и объекту; Shares/SharesAt — инвентарь
+	// общих папок с пользователями, имеющими доступ.
+	Access   map[string]*AccessSeen `json:"access,omitempty"`
+	Shares   []report.SecShare      `json:"shares,omitempty"`
+	SharesAt time.Time              `json:"sharesAt,omitempty"`
 }
 
 // ScriptSeen: one script of the «Скрипты» list (kind=script findings).
@@ -532,6 +538,9 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 		raise(prefix+"ransom", "critical", "ПРИЗНАКИ ШИФРОВАЛЬЩИКА в общих папках", strings.Join(parts, "; ")+
 			". Немедленно отключите сервер от сети, не перезагружайте его, свяжитесь с ответственным за безопасность; восстановление — из резервной копии.", false)
 	}
+
+	// user activity control (1.0.129): отказы в доступе и общие папки
+	a.analyzeUserActLocked(st, r, now)
 
 	// 6. signs of malware found by the agent's rules (threats.go)
 	if !s.SecThreatOff {

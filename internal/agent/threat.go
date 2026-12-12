@@ -132,6 +132,12 @@ func parseThreat(out string, at time.Time) *threatRaw {
 		switch f[0] {
 		case "NCPU":
 			r.NumCPU = int(inum(kv()["n"]))
+		case "TASK":
+			// действие задачи планировщика (1.0.129) — запуск скрипта по расписанию
+			m := kv()
+			if ex := m["exec"]; ex != "" {
+				r.Cmds = append(r.Cmds, rawCmd{Time: at, Proc: ex, Cmd: strings.TrimSpace(ex + " " + m["args"]), Parent: m["task"], Src: "task"})
+			}
 		case "P":
 			m := kv()
 			cpu, _ := strconv.ParseFloat(m["cpu"], 64)
@@ -424,6 +430,8 @@ var (
 	psTextArgRe    = regexp.MustCompile(`(?i)(?:^|\s)-(?:command|encodedcommand|enc|e|c)\s`)
 	cmdFileOpRe    = regexp.MustCompile(`(?i)(?:^|/c\s+|/k\s+|&&\s*|&\s*|call\s+)(?:""\s*)?(copy|move|ren|rename|del|erase|type|more|echo|mkdir|md|rd|rmdir|attrib|icacls|takeown|xcopy|robocopy|find|sort|comp)\b`)
 	cmdRelScriptRe = regexp.MustCompile(`(?i)(?:^|/c\s+|/k\s+|call\s+)(?:"")?([a-z_][\w.-]*\.(?:bat|cmd|ps1))(?:$|[\s"'])`)
+	// linuxAbsRe (1.0.129): абсолютный путь скрипта в команде cron/systemd
+	linuxAbsRe = regexp.MustCompile(`(?:^|[\s=])((?:/|\./)[\w./~+-]+\.(?:sh|bash|py|pl|rb))(?:\s|;|&|$)`)
 )
 
 // scriptExecPath: the script file a command executes, or "" when the command
@@ -450,6 +458,8 @@ func scriptExecPath(proc, cmd string) string {
 	case "wscript.exe", "cscript.exe", "mshta.exe", "hh.exe", "rundll32.exe", "regsvr32.exe",
 		"wscript", "cscript", "mshta", "hh", "rundll32", "regsvr32":
 		// хосты скриптов: аргумент — и есть файл
+	case "sh", "bash", "dash", "zsh", "python", "python3", "perl", "ruby":
+		// linux-интерпретаторы: путь в команде — запуск (см. linuxAbsRe)
 	default:
 		return "" // не интерпретатор: путь в командной строке — не запуск скрипта
 	}
@@ -457,6 +467,9 @@ func scriptExecPath(proc, cmd string) string {
 		return m[1]
 	}
 	if m := scriptAbsRe.FindStringSubmatch(cmd); m != nil {
+		return m[1]
+	}
+	if m := linuxAbsRe.FindStringSubmatch(cmd); m != nil {
 		return m[1]
 	}
 	if base == "cmd.exe" || base == "cmd" {
@@ -493,13 +506,19 @@ func (t *threatMonitor) scriptEvent(c rawCmd, parent string, now time.Time) {
 	if sp == "" {
 		return
 	}
+	t.scriptFinding(sp, c, parent, now)
+}
+
+// scriptFinding (1.0.129): the finding itself — also reached directly by
+// the Linux cron/systemd collector, which extracts the script path itself.
+func (t *threatMonitor) scriptFinding(sp string, c rawCmd, parent string, now time.Time) {
 	hash := hashScriptFile(sp)
 	sev := "warning"
 	low := strings.ToLower(sp)
 	if parent != "" && (exploitDocs[parent] || exploitWeb[parent]) {
 		sev = "critical" // документ/браузер запустил скрипт — контекст эксплойта
 	}
-	if strings.Contains(low, `\temp\`) {
+	if strings.Contains(low, `\temp\`) || strings.Contains(low, "/tmp/") {
 		sev = "critical" // скрипт из временной папки
 	}
 	detail := "Скрипт: " + sp
@@ -529,6 +548,27 @@ func (t *threatMonitor) scriptEvent(c rawCmd, parent string, now time.Time) {
 		Parent: parent,
 		Event:  true,
 		Time:   c.Time,
+	}, now)
+}
+
+// accessEvent (1.0.129): repeated denials of access to a file or folder
+// (kind=access). The key carries the hour bucket — the same object
+// reminds at most once an hour while the attempts continue.
+func (t *threatMonitor) accessEvent(user, path string, n int, first, last, now time.Time) {
+	hour := now.Truncate(time.Hour).UTC()
+	span := ""
+	if !first.IsZero() && !last.IsZero() {
+		span = " (с " + first.Format("02.01 15:04") + " по " + last.Format("02.01 15:04") + ")"
+	}
+	t.addEvent(report.ThreatFinding{
+		Key:    "access:" + shortHash(strings.ToLower(user), strings.ToLower(path), hour.String()),
+		Kind:   "access",
+		Sev:    "warning",
+		Title:  "повторные отказы в доступе",
+		Detail: orDashA(user) + ": " + strconv.Itoa(n) + " отказ(ов) при попытке открыть " + path + span,
+		Path:   path,
+		Event:  true,
+		Time:   now.UTC(),
 	}, now)
 }
 
@@ -944,6 +984,9 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 			t.event(c, r, now)
 		}
 		t.scriptEvent(c, parent, now) // контроль исполнения скриптов (1.0.128)
+		if c.Src == "task" || c.Src == "cron" {
+			continue // планировщик/cron: правила по строке сработали бы на каждом сборе (1.0.129)
+		}
 		if r := matchCmd(c.Cmd); r != nil {
 			t.event(c, r, now)
 		} else if n := strings.ToLower(filepath.Base(winBase(c.Proc))); minerNameRe.MatchString(n) {
