@@ -43,7 +43,7 @@ jobs:
           test -s SHA256SUMS.txt && test -s SHA256SUMS.txt.sig
           # та же проверка подписи, что в release-check.yml: подпись должна быть
           # от SHA256SUMS.txt ИМЕННО этой сборки — иначе остановиться
-          go run ./tools/verifysig "$VER" SHA256SUMS.txt SHA256SUMS.txt.sig
+          go run ../tools/verifysig "$VER" SHA256SUMS.txt SHA256SUMS.txt.sig
           # прикрепить подпись к черновику с файлами сборки
           UP=$(gh api "repos/$GITHUB_REPOSITORY/releases/$GOOD" --jq .upload_url)
           UP=${UP%\{*}
