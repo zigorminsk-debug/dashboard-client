@@ -3343,6 +3343,82 @@ function netMap(hosts, clientName, avail) {
     <p class="small muted">Цвет полоски слева — сеть: роутер и устройства за ним (те же цвета на радаре). Связи задаются в редактировании узла: поле «Зависит от». Если вышестоящий узел (обычно роутер) недоступен, тревоги по устройствам за ним объединяются в одну: «офис недоступен».</p>`;
 }
 
+// 1.0.134: «📊 Отчёт» журнала инцидентов — ВСЕ записи за период. Страница
+// ограничена 500 строками (плитка «500 инцидентов» — это лимит, а не счётчик);
+// отчёт выгружает журнал кусками offset=5000, пока сервер не отдаст всё.
+// Интерактивный HTML (поиск, фильтры, сортировка, печать) — автономный файл,
+// открывается в любом браузере без сервера.
+async function incidentsReport(opt) {
+  const rows = [];
+  const base = 'incidents?limit=5000&days=' + (opt.days || 0) + '&client=' + encodeURIComponent(opt.client || '') + '&q=' + encodeURIComponent(opt.q || '');
+  for (let off = 0; rows.length < 100000; off += 5000) {
+    const chunk = await api('GET', base + '&offset=' + off, undefined, 60000);
+    if (!Array.isArray(chunk) || !chunk.length) break;
+    rows.push.apply(rows, chunk);
+    if (chunk.length < 5000) break;
+  }
+  if (!rows.length) { toast('За выбранный период инцидентов нет'); return; }
+  const data = rows.map(i => ({
+    t: i.title || '', m: i.message || '', c: i.client || '', sev: i.severity || 'warning',
+    open: !!i.active, st: i.active ? 'открыт' : (i.closed === 'silent' ? 'закрыт без уведомления' : 'закрыт'),
+    s: i.start || '', d: Math.round(i.durationSec || 0),
+    tb: i.takenBy || '', dg: i.diagnosis || '',
+    cm: (i.comments || []).map(c => (c.time ? fmtTime(c.time) + ': ' : '') + (c.text || '')).join(' | '),
+  }));
+  const j = JSON.stringify(data).replace(/<\//g, '<\\/');
+  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8">
+<title>Журнал инцидентов — отчёт</title>
+<style>
+body{font:14px/1.45 system-ui,sans-serif;margin:0;background:#0f141a;color:#dde5ee}
+header{padding:14px 18px;background:#17202b;border-bottom:1px solid #263343}
+h1{font-size:18px;margin:0 0 8px}.ctl{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,select,button{background:#0f141a;color:#dde5ee;border:1px solid #33465c;border-radius:6px;padding:6px 9px;font:inherit}
+table{border-collapse:collapse;width:100%}th,td{padding:6px 9px;border-bottom:1px solid #22303f;vertical-align:top;text-align:left}
+th{background:#17202b;cursor:pointer;user-select:none;position:sticky;top:0}th:hover{color:#7fd0ff}
+tr:hover td{background:#141c25}.sev{font-weight:700}.sev.critical{color:#ff6b6b}.sev.warning{color:#ffb454}
+.muted{color:#8fa3b8}.mono{font-family:ui-monospace,monospace}
+@media print{body{background:#fff;color:#000}.ctl{display:none}th{position:static}}
+</style></head><body>
+<header><h1>Журнал инцидентов — интерактивный отчёт</h1>
+<div class="ctl"><input id="q" placeholder="Поиск: событие, клиент, комментарий…" style="min-width:280px">
+<select id="sev"><option value="">все важности</option><option value="critical">критические</option><option value="warning">важные</option></select>
+<select id="st"><option value="">все статусы</option><option value="open">открытые</option><option value="closed">закрытые</option></select>
+<span id="cnt" class="muted"></span><span style="flex:1"></span><button id="prn">🖨 Печать / PDF</button></div></header>
+<table><thead><tr><th data-k="s">Когда</th><th data-k="d">Длит.</th><th data-k="sev">Важность</th><th data-k="st">Статус</th><th data-k="c">Клиент</th><th data-k="t">Событие</th><th data-k="tb">В работе</th></tr></thead><tbody id="tb"></tbody></table>
+${'<' + 'script>'}
+var D=${j},sortK='s',sortD=-1;
+function esc(x){return String(x==null?'':x).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}
+function fmt(t){return t?new Date(t).toLocaleString('ru-RU'):''}
+function dur(s){s=Math.max(0,Math.round(s));var h=Math.floor(s/3600),m=Math.floor(s%3600/60);return h?h+' ч '+m+' м':m?m+' м':s+' с'}
+function render(){
+ var q=(document.getElementById('q').value||'').toLowerCase(),sv=document.getElementById('sev').value,st=document.getElementById('st').value;
+ var rows=D.filter(function(r){
+  if(sv&&r.sev!==sv)return false;
+  if(st==='open'&&!r.open)return false;
+  if(st==='closed'&&r.open)return false;
+  if(q&&(r.t+' '+r.m+' '+r.c+' '+r.tb+' '+r.dg+' '+r.cm).toLowerCase().indexOf(q)<0)return false;
+  return true;});
+ rows.sort(function(a,b){var x=a[sortK],y=b[sortK];if(typeof x==='number')return(x-y)*sortD;return String(x||'').localeCompare(String(y||''),'ru')*sortD});
+ document.getElementById('cnt').textContent='показано '+rows.length+' из '+D.length;
+ document.getElementById('tb').innerHTML=rows.map(function(r){
+  return '<tr><td class="mono">'+fmt(r.s)+'</td><td>'+dur(r.d)+'</td><td class="sev '+esc(r.sev)+'">'+(r.sev==='critical'?'КРИТ.':'ВАЖНО')+'</td><td>'+(r.open?'🔴 открыт':'✅ '+esc(r.st))+'</td><td>'+esc(r.c)+'</td><td><b>'+esc(r.t)+'</b>'+(r.m?'<div class="muted">'+esc(r.m)+'</div>':'')+(r.dg?'<div class="muted">🔎 '+esc(r.dg)+'</div>':'')+(r.cm?'<div class="muted">💬 '+esc(r.cm)+'</div>':'')+'</td><td>'+esc(r.tb||'—')+'</td></tr>';}).join('');
+}
+document.getElementById('prn').onclick=function(){window.print()};
+document.getElementById('q').oninput=render;
+document.getElementById('sev').onchange=render;
+document.getElementById('st').onchange=render;
+Array.prototype.forEach.call(document.querySelectorAll('th'),function(th){th.onclick=function(){var k=th.dataset.k;if(sortK===k)sortD=-sortD;else{sortK=k;sortD=1}render()}});
+render();
+</script></body></html>`;
+  const blob = new Blob([html], { type: 'text/html;charset=utf-8' });
+  const link = document.createElement('a');
+  link.href = URL.createObjectURL(blob);
+  link.download = 'incidents-' + new Date().toISOString().slice(0, 10) + '.html';
+  document.body.appendChild(link); link.click(); link.remove();
+  setTimeout(() => URL.revokeObjectURL(link.href), 10000);
+  toast('Отчёт сохранён: ' + rows.length + ' инцидентов');
+}
+
 // ---------------------------------------------------------------- incidents view
 views.incidents = {
   client: '', q: '', days: 30,
@@ -3352,12 +3428,13 @@ views.incidents = {
       <input class="search" id="iq" placeholder="Поиск по тексту и комментариям…" value="${esc(this.q)}">
       <select id="icl" style="width:220px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <select id="idays" style="width:140px">${[[7, '7 дней'], [30, '30 дней'], [90, '90 дней'], [365, 'Год']].map(([d, t]) => `<option value="${d}" ${d === this.days ? 'selected' : ''}>${t}</option>`).join('')}</select>
-      <select id="isort" style="width:auto" title="Порядок">${[['new', 'Сначала новые'], ['old', 'Сначала старые'], ['long', 'Самые долгие'], ['open', 'Сначала открытые'], ['client', 'По клиенту']].map(([v, t]) => `<option value="${v}" ${(this.sort || 'new') === v ? 'selected' : ''}>${t}</option>`).join('')}</select></div>
+      <select id="isort" style="width:auto" title="Порядок">${[['new', 'Сначала новые'], ['old', 'Сначала старые'], ['long', 'Самые долгие'], ['open', 'Сначала открытые'], ['client', 'По клиенту']].map(([v, t]) => `<option value="${v}" ${(this.sort || 'new') === v ? 'selected' : ''}>${t}</option>`).join('')}</select><button class="btn" id="i-rep" title="Весь журнал за период — без лимита 500 строк: записи выгружаются постранично. Интерактивный HTML-отчёт: поиск, фильтры важности и статуса, сортировка по кликабельным заголовкам, печать в PDF">📊 Отчёт</button></div>
       <div id="live"></div>`);
     $('#iq').oninput = e => { this.q = e.target.value; this.refresh(); };
     $('#icl').onchange = e => { this.client = e.target.value; this.refresh(); };
     $('#idays').onchange = e => { this.days = +e.target.value; this.refresh(); };
     $('#isort').onchange = e => { this.sort = e.target.value; this.refresh(); };
+    $('#i-rep').onclick = () => incidentsReport({ days: this.days, client: this.client, q: this.q }).catch(e => toast(e.message || e, 'err'));
     this.refresh();
   },
   async refresh() {

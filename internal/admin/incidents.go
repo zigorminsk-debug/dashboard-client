@@ -206,6 +206,13 @@ func (a *App) apiIncidents(w http.ResponseWriter, r *http.Request) {
 	if limit <= 0 || limit > 5000 {
 		limit = 300
 	}
+	// offset (1.0.134): отчёт журнала выгружает весь журнал кусками
+	// (app.js incidentsReport), пока не получит все записи.
+	offset, _ := strconv.Atoi(q.Get("offset"))
+	if offset < 0 {
+		offset = 0
+	}
+	skipped := 0
 	days, _ := strconv.Atoi(q.Get("days"))
 	client := q.Get("client")
 	text := strings.ToLower(strings.TrimSpace(q.Get("q")))
@@ -234,6 +241,10 @@ func (a *App) apiIncidents(w http.ResponseWriter, r *http.Request) {
 			if !strings.Contains(hay, text) {
 				continue
 			}
+		}
+		if skipped < offset {
+			skipped++
+			continue
 		}
 		out = append(out, incidentView{Incident: in, Client: cn, Duration: in.Duration(now).Seconds(), Active: in.End == nil})
 	}
