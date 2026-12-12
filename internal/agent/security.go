@@ -113,9 +113,13 @@ type secMonitor struct {
 	threatAt      time.Time
 	fileChanges   int // files changed in the folders during the last ransomEvery
 	// the light script check (1.0.128): every minute, so a new script
-	// execution alerts within a minute instead of threatEvery
-	collectScripts func(sinceMin int) *threatRaw
+	// execution alerts within a minute instead of threatEvery.
+	// inv = собрать полный инвентарь заданий планировщика (1.0.132, раз в 5 мин).
+	collectScripts func(sinceMin int, inv bool) *threatRaw
 	scriptAt       time.Time
+	// the scheduled-task inventory (1.0.132): the last complete snapshot
+	tasks   []report.SecTask
+	tasksAt time.Time
 	// user activity (1.0.129): denied-access events already counted
 	denyRecs  map[int64]bool
 	denyOrder []int64
@@ -338,14 +342,19 @@ func (m *secMonitor) runScripts(now time.Time) {
 	if !m.scriptAt.IsZero() {
 		since = int(now.Sub(m.scriptAt).Minutes()) + 2 // overlap: the events are deduped by key
 	}
+	inv := m.tasksAt.IsZero() || now.Sub(m.tasksAt) >= 5*time.Minute
 	m.mu.Unlock()
-	raw := m.collectScripts(since)
+	raw := m.collectScripts(since, inv)
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	if raw == nil {
 		return
 	}
 	m.scriptAt = now
+	if inv && raw.TasksOK {
+		m.tasks = raw.Tasks // полный снимок (возможно, пустой — заданий нет)
+		m.tasksAt = now
+	}
 	before := map[string]bool{}
 	for _, f := range m.threat.findings() {
 		if f.Sev == "critical" {
@@ -847,7 +856,7 @@ func (m *secMonitor) snapshotLocked() *report.SecReport {
 		s.Denies = append([]report.SecDeny(nil), m.osRep.Denies...)
 		s.Shares = append([]report.SecShare(nil), m.osRep.Shares...)
 	} else {
-		if len(m.canaries) == 0 && len(m.events) == 0 && len(m.ransom) == 0 && (m.threat == nil || m.threat.activity == nil && len(m.threat.events) == 0) {
+		if len(m.canaries) == 0 && len(m.events) == 0 && len(m.ransom) == 0 && m.tasksAt.IsZero() && (m.threat == nil || m.threat.activity == nil && len(m.threat.events) == 0) {
 			return nil
 		}
 		s.Shadows = -1
@@ -864,6 +873,11 @@ func (m *secMonitor) snapshotLocked() *report.SecReport {
 			s.Activity = &c
 		}
 		s.Threats = m.threat.findings()
+	}
+	if !m.tasksAt.IsZero() {
+		// после if/else: копия osRep выше не должна затирать инвентарь
+		s.Tasks = append([]report.SecTask(nil), m.tasks...)
+		s.TasksAt = m.tasksAt
 	}
 	return &s
 }

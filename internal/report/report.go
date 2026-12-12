@@ -421,6 +421,29 @@ type SecReport struct {
 	AccessAudit *bool        `json:"accessAudit,omitempty"` // the Security log records object access
 	Shares      []SecShare   `json:"shares,omitempty"`
 	SharesAt    time.Time    `json:"sharesAt,omitempty"`
+	// Scheduled tasks (1.0.132): the inventory of the Task Scheduler (Windows)
+	// and cron/systemd (Linux) — the server diffs it against the previous
+	// snapshot: a new or changed task is a persistence signal. TasksAt is the
+	// time of the inventory; absent = this report carries no inventory.
+	Tasks   []SecTask `json:"tasks,omitempty"`
+	TasksAt time.Time `json:"tasksAt,omitempty"`
+}
+
+// SecTask (1.0.132): one scheduled task — Windows Task Scheduler action or a
+// Linux cron/systemd entry. Path is the unique key of the task (folder+name
+// on Windows, file:line / unit file on Linux).
+type SecTask struct {
+	Path   string `json:"path"`
+	User   string `json:"user,omitempty"`  // Windows: who runs the task
+	Run    string `json:"run,omitempty"`   // Windows: Highest | Limited
+	State  string `json:"state,omitempty"` // Windows: Ready | Running | Disabled
+	Exec   string `json:"exec"`            // executable or the cron line
+	Args   string `json:"args,omitempty"`
+	Dir    string `json:"dir,omitempty"`    // Windows: working directory
+	Last   string `json:"last,omitempty"`   // last run time (RFC3339)
+	Next   string `json:"next,omitempty"`   // next run time (RFC3339)
+	Result string `json:"result,omitempty"` // last task result (0 = OK)
+	Src    string `json:"src,omitempty"`    // windows | cron | systemd
 }
 
 // SecDeny (1.0.129): denied access attempts to one object by one user —

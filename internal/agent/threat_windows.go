@@ -252,28 +252,49 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysm
   if ($me -ne 0 -and $cr -eq $me) { continue }
   O 'CMD' @{t=(ISO $e.TimeCreated); pid=$d['ProcessId']; ppid=$cr; proc=$img; cmd=(CUT $cl 2000); user=$d['User']; parent=[string]$d['ParentImage']; src='sysmon'}
 }
-# 1.0.129: действия задач планировщика — скрипт по расписанию это запуск
+# 1.0.129/1.0.132: задания планировщика. __INV__=1 (раз в 5 минут) — полный
+# инвентарь TINV с расписанием-кто-действием и LastRun/NextRun/Result для
+# анализа на сервере; иначе — старый поток действий TASK. Служебные задачи
+# Microsoft пропускаются (тысячи, не анализируются).
 try {
   foreach ($t in @(Get-ScheduledTask -ErrorAction Stop)) {
+    if ($t.TaskPath -match 'Microsoft') { continue }
     foreach ($a in @($t.Actions)) {
       $ex = [string]$a.Execute
       if ($ex -eq '') { continue }
-      O 'TASK' @{exec=$ex; args=([string]$a.Arguments); task=($t.TaskPath + $t.TaskName)}
+      if (__INV__ -eq 1) {
+        $info = $null; try { $info = $t | Get-ScheduledTaskInfo -ErrorAction Stop } catch {}
+        $last = ''; $next = ''; $res = ''
+        if ($info) {
+          if ($info.LastRunTime -gt [datetime]::MinValue) { $last = ISO $info.LastRunTime }
+          if ($info.NextRunTime -gt [datetime]::MinValue) { $next = ISO $info.NextRunTime }
+          $res = [string]$info.LastTaskResult
+        }
+        O 'TINV' @{path=($t.TaskPath + $t.TaskName); user=([string]$t.Principal.UserId); run=([string]$t.Principal.RunLevel); state=([string]$t.State); exec=$ex; args=([string]$a.Arguments); dir=([string]$a.WorkingDirectory); last=$last; next=$next; result=$res}
+      } else {
+        O 'TASK' @{exec=$ex; args=([string]$a.Arguments); task=($t.TaskPath + $t.TaskName)}
+      }
     }
   }
+  if (__INV__ -eq 1) { O 'TINVK' @{} }
 } catch {}
 O 'END' @{}
 `
 
 // collectScriptsOS (1.0.128): the light script check of the minute loop.
-func collectScriptsOS(sinceMin int) *threatRaw {
+func collectScriptsOS(sinceMin int, inv bool) *threatRaw {
 	if sinceMin < 2 {
 		sinceMin = 2
 	}
 	if sinceMin > 15 {
 		sinceMin = 15
 	}
+	invStr := "0"
+	if inv {
+		invStr = "1"
+	}
 	script := strings.Replace(psScripts, "__SINCE__", strconv.Itoa(sinceMin), 1)
+	script = strings.Replace(script, "__INV__", invStr, -1)
 	out, err := runPowerShell(script, 50*time.Second)
 	r := parseThreat(string(out), time.Now())
 	if err != nil && len(out) == 0 {
