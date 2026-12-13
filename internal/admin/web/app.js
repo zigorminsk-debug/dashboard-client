@@ -309,6 +309,8 @@ document.addEventListener('click', e => {
   const t = e.target;
   const c = t.closest && t.closest('.aichrome');
   if (c) { e.preventDefault(); e.stopPropagation(); aiChromeSend(c); return; }
+  const inv = t.closest && t.closest('[data-invest]');
+  if (inv) { e.preventDefault(); e.stopPropagation(); investGo(inv.dataset.invest); return; }
   const b = t.closest && t.closest('.ai-ask');
   if (!b) return;
   e.preventDefault(); e.stopPropagation();
@@ -1984,7 +1986,7 @@ function alertHTML(a, opt) {
     ${aiBtn(a.message)}
     ${a.message ? `<button class="btn sm aichrome" data-aichrome="${esc(a.id)}" data-aichrome-text="${esc(a.message)}" title="Отправить ТОЛЬКО текст этой ошибки в Chrome (режим ИИ Google) и получить рекомендации прямо сюда">🧩 В Chrome</button>` : ''}
     ${aiScriptBtn(a.message, a.agentId)}${vtBtn(a.message, a.agentId)}
-    ${a.clientId && (((a.key || '').includes('anomaly:net')) || ((a.key || '').includes('anom:snmp')) || /трафик|сетевая активность/i.test(a.title || '')) ? `<button class="btn sm" data-invest="${esc(a.clientId)}" title="Схема движения трафика клиента: куда уходит трафик — бэкапы или вирусы, кнопки «Это бэкапи» и разбор Google AI">🔍 Расследовать</button>` : ''}
+    ${investBtn(a)}
     ${a.active && !isCall ? `<button class="btn sm" data-mute="${esc(a.id)}" data-mtitle="${esc(a.title)}" data-mclient="${esc(a.clientId || '')}" title="Ложное срабатывание: убрать эту тревогу и больше не показывать уведомления с таким заголовком у этого клиента">🚫 Не показывать</button>` : ''}
     ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
     ${a.active && !isCall && rdId ? `<a class="btn sm" href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID ${esc(rdId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a>` : ''}
@@ -2091,13 +2093,6 @@ function bindAlerts(root) {
     const t = b.dataset.mtitle || '';
     if (!await confirmBox(`Скрыть тревогу «${t}» и больше не показывать такие уведомления${b.dataset.mclient ? ' у этого клиента' : ''}? Нажимайте, только если срабатывание ложное.`, 'Не показывать')) return;
     act(() => api('POST', 'mute', { id: b.dataset.mute, title: t, clientId: b.dataset.mclient || '' }), 'Такие тревоги больше не будут появляться').then(poll);
-  });
-  $$(root + ' [data-invest]').forEach(b => b.onclick = e => { // 🔍 расследование трафика — вкладка «Трафик»
-    e.stopPropagation();
-    const cid = b.dataset.invest;
-    views.client.tab = 'traffic';
-    if (S.view === 'client' && views.client.id === cid) views.client.renderLive();
-    else location.hash = '#/client/' + cid;
   });
   $$(root + ' [data-take]').forEach(b => b.onclick = () => act(() => api('POST', 'take', { id: b.dataset.take }), 'Отмечено: вы занимаетесь этой проблемой').then(poll));
   $$(root + ' [data-untake]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'untake', { id: b.dataset.untake }), 'Тревога снова новая — её увидят другие администраторы').then(poll); });
@@ -3199,12 +3194,26 @@ function commentBox(incidentId, title, done) {
     closeModal(); if (done) done();
   };
 }
+// 🔍 «Расследовать»: кнопка на тревогах и инцидентах про трафик — быстрый
+// переход к схеме движения (вкладка «Трафик»): бэкапы это или вирусы.
+function investBtn(o) {
+  if (!o || !o.clientId) return '';
+  const k = o.key || '', t = o.title || '';
+  if (!(k.includes('anomaly:net') || k.includes('anom:snmp') || /трафик|сетевая активность/i.test(t))) return '';
+  return `<button class="btn sm" data-invest="${esc(o.clientId)}" title="Схема движения трафика клиента: куда уходит трафик — бэкапы или вирусы, кнопки «Это бэкапи» и разбор Google AI">🔍 Расследовать</button>`;
+}
+function investGo(cid) {
+  if (!cid) return;
+  views.client.tab = 'traffic';
+  if (S.view === 'client' && views.client.id === cid) views.client.renderLive();
+  else location.hash = '#/client/' + cid;
+}
 function incidentRow(i, withClient) {
   const d = i.durationSec;
   const tg = alertTarget(i); // the same fields as an alert: clientId, hostId, agentId
   return `<div class="incident ${i.severity} ${i.active ? 'open' : ''}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     <div class="ic">${i.active ? (i.severity === 'critical' ? '🔴' : '🟡') : i.closed === 'silent' ? '⚪' : '✅'}</div>
-    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}${aiBtn(i.message)}${aiScriptBtn(i.message, i.agentId)}${vtBtn(i.message, i.agentId)}</div>
+    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}${aiBtn(i.message)}${aiScriptBtn(i.message, i.agentId)}${vtBtn(i.message, i.agentId)}${investBtn(i)}</div>
       <div class="small muted">${fmtTime(i.start)} — ${i.active ? 'продолжается' : fmtTime(i.end)} · ${dur(d)}${i.ackedAt ? ' · подтверждено через ' + dur((new Date(i.ackedAt) - new Date(i.start)) / 1000) : ''}${i.closed === 'silent' ? ' · закрыт без уведомления (обслуживание/зависимость)' : ''}${withClient && i.client ? ` · <a href="#/client/${i.clientId}">${esc(i.client)}</a>` : ''}</div>
       ${i.takenBy ? `<div class="small"><span class="badge taken">🛠 ${esc(i.takenBy)}</span></div>` : ''}
       ${i.diagnosis ? `<div class="small diag-inc">🔎 ${esc(i.diagnosis)}</div>` : ''}
