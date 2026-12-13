@@ -747,11 +747,27 @@ function clientCard(c, s) {
 }
 
 
-// ---------------------------------------------------------------- вкладка «Трафик»
+// ---------------------------------------------------------------- расследование трафика
 // Расследование аномального трафика: бэкапы это или вирусы. Схема движения
 // (источник → внутренние узлы и пиры NetMonitor → внешние IP), адреса
 // «ip:port ×n» из последнего отчёта агента, кнопки «✅ Это бэкапи» (фильтр
 // уведомлений) и «🤖 Google AI» (рекомендации из Chrome — прямо сюда).
+// Состояние одно на окно (модальное) и на вкладку «Трафик»: кнопка
+// «🔍 Расследовать» открывает модальное окно сразу — искать вкладку не нужно.
+let trState = null;   // {cid, c, v}
+let trAITimer = null; // опрос ответа Google AI для открытого окна
+const trCompact = () => !!document.querySelector('#modal:not(.hidden) .tr-box');
+const trBoxVisible = () => Array.prototype.some.call(document.querySelectorAll('.tr-box'), b => b.offsetParent !== null);
+function trRender() {
+  if (!trState) return;
+  const boxes = $$('.tr-box').filter(b => b.offsetParent !== null);
+  if (!boxes.length) return;
+  const html = trafficHTML(trState.v, trState.c, trCompact());
+  boxes.forEach(b => setHTML(b, html));
+  bindTraffic(trState.c, trState.v);
+  trRenderActions(trState.cid);
+}
+
 function trAIText(v, only) {
   const parts = ['Аномальная сетевая активность на сервере Windows: исходящий трафик ' + (v.outMbps || 0) + ' Мбит/с.'];
   let procs = v.procs || [];
@@ -767,10 +783,11 @@ function trAIText(v, only) {
   parts.push('Это бэкапы (резервное копирование, репликация) или вредоносная активность? Если бэкап — какой процесс и адреса нормальны. Если вирус — как найти источник и устранить.');
   return parts.join('\n').slice(0, 3800);
 }
-function trafficHTML(v, c) {
+function trafficHTML(v, c, compact) {
   const ref = 'traffic:' + c.id;
   const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
-  const wrap = sub => `<div class="card"><h2>Трафик: ${esc(c.name)}</h2>${sub}</div>`;
+  const head = compact ? '' : `<h2>Трафик: ${esc(c.name)}</h2>`;
+  const wrap = sub => `<div class="card">${head}${sub}</div>`;
   if (!v || !v.agentId) return wrap(`<div class="muted">Нет данных о трафике: сведения о процессах и соединениях присылает агент 1.0.33+ (первые данные через 5–10 минут после установки).</div>`);
   const procs = v.procs || [];
   // узлы схемы: адрес → суммарные соединения, процессы, метки
@@ -843,7 +860,7 @@ function trafficHTML(v, c) {
       <td><button class="btn sm" data-tr-backup="${esc(p.name)}" data-tr-what="${esc(p.name)}" title="Фильтр уведомлений: тревоги на этот процесс больше не появятся">✅ Бэкап</button></td></tr>`).join('')}
     </table></div>` : `<div class="small muted" style="margin-top:6px">Агент не присылает таблицу соединений (отчёт о поведении каждые 5 минут).</div>`;
   const noNodes = !nodes.length ? `<div class="small muted" style="margin-top:6px">В последнем отчёте нет адресов назначения.</div>` : '';
-  return `<div class="card"><h2>Трафик: ${esc(c.name)}</h2>
+  return `<div class="card">${head}
     <div class="small muted">Расследование: бэкап это или вирусы. Щёлкните адрес на схеме — что делать дальше.</div>
     ${meta}
     ${svg}${legend}${noNodes}
@@ -858,31 +875,28 @@ function trafficHTML(v, c) {
 }
 function bindTraffic(c, v) {
   if (!v || !v.agentId) return;
-  const rerender = () => {
-    const box = $('#tr-box');
-    if (box && views.client.trafficData) { setHTML(box, trafficHTML(views.client.trafficData.v, c)); bindTraffic(c, views.client.trafficData.v); }
-  };
-  $$('#tr-box [data-tr-node]').forEach(g => g.onclick = () => { views.client.trSel = views.client.trSel === g.dataset.trNode ? '' : g.dataset.trNode; rerender(); });
-  $$('#tr-box [data-tr-clear]').forEach(b => b.onclick = () => { views.client.trSel = ''; rerender(); });
-  $$('#tr-box [data-tr-reload]').forEach(b => b.onclick = () => { views.client.trafficData = null; views.client.loadTraffic(c); });
-  $$('#tr-box [data-tr-backup]').forEach(b => b.onclick = async e => { // ✅ это бэкапы
+  $$('.tr-box [data-tr-node]').forEach(g => g.onclick = () => { views.client.trSel = views.client.trSel === g.dataset.trNode ? '' : g.dataset.trNode; trRender(); });
+  $$('.tr-box [data-tr-clear]').forEach(b => b.onclick = () => { views.client.trSel = ''; trRender(); });
+  $$('.tr-box [data-tr-reload]').forEach(b => b.onclick = () => views.client.loadTraffic(c));
+  $$('.tr-box [data-tr-backup]').forEach(b => b.onclick = async e => { // ✅ это бэкапы
     e.stopPropagation();
     const match = b.dataset.trBackup, what = b.dataset.trWhat || match;
     const kind = /^[0-9a-f.:]+$/i.test(match) ? 'адрес' : 'процесс';
-    if (!await confirmBox(`Считать «${what}» бэкапом? Тревоги на этот ${kind} больше не появятся. Фильтр можно удалить позже в «Безопасность → Фильтры».`, 'Это бэкапи')) return;
+    const inModal = !!b.closest('#modal'); // confirmBox перезаписывает модалку — окно вернём
+    const reopen = fresh => { if (inModal) investOpen(c.id, fresh); };
+    if (!await confirmBox(`Считать «${what}» бэкапом? Тревоги на этот ${kind} больше не появятся. Фильтр можно удалить позже в «Безопасность → Фильтры».`, 'Это бэкапи')) { reopen(false); return; }
     act(() => api('POST', 'security/filters', { kind: 'anomaly', match, note: 'бэкап — отмечено при расследовании трафика', scope: 'client:' + c.id }), 'Отмечено как бэкап — больше не сигналить')
-      .then(() => { views.client.trSel = ''; views.client.trafficData = null; views.client.loadTraffic(c); poll(); })
-      .catch(err => toast(err.message, 'err'));
+      .then(async () => { views.client.trSel = ''; await poll(); reopen(true); if (!inModal) trRender(); })
+      .catch(err => { toast(err.message, 'err'); reopen(false); });
   });
-  // рекомендации ИИ приходят из Chrome — перерисовываем вкладку, когда ответ появился
+  // рекомендации ИИ приходят из Chrome — перерисовываем окно, когда ответ появился
   const ref = 'traffic:' + c.id;
-  if (views.client._trAI) { clearInterval(views.client._trAI); views.client._trAI = null; }
+  if (trAITimer) { clearInterval(trAITimer); trAITimer = null; }
   if (!(S.st && S.st.ai && S.st.ai.answers && S.st.ai.answers[ref])) {
-    views.client._trAI = setInterval(() => {
-      if (S.st && S.st.ai && S.st.ai.answers && S.st.ai.answers[ref]) {
-        clearInterval(views.client._trAI); views.client._trAI = null;
-        if (views.client.tab === 'traffic') rerender();
-      }
+    trAITimer = setInterval(() => {
+      const has = S.st && S.st.ai && S.st.ai.answers && S.st.ai.answers[ref];
+      if (!has && !trBoxVisible()) { clearInterval(trAITimer); trAITimer = null; return; } // окно закрыли
+      if (has) { clearInterval(trAITimer); trAITimer = null; trRender(); }
     }, 2500);
   }
 }
@@ -983,10 +997,9 @@ views.client = {
     this.trBusy = true;
     try {
       const v = await api('GET', 'traffic/' + c.id);
-      this.trafficData = { cid: c.id, v };
-      const box = $('#tr-box');
-      if (box && this.tab === 'traffic') { setHTML(box, trafficHTML(v, c)); bindTraffic(c, v); }
-    } catch (e) { const box = $('#tr-box'); if (box) setHTML(box, `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`); }
+      trState = { cid: c.id, c, v };
+      trRender();
+    } catch (e) { $$('.tr-box').forEach(b => setHTML(b, `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`)); }
     this.trBusy = false;
   },
   pauseMenu() {
@@ -998,7 +1011,6 @@ views.client = {
     $$('#modal [data-m]').forEach(b => b.onclick = () => { closeModal(); act(() => api('POST', `clients/${c.id}/pause`, { paused: true, minutes: +b.dataset.m }), 'Включён режим обслуживания').then(() => this.refresh(true)); });
   },
   renderLive() {
-    if (this.tab !== 'traffic' && this._trAI) { clearInterval(this._trAI); this._trAI = null; }
     const { client: c, hosts, agents, events, incidents, expiry, deadlines, maintenance, maintActive, extscan, mailscan } = this.d;
     const cv = (S.st?.clients || []).find(x => x.id === c.id);
     const s = cv ? clientState(cv) : 'unknown';
@@ -1020,7 +1032,7 @@ views.client = {
     } else if (this.tab === 'map') {
       html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name, ($('#cl-live')?.clientWidth || 600) - 34)}</div>`;
     } else if (this.tab === 'traffic') {
-      html += `<div id="tr-box">${this.trafficData && this.trafficData.cid === c.id ? trafficHTML(this.trafficData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
+      html += `<div class="tr-box">${trState && trState.cid === c.id ? trafficHTML(trState.v, c, trCompact()) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'incidents') {
       html += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Инциденты</h2><a class="btn sm" href="#/incidents">Весь журнал →</a></div><div style="margin-top:10px">${(incidents || []).map(i => incidentRow(i, false)).join('') || '<div class="muted">Инцидентов не было</div>'}</div></div>`;
     } else if (this.tab === 'works') {
@@ -3200,14 +3212,56 @@ function investBtn(o) {
   if (!o || !o.clientId) return '';
   const k = o.key || '', t = o.title || '';
   if (!(k.includes('anomaly:net') || k.includes('anom:snmp') || /трафик|сетевая активность/i.test(t))) return '';
-  return `<button class="btn sm" data-invest="${esc(o.clientId)}" title="Схема движения трафика клиента: куда уходит трафик — бэкапы или вирусы, кнопки «Это бэкапи» и разбор Google AI">🔍 Расследовать</button>`;
+  return `<button class="btn sm" data-invest="${esc(o.clientId)}" title="Откроется окно расследования: схема движения трафика — бэкапы или вирусы, быстрые действия, разбор Google AI">🔍 Расследовать</button>`;
 }
-function investGo(cid) {
+// Активная тревога по трафику этого клиента — для панели действий окна.
+function trafficAlertOf(cid) {
+  return (S.st?.alerts || []).find(a => a.active && a.clientId === cid &&
+    (((a.key || '').includes('anomaly:net')) || ((a.key || '').includes('anom:snmp')) ||
+     /трафик|сетевая активность/i.test(a.title || ''))) || null;
+}
+// Панель быстрых действий над тревогой — прямо в окне расследования:
+// взять в работу и убрать ложное срабатывание, не выходя из разбора.
+function trRenderActions(cid) {
+  const box = $('#tr-act');
+  if (!box) return;
+  const a = trafficAlertOf(cid);
+  if (!a) { setHTML(box, '<span class="small muted">Активной тревоги по трафику нет.</span>'); return; }
+  setHTML(box, `<span class="small">Тревога: <b>${esc(a.title)}</b></span>
+    ${a.takenBy ? `<span class="badge taken">🛠 ${esc(a.takenBy)}</span>`
+      : `<button class="btn sm" data-tr-take="${esc(a.id)}" title="Отметить, что вы занимаетесь этой проблемой">🛠 Взять в работу</button>`}
+    <button class="btn sm" data-tr-mute="${esc(a.id)}" data-mtitle="${esc(a.title)}" data-mclient="${esc(cid)}" title="Ложное срабатывание: убрать эту тревогу и больше не показывать такие уведомления у этого клиента">🚫 Не показывать</button>`);
+  const t = box.querySelector('[data-tr-take]');
+  if (t) t.onclick = () => act(() => api('POST', 'take', { id: t.dataset.trTake }), 'Отмечено: вы занимаетесь этой проблемой')
+    .then(() => poll()).then(() => setTimeout(() => trRenderActions(cid), 300));
+  const m = box.querySelector('[data-tr-mute]');
+  if (m) m.onclick = async () => {
+    if (!await confirmBox(`Скрыть тревогу «${m.dataset.mtitle}» и больше не показывать такие уведомления у этого клиента? Нажимайте, только если срабатывание ложное.`, 'Не показывать')) return;
+    act(() => api('POST', 'mute', { id: m.dataset.trMute, title: m.dataset.mtitle, clientId: m.dataset.mclient }), 'Такие тревоги больше не будут появляться')
+      .then(() => poll()).then(() => setTimeout(() => trRenderActions(cid), 300));
+  };
+}
+// Окно расследования: схема движения + быстрые действия. confirmBox живёт в
+// той же модалке и перезаписывает её — после подтверждения/отмены окно
+// открывается заново (reopen в bindTraffic).
+function investOpen(cid, fresh) {
   if (!cid) return;
-  views.client.tab = 'traffic';
-  if (S.view === 'client' && views.client.id === cid) views.client.renderLive();
-  else location.hash = '#/client/' + cid;
+  const cl = (S.st?.clients || []).find(x => x.id === cid);
+  const name = cl ? cl.name : 'клиент';
+  modal(`<h2>🔍 Расследование трафика</h2>
+    <div class="small muted">${esc(name)} — бэкап это или вирусы: схема движения, отметка «✅ Это бэкапи», разбор Google AI.</div>
+    <div id="tr-act" class="row" style="margin-top:8px;align-items:center;gap:6px;flex-wrap:wrap"></div>
+    <div class="tr-box" style="margin-top:8px"><div class="muted">Загрузка…</div></div>
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-ui="close">Закрыть</button></div>`);
+  const mb = $('.modal-box'); if (mb) mb.classList.add('wide'); // схеме нужно место
+  trRenderActions(cid);
+  const fill = v => { trState = { cid, c: { id: cid, name }, v }; trRender(); };
+  if (!fresh && trState && trState.cid === cid) { fill(trState.v); return; }
+  api('GET', 'traffic/' + cid).then(fill)
+    .catch(e => $$('.tr-box').forEach(b => setHTML(b, `<div style="color:var(--err)">${esc(e.message)}</div>`)));
 }
+// Кнопка «🔍 Расследовать» (тревоги и инциденты) — окно сразу, без вкладок.
+function investGo(cid) { investOpen(cid, true); }
 function incidentRow(i, withClient) {
   const d = i.durationSec;
   const tg = alertTarget(i); // the same fields as an alert: clientId, hostId, agentId

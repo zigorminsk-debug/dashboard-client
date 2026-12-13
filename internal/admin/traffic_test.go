@@ -2,6 +2,7 @@ package admin
 
 import (
 	"bytes"
+	"strings"
 	"encoding/json"
 	"net/http/httptest"
 	"testing"
@@ -74,17 +75,22 @@ func TestTrafficEndpoint(t *testing.T) {
 }
 
 // TestSecFilterResolvesTrafficAlert — «✅ Это бэкапы»: фильтр по адресу
-// сохраняется, уже активная тревога с этим адресом гасится тихо.
+// сохраняется, активная тревога гасится тихо, в инцидент писается
+// комментарий-аудит (расследование фиксируется).
 func TestSecFilterResolvesTrafficAlert(t *testing.T) {
 	a := newTestApp(t)
 	a.mu.Lock()
 	a.raiseLocked(alertSpec{Key: "agent:ag1:anomaly:net", ClientID: "c1", Severity: "warning",
 		Title:   "Альфа / SRV1: необычная сетевая активность",
-		Message: "Уже 15 минут исходящий трафик — 40 Мбит/с. Больше всего: bot.exe — адреса: 203.0.113.9:80 ×300",
-		OneShot: true})
+		Message: "Уже 15 минут исходящий трафик — 40 Мбит/с. Больше всего: bot.exe — адреса: 203.0.113.9:80 ×300"})
 	a.mu.Unlock()
-	if activeAlertSub(a, "agent:ag1:anomaly:net") == nil {
+	al := activeAlertSub(a, "agent:ag1:anomaly:net")
+	if al == nil {
 		t.Fatal("тревога не поднялась")
+	}
+	incID := al.IncidentID
+	if incID == "" {
+		t.Fatal("у не-oneshot тревоги должен быть инцидент")
 	}
 	body := `{"kind":"anomaly","match":"203.0.113.9","note":"бэкап на NAS — подтверждено при расследовании","scope":"all"}`
 	w := httptest.NewRecorder()
@@ -99,8 +105,12 @@ func TestSecFilterResolvesTrafficAlert(t *testing.T) {
 	}
 	a.mu.RLock()
 	n := len(a.data.Settings.SecFilters)
+	in := a.findIncident(incID)
 	a.mu.RUnlock()
 	if n != 1 {
 		t.Fatalf("сохранённых фильтров: %d", n)
+	}
+	if in == nil || len(in.Comments) == 0 || !strings.Contains(in.Comments[0].Text, "бэкап") {
+		t.Fatalf("комментарий-аудит в инциденте не записан: %+v", in)
 	}
 }
