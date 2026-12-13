@@ -264,3 +264,53 @@ func TestSecAvSeverity(t *testing.T) {
 		t.Fatalf("Sev=4 must raise a critical alert: %+v", al)
 	}
 }
+
+// Повторные детекты одной угрозы (Defender ловит её при каждом запуске того же
+// скрипта) — одна тревога со счётом повторов и одна запись журнала, а не стена
+// одинаковых строк «За сутки: Антивирус обнаружил угрозы…» (1.0.151).
+func TestSecAvDedup(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+	send := func(age time.Duration, sev int, detail string) {
+		t.Helper()
+		rep := sampleReport()
+		rep.CollectedAt = time.Now()
+		rep.Security = &report.SecReport{At: time.Now(), Shadows: 0, Events: []report.SecEvent{
+			{Time: time.Now().UTC().Add(-age), Kind: "av", ID: 1116, Sev: sev, Detail: detail}}}
+		if _, err := a.handleReport("k1", "1.2.3.4", rep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	const detail = "Trojan:PowerShell/AmsiBypazz.J!MTB amsi:\\Device\\HarddiskVolume3\\Windows\\System32\\WindowsPowerShell\\v1.0\\powershell.exe"
+	send(10*time.Minute, 4, detail)
+	send(5*time.Minute, 4, detail)
+	send(2*time.Minute, 4, detail)
+
+	a.mu.RLock()
+	var n int
+	var al *Alert
+	for _, x := range a.alerts {
+		if x.Active && strings.Contains(x.Key, ":avthreat:") {
+			n++
+			al = x
+		}
+	}
+	a.mu.RUnlock()
+	if n != 1 {
+		t.Fatalf("repeats of one threat must merge into a single alert, got %d", n)
+	}
+	if al == nil || !strings.Contains(al.Message, "повторов за сутки: 3") {
+		t.Fatalf("repeat counter must be in the alert message: %+v", al)
+	}
+	notes := 0
+	if rec := secRec(a); rec != nil && rec.Sec != nil {
+		for _, j := range rec.Sec.Journal {
+			if j.Kind == "av" {
+				notes++
+			}
+		}
+	}
+	if notes != 1 {
+		t.Fatalf("one journal note per threat per day, got %d", notes)
+	}
+}
