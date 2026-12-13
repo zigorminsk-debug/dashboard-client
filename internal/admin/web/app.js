@@ -825,6 +825,7 @@ function trRender() {
   boxes.forEach(b => setHTML(b, html));
   bindTraffic(trState.c, trState.v);
   trRenderActions(trState.cid, trState.aid);
+  trGeoFill(trState.v); // страны внешних адресов — дозаполняются и перерисовывают схему
 }
 
 function trAIText(v, only) {
@@ -841,6 +842,25 @@ function trAIText(v, only) {
   });
   parts.push('Это бэкапы (резервное копирование, репликация) или вредоносная активность? Если бэкап — какой процесс и адреса нормальны. Если вирус — как найти источник и устранить.');
   return parts.join('\n').slice(0, 3800);
+}
+// Страны внешних адресов схемы (1.0.143): сервер спрашивает провайдера
+// (ipwho.is) и кэширует; здесь — общий кэш для всех рендеров. Пустая строка =
+// неизвестно или локальный адрес, повторно не спрашиваем.
+const trGeo = {};
+const trGeoPending = new Set();
+const geoOf = ip => (trGeo[ip] && trGeo[ip].country) || '';
+function trGeoFill(v) {
+  if (!v) return;
+  const ips = new Set();
+  (v.procs || []).forEach(p => (p.addrs || []).forEach(a => { if (a.ext && a.ip) ips.add(a.ip); }));
+  ips.forEach(ip => {
+    if (ip in trGeo || trGeoPending.has(ip)) return;
+    trGeoPending.add(ip);
+    api('GET', 'geo?ip=' + encodeURIComponent(ip))
+      .then(g => { trGeo[ip] = { country: (g && g.country) || '', cc: (g && g.cc) || '' }; })
+      .catch(() => { trGeo[ip] = { country: '', cc: '' }; })
+      .finally(() => { trGeoPending.delete(ip); trRender(); });
+  });
 }
 function trafficHTML(v, c, compact) {
   const ref = 'traffic:' + c.id;
@@ -887,26 +907,31 @@ function trafficHTML(v, c, compact) {
       return `<line x1="${sx}" y1="${sy}" x2="${n.x}" y2="${n.y}" stroke="${col(n)}" stroke-opacity=".5" stroke-width="${w}"><title>${esc(n.ip + ': ' + n.hits + ' соед. — ' + n.procs.join(', '))}</title></line>`;
     };
     const lbl = n => {
-      let t = n.ip + (n.peer ? ' ⇄ ' + n.peer : '') + ' ×' + n.hits;
-      if (t.length > 40) t = t.slice(0, 39) + '…';
+      const g = n.ext ? geoOf(n.ip) : '';
+      let t = n.ip + (g ? ' · ' + g : '') + (n.peer ? ' ⇄ ' + n.peer : '') + ' ×' + n.hits;
+      if (t.length > 34) t = t.slice(0, 33) + '…';
       return t;
     };
-    const topLbl = new Set(placed.slice().sort((a, b) => b.hits - a.hits).slice(0, 6).map(n => n.ip));
     svg = `<svg width="${W}" height="${H}" style="display:block;max-width:100%">
       <text x="4" y="16" font-size="12" font-weight="bold">⛁ ${esc(v.hostname || 'сервер')}</text>
       ${placed.map(edge).join('')}
-      ${placed.filter(n => topLbl.has(n.ip)).map(n => `<text x="${Math.round((sx + n.x) / 2)}" y="${Math.round((sy + n.y) / 2) - 4}" font-size="10" fill="${col(n)}" text-anchor="middle" style="paint-order:stroke;stroke:#fff;stroke-width:3px">×${n.hits}</text>`).join('')}
       <circle cx="${sx}" cy="${sy}" r="9" fill="#111"/>
-      ${placed.map(n => `<g class="tr-node" data-tr-node="${esc(n.ip)}" style="cursor:pointer">
+      ${placed.map(n => {
+        const t = lbl(n);
+        const w = Math.min(250, Math.round(t.length * 6.9) + 14);
+        const px = Math.max(4, Math.min(n.x + 8, W - w - 2)); // не вылезать за край схемы
+        return `<g class="tr-node" data-tr-node="${esc(n.ip)}" style="cursor:pointer">
         <title>${esc(n.ip + (n.peer ? ' — пир NetMonitor ' + n.peer : n.ext ? ' — внешний адрес' : ' — локальная сеть') + ': ' + n.hits + ' соед.; ' + n.procs.join(', '))}</title>
         <circle cx="${n.x}" cy="${n.y}" r="6" fill="${col(n)}" stroke="${sel && sel.ip === n.ip ? '#111' : '#fff'}" stroke-width="${sel && sel.ip === n.ip ? 2.5 : 1.5}"/>
-        <text x="${n.x + 11}" y="${n.y + 4}" font-size="12" style="paint-order:stroke;stroke:#fff;stroke-width:3px">${esc(lbl(n))}</text>
-      </g>`).join('')}
+        <rect x="${px}" y="${n.y - 8}" width="${w}" height="16" rx="4" fill="#0b0f14" fill-opacity=".85"/>
+        <text x="${px + 6}" y="${n.y + 4}" font-size="12" fill="#e6edf3">${esc(t)}</text>
+      </g>`;
+      }).join('')}
     </svg>`;
   }
   const legend = nodes.length ? `<div class="small muted" style="margin-top:2px">🟢 пир NetMonitor (сервер↔сервер — обычно бэкап) · ⚪ локальная сеть · 🔵 внешний адрес · 🔴 процесс из пользовательской папки · толщина линии — число соединений${rest ? ` · и ещё ${rest} адресов (в таблице)` : ''}</div>` : '';
   const bar = sel ? `<div class="card" style="margin-top:8px;border-left:3px solid ${col(sel)}">
-    <b>${esc(sel.ip)}</b> — ${sel.ext ? 'внешний адрес' : 'локальная сеть'}${sel.peer ? `, пир NetMonitor <b>${esc(sel.peer)}</b>` : ''} · ${sel.hits} соединений · процессы: ${esc(sel.procs.join(', '))}
+    <b>${esc(sel.ip)}</b> — ${sel.ext ? 'внешний адрес' + (geoOf(sel.ip) ? ` (${esc(geoOf(sel.ip))})` : '') : 'локальная сеть'}${sel.peer ? `, пир NetMonitor <b>${esc(sel.peer)}</b>` : ''} · ${sel.hits} соединений · процессы: ${esc(sel.procs.join(', '))}
     <div class="row" style="margin-top:8px">
       <button class="btn sm" data-tr-backup="${esc(sel.ip)}" data-tr-what="${esc(sel.ip)}" title="Создать фильтр уведомлений: тревоги на этот адрес больше не появятся, активная тревога погаснет">✅ Это бэкапи — не сигналить</button>
       <button class="btn sm aichrome" data-aichrome="${esc(ref)}" data-aichrome-text="${esc(trAIText(v, sel))}" title="Отправить текст в Chrome (режим ИИ Google) — рекомендации появятся ниже">🤖 Google AI</button>
@@ -915,7 +940,7 @@ function trafficHTML(v, c, compact) {
   const tbl = procs.length ? `<div class="tw" style="margin-top:8px"><table class="small"><tr><th>Процесс</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th><th>Адреса (куда уходит)</th><th></th></tr>
     ${procs.map(p => `<tr><td class="mono" style="min-width:180px">${esc(p.name)}${p.path ? `<div class="muted" style="word-break:break-all">${esc(p.path)}</div>` : ''}${p.userDir ? ' <span style="color:var(--err)">⚠ из пользовательской папки</span>' : ''}${p.new ? ' <span class="muted">· новый</span>' : ''}</td>
       <td>${p.conns || 0}</td><td>${p.remoteIps || 0}</td><td class="mono">${(p.ports || []).join(', ') || '—'}</td>
-      <td class="mono" style="min-width:150px;word-break:break-all">${(p.addrs || []).map(a => esc(a.raw)).join('<br>') || '—'}</td>
+      <td class="mono" style="min-width:150px;word-break:break-all">${(p.addrs || []).map(a => esc(a.raw) + (a.ext && geoOf(a.ip) ? ` <span class="muted">· ${esc(geoOf(a.ip))}</span>` : '')).join('<br>') || '—'}</td>
       <td><button class="btn sm" data-tr-backup="${esc(p.name)}" data-tr-what="${esc(p.name)}" title="Фильтр уведомлений: тревоги на этот процесс больше не появятся">✅ Бэкап</button></td></tr>`).join('')}
     </table></div>` : `<div class="small muted" style="margin-top:6px">Агент не присылает таблицу соединений (отчёт о поведении каждые 5 минут).</div>`;
   const noNodes = !nodes.length ? `<div class="small muted" style="margin-top:6px">В последнем отчёте нет адресов назначения.</div>` : '';
@@ -2860,6 +2885,7 @@ const SETTINGS = [
     ['soundOnWarning', 'Звук для предупреждений', 'bool'],
     ['soundOnRecovery', 'Звук при восстановлении', 'bool'],
     ['notifyWarnings', 'Всплывающие уведомления о предупреждениях', 'bool'],
+    ['noNotifyCritical', 'Всплывающие уведомления о критических сбоях (снимите — ничего не будет всплывать; звонок заявки «позвать администратора» приходит всегда)', 'boolinv'],
     ['notifyRecovery', 'Уведомлять о восстановлении', 'bool'],
     ['noInvestAuto', 'Автооткрывать окно расследования при новой сетевой тревоге', 'boolinv'],
   ]],
@@ -2981,7 +3007,7 @@ views.settings = {
       <div class="card section" id="rm-card"><h2>Сервер и рабочие места</h2><div id="rm-block"></div></div>
       <div class="card section" id="fo-card"><h2>🛟 Резервный сервер</h2><div id="fo-block"></div></div>
       <div class="card section"><div class="row"><h2 class="grow" style="margin:0">🛡 Безопасность</h2><a class="btn primary" href="#/security">Открыть «Безопасность»</a></div>
-        <p class="small muted" style="margin:6px 0 0">Настройки безопасности (аудит создания процессов, поиск вредоносных программ, приманки, аномалии, подбор паролей), журналы серверов и чёрный список для MikroTik — в отдельном пункте меню «Безопасность».</p></div>
+        <p class="small muted" style="margin:6px 0 0">Настройки безопасности (аудит создания процессов, поиск вредоносных программ, приманки, аномалии, подбор паролей), журналы серверов и чёрный список для MikroTik — в отдельном пункте меню «Безопасность». QR-код Google Authenticator — пункт «🔐 Google Authenticator (QR-код)» в меню слева.</p></div>
       ${!editable && !client ? '<div class="card section muted">Настройки сервера доступны только рабочим местам с полными правами.</div>' : ''}
       ${sections.map(([title, fields, hint]) => `<div class="card section" id="set-${SETTINGS.findIndex(x => x[0] === title)}"><h2>${title}${here(title)}</h2>${hint ? `<p class="small muted set-hint">ℹ ${esc(hint)}</p>` : ''}<div class="grid2">${fields.map(([k, label, t]) => t === 'bool' || t === 'boolinv'
         ? `<label class="chk"><input type="checkbox" data-s="${k}" ${t === 'boolinv' ? 'data-inv="1"' : ''} ${(t === 'boolinv' ? !s[k] : s[k]) ? 'checked' : ''}> ${label}</label>`
@@ -3025,6 +3051,7 @@ views.settings = {
     nav.className = 'set-toc';
     nav.innerHTML = `<input class="search" id="set-q" placeholder="Найти настройку…" value="${esc(this.q || '')}">` +
       cards.map(c => `<a href="#" data-to="${c.id}">${esc((c.querySelector('h2') || {}).textContent || '')}</a>`).join('') +
+      '<a href="#/security/totp" class="set-exc">🔐 Google Authenticator (QR-код) →</a>' +
       '<a href="#/exceptions" class="set-exc">🔕 Исключения и отключения →</a>';
     const body = document.createElement('div');
     body.className = 'set-body';

@@ -134,6 +134,7 @@ views.security = {
     this.alerts(); this.form(); this.sec(); this.bl(); this.cu(); this.ua(); this.totp();
     // #/security/console — straight to the logins of the console (menu button, search, agent page)
     if (arg === 'console') setTimeout(() => { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
+    if (arg === 'totp') setTimeout(() => { const c = $('#totp-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
   },
   refresh() { // the settings form is not redrawn while being edited
     this.alerts(); this.sec();

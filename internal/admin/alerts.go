@@ -370,7 +370,12 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 	// заявка «позвать администратора» — человек нажал кнопку сам: она никогда
 	// не «тихая» и звучит СВОИМ сигналом (1.0.65), даже в тихие часы
 	al.Silent = !call && quiet && !sound
-	if al.Severity == "critical" || s.NotifyWarnings {
+	// всплывающие: критические — если не отключены галкой noNotifyCritical
+	// («Уведомления и звук»), предупреждения — только со своим переключателем;
+	// заявка «позвать администратора» — всегда (её ждут).
+	popup := (!s.NoNotifyCritical && al.Severity == "critical") ||
+		(s.NotifyWarnings && al.Severity != "critical") || call
+	if popup {
 		if a.tray != nil {
 			kind := winapi.NotifyError
 			if al.Severity != "critical" {

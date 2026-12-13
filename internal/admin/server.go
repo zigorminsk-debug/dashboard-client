@@ -482,6 +482,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiHistory(w, r)
 	case len(seg) == 2 && seg[0] == "traffic" && m == "GET":
 		a.apiTraffic(w, r, seg)
+	case p == "geo" && m == "GET":
+		a.apiGeo(w, r)
 	case p == "isp" && m == "GET":
 		a.apiISP(w, r)
 	case p == "isp/report" && m == "GET":

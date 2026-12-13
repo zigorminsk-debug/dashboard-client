@@ -716,7 +716,12 @@ func (a *App) remoteLoop() {
 				prev := old[al.ID]
 				switch {
 				case al.Active && prev == nil && !first && !al.Acked && !al.Silent:
-					if (al.Severity == "critical" || s.NotifyWarnings) && a.tray != nil {
+					// та же логика, что в admin-панели: критические — если не
+					// отключены галкой noNotifyCritical, звонок — всегда.
+					isCall := strings.HasPrefix(al.Key, "call:")
+					popup := (!s.NoNotifyCritical && al.Severity == "critical") ||
+						(s.NotifyWarnings && al.Severity != "critical") || isCall
+					if popup && a.tray != nil {
 						kind := winapi.NotifyError
 						if al.Severity != "critical" {
 							kind = winapi.NotifyWarning
@@ -908,6 +913,7 @@ func (a *App) apiLocal(w http.ResponseWriter, r *http.Request, sub string) {
 		s := &a.data.Settings
 		s.SoundEnabled, s.SoundOnWarning, s.SoundOnRecovery = req.SoundEnabled, req.SoundOnWarning, req.SoundOnRecovery
 		s.NotifyWarnings, s.NotifyRecovery, s.SoundRepeatMin = req.NotifyWarnings, req.NotifyRecovery, req.SoundRepeatMin
+		s.NoNotifyCritical = req.NoNotifyCritical
 		s.QuietEnabled = req.QuietEnabled
 		if _, ok := parseHM(req.QuietFrom); ok {
 			s.QuietFrom = req.QuietFrom
@@ -962,9 +968,13 @@ type localSoundPrefs struct {
 	OpenInAppWindow bool   `json:"openInAppWindow"`
 	AutoUpdate      bool   `json:"autoUpdate"`
 	UpdateHours     int    `json:"updateHours"`
+
+	// NoNotifyCritical — «Всплывающие уведомления о критических сбоях»
+	// (собственный run — существующие выравнивания не трогаем).
+	NoNotifyCritical bool `json:"noNotifyCritical"`
 }
 
 func localSound(s Settings) localSoundPrefs {
 	return localSoundPrefs{s.SoundEnabled, s.SoundOnWarning, s.SoundOnRecovery, s.SoundRepeatMin, s.NotifyWarnings, s.NotifyRecovery,
-		s.QuietEnabled, s.QuietFrom, s.QuietTo, s.AutoStart, s.OpenInAppWindow, s.AutoUpdate, s.UpdateHours}
+		s.QuietEnabled, s.QuietFrom, s.QuietTo, s.AutoStart, s.OpenInAppWindow, s.AutoUpdate, s.UpdateHours, s.NoNotifyCritical}
 }
