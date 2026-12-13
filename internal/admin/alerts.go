@@ -500,6 +500,7 @@ const (
 	menuCheckAll
 	menuUpdate
 	menuLogs
+	menuCopyAI
 	menuExit
 )
 
@@ -534,6 +535,7 @@ func (a *App) setupTray() {
 		}
 		return []winapi.MenuItem{
 			{ID: menuOpen, Title: "Открыть панель мониторинга", Default: true},
+			{ID: menuCopyAI, Title: "🔗 Ссылка для расширения NetMonitor ИИ"},
 			{Separator: true},
 			{ID: menuAck, Title: fmt.Sprintf("Подтвердить все тревоги (%d)", n), Disabled: n == 0},
 			{ID: menuMute, Title: "Выключить звук", Checked: mute},
@@ -586,6 +588,18 @@ func (a *App) setupTray() {
 			}
 		case menuLogs:
 			winapi.OpenURL(a.dir)
+		case menuCopyAI:
+			// ссылка для настроек расширения NetMonitor ИИ: origin панели +
+			// токен ?t=… — ровно то, что ждёт options.js расширения
+			if err := winapi.SetClipboardText(a.guiURL); err != nil {
+				if a.tray != nil {
+					a.tray.Notify("Не удалось скопировать ссылку", err.Error(), winapi.NotifyError)
+				}
+				return
+			}
+			if a.tray != nil {
+				a.tray.Notify("Ссылка скопирована", "Вставьте её в настройки расширения NetMonitor ИИ", winapi.NotifyInfo)
+			}
 		case menuExit:
 			a.Quit()
 		}
