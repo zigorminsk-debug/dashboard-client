@@ -93,7 +93,7 @@ func (a *App) apiAIAsk(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	} else {
-		q.AgentID, q.Path = strings.TrimSpace(in.AgentID), strings.TrimSpace(in.Path)
+		q.AgentID, q.Path = strings.TrimSpace(in.AgentID), cleanScriptArg(in.Path)
 		if q.AgentID == "" || q.Path == "" {
 			writeErr(w, 400, "нужны agentId и path")
 			return

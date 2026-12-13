@@ -10,6 +10,40 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
+// TestCleanScriptArg — флаги старых отчётов («/d C:\…») отрезаются, путь
+// с пробелами, UNC и уже абсолютный путь сохраняются.
+func TestCleanScriptArg(t *testing.T) {
+	cases := map[string]string{
+		`/d C:\WINDOWS\system32\hpatchmonTask.cmd`: `C:\WINDOWS\system32\hpatchmonTask.cmd`,
+		`/c /d D:\x.bat`:                           `D:\x.bat`,
+		`C:\My Scripts\a.ps1`:                      `C:\My Scripts\a.ps1`,
+		`\\srv\share\a.ps1`:                        `\\srv\share\a.ps1`,
+		`"C:\q\run.cmd"`:                           `C:\q\run.cmd`,
+		`-oC:\x\y.cmd`:                             `C:\x\y.cmd`,
+		"":                                           "",
+	}
+	for in, want := range cases {
+		if got := cleanScriptArg(in); got != want {
+			t.Errorf("cleanScriptArg(%q) = %q, ждали %q", in, got, want)
+		}
+	}
+}
+
+// TestScriptSeenCleansPath — запись в таблицу «Скрипты» идёт уже без флагов:
+// путь чистится до ключа и до кнопки «Разрешить».
+func TestScriptSeenCleansPath(t *testing.T) {
+	st := &SecState{}
+	scriptSeenLocked(st, report.ThreatFinding{Script: `/d C:\Tasks\run.cmd`, Hash: "h"}, time.Now())
+	if len(st.Scripts) != 1 {
+		t.Fatalf("записей: %d, ждали 1", len(st.Scripts))
+	}
+	for _, s := range st.Scripts {
+		if s.Path != `C:\Tasks\run.cmd` {
+			t.Fatalf("Path = %q, ждали путь без флагов", s.Path)
+		}
+	}
+}
+
 // 1.0.128: исключение подавляет тревогу, но не учёт; новый скрипт —
 // тревога; строгое исключение (с хешем) не покрывает другое содержимое.
 func TestScriptAllowGating(t *testing.T) {

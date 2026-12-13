@@ -169,6 +169,32 @@ func TestAIAskDedupe(t *testing.T) {
 	}
 }
 
+// TestAIAskScriptPathClean — путь script чистится от флагов старых отчётов
+// («/d C:\…»): агент получает абсолютный путь, а не отказ «нужен полный путь».
+func TestAIAskScriptPathClean(t *testing.T) {
+	a := newTestApp(t)
+	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "pc1"}
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"script","agentId":"ag1","path":"/d C:\\Tasks\\hpatchmonTask.cmd"}`))
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiAIAsk(w, r)
+	if w.Code != 200 {
+		t.Fatalf("ask script: %d %s", w.Code, w.Body.String())
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	var got string
+	for _, q := range a.ai {
+		if q.Kind == "script" {
+			got = q.Path
+		}
+	}
+	if got != `C:\Tasks\hpatchmonTask.cmd` {
+		t.Fatalf("path = %q, ждали очищенный абсолютный путь", got)
+	}
+}
+
 // TestAIPanelVT — VirusTotal: файл читается с агента (script-get), pending
 // отдаёт имя и содержимое для загрузки на virustotal.com.
 func TestAIPanelVT(t *testing.T) {

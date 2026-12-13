@@ -9,6 +9,59 @@ import (
 	"time"
 )
 
+// TestNeedTotpAfterUpdate — обновление без ключа требует настройку; первый
+// запуск, та же версия и уже заданный ключ — нет.
+func TestNeedTotpAfterUpdate(t *testing.T) {
+	if !needTotpAfterUpdate("1.0.148", "1.0.149", "") {
+		t.Fatal("обновление без ключа должно требовать настройку")
+	}
+	for _, c := range []struct {
+		old, upd, secret string
+		want             bool
+	}{
+		{"", "1.0.149", "", false},              // первый запуск
+		{"1.0.149", "1.0.149", "", false},       // версия не менялась
+		{"1.0.148", "1.0.149", "SECRET", false}, // ключ уже задан
+	} {
+		if got := needTotpAfterUpdate(c.old, c.upd, c.secret); got != c.want {
+			t.Errorf("needTotpAfterUpdate(%q, %q, %q) = %v, ждали %v",
+				c.old, c.upd, c.secret, got, c.want)
+		}
+	}
+}
+
+// TestTotpForceFlow — флаг обновления блокирует панель (state totpForce),
+// включение ключа снимает блокировку.
+func TestTotpForceFlow(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Settings.NeedTotp = true
+	st := a.stateJSONFor(false).(map[string]interface{})
+	if st["totpForce"] != true {
+		t.Fatalf("totpForce = %v, ждали true", st["totpForce"])
+	}
+	w := totpCall(t, a, `{"action":"new"}`)
+	if w.Code != 200 {
+		t.Fatalf("new: %d %s", w.Code, w.Body.String())
+	}
+	var ns struct {
+		Secret string `json:"secret"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &ns); err != nil || ns.Secret == "" {
+		t.Fatalf("секрет: %v %q", err, ns.Secret)
+	}
+	w = totpCall(t, a, `{"action":"enable","code":"`+totpCode(ns.Secret, time.Now())+`"}`)
+	if w.Code != 200 {
+		t.Fatalf("enable: %d %s", w.Code, w.Body.String())
+	}
+	if a.data.Settings.NeedTotp {
+		t.Fatal("NeedTotp не снят включением ключа")
+	}
+	st = a.stateJSONFor(false).(map[string]interface{})
+	if st["totpForce"] != false {
+		t.Fatalf("totpForce = %v, ждали false", st["totpForce"])
+	}
+}
+
 // RFC 6238, шаг59: секрет "12345678901234567890" (base32) → код94287082,
 // наш формат — последние6 цифр.
 func TestTotpCodeRFC(t *testing.T) {

@@ -10,6 +10,23 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
+// TestCleanScriptArg — флаги из старых отчётов отрезаются: агент получает
+// абсолютный путь, иначе отказ «нужен полный путь к скрипту».
+func TestCleanScriptArg(t *testing.T) {
+	cases := map[string]string{
+		`/d C:\WINDOWS\system32\task.cmd`: `C:\WINDOWS\system32\task.cmd`,
+		`/c /d D:\x.bat`:                  `D:\x.bat`,
+		`C:\My Scripts\a.ps1`:             `C:\My Scripts\a.ps1`,
+		`\\srv\share\a.ps1`:               `\\srv\share\a.ps1`,
+		"":                                 "",
+	}
+	for in, want := range cases {
+		if got := cleanScriptArg(in); got != want {
+			t.Errorf("cleanScriptArg(%q) = %q, ждали %q", in, got, want)
+		}
+	}
+}
+
 // TestScriptGet — script-get читает только скрипты по полному пути (та же
 // философия «фиксированный набор», что у остальных команд).
 func TestScriptGet(t *testing.T) {
