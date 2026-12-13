@@ -252,14 +252,33 @@ func (a *App) apiSecFilters(w http.ResponseWriter, r *http.Request, seg []string
 			"Где: "+a.filterScopeText(f.Scope)+". "+f.Note)
 		// уже активные тревоги с этим текстом (например, «это бэкапы» — IP
 		// подтверждён вручную) гасим сразу, тихо: фильтр действует и на них.
+		// В открытый инцидент расследования пишется комментарий-аудит.
 		if ml := strings.ToLower(strings.TrimSpace(f.Match)); ml != "" && strings.Trim(ml, "* \t") != "" {
 			scopeClient := a.filterClientLocked(f.Scope)
+			commented := false
 			for _, al := range a.alerts {
 				if !al.Active || (scopeClient != "" && al.ClientID != scopeClient) {
 					continue
 				}
-				if strings.Contains(strings.ToLower(al.Title+" "+al.Message), ml) {
-					a.resolveLocked(al.Key, "фильтр уведомлений: "+f.Note, true)
+				if !strings.Contains(strings.ToLower(al.Title+" "+al.Message), ml) {
+					continue
+				}
+				t := strings.ToLower(al.Title)
+				traffic := strings.Contains(al.Key, "anomaly:net") || strings.Contains(al.Key, "anom:snmp") ||
+					strings.Contains(t, "трафик") || strings.Contains(t, "сетевая активность")
+				a.resolveLocked(al.Key, "фильтр уведомлений: "+f.Note, true)
+				if traffic && !commented {
+					if in := a.findIncident(al.IncidentID); in != nil {
+						in.Comments = append(in.Comments, Comment{Time: time.Now(), Source: "ui",
+							Text: trimRunes("Расследование трафика: отмечено как бэкап («"+f.Match+"») — фильтр создан, тревоги на этот адрес больше не появятся.", 2000)})
+						for _, x := range a.alerts {
+							if x.IncidentID == in.ID {
+								x.Comments = in.Comments
+							}
+						}
+						a.requestIncSave()
+						commented = true
+					}
 				}
 			}
 		}
