@@ -91,4 +91,8 @@ func TestPsdiagDecode(t *testing.T) {
 	if got := psdiagDecode([]byte(junk + "\r\n")); got != junk {
 		t.Fatalf("мусорный base64: %q", got)
 	}
+	// строка с не-UTF-8 байтами (OEM-мусор) отбрасывается целиком
+	if got := psdiagDecode([]byte("текст\x80мусор\r\n")); got != "" {
+		t.Fatalf("мусорная строка не отброшена: %q", got)
+	}
 }
