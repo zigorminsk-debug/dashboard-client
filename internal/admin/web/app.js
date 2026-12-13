@@ -1827,6 +1827,8 @@ function alertHTML(a, opt) {
     <div class="al-btns">
     ${aiBtn(a.message)}
     ${a.message ? `<button class="btn sm aichrome" data-aichrome="${esc(a.id)}" data-aichrome-text="${esc(a.message)}" title="Отправить ТОЛЬКО текст этой ошибки в Chrome (режим ИИ Google) и получить рекомендации прямо сюда">🧩 В Chrome</button>` : ''}
+    ${aiScriptBtn(a.message, a.agentId)}${vtBtn(a.message, a.agentId)}
+    ${a.active && !isCall ? `<button class="btn sm" data-mute="${esc(a.id)}" data-mtitle="${esc(a.title)}" data-mclient="${esc(a.clientId || '')}" title="Ложное срабатывание: убрать эту тревогу и больше не показывать уведомления с таким заголовком у этого клиента">🚫 Не показывать</button>` : ''}
     ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
     ${a.active && !isCall && rdId ? `<a class="btn sm" href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID ${esc(rdId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a>` : ''}
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
@@ -1927,6 +1929,12 @@ async function diagnose(hostId, name) {
 }
 function bindAlerts(root) {
   $$(root + ' [data-ack]').forEach(b => b.onclick = () => act(() => api('POST', 'ack', { id: b.dataset.ack })).then(poll));
+  $$(root + ' [data-mute]').forEach(b => b.onclick = async e => { // 🚫 ложное срабатывание
+    e.stopPropagation();
+    const t = b.dataset.mtitle || '';
+    if (!await confirmBox(`Скрыть тревогу «${t}» и больше не показывать такие уведомления${b.dataset.mclient ? ' у этого клиента' : ''}? Нажимайте, только если срабатывание ложное.`, 'Не показывать')) return;
+    act(() => api('POST', 'mute', { id: b.dataset.mute, title: t, clientId: b.dataset.mclient || '' }), 'Такие тревоги больше не будут появляться').then(poll);
+  });
   $$(root + ' [data-take]').forEach(b => b.onclick = () => act(() => api('POST', 'take', { id: b.dataset.take }), 'Отмечено: вы занимаетесь этой проблемой').then(poll));
   $$(root + ' [data-untake]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'untake', { id: b.dataset.untake }), 'Тревога снова новая — её увидят другие администраторы').then(poll); });
   $$(root + ' [data-snooze]').forEach(b => b.onclick = e => { e.stopPropagation(); snoozeMenu([b.dataset.snooze]); });

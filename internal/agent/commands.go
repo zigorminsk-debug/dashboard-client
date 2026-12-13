@@ -1,9 +1,11 @@
 package agent
 
 import (
+	"context"
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strconv"
@@ -65,6 +67,55 @@ func scriptGet(p string) (string, error) {
 	return string(b), nil
 }
 
+// psdiag ищет расположение запущенного скрипта: последние тексты из журнала
+// PowerShell (событие 4104, ScriptBlockLogging) — из них извлекаются пути
+// файлов; если пути нет, отдаётся начало самого свежего текста.
+func psdiag() (string, error) {
+	if _, err := exec.LookPath("powershell"); err != nil {
+		return "", fmt.Errorf("PowerShell недоступен")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
+		`Get-WinEvent -LogName 'Microsoft-Windows-PowerShell/Operational' -FilterXPath '*[System[(EventID=4104)]]' -MaxEvents 30 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message } | Select-Object -First 8`)
+	out, err := cmd.Output()
+	if err != nil && len(out) == 0 {
+		return "", err
+	}
+	return psdiagSummarize(string(out)), nil
+}
+
+var psdiagPathRe = regexp.MustCompile(`(?i)[A-Za-z]:[\\/][^"'` + "`" + `\s;|<>,)]+\.(ps1|bat|cmd|vbs|js|wsf|jse|py|hta)`)
+
+// psdiagSummarize: уникальные пути скриптов из текстов 4104 (до 5), иначе —
+// начало самого свежего текста (первые 300 байт).
+func psdiagSummarize(s string) string {
+	seen := map[string]bool{}
+	var paths []string
+	for _, m := range psdiagPathRe.FindAllString(s, -1) {
+		if !seen[m] {
+			seen[m] = true
+			paths = append(paths, m)
+		}
+		if len(paths) >= 5 {
+			break
+		}
+	}
+	if len(paths) > 0 {
+		return strings.Join(paths, "\n")
+	}
+	for _, line := range strings.Split(s, "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" {
+			if len(line) > 300 {
+				line = line[:300] + "…"
+			}
+			return line
+		}
+	}
+	return ""
+}
+
 func execute(c report.Command, col *Collector) (string, error) {
 	switch c.Action {
 	case "service-restart", "service-start", "service-stop":
@@ -114,6 +165,8 @@ func execute(c report.Command, col *Collector) (string, error) {
 		return flushDNS()
 	case "script-get": // содержимое скрипта задания планировщика — на анализ ИИ (1.0.135)
 		return scriptGet(strings.TrimSpace(c.Arg))
+	case "psdiag": // тексты скриптов PowerShell (4104) — где лежит запущенный скрипт
+		return psdiag()
 	case "rdp-on":
 		return rdpOn()
 	case "rdp-nla-on":

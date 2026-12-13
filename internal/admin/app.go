@@ -121,6 +121,7 @@ type App struct {
 	update   UpdateInfo
 	soundOff bool     // temporary mute from the tray
 	ai       []*AIReq // очередь AI-канала (aipanel.go): ждёт отправки в Chrome
+	psDiag   map[string]string // cmdID → ключ avthreat: ждём расположение скрипта
 	// grace/graceUntil: пауза сигналов и уведомлений после обновления
 	// программы (grace.go, 1.0.66) — до связи с агентами снимка, ≤ 5 минут.
 	grace      *updateGrace

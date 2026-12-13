@@ -52,3 +52,19 @@ func TestExecuteScriptGetLimit(t *testing.T) {
 		t.Fatalf("вывод обрезан: %d байт (ok=%v)", len(res.Output), res.OK)
 	}
 }
+
+// TestPsdiagSummarize — из текстов 4104 извлекаются пути скриптов; без
+// путей — начало самого свежего текста.
+func TestPsdiagSummarize(t *testing.T) {
+	in := "Get-Content\nC:\\Temp\\evil.ps1 | iex\nещё C:\\Temp\\evil.ps1\nD:/b/run.bat"
+	got := psdiagSummarize(in)
+	if !strings.Contains(got, "C:\\Temp\\evil.ps1") || !strings.Contains(got, "D:/b/run.bat") {
+		t.Fatalf("пути не извлечены: %q", got)
+	}
+	if strings.Count(got, "C:\\Temp\\evil.ps1") != 1 {
+		t.Fatalf("дубликат не снят: %q", got)
+	}
+	if got2 := psdiagSummarize("просто текст\nвторая строка"); got2 != "просто текст" {
+		t.Fatalf("фолбэк: %q", got2)
+	}
+}

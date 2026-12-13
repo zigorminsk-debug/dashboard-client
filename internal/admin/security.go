@@ -436,7 +436,9 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 			if sev == "critical" {
 				t = "антивирус обнаружил критическую угрозу"
 			}
-			raise(prefix+"avthreat:"+newest.Format(time.RFC3339Nano), sev, t, msg+". Проверьте, удалена ли угроза, и откуда она появилась.", true)
+			avKey := prefix + "avthreat:" + newest.Format(time.RFC3339Nano)
+			raise(avKey, sev, t, msg+". Проверьте, удалена ли угроза, и откуда она появилась.", true)
+			a.psDiagQueueLocked(rec.ID, avKey, msg) // сразу ищем расположение скрипта (4104)
 		}
 	}
 	if users := uniqueUsers(lockouts); len(users) >= 3 && !first {

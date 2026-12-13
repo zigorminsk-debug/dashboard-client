@@ -67,6 +67,9 @@ type Settings struct {
 	LastVersion    string `json:"lastVersion,omitempty"`
 	DefaultTimeout int    `json:"defaultTimeout"` // milliseconds
 	FailThreshold  int    `json:"failThreshold"`
+	// AlertMuted: ложные срабатывания (кнопка 🚫 у тревоги) — «клиент\x1fзаголовок»,
+	// такие тревоги не поднимаются вовсе (server.go, case mute).
+	AlertMuted []string `json:"alertMuted,omitempty"`
 
 	SoundEnabled    bool   `json:"soundEnabled"`
 	SoundOnWarning  bool   `json:"soundOnWarning"`
