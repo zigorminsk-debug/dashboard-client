@@ -344,7 +344,7 @@ document.addEventListener('click', e => {
   const c = t.closest && t.closest('.aichrome');
   if (c) { e.preventDefault(); e.stopPropagation(); aiChromeSend(c); return; }
   const inv = t.closest && t.closest('[data-invest]');
-  if (inv) { e.preventDefault(); e.stopPropagation(); investGo(inv.dataset.invest); return; }
+  if (inv) { e.preventDefault(); e.stopPropagation(); investGo(inv.dataset.invest, inv.dataset.ialert); return; }
   const b = t.closest && t.closest('.ai-ask');
   if (!b) return;
   e.preventDefault(); e.stopPropagation();
@@ -815,7 +815,7 @@ function trafficAutoInvestigate() {
   const ae = document.activeElement;
   if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
   fresh.sort((x, y) => String(y.since || '').localeCompare(String(x.since || '')));
-  investOpen(fresh[0].clientId, true);
+  investOpen(fresh[0].clientId, true, fresh[0].id);
 }
 function trRender() {
   if (!trState) return;
@@ -824,7 +824,7 @@ function trRender() {
   const html = trafficHTML(trState.v, trState.c, trCompact());
   boxes.forEach(b => setHTML(b, html));
   bindTraffic(trState.c, trState.v);
-  trRenderActions(trState.cid);
+  trRenderActions(trState.cid, trState.aid);
 }
 
 function trAIText(v, only) {
@@ -3266,13 +3266,15 @@ function commentBox(incidentId, title, done) {
     closeModal(); if (done) done();
   };
 }
-// 🔍 «Расследовать»: кнопка на тревогах и инцидентах про трафик — быстрый
-// переход к схеме движения (вкладка «Трафик»): бэкапы это или вирусы.
+// 🔍 «Расследовать»: окно расследования клиента (схема движения трафика,
+// быстрые действия над тревогой, разбор Google AI). Кнопка на ЛЮБОЙ тревоге
+// или инциденте с клиентом — и угрозы, и сбои расследуются одинаково:
+// схема показывает, куда ходил трафик. Заявки «позвать администратора» —
+// без кнопки (у них свой поток).
 function investBtn(o) {
   if (!o || !o.clientId) return '';
-  const k = o.key || '', t = o.title || '';
-  if (!(k.includes('anomaly:net') || k.includes('anom:snmp') || /трафик|сетевая активность/i.test(t))) return '';
-  return `<button class="btn sm" data-invest="${esc(o.clientId)}" title="Откроется окно расследования: схема движения трафика — бэкапы или вирусы, быстрые действия, разбор Google AI">🔍 Расследовать</button>`;
+  if (String(o.key || '').startsWith('call:')) return '';
+  return `<button class="btn sm" data-invest="${esc(o.clientId)}" data-ialert="${esc(o.id || '')}" title="Откроется окно расследования: схема движения трафика, быстрые действия (взять в работу, скрыть), разбор Google AI">🔍 Расследовать</button>`;
 }
 // Активная тревога по трафику этого клиента — для панели действий окна.
 function trafficAlertOf(cid) {
@@ -3282,40 +3284,50 @@ function trafficAlertOf(cid) {
 }
 // Панель быстрых действий над тревогой — прямо в окне расследования:
 // взять в работу и убрать ложное срабатывание, не выходя из разбора.
-function trRenderActions(cid) {
+// alertId — тревога, по которой открыли окно (кнопка🔍); по клику из
+// инцидента ищем тревогу с этим incidentId, иначе — активная тревога
+// по трафику клиента.
+function trRenderActions(cid, alertId) {
   const box = $('#tr-act');
   if (!box) return;
-  const a = trafficAlertOf(cid);
-  if (!a) { setHTML(box, '<span class="small muted">Активной тревоги по трафику нет.</span>'); return; }
+  let a = null;
+  if (alertId) {
+    const all = S.st?.alerts || [];
+    a = all.find(x => x.id === alertId) || all.find(x => x.incidentId === alertId) || null;
+  }
+  if (!a) a = trafficAlertOf(cid);
+  if (!a) { setHTML(box, '<span class="small muted">Активной тревоги нет.</span>'); return; }
   setHTML(box, `<span class="small">Тревога: <b>${esc(a.title)}</b></span>
     ${a.takenBy ? `<span class="badge taken">🛠 ${esc(a.takenBy)}</span>`
       : `<button class="btn sm" data-tr-take="${esc(a.id)}" title="Отметить, что вы занимаетесь этой проблемой">🛠 Взять в работу</button>`}
     <button class="btn sm" data-tr-mute="${esc(a.id)}" data-mtitle="${esc(a.title)}" data-mclient="${esc(cid)}" title="Ложное срабатывание: убрать эту тревогу и больше не показывать такие уведомления у этого клиента">🚫 Не показывать</button>`);
   const t = box.querySelector('[data-tr-take]');
   if (t) t.onclick = () => act(() => api('POST', 'take', { id: t.dataset.trTake }), 'Отмечено: вы занимаетесь этой проблемой')
-    .then(() => poll()).then(() => setTimeout(() => trRenderActions(cid), 300));
+    .then(() => poll()).then(() => setTimeout(() => trRenderActions(cid, alertId), 300));
   const m = box.querySelector('[data-tr-mute]');
   if (m) m.onclick = async () => {
     if (!await confirmBox(`Скрыть тревогу «${m.dataset.mtitle}» и больше не показывать такие уведомления у этого клиента? Нажимайте, только если срабатывание ложное.`, 'Не показывать')) return;
     act(() => api('POST', 'mute', { id: m.dataset.trMute, title: m.dataset.mtitle, clientId: m.dataset.mclient }), 'Такие тревоги больше не будут появляться')
-      .then(() => poll()).then(() => setTimeout(() => trRenderActions(cid), 300));
+      .then(() => poll()).then(() => setTimeout(() => trRenderActions(cid, alertId), 300));
   };
 }
 // Окно расследования: схема движения + быстрые действия. confirmBox живёт в
 // той же модалке и перезаписывает её — после подтверждения/отмены окно
 // открывается заново (reopen в bindTraffic).
-function investOpen(cid, fresh) {
+function investOpen(cid, fresh, alertId) {
   if (!cid) return;
   const cl = (S.st?.clients || []).find(x => x.id === cid);
   const name = cl ? cl.name : 'клиент';
+  // какую тревогу расследуем: явно переданную, иначе запомненную этого окна
+  const aid = alertId || (trState && trState.cid === cid ? trState.aid : null);
   modal(`<h2>🔍 Расследование трафика</h2>
     <div class="small muted">${esc(name)} — бэкап это или вирусы: схема движения, отметка «✅ Это бэкапи», разбор Google AI.</div>
     <div id="tr-act" class="row" style="margin-top:8px;align-items:center;gap:6px;flex-wrap:wrap"></div>
     <div class="tr-box" style="margin-top:8px"><div class="muted">Загрузка…</div></div>
     <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-ui="close">Закрыть</button></div>`);
   const mb = $('.modal-box'); if (mb) mb.classList.add('wide'); // схеме нужно место
-  trRenderActions(cid);
-  const fill = v => { trState = { cid, c: { id: cid, name }, v }; trRender(); if (fresh) trSnapshot(cid, v); };
+  trRenderActions(cid, aid);
+  const fill = v => { trState = { cid, c: { id: cid, name }, v, aid }; trRender(); if (fresh) trSnapshot(cid, v); };
   if (!fresh && trState && trState.cid === cid) { fill(trState.v); return; }
   api('GET', 'traffic/' + cid).then(fill)
     .catch(e => $$('.tr-box').forEach(b => setHTML(b, `<div style="color:var(--err)">${esc(e.message)}</div>`)));
@@ -3327,7 +3339,8 @@ const trSnapDone = new Set();
 function trSnapshot(cid, v) {
   try {
     if (!v || !(v.procs || []).length) return;
-    const a = trafficAlertOf(cid);
+    const all = S.st?.alerts || [];
+    const a = (trState && trState.aid ? all.find(x => x.id === trState.aid) : null) || trafficAlertOf(cid);
     if (!a || !a.incidentId || trSnapDone.has(a.id)) return;
     if ((a.comments || []).some(c => String(c.text || '').startsWith('Снапшот расследования'))) {
       trSnapDone.add(a.id);
@@ -3348,7 +3361,7 @@ function trSnapshot(cid, v) {
   } catch (e) { /* снапшот — best effort */ }
 }
 // Кнопка «🔍 Расследовать» (тревоги и инциденты) — окно сразу, без вкладок.
-function investGo(cid) { investOpen(cid, true); }
+function investGo(cid, alertId) { investOpen(cid, true, alertId); }
 function incidentRow(i, withClient) {
   const d = i.durationSec;
   const tg = alertTarget(i); // the same fields as an alert: clientId, hostId, agentId
