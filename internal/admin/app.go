@@ -134,6 +134,10 @@ type App struct {
 	totpFails   int
 	totpPending string // подготовленный секрет до подтверждения кодом
 
+	// Геолокация внешних адресов схемы (geo.go): кэш ip → страна.
+	geoMu   sync.Mutex
+	geoCache map[string]geoEntry
+
 	tray       *winapi.Tray
 	lastSound  time.Time
 	saveCh     chan struct{}

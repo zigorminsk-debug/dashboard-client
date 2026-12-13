@@ -12,7 +12,7 @@ const remoteRole = () => isClientMode() ? (S.local.state?.role || '') : isBrowse
 const canEditServer = () => remoteRole() !== 'view';
 const ROLE_NAMES = { full: 'полный доступ', view: 'только просмотр' };
 // keys of the settings that belong to this computer in workstation mode
-const LOCAL_KEYS = ['soundEnabled', 'soundRepeatMin', 'soundOnWarning', 'soundOnRecovery', 'notifyWarnings', 'notifyRecovery', 'quietEnabled', 'quietFrom', 'quietTo', 'autoStart', 'openInAppWindow', 'autoUpdate', 'updateHours'];
+const LOCAL_KEYS = ['soundEnabled', 'soundRepeatMin', 'soundOnWarning', 'soundOnRecovery', 'notifyWarnings', 'notifyRecovery', 'noNotifyCritical', 'quietEnabled', 'quietFrom', 'quietTo', 'autoStart', 'openInAppWindow', 'autoUpdate', 'updateHours'];
 const LOCAL_SECTIONS = ['Уведомления и звук', 'Тихие часы', 'Программа'];
 
 async function loadLocal() {

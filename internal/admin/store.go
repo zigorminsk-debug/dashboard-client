@@ -89,6 +89,10 @@ type Settings struct {
 	TelegramToken   string `json:"telegramToken"`
 	TelegramChat    string `json:"telegramChat"`
 
+	// NoNotifyCritical — «Всплывающие уведомления о критических сбоях»
+	// (по умолчанию показывать; локальная галка этого компьютера — remote.go).
+	NoNotifyCritical bool `json:"noNotifyCritical,omitempty"`
+
 	DiskWarnPct     float64 `json:"diskWarnPct"`
 	DiskCritPct     float64 `json:"diskCritPct"`
 	CPUWarnPct      float64 `json:"cpuWarnPct"`
