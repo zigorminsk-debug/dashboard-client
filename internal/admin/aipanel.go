@@ -223,10 +223,37 @@ func (a *App) aiStateLocked() map[string]interface{} {
 		ans = map[string]string{}
 	}
 	n := 0
+	states := map[string]string{}
+	for _, q := range a.ai {
+		switch q.State {
+		case "ready", "wait-script", "sent":
+			n++
+			if q.Ref != "" {
+				states[q.Ref] = q.State
+			}
+		case "failed":
+			if q.Ref != "" {
+				states[q.Ref] = q.State
+			}
+		}
+	}
+	return map[string]interface{}{"answers": ans, "queued": n, "states": states}
+}
+
+// apiAIPing: GET — проверка связи из настроек расширения (ничего не выдаёт
+// из очереди, в отличие от pending).
+func (a *App) apiAIPing(w http.ResponseWriter, r *http.Request) {
+	if aiCORS(w, r) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	a.mu.RLock()
+	n := 0
 	for _, q := range a.ai {
 		if q.State == "ready" || q.State == "wait-script" || q.State == "sent" {
 			n++
 		}
 	}
-	return map[string]interface{}{"answers": ans, "queued": n}
+	a.mu.RUnlock()
+	writeJSON(w, map[string]interface{}{"ok": true, "queued": n})
 }

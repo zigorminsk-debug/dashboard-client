@@ -426,14 +426,38 @@ func (a *App) OpenUI() {
 			if _, err := os.Stat(exe); err == nil {
 				cmd := exec.Command(exe, "--app="+url, "--user-data-dir="+profile, "--window-size=1360,860", "--no-first-run", "--no-default-browser-check")
 				if err := cmd.Start(); err == nil {
-					go cmd.Wait()
+					start := time.Now()
+					go func() {
+						// окно не появилось (занят профиль, политика, антивирус) —
+						// не молчим: открываем обычным браузером
+						if err := cmd.Wait(); err == nil || time.Since(start) > 3*time.Second {
+							return
+						}
+						log.Printf("app-окно не открылось: %v — пробую обычный браузер", err)
+						if e := winapi.OpenURL(url); e != nil {
+							a.openUIError(url, e)
+						}
+					}()
 					return
 				}
 			}
 		}
 	}
 	if err := winapi.OpenURL(url); err != nil {
-		log.Printf("open UI: %v", err)
+		a.openUIError(url, err)
+	}
+}
+
+// openUIError: ShellExecute не сработал — последняя попытка rundll32, а если
+// и она нет — сообщение в трее: «нажатие ничего не показывает» не должно
+// оставаться без объяснения.
+func (a *App) openUIError(url string, err error) {
+	log.Printf("open UI: %v", err)
+	if e := exec.Command("rundll32", "url.dll,FileProtocolHandler", url).Start(); e == nil {
+		return
+	}
+	if a.tray != nil {
+		a.tray.Notify("Не удалось открыть панель", trimRunes(err.Error(), 200), winapi.NotifyError)
 	}
 }
 

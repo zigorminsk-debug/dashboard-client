@@ -25,14 +25,20 @@ async function poll() {
   try {
     r = await fetch(c.panel + '/api/ai/pending?t=' + encodeURIComponent(c.token));
   } catch (e) {
-    return; // панель не отвечает — попробуем через полминуты
+    // панель не отвечает — попробуем позже; причину пишем для настроек
+    await chrome.storage.local.set({ lastPoll: { ts: Date.now(), ok: false, err: 'панель не отвечает' } });
+    return;
   }
+  await chrome.storage.local.set({ lastPoll: { ts: Date.now(), ok: r.ok, status: r.status } });
   if (!r.ok) return;
   let req;
   try { req = await r.json(); } catch (e) { return; }
   if (!req || !req.id) return;
   const vt = req.kind === 'vt';
-  await chrome.storage.local.set({ active: { id: req.id, kind: req.kind, ts: Date.now(), name: req.name || '', content: req.content || '' } });
+  await chrome.storage.local.set({
+    active: { id: req.id, kind: req.kind, ts: Date.now(), name: req.name || '', content: req.content || '' },
+    lastTask: { ts: Date.now(), kind: req.kind, name: req.name || '' },
+  });
   // vt — страница загрузки VirusTotal; иначе — Google в режиме ИИ
   const url = vt ? 'https://www.virustotal.com/gui/home/upload' : AI_URL + encodeURIComponent(req.prompt || '');
   // одна вкладка на сервис: если уже открыта — переключаем её, не плодим вкладки
@@ -51,11 +57,21 @@ chrome.runtime.onMessage.addListener((msg, _sender, send) => {
 async function sendResult(msg) {
   const c = await cfg();
   if (!c) throw new Error('расширение не настроено');
-  const r = await fetch(c.panel + '/api/ai/result?t=' + encodeURIComponent(c.token), {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json', 'X-NetMonitor': '1' },
-    body: JSON.stringify({ id: msg.id, answer: msg.answer || '', ok: !!msg.ok }),
-  });
-  if (!r.ok) throw new Error('HTTP ' + r.status);
+  let r;
+  try {
+    r = await fetch(c.panel + '/api/ai/result?t=' + encodeURIComponent(c.token), {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'X-NetMonitor': '1' },
+      body: JSON.stringify({ id: msg.id, answer: msg.answer || '', ok: !!msg.ok }),
+    });
+  } catch (e) {
+    await chrome.storage.local.set({ lastResult: { ts: Date.now(), ok: false, err: 'панель не отвечает' } });
+    throw e;
+  }
+  if (!r.ok) {
+    await chrome.storage.local.set({ lastResult: { ts: Date.now(), ok: false, status: r.status } });
+    throw new Error('HTTP ' + r.status);
+  }
   await chrome.storage.local.remove('active');
+  await chrome.storage.local.set({ lastResult: { ts: Date.now(), ok: !!msg.ok, answer: !!msg.answer } });
 }
