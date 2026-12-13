@@ -317,6 +317,39 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, d)
 	case p == "watch" && m == "GET":
 		a.apiWatch(w)
+	case p == "mute" && m == "POST":
+		var mreq struct {
+			ID       string `json:"id"`
+			Title    string `json:"title"`
+			ClientID string `json:"clientId"`
+		}
+		if err := readJSON(r, &mreq); err != nil || strings.TrimSpace(mreq.Title) == "" {
+			writeErr(w, 400, "нужна тревога")
+			return
+		}
+		a.mu.Lock()
+		k := alertMuteKey(mreq.ClientID, mreq.Title)
+		has := false
+		for _, m := range a.data.Settings.AlertMuted {
+			if m == k {
+				has = true
+			}
+		}
+		if !has {
+			a.data.Settings.AlertMuted = append(a.data.Settings.AlertMuted, k)
+			a.requestSave()
+		}
+		var keys []string
+		for _, al := range a.alerts {
+			if al.Active && al.Title == mreq.Title && al.ClientID == mreq.ClientID {
+				keys = append(keys, al.Key)
+			}
+		}
+		for _, key := range keys {
+			a.resolveLocked(key, "ложное срабатывание — скрыто кнопкой «Не показывать»", true)
+		}
+		a.mu.Unlock()
+		writeJSON(w, map[string]interface{}{"ok": true, "hidden": len(keys)})
 	case p == "ack" && m == "POST":
 		var req struct {
 			ID string `json:"id"`

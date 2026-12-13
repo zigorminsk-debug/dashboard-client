@@ -5,6 +5,7 @@ import (
 	"html"
 	"log"
 	"os"
+	"regexp"
 	"strings"
 	"time"
 
@@ -91,10 +92,84 @@ func (a *App) logLocked(sev, clientID, title, msg string) {
 	log.Printf("[%s] %s %s", sev, title, msg)
 }
 
+// alertMuteKey и scriptPathRe — фильтр ложных срабатываний (🚫 у тревоги) и
+// поиск пути скрипта в тексте уведомления/выводе psdiag.
+func alertMuteKey(clientID, title string) string { return clientID + "\x1f" + title }
+
+var scriptPathRe = regexp.MustCompile(`(?i)[A-Za-z]:[\\/][^"'` + "`" + `\s;|<>,)]+\.(ps1|bat|cmd|vbs|js|wsf|jse|py|hta)`)
+
+func (a *App) alertMutedLocked(clientID, title string) bool {
+	k := alertMuteKey(clientID, title)
+	for _, m := range a.data.Settings.AlertMuted {
+		if m == k {
+			return true
+		}
+	}
+	return false
+}
+
+// psDiagQueueLocked: на avthreat без пути к скрипту сразу запрашиваем у
+// агента журнал PowerShell 4104 — расположение скрипта вернётся в уведомление.
+func (a *App) psDiagQueueLocked(agentID, key, msg string) {
+	if agentID == "" || scriptPathRe.MatchString(msg) {
+		return // путь уже известен из текста события
+	}
+	for _, pending := range a.psDiag {
+		if pending == key {
+			return
+		}
+	}
+	cl, err := a.queueCommandLocked(agentID, "psdiag", "")
+	if err != nil {
+		return
+	}
+	if a.psDiag == nil {
+		a.psDiag = map[string]string{}
+	}
+	a.psDiag[cl.ID] = key
+}
+
+// psDiagDoneLocked: агент прислал вывод psdiag — дописываем расположение
+// скрипта в текст тревоги (storeResultsLocked, под a.mu).
+func (a *App) psDiagDoneLocked(cmdID, out string, ok bool) {
+	key, has := a.psDiag[cmdID]
+	if !has {
+		return
+	}
+	delete(a.psDiag, cmdID)
+	if !ok {
+		return
+	}
+	line := ""
+	if m := scriptPathRe.FindString(out); m != "" {
+		line = "\n🔍 Расположение скрипта: " + m
+	} else if s := strings.TrimSpace(out); s != "" {
+		if len(s) > 300 {
+			s = s[:300] + "…"
+		}
+		line = "\n🔍 PowerShell 4104: " + s
+	}
+	if line == "" {
+		return
+	}
+	for _, al := range a.alerts {
+		if al.Key == key && al.Active {
+			al.Message += line
+			if in := a.findIncident(al.IncidentID); in != nil {
+				in.Message = al.Message
+			}
+			return
+		}
+	}
+}
+
 // raiseLocked creates or updates an alert (a.mu must be held).
 func (a *App) raiseLocked(sp alertSpec) {
 	if sp.AgentID != "" && a.alertOffLocked(sp.AgentID, sp.Key) {
 		return // the group is switched off in «Что мониторить» (watchsel.go)
+	}
+	if a.alertMutedLocked(sp.ClientID, sp.Title) {
+		return // ложное срабатывание, скрыто кнопкой 🚫
 	}
 	if sp.ClientID != "" && !sp.IgnorePause {
 		if c := a.findClient(sp.ClientID); c != nil && c.IsPaused(time.Now()) {
