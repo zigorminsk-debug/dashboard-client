@@ -242,6 +242,43 @@ func (a *App) resolvePrefixLocked(prefix string, keep map[string]bool) {
 	}
 }
 
+// trafficAlert: тревога про движение трафика — по ней открывают окно
+// расследования (кнопка 🔍, автоокно) и работают фильтры «бэкап».
+func trafficAlert(al *Alert) bool {
+	t := strings.ToLower(al.Title)
+	return strings.Contains(al.Key, "anomaly:net") || strings.Contains(al.Key, "anom:snmp") ||
+		strings.Contains(t, "трафик") || strings.Contains(t, "сетевая активность")
+}
+
+// trafficEscalateLocked: сетевая аномалия, которую30 минут никто не взял в
+// работу и не подтвердил, становится критической — попадает в повтор сирены
+// (alertLoop: критические неподтверждённые) и в подсветку. Смена severity
+// и есть однократность: повторно не срабатывает. Telegram-эскалацию дежурным
+// ведёт oncall.go (escalateLocked) — это панельное оповещение.
+func (a *App) trafficEscalateLocked(now time.Time) {
+	for _, al := range a.alerts {
+		if !al.Active || al.Severity != "warning" || al.Acked || al.TakenBy != "" ||
+			!trafficAlert(al) || now.Sub(al.Since) < 30*time.Minute {
+			continue
+		}
+		al.Severity = "critical"
+		a.logLocked("critical", al.ClientID, al.Title+": повышен до критического",
+			"30 минут без подтверждения и без работы по расследованию трафика.")
+		if in := a.findIncident(al.IncidentID); in != nil {
+			in.Severity = "critical"
+			in.Comments = append(in.Comments, Comment{Time: now, Source: "ui",
+				Text: "Эскалация: 30 минут без реакции — тревога повышена до критической."})
+			for _, x := range a.alerts {
+				if x.IncidentID == in.ID {
+					x.Comments = in.Comments
+				}
+			}
+			a.requestIncSave()
+		}
+		a.notifyLocked(al, false)
+	}
+}
+
 func (a *App) trimAlertsLocked() {
 	var active, resolved []*Alert
 	for _, al := range a.alerts {
@@ -426,6 +463,7 @@ func (a *App) alertLoop() {
 		a.checkGraceLocked(time.Now()) // конец паузы обновления, когда все агенты снимка отчитались (grace.go)
 		a.snoozeTickLocked(time.Now())
 		a.escalationTickLocked(time.Now())
+		a.trafficEscalateLocked(time.Now())
 		a.callRemindLocked(time.Now()) // напоминание по заявке «позвать администратора»
 		// automatically end expired maintenance windows
 		now := time.Now()

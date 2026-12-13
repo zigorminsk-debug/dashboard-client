@@ -210,6 +210,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 409, msg)
 		return
 	}
+	// опасные функции агентов — под код Google Authenticатор (totp.go)
+	if !a.totpGate(w, r, p) {
+		return
+	}
 	switch {
 	case p == "state" && m == "GET":
 		writeJSON(w, a.stateJSONFor(r.Header.Get("X-NM-Role") == "view"))
@@ -482,6 +486,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiISP(w, r)
 	case p == "isp/report" && m == "GET":
 		a.apiISPReport(w, r)
+	case p == "security/totp" && (m == "GET" || m == "POST"):
+		a.apiTotp(w, r, m)
 	case p == "security" && m == "GET":
 		a.apiSecurity(w)
 	case p == "security/blacklist" && m == "GET":
@@ -1116,6 +1122,8 @@ func (a *App) settingsJSON() Settings {
 	s.RemoteUsers = nil  // managed on the "remote" endpoints
 	s.ConsoleUsers = nil // /api/console-users, without the hashes
 	s.FailoverKey = ""
+	// TotpSecret — Google Authenticator: секрет не покидает сервер.
+	s.TotpSecret = ""
 	return s
 }
 
@@ -1586,6 +1594,7 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = old.FailoverKey, old.StandbyOff, old.FailoverOff, old.FailoverAfterSec
 	s.OnCall = old.OnCall             // changed on /api/oncall
 	s.SecFilters = old.SecFilters     // changed on /api/security/filters
+	s.TotpSecret = old.TotpSecret     // changed on /api/security/totp
 	s.ScriptAllow = old.ScriptAllow   // changed on /api/security/scripts
 	s.ConsoleUsers = old.ConsoleUsers // changed on /api/console-users
 	if r.Header.Get("X-NM-Role") != "" {

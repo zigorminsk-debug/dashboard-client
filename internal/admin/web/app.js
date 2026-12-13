@@ -35,7 +35,7 @@ const alIcon = a => !a.active ? '✅' : a.severity === 'critical' ? (a.acked ? '
 const stDot = s => ({ down: 'down', work: 'work', warn: 'warn', ok: 'up' }[s] || '');
 
 // ---------------------------------------------------------------- helpers
-async function api(method, url, body, timeoutMs) {
+async function api(method, url, body, timeoutMs, totpRetry) {
   const opt = { method, headers: { 'X-NetMonitor': '1' } };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   // таймаут: без него зависший запрос (пропала связь с сервером) оставлял
@@ -52,8 +52,42 @@ async function api(method, url, body, timeoutMs) {
   finally { clearTimeout(tm); }
   let data = null;
   try { data = await r.json(); } catch (e) { }
+  if (data && data.totp && !totpRetry) {
+    // опасная функция агентов: спросить код Google Authenticator и повторить
+    const code = await totpPrompt('Опасная операция: введите 6-значный код Google Authenticator');
+    if (code == null) throw new Error('Операция отменена: нужен код Google Authenticator');
+    await api('POST', 'security/totp', { code }); // разблокировка на 15 минут
+    return api(method, url, body, timeoutMs, true);
+  }
   if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
   return data;
+}
+// Окно ввода кода Google Authenticator. Возвращает строку из 6 цифр или
+// null (отмена / окно закрыли). Закрытие подложкой тоже отменяет — промис
+// не должен висеть.
+function totpPrompt(msg) {
+  return new Promise(res => {
+    let done = false;
+    const fin = v => { if (done) return; done = true; res(v); };
+    modal(`<h2>🔐 Код Google Authenticator</h2>
+      <p class="small muted">${esc(msg || 'Введите 6-значный код из приложения')}</p>
+      <input id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000"
+        style="letter-spacing:8px;font-size:20px;text-align:center;width:100%;box-sizing:border-box">
+      <div class="row" style="justify-content:flex-end;margin-top:10px;gap:6px">
+        <button class="btn" id="totp-cancel">Отмена</button>
+        <button class="btn primary" id="totp-ok">Продолжить</button></div>`);
+    const iv = setInterval(() => { if ($('#modal').classList.contains('hidden')) { clearInterval(iv); fin(null); } }, 400);
+    const ok = () => {
+      const v = ($('#totp-code').value || '').replace(/\D/g, '');
+      if (v.length !== 6) { toast('Введите 6 цифр', 'err'); return; }
+      clearInterval(iv); closeModal(); fin(v);
+    };
+    $('#totp-ok').onclick = ok;
+    $('#totp-cancel').onclick = () => { clearInterval(iv); closeModal(); fin(null); };
+    const inp = $('#totp-code');
+    inp.focus();
+    inp.onkeydown = e => { if (e.key === 'Enter') ok(); };
+  });
 }
 function toast(msg, kind = '') {
   const t = document.createElement('div');
@@ -758,6 +792,31 @@ let trState = null;   // {cid, c, v}
 let trAITimer = null; // опрос ответа Google AI для открытого окна
 const trCompact = () => !!document.querySelector('#modal:not(.hidden) .tr-box');
 const trBoxVisible = () => Array.prototype.some.call(document.querySelectorAll('.tr-box'), b => b.offsetParent !== null);
+// Автоокно расследования (1.0.142): новая сетевая тревога → окно открывается
+// само. Не открываем, если вкладка неактивна (откроем, когда вернётесь), окно
+// уже занято или вводят текст; настройка noInvestAuto выключает.
+const trAutoSeen = new Set();
+let trAutoInit = false;
+function trafficAutoInvestigate() {
+  if (!S.st || (S.st.settings && S.st.settings.noInvestAuto)) return;
+  const list = (S.st.alerts || []).filter(a => a.active && a.clientId &&
+    (((a.key || '').includes('anomaly:net')) || ((a.key || '').includes('anom:snmp')) ||
+     /трафик|сетевая активность/i.test(a.title || '')));
+  if (!trAutoInit) { // первая загрузка — базовая линия, старые тревоги не открываем
+    list.forEach(a => trAutoSeen.add(a.id));
+    trAutoInit = true;
+    return;
+  }
+  const fresh = list.filter(a => !trAutoSeen.has(a.id));
+  if (!fresh.length) return;
+  if (!document.hasFocus()) return; // seen не ставим — откроем при возврате
+  fresh.forEach(a => trAutoSeen.add(a.id));
+  if (!$('#modal').classList.contains('hidden') || trBoxVisible()) return; // не затираем чужое окно
+  const ae = document.activeElement;
+  if (ae && (ae.tagName === 'INPUT' || ae.tagName === 'TEXTAREA' || ae.tagName === 'SELECT' || ae.isContentEditable)) return;
+  fresh.sort((x, y) => String(y.since || '').localeCompare(String(x.since || '')));
+  investOpen(fresh[0].clientId, true);
+}
 function trRender() {
   if (!trState) return;
   const boxes = $$('.tr-box').filter(b => b.offsetParent !== null);
@@ -2802,6 +2861,7 @@ const SETTINGS = [
     ['soundOnRecovery', 'Звук при восстановлении', 'bool'],
     ['notifyWarnings', 'Всплывающие уведомления о предупреждениях', 'bool'],
     ['notifyRecovery', 'Уведомлять о восстановлении', 'bool'],
+    ['noInvestAuto', 'Автооткрывать окно расследования при новой сетевой тревоге', 'boolinv'],
   ]],
   ['Тихие часы', [
     ['quietEnabled', 'Включить тихие часы (ночью без звука, Telegram — беззвучно)', 'bool'],
@@ -3255,10 +3315,37 @@ function investOpen(cid, fresh) {
     <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-ui="close">Закрыть</button></div>`);
   const mb = $('.modal-box'); if (mb) mb.classList.add('wide'); // схеме нужно место
   trRenderActions(cid);
-  const fill = v => { trState = { cid, c: { id: cid, name }, v }; trRender(); };
+  const fill = v => { trState = { cid, c: { id: cid, name }, v }; trRender(); if (fresh) trSnapshot(cid, v); };
   if (!fresh && trState && trState.cid === cid) { fill(trState.v); return; }
   api('GET', 'traffic/' + cid).then(fill)
     .catch(e => $$('.tr-box').forEach(b => setHTML(b, `<div style="color:var(--err)">${esc(e.message)}</div>`)));
+}
+// Снапшот улик (1.0.142): тревоги не персистятся — при открытии окна
+// фиксируем, что видно, комментарием в инциденте расследования. Один раз
+// на тревогу; текст из свежих данных агента.
+const trSnapDone = new Set();
+function trSnapshot(cid, v) {
+  try {
+    if (!v || !(v.procs || []).length) return;
+    const a = trafficAlertOf(cid);
+    if (!a || !a.incidentId || trSnapDone.has(a.id)) return;
+    if ((a.comments || []).some(c => String(c.text || '').startsWith('Снапшот расследования'))) {
+      trSnapDone.add(a.id);
+      return;
+    }
+    trSnapDone.add(a.id);
+    const d = new Date();
+    const stamp = d.getDate() + '.' + (d.getMonth() + 1) + ' ' + pad(d.getHours()) + ':' + pad(d.getMinutes());
+    const parts = (v.procs || []).slice(0, 6).map(p => {
+      let t = p.name + (p.path ? ' (' + p.path + ')' : '') + ' — ' + (p.conns || 0) + ' соед.';
+      const addrs = (p.addrs || []).slice(0, 4).map(x => x.raw).join(', ');
+      if (addrs) t += ' → ' + addrs;
+      if (p.userDir) t += ' [из пользовательской папки]';
+      return t;
+    });
+    const text = ('Снапшот расследования (' + stamp + '): наружу ' + (v.outMbps || 0) + ' Мбит/с. ' + parts.join('; ')).slice(0, 1800);
+    api('POST', 'incidents/' + a.incidentId + '/comment', { text }).catch(() => {});
+  } catch (e) { /* снапшот — best effort */ }
 }
 // Кнопка «🔍 Расследовать» (тревоги и инциденты) — окно сразу, без вкладок.
 function investGo(cid) { investOpen(cid, true); }
@@ -5257,6 +5344,7 @@ async function poll() {
       const st = await api('GET', 'state', undefined, 10000);
       st.settings = st.settings || S.st?.settings;
       S.st = st;
+      try { trafficAutoInvestigate(); } catch (e) { /* автоокно — best effort */ }
       if (S.offlineToast) { S.offlineToast = false; toast('Связь с сервером восстановлена'); }
       setConn(true);
       netOK = true;

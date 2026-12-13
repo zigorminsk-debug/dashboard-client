@@ -119,6 +119,7 @@ views.security = {
       <div id="sec-alerts"></div>
       <div class="card section sec-main" id="secm-card"><h2>Главные настройки</h2><div id="secm" class="muted small">Загрузка…</div></div>
       <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">🔑 Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="totp-card"><div class="row"><h2 style="margin:0">🔐 Google Authenticator</h2><span class="grow"></span></div><div id="totp" class="muted small">Загрузка…</div></div>
       <div class="card section" id="sec-card"><div class="row"><h2 style="margin:0">Серверы</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="sec-bad" ${S.secBad === true ? 'checked' : ''}> только замечания</label></div><div id="sec" class="muted small">Загрузка…</div></div>
       <div class="card section" id="ua-card"><div class="row"><h2 style="margin:0">👤 Контроль действий пользователей</h2><span class="grow"></span><a class="btn sm" href="#/security/clients" title="Все списки свёрнуты по клиенту; по клик — новая вкладка с его шарами и отчётом">📁 Клиенты</a><a class="btn sm" href="/api/security/users/report" title="Интерактивный HTML-отчёт: поиск и сортировка таблиц, скачивается файлом">📄 HTML-отчёт</a></div><div id="ua" class="muted small">Загрузка…</div></div>
@@ -130,7 +131,7 @@ views.security = {
     $('#sec-bad').onchange = e => { S.secBad = e.target.checked; this.sec(); };
     $('#bl-client').onchange = e => { S.blClient = e.target.value; this.bl(); };
     $('#bl-timeout').onchange = e => { S.blTimeout = Math.max(0, Math.min(3650, +e.target.value || 0)); this.bl(); };
-    this.alerts(); this.form(); this.sec(); this.bl(); this.cu(); this.ua();
+    this.alerts(); this.form(); this.sec(); this.bl(); this.cu(); this.ua(); this.totp();
     // #/security/console — straight to the logins of the console (menu button, search, agent page)
     if (arg === 'console') setTimeout(() => { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
   },
@@ -176,6 +177,46 @@ views.security = {
       try { await act(() => api('POST', 'console-users', { op: 'delete', id: u.id }), 'Учётная запись удалена'); } catch (e) { /* toast */ }
       again();
     });
+  },
+  // Google Authenticator (1.0.142): опасные функции агентов (команды,
+  // скрипты, передачи файлов, обновления, пауза мониторинга, настройки)
+  // выполняются только с кодом с телефона. Смена и выключение требуют
+  // текущий код — чужой доступ к API ключ не подменит.
+  async totp() {
+    let d;
+    try { d = await api('GET', 'security/totp'); } catch (e) { if ($('#totp')) $('#totp').textContent = e.message; return; }
+    const el = $('#totp'); if (!el) return;
+    const ro = typeof canEditServer === 'function' && !canEditServer();
+    el.classList.remove('muted', 'small');
+    if (d.enabled) {
+      el.innerHTML = `<div class="small muted">Включён. Опасные действия — команды и скрипты агентов, файловые передачи, обновления, пауза мониторинга, смена настроек — ждут 6-значный код из приложения. Один ввод действует 15 минут; 5 неверных кодов подряд — пауза 5 минут.</div>${ro ? '' : '<div class="row" style="margin-top:8px"><button class="btn sm danger" id="totp-off">Выключить</button></div>'}`;
+      if ($('#totp-off')) $('#totp-off').onclick = async () => {
+        const code = await totpPrompt('Выключение Google Authenticator: введите текущий код');
+        if (code == null) return;
+        try { await act(() => api('POST', 'security/totp', { action: 'disable', code }), 'Google Authenticator выключен'); this.totp(); } catch (e) { toast(e.message, 'err'); }
+      };
+    } else {
+      el.innerHTML = `<div class="small muted">Не включён. Включите — и при вторжении в программу злоумышленник без телефона не выполнит опасные функции агентов.</div>${ro ? '' : '<div class="row" style="margin-top:8px"><button class="btn primary sm" id="totp-on">Включить</button></div>'}`;
+      if ($('#totp-on')) $('#totp-on').onclick = () => this.totpEnable();
+    }
+  },
+  async totpEnable() {
+    let d;
+    try { d = await api('POST', 'security/totp', { action: 'new' }); } catch (e) { toast(e.message, 'err'); return; }
+    modal(`<h2>🔐 Google Authenticator</h2>
+      <p class="small muted">В приложении: <b>＋ → Ввести ключ</b>, вставьте ключ ниже и сохраните.</p>
+      <div class="code" style="user-select:all;letter-spacing:2px;font-size:15px">${esc(d.secret)}</div>
+      <div class="row" style="margin-top:8px"><button class="btn sm" data-copy="${esc(d.secret)}">📋 Копировать ключ</button></div>
+      <label class="f" style="margin-top:10px"><span>Код из приложения (6 цифр)</span><input id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="letter-spacing:6px"></label>
+      <div class="row" style="justify-content:flex-end;margin-top:10px;gap:6px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="totp-ok">Включить</button></div>`);
+    const go = async () => {
+      const code = ($('#totp-code').value || '').replace(/\D/g, '');
+      if (code.length !== 6) { toast('Введите 6 цифр из приложения', 'err'); return; }
+      try { await act(() => api('POST', 'security/totp', { action: 'enable', code }), 'Google Authenticator включён'); closeModal(); this.totp(); } catch (e) { toast(e.message, 'err'); }
+    };
+    if ($('#totp-ok')) $('#totp-ok').onclick = go;
+    const inp = $('#totp-code');
+    if (inp) { inp.focus(); inp.onkeydown = e => { if (e.key === 'Enter') go(); }; }
   },
   alerts() {
     const el = $('#sec-alerts'); if (!el) return;

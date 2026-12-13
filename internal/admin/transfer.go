@@ -149,6 +149,9 @@ func machineSettings(s *Settings, cur Settings) {
 // "local/").
 func localOnlySettings(s *Settings, cur Settings) {
 	s.GUIToken = cur.GUIToken
+	// TotpSecret — Google Authenticator этого установления: не вывозится
+	// файлом переноса и не ввозится чужой (как GUIToken).
+	s.TotpSecret = cur.TotpSecret
 	s.Role = cur.Role
 	s.RemoteAllow = cur.RemoteAllow
 	s.RemoteUsers = cur.RemoteUsers

@@ -263,9 +263,7 @@ func (a *App) apiSecFilters(w http.ResponseWriter, r *http.Request, seg []string
 				if !strings.Contains(strings.ToLower(al.Title+" "+al.Message), ml) {
 					continue
 				}
-				t := strings.ToLower(al.Title)
-				traffic := strings.Contains(al.Key, "anomaly:net") || strings.Contains(al.Key, "anom:snmp") ||
-					strings.Contains(t, "трафик") || strings.Contains(t, "сетевая активность")
+				traffic := trafficAlert(al)
 				a.resolveLocked(al.Key, "фильтр уведомлений: "+f.Note, true)
 				if traffic && !commented {
 					if in := a.findIncident(al.IncidentID); in != nil {

@@ -23,6 +23,10 @@ type Settings struct {
 	AutoStart       bool   `json:"autoStart"`
 	AutoUpdate      bool   `json:"autoUpdate"`
 	UpdateHours     int    `json:"updateHours"`
+	// TotpSecret: Google Authenticator (TOTP, totp.go) — опасные функции
+	// агентов выполняются только с кодом с телефона; маскируется в
+	// settingsJSON, меняется только через /api/security/totp.
+	TotpSecret string `json:"totpSecret,omitempty"`
 
 	AgentListen bool `json:"agentListen"`
 	AgentPort   int  `json:"agentPort"`
@@ -70,6 +74,10 @@ type Settings struct {
 	// AlertMuted: ложные срабатывания (кнопка 🚫 у тревоги) — «клиент\x1fзаголовок»,
 	// такие тревоги не поднимаются вовсе (server.go, case mute).
 	AlertMuted []string `json:"alertMuted,omitempty"`
+
+	// NoInvestAuto: не открывать окно расследования автоматически при новой
+	// сетевой тревоге (по умолчанию — открывать; app.js trafficAutoInvestigate).
+	NoInvestAuto bool `json:"noInvestAuto,omitempty"`
 
 	SoundEnabled    bool   `json:"soundEnabled"`
 	SoundOnWarning  bool   `json:"soundOnWarning"`
