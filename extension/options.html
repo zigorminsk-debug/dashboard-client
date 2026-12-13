@@ -17,10 +17,14 @@
 <p>Вставьте ссылку панели из значка NetMonitor в области уведомлений (в трее) —
 в ней уже есть токен <code>?t=…</code>. Держите панель открытой в Chrome хотя бы
 один раз, чтобы браузер получил доступ к сайту.</p>
+<p style="color:#e0a33d">Страницу открывайте только через расширение
+(chrome://extensions → «NetMonitor ИИ» → «Настройки»), не двойным кликом по
+файлу: без расширения браузер не даёт странице доступ к хранилищу и кнопки
+не работают.</p>
 <label for="url">Ссылка панели</label>
 <input id="url" placeholder="http://127.0.0.1:8080/?t=…" spellcheck="false">
 <br><button id="save">Сохранить</button><span id="st"></span>
 <label>Состояние канала</label>
 <div id="status" style="max-width:640px;color:#8fa3b8">—</div>
-<button id="check" style="background:#17202b;border:1px solid #33465c">Проверить связь с панелью</button>
+<button id="check" style="background:#17202b;border:1px solid #33465c">Проверить связь с панелью</button><span id="chk" style="margin-left:10px;color:#7fd0ff"></span>
 <script src="options.js"></script>

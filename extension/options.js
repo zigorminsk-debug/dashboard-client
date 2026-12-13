@@ -1,5 +1,14 @@
 const $ = id => document.getElementById(id);
 
+// Страница, открытая файлом с диска (file://): chrome.* API расширения
+// недоступны, скрипт падал молча — статус оставался «—», а кнопки «не
+// работали». Говорим об этом явно и просим открыть страницу через расширение.
+if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) {
+  $('status').textContent = 'Страница открыта как файл — расширению она недоступна. Откройте настройки через расширение: chrome://extensions → «NetMonitor ИИ» → «Настройки» (или значок расширения → «Настройки»).';
+  document.querySelectorAll('button').forEach(b => { b.disabled = true; });
+  throw new Error('chrome.storage недоступен: options.html открыта не через расширение');
+}
+
 chrome.storage.local.get(['panel', 'token']).then(o => {
   if (o.panel) $('url').value = o.panel + '/?t=' + (o.token || '');
 });
@@ -45,22 +54,29 @@ async function showStatus() {
 showStatus();
 
 // Проверка связи: ping отвечает, не выдавая задачу из очереди (в отличие
-// от pending). На старой панели — 404, это тоже ответ.
+// от pending). На старой панели — 404, это тоже ответ. Результат — рядом с
+// кнопкой (#chk), а удачный ping обновляет «Состояние канала».
 $('check').onclick = async () => {
   const o = await chrome.storage.local.get(['panel', 'token']);
   if (!o.panel || !o.token) {
-    $('st').textContent = 'Сначала сохраните ссылку панели';
+    $('chk').textContent = 'Сначала сохраните ссылку панели';
     return;
   }
+  const remember = async v => {
+    try { await chrome.storage.local.set({ lastPoll: v }); showStatus(); } catch (e) { /* best effort */ }
+  };
   try {
     const r = await fetch(o.panel + '/api/ai/ping?t=' + encodeURIComponent(o.token));
     if (!r.ok) {
-      $('st').textContent = 'Панель ответила HTTP ' + r.status + ' — проверьте токен и версию панели';
+      await remember({ ts: Date.now(), ok: false, status: r.status });
+      $('chk').textContent = 'Панель ответила HTTP ' + r.status + ' — проверьте токен и версию панели';
       return;
     }
     const j = await r.json();
-    $('st').textContent = 'Связь есть, задач в очереди: ' + (j.queued || 0);
+    await remember({ ts: Date.now(), ok: true, status: r.status });
+    $('chk').textContent = 'Связь есть, задач в очереди: ' + (j.queued || 0);
   } catch (e) {
-    $('st').textContent = 'Панель недоступна: ' + ((e && e.message) || e);
+    await remember({ ts: Date.now(), ok: false, err: 'панель не отвечает' });
+    $('chk').textContent = 'Панель недоступна: ' + ((e && e.message) || e);
   }
 };
