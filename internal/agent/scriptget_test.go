@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"encoding/base64"
 	"os"
 	"path/filepath"
 	"strings"
@@ -66,5 +67,28 @@ func TestPsdiagSummarize(t *testing.T) {
 	}
 	if got2 := psdiagSummarize("просто текст\nвторая строка"); got2 != "просто текст" {
 		t.Fatalf("фолбэк: %q", got2)
+	}
+}
+
+// TestPsdiagDecode — вывод psdiag приходит в base64 от UTF-8 (PowerShell в
+// OEM-кодировке ломал кириллицу в «◆»): строки разбираются обратно, чужой
+// текст и мусорный base64 остаются как есть.
+func TestPsdiagDecode(t *testing.T) {
+	b64 := func(s string) string { return base64.StdEncoding.EncodeToString([]byte(s)) }
+	in := b64("Запуск C:\\Temp\\evil.ps1 | iex") + "\r\n" +
+		b64("ScriptBlock ID: 12345") + "\r\n" +
+		"просто текст\r\n\r\n"
+	got := psdiagDecode([]byte(in))
+	want := "Запуск C:\\Temp\\evil.ps1 | iex\nScriptBlock ID: 12345\nпросто текст"
+	if got != want {
+		t.Fatalf("decode: %q", got)
+	}
+	if !strings.Contains(psdiagSummarize(got), "C:\\Temp\\evil.ps1") {
+		t.Fatalf("путь не извлечён: %q", psdiagSummarize(got))
+	}
+	// base64 от не-UTF-8 байтов не принимается — строка остаётся как есть
+	junk := base64.StdEncoding.EncodeToString([]byte{0xc6, 0x66})
+	if got := psdiagDecode([]byte(junk + "\r\n")); got != junk {
+		t.Fatalf("мусорный base64: %q", got)
 	}
 }

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"context"
+	"encoding/base64"
 	"fmt"
 	"net"
 	"os"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
@@ -76,19 +78,41 @@ func psdiag() (string, error) {
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
+	// Каждое сообщение уходит в base64 от UTF-8: PowerShell пишет в консоль
+	// в OEM-кодировке (CP866 на русской Windows) — кириллица до панели
+	// доходила «◆». base64 (чистый ASCII) переживает любую кодировку канала.
 	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command",
-		`Get-WinEvent -LogName 'Microsoft-Windows-PowerShell/Operational' -FilterXPath '*[System[(EventID=4104)]]' -MaxEvents 30 -ErrorAction SilentlyContinue | ForEach-Object { $_.Message } | Select-Object -First 8`)
+		`Get-WinEvent -LogName 'Microsoft-Windows-PowerShell/Operational' -FilterXPath '*[System[(EventID=4104)]]' -MaxEvents 30 -ErrorAction SilentlyContinue | ForEach-Object { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$_.Message)) } | Select-Object -First 8`)
 	out, err := cmd.Output()
 	if err != nil && len(out) == 0 {
 		return "", err
 	}
-	return psdiagSummarize(string(out)), nil
+	return psdiagSummarize(psdiagDecode(out)), nil
+}
+
+// psdiagDecode: строки вывода psdiag — base64 от UTF-8 (см. psdiag);
+// разбираются обратно. Строки, которые не являются base64 или дают
+// не-UTF-8 (служебный вывод PowerShell), остаются как есть. \r\n учитывается.
+func psdiagDecode(b []byte) string {
+	var lines []string
+	for _, ln := range strings.Split(string(b), "\n") {
+		ln = strings.TrimSpace(ln)
+		if ln == "" {
+			continue
+		}
+		if raw, err := base64.StdEncoding.DecodeString(ln); err == nil && utf8.Valid(raw) {
+			lines = append(lines, string(raw))
+		} else {
+			lines = append(lines, ln)
+		}
+	}
+	return strings.Join(lines, "\n")
 }
 
 var psdiagPathRe = regexp.MustCompile(`(?i)[A-Za-z]:[\\/][^"'` + "`" + `\s;|<>,)]+\.(ps1|bat|cmd|vbs|js|wsf|jse|py|hta)`)
 
 // psdiagSummarize: уникальные пути скриптов из текстов 4104 (до 5), иначе —
-// начало самого свежего текста (первые 300 байт).
+// начало самого свежего текста (до 300 символов, не рвём многобайтовые).
 func psdiagSummarize(s string) string {
 	seen := map[string]bool{}
 	var paths []string
@@ -107,10 +131,7 @@ func psdiagSummarize(s string) string {
 	for _, line := range strings.Split(s, "\n") {
 		line = strings.TrimSpace(line)
 		if line != "" {
-			if len(line) > 300 {
-				line = line[:300] + "…"
-			}
-			return line
+			return trimRunesA(line, 300)
 		}
 	}
 	return ""

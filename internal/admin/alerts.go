@@ -144,9 +144,7 @@ func (a *App) psDiagDoneLocked(cmdID, out string, ok bool) {
 	if m := scriptPathRe.FindString(out); m != "" {
 		line = "\n🔍 Расположение скрипта: " + m
 	} else if s := strings.TrimSpace(out); s != "" {
-		if len(s) > 300 {
-			s = s[:300] + "…"
-		}
+		s = trimRunes(s, 300) // не рвать многобайтовые символы посередине
 		line = "\n🔍 PowerShell 4104: " + s
 	}
 	if line == "" {
