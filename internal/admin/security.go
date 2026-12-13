@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"fmt"
 	"html"
 	"net"
@@ -56,6 +58,13 @@ type SecState struct {
 	// ActAt: the time of the last activity stored in the history.
 	ThreatSeen map[string]time.Time `json:"threatSeen,omitempty"`
 	ActAt      time.Time            `json:"actAt,omitempty"`
+	// AvSeen (1.0.151): антивирусные находки, уже отмеченные за сутки.
+	// Defender повторяет детект при каждом запуске того же скрипта — раньше
+	// каждая порция событий 1116 давала новую тревогу и запись журнала
+	// (стена «За сутки: Антивирус обнаружил угрозы…» на странице агента).
+	// Ключ — avThreatID (имя угрозы + путь), значение — день и счётчик
+	// повторов за эти сутки (счётчик уходит в сообщение тревоги).
+	AvSeen map[string]AvSeenDay `json:"avSeen,omitempty"`
 	// Scripts (1.0.128): script executions seen on this server — the
 	// «Скрипты» list of the card; the allowlist itself is Settings.ScriptAllow.
 	Scripts map[string]*ScriptSeen `json:"scripts,omitempty"`
@@ -96,6 +105,22 @@ type SecNote struct {
 	Sev  string    `json:"sev"` // info | warning | critical
 	Kind string    `json:"kind"`
 	Text string    `json:"text"`
+}
+
+// AvSeenDay: день последнего отмеченного детекта и число повторов за этот день.
+type AvSeenDay struct {
+	Day string `json:"day"` // 2006-01-02
+	N   int    `json:"n"`
+}
+
+// avThreatID: стабильный идентификатор антивирусной находки для ключа тревоги —
+// нормализованное «имя угрозы + путь» в коротком hex. Пока Defender повторяет
+// один и тот же детект, ключ совпадает: тревога обновляется счётчиком, а не
+// плодится новая, и журнал получает одну запись в сутки.
+func avThreatID(detail string) string {
+	s := strings.ToLower(strings.Join(strings.Fields(detail), " "))
+	sum := sha256.Sum256([]byte(s))
+	return hex.EncodeToString(sum[:8])
 }
 
 func secFailThreshold(s Settings) int {
@@ -406,39 +431,101 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 		st.note(now, "warning", "log-cleared", fmt.Sprintf("За сутки до подключения очищались журналы: %d", len(cleared)))
 	}
 	if len(av) > 0 {
-		maxSev, newestAv := 0, time.Time{}
+		// Defender повторяет детект при каждом запуске того же скрипта: раньше
+		// каждая порция событий 1116 давала новую тревогу и запись журнала —
+		// стена «За сутки: Антивирус обнаружил угрозы…» на странице агента.
+		// Группируем порцию по идентичности (avThreatID): за сутки одна запись
+		// журнала и одна тревога, повторы — счётчик в сообщении тревоги.
+		today := now.Format("2006-01-02")
+		if st.AvSeen == nil {
+			st.AvSeen = map[string]AvSeenDay{}
+		}
+		if len(st.AvSeen) > 64 { // редкая чистка: угроза на диске не меняется каждый день
+			if cutoff := now.AddDate(0, 0, -7).Format("2006-01-02"); cutoff != "" {
+				for k, v := range st.AvSeen {
+					if v.Day < cutoff {
+						delete(st.AvSeen, k)
+					}
+				}
+			}
+		}
+		type avHit struct {
+			detail string
+			sev    int
+			time   time.Time
+		}
+		order := []string{}
+		hits := map[string]*avHit{}
 		for _, e := range av {
-			if e.Sev > maxSev {
-				maxSev = e.Sev
+			id := avThreatID(e.Detail)
+			h, ok := hits[id]
+			if !ok {
+				hits[id] = &avHit{detail: e.Detail, sev: e.Sev, time: e.Time}
+				order = append(order, id)
+				continue
 			}
-			if e.Time.After(newestAv) {
-				newestAv = e.Time
+			if e.Sev > h.sev {
+				h.sev = e.Sev
+			}
+			if e.Time.After(h.time) {
+				h.time = e.Time
 			}
 		}
-		sev := "warning"
-		if maxSev >= 3 { // High/Severe по Defender: критический уровень — звук и 🔴
-			sev = "critical"
-		}
-		var th []string
-		for i, e := range av {
-			if i == 5 {
-				th = append(th, fmt.Sprintf("и ещё %d", len(av)-5))
-				break
+		for _, id := range order {
+			h := hits[id]
+			s := st.AvSeen[id]
+			if s.Day != today {
+				s.Day, s.N = today, 0
 			}
-			th = append(th, trimRunes(e.Detail, 160))
-		}
-		msg := "Антивирус обнаружил угрозы: " + strings.Join(th, "; ")
-		st.note(now, sev, "av", msg)
-		// На первом отчёте находки журналируются без тревоги (baseline), но свежая
-		// (< 1 ч) находка — признак идущего заражения: поднимаем и на baseline.
-		if !first || newestAv.After(now.Add(-time.Hour)) {
-			t := "антивирус обнаружил угрозу"
-			if sev == "critical" {
-				t = "антивирус обнаружил критическую угрозу"
+			s.N++
+			st.AvSeen[id] = s
+			fresh := s.N == 1
+			sev := "warning"
+			if h.sev >= 3 { // High/Severe по Defender: критический уровень — звук и 🔴
+				sev = "critical"
 			}
-			avKey := prefix + "avthreat:" + newest.Format(time.RFC3339Nano)
-			raise(avKey, sev, t, msg+". Проверьте, удалена ли угроза, и откуда она появилась.", true)
-			a.psDiagQueueLocked(rec.ID, avKey, msg) // сразу ищем расположение скрипта (4104)
+			detail := trimRunes(h.detail, 160)
+			msg := "Антивирус обнаружил угрозы: " + detail
+			if s.N > 1 {
+				msg += fmt.Sprintf(" (повторов за сутки: %d)", s.N)
+			}
+			if fresh {
+				st.note(now, sev, "av", "Антивирус обнаружил угрозы: "+detail)
+			}
+			// На первом отчёте находки журналируются без тревоги (baseline), но свежая
+			// (< 1 ч) находка — признак идущего заражения: поднимаем и на baseline.
+			if !first || h.time.After(now.Add(-time.Hour)) {
+				t := "антивирус обнаружил угрозу"
+				if sev == "critical" {
+					t = "антивирус обнаружил критическую угрозу"
+				}
+				avKey := prefix + "avthreat:" + id
+				full := msg + ". Проверьте, удалена ли угроза, и откуда она появилась."
+				// Повторный подъём перезаписывает сообщение — сохраняем строку
+				// psDiag «🔍 Расположение скрипта», дописанную в тревогу (4104).
+				for _, al := range a.alerts {
+					if al.Key == avKey && al.Active {
+						if i := strings.Index(al.Message, "🔍 Расположение скрипта:"); i >= 0 {
+							full += " " + strings.TrimSpace(al.Message[i:])
+						}
+						break
+					}
+				}
+				raise(avKey, sev, t, full, true)
+				if fresh {
+					a.psDiagQueueLocked(rec.ID, avKey, msg) // сразу ищем расположение скрипта (4104)
+				}
+				// Тревоги со старым ключом «avthreat:<метка времени>» (до 1.0.151)
+				// — те же детекты, они никогда не закрывались и копились. Молча
+				// закрываем дубликаты с тем же detail: их заменяет новая тревога
+				// со счётом повторов.
+				for _, al := range a.alerts {
+					if al.Active && al.Key != avKey && strings.HasPrefix(al.Key, prefix+"avthreat:") &&
+						strings.Contains(al.Message, detail) {
+						a.resolveLocked(al.Key, "", true)
+					}
+				}
+			}
 		}
 	}
 	if users := uniqueUsers(lockouts); len(users) >= 3 && !first {
