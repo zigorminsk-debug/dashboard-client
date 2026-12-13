@@ -259,6 +259,11 @@ func (a *App) analyzeAnomaliesLocked(rec *AgentRec, s Settings, prefix, title st
 		}
 		for _, p := range top {
 			fields = append(fields, p.Name, p.Path)
+			if g == "net" {
+				// адреса назначения — чтобы фильтр «это бэкапы» (match по IP)
+				// реально скрывал тревоги на этот адрес
+				fields = append(fields, p.RemoteAddrs...)
+			}
 		}
 		if report.SecFiltered(filters, "anomaly", fields...) != nil {
 			continue
