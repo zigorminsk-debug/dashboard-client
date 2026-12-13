@@ -204,7 +204,8 @@ views.security = {
     let d;
     try { d = await api('POST', 'security/totp', { action: 'new' }); } catch (e) { toast(e.message, 'err'); return; }
     modal(`<h2>🔐 Google Authenticator</h2>
-      <p class="small muted">В приложении: <b>＋ → Ввести ключ</b>, вставьте ключ ниже и сохраните.</p>
+      <p class="small muted">Наведите камеру телефона на QR-код (в приложении: <b>＋ → Сканер</b>). Нет камеры — введите ключ вручную: <b>＋ → Ввести ключ</b>.</p>
+      <div style="text-align:center;margin:10px 0"><span id="totp-qr" style="display:inline-block;background:#fff;padding:10px;border-radius:8px;line-height:0"></span></div>
       <div class="code" style="user-select:all;letter-spacing:2px;font-size:15px">${esc(d.secret)}</div>
       <div class="row" style="margin-top:8px"><button class="btn sm" data-copy="${esc(d.secret)}">📋 Копировать ключ</button></div>
       <label class="f" style="margin-top:10px"><span>Код из приложения (6 цифр)</span><input id="totp-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="letter-spacing:6px"></label>
@@ -217,6 +218,18 @@ views.security = {
     if ($('#totp-ok')) $('#totp-ok').onclick = go;
     const inp = $('#totp-code');
     if (inp) { inp.focus(); inp.onkeydown = e => { if (e.key === 'Enter') go(); }; }
+    // QR-код otpauth-ссылки (qr.js, MIT): телефон сканирует и добавляет
+    // ключ одним касанием; без генератора остаётся ручной ввод.
+    try {
+      const qr = qrcode(0, 'L');
+      qr.addData(d.otpauth || ('otpauth://totp/NetMonitor?secret=' + d.secret + '&issuer=NetMonitor'));
+      qr.make();
+      const z = $('#totp-qr');
+      if (z) z.innerHTML = qr.createSvgTag(4, 2, 'QR-код ключа Google Authenticator');
+    } catch (e) {
+      const z = $('#totp-qr');
+      if (z && z.parentElement) z.parentElement.remove();
+    }
   },
   alerts() {
     const el = $('#sec-alerts'); if (!el) return;
