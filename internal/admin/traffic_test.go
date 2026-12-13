@@ -1,0 +1,106 @@
+package admin
+
+import (
+	"bytes"
+	"encoding/json"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+// TestTrafficEndpoint — вкладка «Трафик»: последний отчёт агента клиента
+// с адресами, классификацией (внешний / локальный / пир NetMonitor).
+func TestTrafficEndpoint(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now().UTC()
+	a.mu.Lock()
+	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "SRV-1", ClientID: "c1", LastSeen: now,
+		Sec: &SecState{Last: &report.SecReport{Activity: &report.Activity{
+			At: now, Interval: 300, NetOK: true, OutMbps: 42, RemoteIPs: 2,
+			NetTop: []report.ProcActivity{
+				{Name: "sqlbak.exe", Path: `C:\Program Files\sqlbak\sqlbak.exe`, Conns: 40, RemoteIPs: 2,
+					RemoteAddrs: []string{"192.168.1.10:445 ×30", "203.0.113.9:443 ×10"}},
+				{Name: "upd.exe", Conns: 3, UserDir: true, RemoteAddrs: []string{"198.51.100.7:80"}},
+			}}}}}
+	// пир NetMonitor (другой клиент) с адресом 192.168.1.10 — бэкап server↔server
+	a.agents["ag2"] = &AgentRec{ID: "ag2", Hostname: "SRV-PEER", ClientID: "c2", LastSeen: now,
+		Report: &report.Report{IPs: []string{"192.168.1.10"}}}
+	a.mu.Unlock()
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/traffic/c1", nil)
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiRouter(w, r)
+	if w.Code != 200 {
+		t.Fatalf("traffic: %d %s", w.Code, w.Body.String())
+	}
+	var out trOut
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.AgentID != "ag1" || out.Hostname != "SRV-1" || !out.Fresh || out.OutMbps != 42 {
+		t.Fatalf("заголовок: %+v", out)
+	}
+	if len(out.Procs) != 2 {
+		t.Fatalf("procs: %d", len(out.Procs))
+	}
+	var LAN, ext *trAddr
+	for i := range out.Procs[0].Addrs {
+		ad := &out.Procs[0].Addrs[i]
+		if ad.IP == "192.168.1.10" {
+			LAN = ad
+		}
+		if ad.IP == "203.0.113.9" {
+			ext = ad
+		}
+	}
+	if LAN == nil || LAN.Ext || LAN.Peer != "SRV-PEER" || LAN.Hits != 30 || LAN.Port != 445 {
+		t.Fatalf("локальный адрес: %+v", LAN)
+	}
+	if ext == nil || !ext.Ext || ext.Hits != 10 || ext.Peer != "" {
+		t.Fatalf("внешний адрес: %+v", ext)
+	}
+	// неизвестный клиент — пустой ответ, не ошибка
+	w2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest("GET", "/api/traffic/nope", nil)
+	r2.Header.Set("X-NetMonitor", "1")
+	a.apiRouter(w2, r2)
+	var empty trOut
+	if err := json.Unmarshal(w2.Body.Bytes(), &empty); err != nil || empty.AgentID != "" || w2.Code != 200 {
+		t.Fatalf("неизвестный клиент: %d %s", w2.Code, w2.Body.String())
+	}
+}
+
+// TestSecFilterResolvesTrafficAlert — «✅ Это бэкапы»: фильтр по адресу
+// сохраняется, уже активная тревога с этим адресом гасится тихо.
+func TestSecFilterResolvesTrafficAlert(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.raiseLocked(alertSpec{Key: "agent:ag1:anomaly:net", ClientID: "c1", Severity: "warning",
+		Title:   "Альфа / SRV1: необычная сетевая активность",
+		Message: "Уже 15 минут исходящий трафик — 40 Мбит/с. Больше всего: bot.exe — адреса: 203.0.113.9:80 ×300",
+		OneShot: true})
+	a.mu.Unlock()
+	if activeAlertSub(a, "agent:ag1:anomaly:net") == nil {
+		t.Fatal("тревога не поднялась")
+	}
+	body := `{"kind":"anomaly","match":"203.0.113.9","note":"бэкап на NAS — подтверждено при расследовании","scope":"all"}`
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/security/filters", bytes.NewBufferString(body))
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiRouter(w, r)
+	if w.Code != 200 {
+		t.Fatalf("фильтр: %d %s", w.Code, w.Body.String())
+	}
+	if activeAlertSub(a, "agent:ag1:anomaly:net") != nil {
+		t.Fatal("активная тревога с адресом фильтра не погашена")
+	}
+	a.mu.RLock()
+	n := len(a.data.Settings.SecFilters)
+	a.mu.RUnlock()
+	if n != 1 {
+		t.Fatalf("сохранённых фильтров: %d", n)
+	}
+}

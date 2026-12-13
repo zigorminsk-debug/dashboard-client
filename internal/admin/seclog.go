@@ -250,6 +250,19 @@ func (a *App) apiSecFilters(w http.ResponseWriter, r *http.Request, seg []string
 		a.data.Settings.SecFilters = append(a.data.Settings.SecFilters, f)
 		a.logLocked("info", a.filterClientLocked(f.Scope), "Фильтр уведомлений безопасности: скрывать «"+secKindText(f.Kind)+"» "+orDash(f.Match),
 			"Где: "+a.filterScopeText(f.Scope)+". "+f.Note)
+		// уже активные тревоги с этим текстом (например, «это бэкапы» — IP
+		// подтверждён вручную) гасим сразу, тихо: фильтр действует и на них.
+		if ml := strings.ToLower(strings.TrimSpace(f.Match)); ml != "" && strings.Trim(ml, "* \t") != "" {
+			scopeClient := a.filterClientLocked(f.Scope)
+			for _, al := range a.alerts {
+				if !al.Active || (scopeClient != "" && al.ClientID != scopeClient) {
+					continue
+				}
+				if strings.Contains(strings.ToLower(al.Title+" "+al.Message), ml) {
+					a.resolveLocked(al.Key, "фильтр уведомлений: "+f.Note, true)
+				}
+			}
+		}
 		a.mu.Unlock()
 		a.requestSave()
 		writeJSON(w, f)
