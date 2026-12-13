@@ -11,6 +11,25 @@ import (
 	"time"
 )
 
+// stripBrokenPsdiag: убирает из текста строки «🔍 PowerShell 4104: …»,
+// испорченные старым агентом — его PowerShell отдавал кириллицу в OEM-
+// кодировке, и в JSON агента она превращалась в «◆» (байты потеряны,
+// восстановить нельзя — строка только мусорит). Результаты агентов с фиксом
+// (1.0.141+, base64) содержат нормальный текст и остаются.
+func stripBrokenPsdiag(msg string) string {
+	if !strings.Contains(msg, "\ufffd") || !strings.Contains(msg, "PowerShell 4104:") {
+		return msg
+	}
+	var kept []string
+	for _, ln := range strings.Split(msg, "\n") {
+		if strings.HasPrefix(ln, "🔍 PowerShell 4104:") && strings.Contains(ln, "\ufffd") {
+			continue
+		}
+		kept = append(kept, ln)
+	}
+	return strings.Join(kept, "\n")
+}
+
 // Comment is a note attached to an incident (what was done, who fixed it).
 type Comment struct {
 	Time   time.Time `json:"time"`
@@ -80,6 +99,7 @@ func (a *App) loadIncidents() {
 	a.resumable = map[string]*Incident{}
 	a.resumeUntil = now.Add(incidentResumeWindow)
 	for _, in := range list {
+		in.Message = stripBrokenPsdiag(in.Message)
 		if in.End == nil {
 			t := last
 			if t.Before(in.Start) {

@@ -91,8 +91,9 @@ func psdiag() (string, error) {
 }
 
 // psdiagDecode: строки вывода psdiag — base64 от UTF-8 (см. psdiag);
-// разбираются обратно. Строки, которые не являются base64 или дают
-// не-UTF-8 (служебный вывод PowerShell), остаются как есть. \r\n учитывается.
+// разбираются обратно. Не-base64 строки служебного вывода (ASCII) остаются
+// как есть, не-UTF-8 (OEM-мусор) отбрасываются — «◆» не дойдут до текста.
+// \r\n учитывается.
 func psdiagDecode(b []byte) string {
 	var lines []string
 	for _, ln := range strings.Split(string(b), "\n") {
@@ -102,7 +103,7 @@ func psdiagDecode(b []byte) string {
 		}
 		if raw, err := base64.StdEncoding.DecodeString(ln); err == nil && utf8.Valid(raw) {
 			lines = append(lines, string(raw))
-		} else {
+		} else if utf8.ValidString(ln) {
 			lines = append(lines, ln)
 		}
 	}
