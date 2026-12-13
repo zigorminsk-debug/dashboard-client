@@ -221,6 +221,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAIAsk(w, r)
 	case p == "ai/pending" && m == "GET":
 		a.apiAIPending(w, r)
+	case p == "ai/ping" && m == "GET":
+		a.apiAIPing(w, r)
 	case p == "ai/result" && m == "POST":
 		a.apiAIResult(w, r)
 	case p == "clients" && m == "POST":

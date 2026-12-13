@@ -13,7 +13,54 @@ $('save').onclick = async () => {
     if (!t) throw new Error('в ссылке нет токена ?t=…');
     await chrome.storage.local.set({ panel: u.origin, token: t });
     $('st').textContent = 'Сохранено: ' + u.origin;
+    showStatus();
   } catch (e) {
     $('st').textContent = 'Ошибка: ' + e.message;
+  }
+};
+
+// Состояние канала (1.1.1): где именно цепочка оборвалась — опрос панели,
+// задача ушла в Google или ответ не дошёл.
+const fmtTs = ts => (ts ? new Date(ts).toLocaleTimeString() : '');
+async function showStatus() {
+  const o = await chrome.storage.local.get(['panel', 'token', 'lastPoll', 'lastTask', 'lastResult']);
+  const out = [];
+  if (!o.panel || !o.token) out.push('Ссылка панели не сохранена.');
+  const p = o.lastPoll;
+  out.push(p
+    ? 'Опрос панели (' + fmtTs(p.ts) + '): ' + (p.ok ? 'идёт' : (p.err || ('HTTP ' + p.status)))
+    : 'Опрос панели ещё не выполнялся.');
+  const t = o.lastTask;
+  if (t) out.push('Последняя задача (' + fmtTs(t.ts) + '): ' + (t.kind === 'vt' ? 'файл → VirusTotal' : 'текст → Google'));
+  const lr = o.lastResult;
+  if (lr) {
+    let s;
+    if (lr.ok && lr.answer) s = 'ответ принят панелью ✓';
+    else if (lr.ok) s = 'вкладка закрыта без ответа Google';
+    else s = lr.err || ('HTTP ' + lr.status);
+    out.push('Последний ответ (' + fmtTs(lr.ts) + '): ' + s);
+  }
+  $('status').textContent = out.join(' · ');
+}
+showStatus();
+
+// Проверка связи: ping отвечает, не выдавая задачу из очереди (в отличие
+// от pending). На старой панели — 404, это тоже ответ.
+$('check').onclick = async () => {
+  const o = await chrome.storage.local.get(['panel', 'token']);
+  if (!o.panel || !o.token) {
+    $('st').textContent = 'Сначала сохраните ссылку панели';
+    return;
+  }
+  try {
+    const r = await fetch(o.panel + '/api/ai/ping?t=' + encodeURIComponent(o.token));
+    if (!r.ok) {
+      $('st').textContent = 'Панель ответила HTTP ' + r.status + ' — проверьте токен и версию панели';
+      return;
+    }
+    const j = await r.json();
+    $('st').textContent = 'Связь есть, задач в очереди: ' + (j.queued || 0);
+  } catch (e) {
+    $('st').textContent = 'Панель недоступна: ' + ((e && e.message) || e);
   }
 };

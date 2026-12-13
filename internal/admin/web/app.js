@@ -354,9 +354,16 @@ document.addEventListener('click', e => {
 // клиентов и контекста); рекомендации возвращаются в state.ai.answers и
 // показываются прямо в ошибке (aiAnsHTML).
 function aiAnsHTML(ref) {
-  const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
-  if (!ans) return '';
-  return `<div class="ai-ans small" style="margin-top:4px;border-left:3px solid var(--accent,#2f8fff);padding:4px 8px;background:rgba(47,143,255,.08);border-radius:0 6px 6px 0"><b>💡 Рекомендации ИИ:</b><br>${esc(ans).replace(/\n/g, '<br>')}</div>`;
+  const ai = S.st?.ai;
+  const ans = ai?.answers && ai.answers[ref];
+  if (ans) return `<div class="ai-ans small" style="margin-top:4px;border-left:3px solid var(--accent,#2f8fff);padding:4px 8px;background:rgba(47,143,255,.08);border-radius:0 6px 6px 0"><b>💡 Рекомендации ИИ:</b><br>${esc(ans).replace(/\n/g, '<br>')}</div>`;
+  // задача в канале расширения — что сейчас происходит (а не «ничего»)
+  const st = ai?.states && ai.states[ref];
+  if (st === 'ready') return `<div class="small muted" style="margin-top:4px">⏳ В очереди: расширение NetMonitor ИИ откроет Chrome с текстом — рекомендации появятся здесь</div>`;
+  if (st === 'wait-script') return `<div class="small muted" style="margin-top:4px">⏳ Скрипт запрошен у агента — после получения уйдёт в Chrome на анализ</div>`;
+  if (st === 'sent') return `<div class="small muted" style="margin-top:4px">⏳ Ждём ответ Google — вкладку не закрывайте (до 90 секунд)</div>`;
+  if (st === 'failed') return `<div class="small" style="margin-top:4px;color:var(--err)">❌ Рекомендации не пришли: проверьте расширение NetMonitor ИИ (ссылка панели и токен в его настройках) и ответ Google во вкладке. Нажмите кнопку ещё раз, чтобы повторить.</div>`;
+  return '';
 }
 function aiScriptModal(path, ans, title) {
   modal(`<h2>${esc(title || '🔬 Анализ скрипта')}</h2><div class="small muted" style="word-break:break-all">${esc(path)}</div>

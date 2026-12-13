@@ -9,13 +9,16 @@
   if (!act || !act.id) return;
   if (act.kind === 'vt') return; // этим занимается vt.js на virustotal.com
   if (Date.now() - (act.ts || 0) > 5 * 60 * 1000) return; // устарело — не наша вкладка
-  if (!location.search.includes('udm=50')) return;
 
-  // страница согласия Google: пробуем пройти без вмешательства
+  // Страница согласия Google: кликаем «Отклонить» и ждём целевую страницу —
+  // в адресе согласия нет udm=50, поэтому эта проверка должна идти ПОСЛЕ
+  // (раньше она возвращала раньше и согласие никогда не нажималось).
   if (location.host === 'consent.google.com') {
     const b = document.querySelector('#rejectAll, #submitApprove, button[data-consent-answer]');
     if (b) b.click();
+    return;
   }
+  if (!location.search.includes('udm=50')) return;
 
   const started = Date.now();
   function grab() {

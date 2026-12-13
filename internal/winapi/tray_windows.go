@@ -6,6 +6,7 @@ import (
 	"runtime"
 	"sync"
 	"syscall"
+	"time"
 	"unsafe"
 )
 
@@ -39,6 +40,7 @@ const (
 	wmClose             = 0x0010
 	wmQueryEndSession   = 0x0011
 	wmEndSession        = 0x0016
+	wmLButtonUp         = 0x0202
 	wmLButtonDblClk     = 0x0203
 	wmRButtonUp         = 0x0205
 	wmUser              = 0x0400
@@ -143,6 +145,7 @@ type Tray struct {
 	tip          string
 	taskbarMsg   uint32
 	ready        chan struct{}
+	lastOpen     time.Time // не открывать панель на каждую часть двойного клика
 	OnOpen       func()
 	OnMenu       func(id int)
 	OnExit       func()
@@ -199,7 +202,13 @@ func trayWndProc(hwnd, message, wparam, lparam uintptr) uintptr {
 	switch uint32(message) {
 	case wmTray:
 		switch uint32(lparam & 0xffff) {
-		case wmLButtonDblClk, ninBalloonUserClick:
+		case wmLButtonUp, wmLButtonDblClk, ninBalloonUserClick:
+			// одно нажатие открывает панель; UP+DBLCLK+UP двойного клика
+			// гасятся паузой — окно одно
+			if time.Since(t.lastOpen) < 700*time.Millisecond {
+				return 0
+			}
+			t.lastOpen = time.Now()
 			if t.OnOpen != nil {
 				go t.OnOpen()
 			}

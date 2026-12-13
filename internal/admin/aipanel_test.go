@@ -22,6 +22,11 @@ func TestAIPanel(t *testing.T) {
 	if w.Code != 200 {
 		t.Fatalf("ask: %d %s", w.Code, w.Body.String())
 	}
+	// состояние видно в state — панель покажет «в очереди», а не «ничего»
+	ai1 := a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})
+	if s := ai1["states"].(map[string]string)["al-1"]; s != "ready" {
+		t.Fatalf("states[al-1] = %q, ждали ready", s)
+	}
 
 	// 2) pending отдаёт ровно текст ошибки (пробелы обрезаны — и только текст)
 	w = httptest.NewRecorder()
@@ -35,6 +40,11 @@ func TestAIPanel(t *testing.T) {
 	}
 	if err := json.Unmarshal(w.Body.Bytes(), &pend); err != nil || pend.ID == "" {
 		t.Fatalf("pending id: %q %v", body, err)
+	}
+
+	ai1 = a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})
+	if s := ai1["states"].(map[string]string)["al-1"]; s != "sent" {
+		t.Fatalf("states[al-1] = %q, ждали sent", s)
 	}
 
 	// выданная задача не отдаётся повторно
@@ -122,6 +132,18 @@ func TestAIPanel(t *testing.T) {
 	}
 	if w.Header().Get("Access-Control-Allow-Origin") != "chrome-extension://abcdef" {
 		t.Fatalf("CORS: %q", w.Header().Get("Access-Control-Allow-Origin"))
+	}
+}
+
+// TestAIPing — проверка связи из настроек расширения: пинг не выдаёт
+// задачу из очереди (в отличие от pending) и отвечает ok+queued.
+func TestAIPing(t *testing.T) {
+	a := newTestApp(t)
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/ai/ping", nil)
+	a.apiRouter(w, r)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), `"ok":true`) || !strings.Contains(w.Body.String(), `"queued":0`) {
+		t.Fatalf("ping: %d %s", w.Code, w.Body.String())
 	}
 }
 
