@@ -127,6 +127,13 @@ type App struct {
 	grace      *updateGrace
 	graceUntil time.Time
 
+	// TOTP (totp.go): разблокировка опасных функций — до недавнего верного
+	// кода Google Authenticator. Секрет живёт в Settings.TotpSecret.
+	totpUntil   time.Time
+	totpLock    time.Time
+	totpFails   int
+	totpPending string // подготовленный секрет до подтверждения кодом
+
 	tray       *winapi.Tray
 	lastSound  time.Time
 	saveCh     chan struct{}
