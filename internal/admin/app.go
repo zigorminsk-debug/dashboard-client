@@ -230,6 +230,12 @@ func DataDir() string {
 	return filepath.Join(base, "NetMonitor")
 }
 
+// needTotpAfterUpdate: обновление без ключа Google Authenticator —
+// настройка обязательна. Первый запуск (пустой oldVer) не считается.
+func needTotpAfterUpdate(oldVer, newVer, secret string) bool {
+	return oldVer != "" && oldVer != newVer && secret == ""
+}
+
 // New creates the application and loads its data.
 func New(opt Options) (*App, error) {
 	dir := opt.DataDir
@@ -263,6 +269,14 @@ func New(opt Options) (*App, error) {
 	// версией раньше 1.0.66 (без снимка update-grace.json): при первом запуске
 	// новой версии — та же пауза сигналов, что делает снимок (grace.go).
 	a.startupGrace()
+	// Обязательная настройка Google Authenticator после обновления: версия
+	// сменилась, ключа нет — панель не откроется до ввода кода (1.0.149).
+	// Рабочее место живёт данными сервера (a.rc != nil), dev-сборки не
+	// блокируем — ставит флаг только сервер.
+	if a.rc == nil && !updater.IsDev() &&
+		needTotpAfterUpdate(a.data.Settings.LastVersion, version.Version, a.data.Settings.TotpSecret) {
+		a.data.Settings.NeedTotp = true
+	}
 	a.data.Settings.LastVersion = version.Version
 	saveData(dir, d) // persist generated keys/tokens
 	return a, nil

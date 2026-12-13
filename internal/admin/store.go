@@ -252,6 +252,11 @@ type Settings struct {
 	FailoverAfterSec int    `json:"failoverAfterSec,omitempty"`
 	FailoverKey      string `json:"failoverKey,omitempty"`
 	StandbyOff       bool   `json:"standbyOff,omitempty"`
+
+	// NeedTotp (1.0.149): после установки обновления (версия сменилась, а
+	// ключа Google Authenticator нет) панель блокируется: включение ключа —
+	// единственная доступная операция. Снимается включением (apiTotp).
+	NeedTotp bool `json:"needTotp,omitempty"`
 }
 
 func defaultSettings() Settings {

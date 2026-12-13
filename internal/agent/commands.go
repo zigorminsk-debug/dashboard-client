@@ -47,10 +47,41 @@ func Execute(c report.Command, col *Collector) report.CommandResult {
 	return res
 }
 
+// cleanScriptArg: в аргументе script-get из старых отчётов перед путём
+// оставались флаги («/d C:\…») — для чтения нужен сам абсолютный путь.
+func cleanScriptArg(p string) string {
+	p = strings.Trim(strings.TrimSpace(p), `"'`)
+	for {
+		f, rest, ok := strings.Cut(p, " ")
+		if !ok {
+			break
+		}
+		f = strings.TrimSpace(f)
+		if len(f) == 0 || len(f) > 4 || (f[0] != '/' && f[0] != '-') {
+			break
+		}
+		p = strings.Trim(strings.TrimSpace(rest), `"'`)
+	}
+	if strings.HasPrefix(p, `\\`) {
+		return p
+	}
+	if len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return p
+	}
+	for i := 0; i+2 < len(p); i++ {
+		c := p[i]
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && p[i+1] == ':' && (p[i+2] == '\\' || p[i+2] == '/') {
+			return strings.Trim(strings.TrimSpace(p[i:]), `"'`)
+		}
+	}
+	return p
+}
+
 // scriptGet читает скрипт задания планировщика для анализа. Как и весь
 // остальной набор команд — фиксированный: только абсолютный путь и только
 // расширения скриптов, не произвольные файлы.
 func scriptGet(p string) (string, error) {
+	p = cleanScriptArg(p)
 	if p == "" || !filepath.IsAbs(p) {
 		return "", fmt.Errorf("нужен полный путь к скрипту")
 	}

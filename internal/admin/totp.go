@@ -206,6 +206,8 @@ func (a *App) apiTotp(w http.ResponseWriter, r *http.Request, m string) {
 		a.data.Settings.TotpSecret = a.totpPending
 		a.totpPending = ""
 		a.totpUntil = now.Add(totpUnlockTTL) // код только что введён
+		// обязательная настройка после обновления (1.0.149) выполнена
+		a.data.Settings.NeedTotp = false
 		a.requestSave()
 		writeJSON(w, map[string]bool{"enabled": true})
 	case "disable":

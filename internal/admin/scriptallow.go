@@ -21,6 +21,40 @@ const (
 	scriptAllowMaxLen = 300
 )
 
+// cleanScriptArg (1.0.149): путь для script-get и списка исключений должен
+// быть абсолютным — в старых отчётах перед путём оказывались флаги («/d
+// C:\…»), из-за чего агент отвечал «нужен полный путь к скрипту». Чистим
+// и приём запроса, и список «Скрипты».
+func cleanScriptArg(p string) string {
+	p = strings.Trim(strings.TrimSpace(p), `"'`)
+	// флаги перед путём: «/d C:\…», «/c /d C:\…»
+	for {
+		f, rest, ok := strings.Cut(p, " ")
+		if !ok {
+			break
+		}
+		f = strings.TrimSpace(f)
+		if len(f) == 0 || len(f) > 4 || (f[0] != '/' && f[0] != '-') {
+			break // не флаг — это уже путь (в нём могут быть пробелы)
+		}
+		p = strings.Trim(strings.TrimSpace(rest), `"'`)
+	}
+	if strings.HasPrefix(p, `\\`) {
+		return p
+	}
+	if len(p) >= 3 && p[1] == ':' && (p[2] == '\\' || p[2] == '/') {
+		return p // уже абсолютный путь
+	}
+	// флаги слиплись с путём: «-oC:\x\y.cmd» — берём от «X:\» до конца
+	for i := 0; i+2 < len(p); i++ {
+		c := p[i]
+		if ((c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z')) && p[i+1] == ':' && (p[i+2] == '\\' || p[i+2] == '/') {
+			return strings.Trim(strings.TrimSpace(p[i:]), `"'`)
+		}
+	}
+	return p
+}
+
 // apiSecScripts: GET the list, POST {path, hash?, note} adds an exception,
 // DELETE security/scripts/{id} removes it.
 func (a *App) apiSecScripts(w http.ResponseWriter, r *http.Request, seg []string) {
@@ -36,7 +70,7 @@ func (a *App) apiSecScripts(w http.ResponseWriter, r *http.Request, seg []string
 			writeErr(w, 400, err.Error())
 			return
 		}
-		f.Path = trimRunes(strings.TrimSpace(f.Path), scriptAllowMaxLen)
+		f.Path = trimRunes(cleanScriptArg(f.Path), scriptAllowMaxLen)
 		f.Hash = strings.ToLower(strings.TrimSpace(f.Hash))
 		f.Note = cleanFilterText(f.Note)
 		if f.Path == "" {

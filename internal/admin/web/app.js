@@ -263,6 +263,7 @@ document.addEventListener('mouseover', e => {
 }, true);
 function modal(html) { $('#modal-body').innerHTML = html; $('#modal').classList.remove('hidden'); }
 function closeModal() {
+  if (S.totpLock) return; // обязательная настройка Google Authenticator — окно не закрывается
   $('#modal').classList.add('hidden');
   const box = $('.modal-box');
   box.classList.remove('wide', 'help-window', 'help-max');
@@ -5382,6 +5383,65 @@ async function refreshKeep(view) {
   await view.refresh();
   if (S.gen) restoreAnchor(a0);
 }
+// Обязательная настройка Google Authenticator после обновления: сервер
+// присылает totpForce (версия сменилась, ключа нет) — окно не закрывается
+// ни кнопкой, ни Esc, ни кликом мимо, пока код не введён. Каждая новая
+// попытка (включая после F5) открывает окно заново — пока флаг не снят.
+function totpForceCheck() {
+  if (!S.st || !S.st.totpForce) {
+    if (S.totpLock) { S.totpLock = false; closeModal(); }
+    return;
+  }
+  if (typeof canEditServer === 'function' && !canEditServer()) return; // «только просмотр» не настраивает
+  if (S.totpLock) return;
+  if (!$('#modal').classList.contains('hidden')) return; // чужое окно — закроется, вернёмся
+  S.totpLock = true;
+  totpForceOpen();
+}
+async function totpForceOpen() {
+  let d;
+  try {
+    d = await api('POST', 'security/totp', { action: 'new' });
+  } catch (e) {
+    modal(`<h2>🔐 Обязательная настройка Google Authenticator</h2>
+      <p class="small">После обновления нужно включить подтверждение кодом — пока ключ не введён, панель заблокирована.</p>
+      <p class="small" style="color:var(--err)">${esc(e.message)}</p>
+      <div class="row" style="justify-content:flex-end"><button class="btn primary" id="tf-retry">Повторить</button></div>`);
+    if ($('#tf-retry')) $('#tf-retry').onclick = () => totpForceOpen();
+    return;
+  }
+  modal(`<h2>🔐 Обязательная настройка Google Authenticator</h2>
+    <p class="small muted">После обновления включите подтверждение кодом: опасные операции будут ждать 6-значный код из приложения. Наведите камеру телефона на QR-код (<b>＋ → Сканер</b>) или введите ключ вручную (<b>＋ → Ввести ключ</b>).</p>
+    <div style="text-align:center;margin:10px 0"><span id="totp-qr" style="display:inline-block;background:#fff;padding:10px;border-radius:8px;line-height:0"></span></div>
+    <div class="code" style="user-select:all;letter-spacing:2px;font-size:15px">${esc(d.secret)}</div>
+    <div class="row" style="margin-top:8px"><button class="btn sm" data-copy="${esc(d.secret)}">📋 Копировать ключ</button></div>
+    <label class="f" style="margin-top:10px"><span>Код из приложения (6 цифр)</span><input id="tf-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6" placeholder="000000" style="letter-spacing:6px"></label>
+    <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn primary" id="tf-ok">Включить и продолжить</button></div>`);
+  const go = async () => {
+    const code = ($('#tf-code').value || '').replace(/\D/g, '');
+    if (code.length !== 6) { toast('Введите 6 цифр из приложения', 'err'); return; }
+    try {
+      await act(() => api('POST', 'security/totp', { action: 'enable', code }), 'Google Authenticator включён — панель разблокирована');
+      S.totpLock = false;
+      if (S.st) S.st.totpForce = false; // сервер снимет флаг своим ответом
+      closeModal();
+    } catch (e) { toast(e.message, 'err'); }
+  };
+  if ($('#tf-ok')) $('#tf-ok').onclick = go;
+  const inp = $('#tf-code');
+  if (inp) { inp.focus(); inp.onkeydown = e => { if (e.key === 'Enter') go(); }; }
+  try {
+    const qr = qrcode(0, 'L');
+    qr.addData(d.otpauth || ('otpauth://totp/NetMonitor?secret=' + d.secret + '&issuer=NetMonitor'));
+    qr.make();
+    const z = $('#totp-qr');
+    if (z) z.innerHTML = qr.createSvgTag(4, 2, 'QR-код ключа Google Authenticator');
+  } catch (e) {
+    const z = $('#totp-qr');
+    if (z && z.parentElement) z.parentElement.remove(); // без QR остаётся ключ текстом
+  }
+}
+
 async function poll() {
   if (polling) return;
   polling = true;
@@ -5392,6 +5452,7 @@ async function poll() {
       st.settings = st.settings || S.st?.settings;
       S.st = st;
       try { trafficAutoInvestigate(); } catch (e) { /* автоокно — best effort */ }
+      try { totpForceCheck(); } catch (e) { /* обязательный TOTP — best effort */ }
       if (S.offlineToast) { S.offlineToast = false; toast('Связь с сервером восстановлена'); }
       setConn(true);
       netOK = true;
@@ -5438,6 +5499,7 @@ async function init() {
   if (localStorage.getItem('nm-theme') === 'light') document.body.classList.add('light');
   $('#theme-btn').onclick = () => { document.body.classList.toggle('light'); localStorage.setItem('nm-theme', document.body.classList.contains('light') ? 'light' : 'dark'); };
   try { S.st = await api('GET', 'state'); S.st.settings = await api('GET', 'settings').catch(() => ({})); setConn(true); renderShell(); } catch (e) { setConn(false); }
+  try { totpForceCheck(); } catch (e) { /* обязательный TOTP — best effort */ }
 
   try { S.dsort = localStorage.getItem('nm-dsort') || 'state'; } catch (e) { }
   route();

@@ -468,6 +468,7 @@ func (a *App) analyzeThreatsLocked(st *SecState, r *report.SecReport, prefix str
 		msg := threatMessage(t)
 		_, seen := st.ThreatSeen[t.Key]
 		if t.Kind == "script" { // контроль исполнения скриптов (1.0.128)
+			t.Script = cleanScriptArg(t.Script) // старые отчёты: флаги перед путём
 			scriptSeenLocked(st, t, now)
 			if _, ok := report.ScriptAllowHit(allow, t.Script, t.Hash); ok {
 				// разрешён списком исключений: учёт есть, тревоги нет
@@ -509,6 +510,7 @@ func scriptSeenLocked(st *SecState, t report.ThreatFinding, now time.Time) {
 	if t.Script == "" {
 		return
 	}
+	t.Script = cleanScriptArg(t.Script) // старые отчёты: флаги перед путём
 	k := strings.ToLower(t.Script)
 	if st.Scripts == nil {
 		st.Scripts = map[string]*ScriptSeen{}
