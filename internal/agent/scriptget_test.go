@@ -113,3 +113,22 @@ func TestPsdiagDecode(t *testing.T) {
 		t.Fatalf("мусорная строка не отброшена: %q", got)
 	}
 }
+
+// TestAvDiagAssemble — строки разбора Defender («dd.MM HH:mm · …») проходят
+// как есть, скрипт сворачивается в «Расположение скрипта» (путь из 4104) либо
+// в начало самого свежего текста — тревога отвечает «удалена» и «где».
+func TestAvDiagAssemble(t *testing.T) {
+	in := "13.12 14:05 · Trojan:PowerShell/X · процесс: powershell.exe · ресурс: amsi:\\Device\\x · статус: в карантине · вылечена: да · выполнялась: нет\n" +
+		"Command begin\nC:\\Temp\\evil.ps1 Invoke-Expression"
+	got := avdiagAssemble(in)
+	if !strings.Contains(got, "статус: в карантине") {
+		t.Fatalf("строка разбора потеряна: %q", got)
+	}
+	if !strings.Contains(got, "Расположение скрипта: C:\\Temp\\evil.ps1") {
+		t.Fatalf("скрипт из 4104 не собран: %q", got)
+	}
+	got2 := avdiagAssemble("13.12 14:05 · Trojan:X · процесс: p · статус: удалена · вылечена: да · выполнялась: нет\nпросто текст\nвторая строка")
+	if !strings.Contains(got2, "Текст скрипта (4104): просто текст") {
+		t.Fatalf("без пути должен быть текст: %q", got2)
+	}
+}

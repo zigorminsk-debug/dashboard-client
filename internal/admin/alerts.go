@@ -108,18 +108,19 @@ func (a *App) alertMutedLocked(clientID, title string) bool {
 	return false
 }
 
-// psDiagQueueLocked: на avthreat без пути к скрипту сразу запрашиваем у
-// агента журнал PowerShell 4104 — расположение скрипта вернётся в уведомление.
-func (a *App) psDiagQueueLocked(agentID, key, msg string) {
-	if agentID == "" || scriptPathRe.MatchString(msg) {
-		return // путь уже известен из текста события
+// avDiagQueueLocked: на avthreat сразу запрашиваем у агента разбор угрозы
+// Defender (avdiag): статус лечения, процесс, ресурс и текст скрипта 4104 —
+// тревога отвечает на «удалена ли» и «где», а не повторяет «она есть».
+func (a *App) avDiagQueueLocked(agentID, key string) {
+	if agentID == "" {
+		return
 	}
 	for _, pending := range a.psDiag {
 		if pending == key {
 			return
 		}
 	}
-	cl, err := a.queueCommandLocked(agentID, "psdiag", "")
+	cl, err := a.queueCommandLocked(agentID, "avdiag", "")
 	if err != nil {
 		return
 	}
@@ -127,6 +128,34 @@ func (a *App) psDiagQueueLocked(agentID, key, msg string) {
 		a.psDiag = map[string]string{}
 	}
 	a.psDiag[cl.ID] = key
+}
+
+// avDiagDoneLocked: агент прислал разбор угрозы Defender (avdiag) — статус
+// лечения, процесс, ресурс и скрипт дописываем в текст тревоги; повторный
+// разбор заменяет предыдущий (storeResultsLocked, под a.mu).
+func (a *App) avDiagDoneLocked(cmdID, out string, ok bool) {
+	key, has := a.psDiag[cmdID]
+	if !has {
+		return
+	}
+	delete(a.psDiag, cmdID)
+	body := strings.TrimSpace(out)
+	if !ok || body == "" {
+		return
+	}
+	line := "\n🔍 Разбор угрозы:\n" + trimRunes(body, 1400)
+	for _, al := range a.alerts {
+		if al.Key == key && al.Active {
+			if i := strings.Index(al.Message, "\n🔍 Разбор угрозы:"); i >= 0 {
+				al.Message = strings.TrimSpace(al.Message[:i])
+			}
+			al.Message += line
+			if in := a.findIncident(al.IncidentID); in != nil {
+				in.Message = al.Message
+			}
+			return
+		}
+	}
 }
 
 // psDiagDoneLocked: агент прислал вывод psdiag — дописываем расположение

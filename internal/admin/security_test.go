@@ -314,3 +314,43 @@ func TestSecAvDedup(t *testing.T) {
 		t.Fatalf("one journal note per threat per day, got %d", notes)
 	}
 }
+
+// Та же угроза (одинаковый detail → одинаковый hash в ключе) на двух клиентах
+// — в тревоге каждого видно, что её видели и другие: общий триггер или
+// заражение решается сразу, без «просто есть» на каждом клиенте.
+func TestSecAvCorrelation(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{
+		{ID: "c1", Name: "Альфа", AgentKey: "k1"},
+		{ID: "c2", Name: "Бета", AgentKey: "k2"},
+	}
+	send := func(agentKey string, age time.Duration) {
+		t.Helper()
+		rep := sampleReport()
+		rep.CollectedAt = time.Now()
+		rep.Security = &report.SecReport{At: time.Now(), Shadows: 0, Events: []report.SecEvent{
+			{Time: time.Now().UTC().Add(-age), Kind: "av", ID: 1116, Sev: 4, Detail: "Trojan:PowerShell/AmsiBypazz.J!MTB amsi:\\Device\\HarddiskVolume3\\x\\powershell.exe"}}}
+		if _, err := a.handleReport(agentKey, "1.2.3.4", rep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	send("k1", 10*time.Minute) // первый клиент — связи ещё нет
+	send("k2", 10*time.Minute) // у второго в сообщении уже есть первый
+	send("k1", 5*time.Minute)  // повтор у первого видит второй
+	msgOf := func(cid string) string {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		for _, al := range a.alerts {
+			if al.Active && al.ClientID == cid && strings.Contains(al.Key, ":avthreat:") {
+				return al.Message
+			}
+		}
+		return ""
+	}
+	if m := msgOf("c2"); !strings.Contains(m, "Обнаружена и у других клиентов (1): Альфа") {
+		t.Fatalf("c2 не видит первый клиент: %q", m)
+	}
+	if m := msgOf("c1"); !strings.Contains(m, "Обнаружена и у других клиентов (1): Бета") {
+		t.Fatalf("c1 не видит второй клиент: %q", m)
+	}
+}
