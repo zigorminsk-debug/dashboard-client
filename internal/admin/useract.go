@@ -395,11 +395,52 @@ func (a *App) apiClientTasks(w http.ResponseWriter, r *http.Request, clientID st
 	}
 	a.mu.RLock()
 	d := a.userActLocked(clientID)
-	known := false
+	s := a.data.Settings
+	// Диагностика для вкладки: почему инвентарь ещё не собран (reason),
+	// когда known=false — причина называется прямо, а не «ждите пять минут».
+	known, reason := false, ""
+	hasAgents, secSeen := false, false
+	seenVer := map[string]bool{}
+	var vers []string
 	for _, rec := range a.agents {
-		if rec.ClientID == clientID && rec.Sec != nil && !rec.Sec.TasksAt.IsZero() {
-			known = true
-			break
+		if rec.ClientID != clientID {
+			continue
+		}
+		hasAgents = true
+		if rec.Sec != nil {
+			secSeen = true
+			if !rec.Sec.TasksAt.IsZero() {
+				known = true
+			}
+		}
+		if rec.Report != nil {
+			if v := rec.Report.AgentVersion; v != "" && !seenVer[v] {
+				seenVer[v] = true
+				vers = append(vers, v)
+			}
+		}
+	}
+	if !known {
+		old := ""
+		for _, v := range vers {
+			if versionLess(v, "1.0.132") {
+				old = v
+				break
+			}
+		}
+		switch {
+		case a.secOffFor(clientID, s):
+			reason = "sec-off" // безопасность клиента выключена — сервер данные не принимает
+		case s.SecThreatOff:
+			reason = "threat-off" // анализ угроз выключен — агент не собирает инвентарь
+		case !hasAgents:
+			reason = "no-agents"
+		case old != "":
+			reason = "old-agent" // инвентарь появился в 1.0.132
+		case !secSeen:
+			reason = "no-sec" // агент есть, но данные безопасности не приходят
+		default:
+			reason = "no-inventory" // данные есть, TasksAt ноль — сбор не удался
 		}
 	}
 	a.mu.RUnlock()
@@ -409,7 +450,7 @@ func (a *App) apiClientTasks(w http.ResponseWriter, r *http.Request, clientID st
 			tasks = append(tasks, t)
 		}
 	}
-	writeJSON(w, map[string]interface{}{"at": d.At, "known": known, "tasks": tasks})
+	writeJSON(w, map[string]interface{}{"at": d.At, "known": known, "reason": reason, "agentVersions": vers, "tasks": tasks})
 }
 
 // isMicrosoftTask: служебные задания «\Microsoft\Windows\…» — не выводим.
