@@ -169,6 +169,79 @@ func psdiagSummarize(s string) string {
 	return ""
 }
 
+// avdiag: разбор свежих угроз Defender (за 48 ч) — где именно угроза и
+// вылечена ли она: Get-MpThreatDetection/Get-MpThreat дают процесс, ресурс,
+// статус лечения и, главное, выполнялась ли угроза (DidThreatExecute); плюс
+// тексты скриптов PowerShell 4104 — что вообще выполнялось (как psdiag).
+// Каждая строка уходит в base64 от UTF-8 (см. psdiag); результат собирает
+// avdiagAssemble и дописывает в тревогу сервер (admin, avDiagDoneLocked).
+func avdiag() (string, error) {
+	if _, err := exec.LookPath("powershell"); err != nil {
+		return "", fmt.Errorf("PowerShell недоступен")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, "powershell", "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", avdiagPS)
+	out, err := cmd.Output()
+	if err != nil && len(out) == 0 {
+		return "", err
+	}
+	return avdiagAssemble(psdiagDecode(out)), nil
+}
+
+const avdiagPS = `
+$since = (Get-Date).AddHours(-48)
+$th = @{}
+Get-MpThreat -ErrorAction SilentlyContinue | ForEach-Object { $th["$($_.ThreatID)"] = $_ }
+$det = @(Get-MpThreatDetection -ErrorAction SilentlyContinue | Where-Object { $_.InitialDetectionTime -gt $since } | Sort-Object InitialDetectionTime -Descending | Select-Object -First 5)
+foreach ($d in $det) {
+  $t = $th["$($d.ThreatID)"]
+  $st = switch ("$($d.ThreatStatusID)") { '0' { 'действий не было' } '1' { 'статус неизвестен' } '2' { 'в карантине' } '3' { 'удалена' } '4' { 'разрешена' } '5' { 'блокирована' } '6' { 'карантин не удался' } '7' { 'удаление не удалось' } default { "статус id$($d.ThreatStatusID)" } }
+  $name = if ($t) { $t.ThreatName } else { "угроза id$($d.ThreatID)" }
+  $ex = if ($t -and $t.DidThreatExecute) { 'да' } else { 'нет' }
+  $heal = if ($d.ActionSuccess) { 'да' } else { 'нет' }
+  $when = if ($d.InitialDetectionTime) { $d.InitialDetectionTime.ToString('dd.MM HH:mm') } else { '?' }
+  $line = $when + ' · ' + $name + ' · процесс: ' + $d.ProcessName + ' · ресурс: ' + (@($d.Resources) -join '; ') + ' · статус: ' + $st + ' · вылечена: ' + $heal + ' · выполнялась: ' + $ex
+  [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($line))
+}
+Get-WinEvent -LogName 'Microsoft-Windows-PowerShell/Operational' -FilterXPath '*[System[(EventID=4104)]]' -MaxEvents 30 -ErrorAction SilentlyContinue | ForEach-Object { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$_.Message)) } | Select-Object -First 8
+`
+
+// avdiagDetRe: строка разбора Defender из avdiagPS («dd.MM HH:mm · …»);
+// всё остальное в декодированном выводе — тексты 4104.
+var avdiagDetRe = regexp.MustCompile(`^\d{2}\.\d{2} \d{2}:\d{2} · `)
+
+// avdiagAssemble: из декодированного вывода avdiag — строки разбора Defender
+// и скрипт: уникальные пути из текстов 4104 (как psdiag), иначе начало
+// самого свежего текста (300 символов).
+func avdiagAssemble(s string) string {
+	var dets, texts []string
+	for _, ln := range strings.Split(s, "\n") {
+		ln = strings.TrimSpace(ln)
+		if ln == "" {
+			continue
+		}
+		if avdiagDetRe.MatchString(ln) {
+			dets = append(dets, ln)
+		} else {
+			texts = append(texts, ln)
+		}
+	}
+	var b strings.Builder
+	for _, d := range dets {
+		b.WriteString(d)
+		b.WriteByte('\n')
+	}
+	if sum := psdiagSummarize(strings.Join(texts, "\n")); sum != "" {
+		if psdiagPathRe.MatchString(sum) {
+			b.WriteString("Расположение скрипта: " + strings.ReplaceAll(strings.TrimSpace(sum), "\n", "; ") + "\n")
+		} else {
+			b.WriteString("Текст скрипта (4104): " + sum + "\n")
+		}
+	}
+	return strings.TrimSpace(b.String())
+}
+
 func execute(c report.Command, col *Collector) (string, error) {
 	switch c.Action {
 	case "service-restart", "service-start", "service-stop":
@@ -220,6 +293,8 @@ func execute(c report.Command, col *Collector) (string, error) {
 		return scriptGet(strings.TrimSpace(c.Arg))
 	case "psdiag": // тексты скриптов PowerShell (4104) — где лежит запущенный скрипт
 		return psdiag()
+	case "avdiag": // разбор угроз Defender (статус, процесс, ресурс) + тексты 4104
+		return avdiag()
 	case "rdp-on":
 		return rdpOn()
 	case "rdp-nla-on":

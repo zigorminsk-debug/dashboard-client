@@ -340,6 +340,7 @@ var allowedCommands = map[string]string{
 	"sw-scan":          "Опись установленных программ",
 	"script-get":       "Чтение скрипта задания (анализ ИИ)",
 	"psdiag":           "Поиск скрипта в журнале PowerShell (4104)",
+	"avdiag":           "Разбор угрозы Defender (статус, процесс, скрипт)",
 	"msg":              "Сообщение пользователям на экран",
 	"rdp-on":           "Включить удалённый рабочий стол (RDP)",
 	"rdp-nla-on":       "Включить проверку NLA в RDP",
@@ -514,6 +515,9 @@ func (a *App) storeResultsLocked(rec *AgentRec, results []report.CommandResult) 
 		}
 		if r.Action == "psdiag" {
 			a.psDiagDoneLocked(r.ID, r.Output, r.OK)
+		}
+		if r.Action == "avdiag" {
+			a.avDiagDoneLocked(r.ID, r.Output, r.OK)
 		}
 		state := "выполнена"
 		if !r.OK {

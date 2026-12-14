@@ -501,19 +501,52 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 				}
 				avKey := prefix + "avthreat:" + id
 				full := msg + ". Проверьте, удалена ли угроза, и откуда она появилась."
-				// Повторный подъём перезаписывает сообщение — сохраняем строку
-				// psDiag «🔍 Расположение скрипта», дописанную в тревогу (4104).
+				// Сколько других клиентов уже видели ту же угрозу (тот же hash
+				// в ключе) — «у всех» видно прямо в тревоге: общий триггер
+				// (ПО/скрипт на всех машинах) или точечное заражение.
+				suffix := "avthreat:" + id
+				seenCl := map[string]bool{}
+				var others []string
+				for _, al := range a.alerts {
+					if !al.Active || al.ClientID == "" || al.ClientID == rec.ClientID || !strings.HasSuffix(al.Key, suffix) {
+						continue
+					}
+					if !seenCl[al.ClientID] {
+						seenCl[al.ClientID] = true
+						n := a.clientName(al.ClientID)
+						if n == "" {
+							n = al.ClientID
+						}
+						others = append(others, n)
+					}
+				}
+				if len(others) > 0 {
+					names := strings.Join(others, ", ")
+					if len(others) > 5 {
+						names = strings.Join(others[:5], ", ") + fmt.Sprintf(" и ещё %d", len(others)-5)
+					}
+					full += fmt.Sprintf(" ⚠ Обнаружена и у других клиентов (%d): %s — если это одно ПО или скрипт, это общий триггер, а не заражение.", len(others), names)
+				}
+				// Повторный подъём перезаписывает сообщение — сохраняем блок
+				// разбора («🔍 Разбор угрозы:» из avdiag или строку psDiag
+				// «🔍 Расположение скрипта»), дописанный в тревогу.
 				for _, al := range a.alerts {
 					if al.Key == avKey && al.Active {
-						if i := strings.Index(al.Message, "🔍 Расположение скрипта:"); i >= 0 {
-							full += " " + strings.TrimSpace(al.Message[i:])
+						idx := -1
+						for _, m := range []string{"🔍 Разбор угрозы:", "🔍 Расположение скрипта:"} {
+							if i := strings.Index(al.Message, m); i >= 0 && (idx < 0 || i < idx) {
+								idx = i
+							}
+						}
+						if idx >= 0 {
+							full += " " + strings.TrimSpace(al.Message[idx:])
 						}
 						break
 					}
 				}
 				raise(avKey, sev, t, full, true)
 				if fresh {
-					a.psDiagQueueLocked(rec.ID, avKey, msg) // сразу ищем расположение скрипта (4104)
+					a.avDiagQueueLocked(rec.ID, avKey) // разбор Defender: статус, процесс, скрипт (4104)
 				}
 				// Тревоги со старым ключом «avthreat:<метка времени>» (до 1.0.151)
 				// — те же детекты, они никогда не закрывались и копились. Молча
