@@ -561,95 +561,64 @@ function watchDirty(save, sel) {
 // ---------------------------------------------------------------- views
 const views = {};
 
-// ---------------------------------------------------------------- антивирус (1.0.151)
-// Плитка «Антивирус: расследование» на «Обзоре» — вирус это или ложное
-// срабатывание (по образцу окна расследования трафика). Данные — тревоги
-// avthreat: (сервер дедупит: одна тревога на угрозу в сутки, повторы —
-// счётчик в сообщении). Выпадающий список — какой клиент мониторить;
-// «Все клиенты» — корреляция: одинаковый детект у многих клиентов = общий
-// триггер (одно ПО/скрипт на всех машинах), а не заражение.
-let avSel = { cid: '', set: false };
-function avThreatList() {
-  const cutoff = Date.now() - 48 * 3600 * 1000;
-  return (S.st?.alerts || []).filter(a => (a.key || '').includes(':avthreat:') &&
-    (a.active || (a.resolvedAt && new Date(a.resolvedAt).getTime() > cutoff)));
-}
-// «Антивирус обнаружил угрозы: <имя> <путь> (повторов за сутки: N). Проверьте…
-// 🔍 Расположение скрипта: …» — разбор сообщения тревоги.
-function avParse(a) {
-  const m = String(a.message || '').match(/Антивирус обнаружил угрозы: (.*?)(?: \(повторов за сутки: (\d+)\))?\. Проверьте/);
-  const detail = m ? m[1] : String(a.message || '');
-  const n = m && m[2] ? +m[2] : 1;
-  const sp = detail.search(/\s/);
-  const name = sp > 0 ? detail.slice(0, sp) : detail;
-  const path = sp > 0 ? detail.slice(sp + 1) : '';
-  const scr = String(a.message || '').match(/🔍 Расположение скрипта: ([^\n]+)/);
-  return { name, path, n, script: scr ? scr[1].trim() : '' };
-}
-function avAIText(a, p) {
-  const cl = (S.st?.clients || []).find(c => c.id === a.clientId);
-  const parts = ['Антивирус Microsoft Defender на сервере Windows обнаружил угрозу через AMSI (сканирование содержимого PowerShell в памяти, файл на диске может отсутствовать).'];
-  parts.push(`Клиент: ${cl ? cl.name : '—'}. Угроза: ${p.name}. Путь: ${p.path}. Повторов за сутки: ${p.n}. Тревога активна с ${fmtTime(a.since)}.`);
-  if (p.script) parts.push('Расположение скрипта (журнал PowerShell 4104): ' + p.script);
-  parts.push('Детект повторяется и/или встречается у нескольких клиентов. Это реальное заражение или ложное срабатывание? Если ложное — какой скрипт или программа его вызывает и как подавить без отключения антивируса. Если реальное — как найти источник и устранить.');
-  return parts.join('\n').slice(0, 3800);
-}
-function avInvestCard() {
-  const list = avThreatList();
-  if (!list.length) return '';
+// ---------------------------------------------------------------- трафик на «Обзоре»
+// Плитка «Трафик» на «Обзоре» (1.0.152): схема расследования (бэкап это или
+// вирусы) рисуется сразу при открытии вкладки — без кнопки «🔍 Расследовать»
+// и модального окна, без лишних кнопок в подвале (обновление авто, разбор —
+// по клику на адрес схемы). Выпадающий список — какой клиент мониторить.
+// Своё состояние trDash (не trState — тот для модалки и вкладки «Трафик»)
+// и ящик без класса .tr-box, чтобы общий trRender не затирал схему.
+let trDash = { cid: '', v: null, err: '', ts: 0, load: false };
+function trDashReset(cid) { trDash.cid = cid; trDash.v = null; trDash.err = ''; trDash.ts = 0; trDash.load = false; }
+function trDashCard() {
   const clients = S.st?.clients || [];
-  // корреляция по имени угрозы: сколько клиентов видели её хотя бы раз
-  const byName = {};
-  list.forEach(a => {
-    const p = avParse(a);
-    (byName[p.name] = byName[p.name] || new Set()).add(a.clientId || '');
-  });
-  let topName = '', topK = 0;
-  Object.keys(byName).forEach(k => { if (byName[k].size > topK) { topK = byName[k].size; topName = k; } });
-  const L = clients.length;
-  const hint = (L >= 2 && topK >= 2 && topK * 2 >= L)
-    ? `⚠ Одинаковая угроза <b>${esc(topName)}</b> у ${topK} из ${L} клиентов — похоже на общий триггер (одно ПО или скрипт на всех машинах), а не на заражение. Начните со скрипта: кнопка «🧩 Скрипт → ИИ» рядом с тревогой (путь агент найдёт в журнале PowerShell 4104).`
-    : `Единичные детекты — проверяйте как реальное заражение: подтвердите скрипт («🧩 Скрипт → ИИ» / «🛡 VT») и выясните, не появился ли он недавно.`;
-  if (avSel.cid && !clients.some(c => c.id === avSel.cid)) { avSel.cid = ''; avSel.set = false; }
-  if (!avSel.set) { // по умолчанию — клиент со свежей тревогой; дальше следует выбору пользователя
-    const fresh = list.slice().sort((x, y) => String(y.since || '').localeCompare(String(x.since || '')))[0];
-    avSel.cid = (fresh && fresh.clientId) || '';
-    avSel.set = true;
+  if (!clients.length) return '';
+  if (!trDash.cid || !clients.some(c => c.id === trDash.cid)) {
+    // по умолчанию — клиент с активной сетевой тревогой (там точно есть данные), иначе первый
+    const ta = (S.st?.alerts || []).find(a => a.active && a.clientId &&
+      ((a.key || '').includes('anomaly:net') || (a.key || '').includes('anom:snmp')));
+    trDashReset((ta && ta.clientId) || clients[0].id);
   }
-  const all = avSel.cid ? list.filter(a => a.clientId === avSel.cid) : list;
-  const rows = all.slice().sort((x, y) => String(y.since || '').localeCompare(String(x.since || ''))).slice(0, 30);
-  const sumN = all.reduce((s, a) => s + avParse(a).n, 0);
-  const newest = all.reduce((t, a) => (!t || String(a.since || '') > t) ? String(a.since) : t, '');
-  const meta = `тревог: ${all.length} · повторов суммарно: ${sumN} · угроза «${esc(topName)}»: у ${topK} из ${L} клиентов${newest ? ' · активна с ' + fmtTime(newest) : ''}${all.length > rows.length ? ` · показаны ${rows.length} свежих` : ''}`;
-  const cName = id => (clients.find(c => c.id === id) || {}).name || '';
-  const trs = rows.map(a => {
-    const p = avParse(a);
-    return `<tr>
-      <td><b>${esc(p.name)}</b>${avSel.cid ? '' : `<div class="small muted">${esc(cName(a.clientId))}</div>`}</td>
-      <td class="mono brk" style="word-break:break-all;max-width:360px" title="${esc(p.path)}">${esc(p.path)}</td>
-      <td class="small" style="white-space:nowrap">${fmtTime(a.since)}</td>
-      <td>${p.n > 1 ? `<span class="badge info" title="Defender повторяет детект при каждом запуске того же скрипта — счётчик за сутки">×${p.n}</span>` : ''}</td>
-      <td style="white-space:nowrap"><button class="btn sm aichrome" data-aichrome="${esc(a.id)}" data-aichrome-text="${esc(avAIText(a, p))}" title="Отправить текст о детекте в Chrome (режим ИИ Google) — вирус это или ложное срабатывание, рекомендации появятся ниже">🤖 Google AI — разобрать</button> ${aiScriptBtn(a.message, a.agentId)} ${vtBtn(a.message, a.agentId)}</td>
-    </tr><tr><td colspan="5" style="padding-top:0">${aiAnsHTML(a.id)}</td></tr>`;
-  }).join('');
-  return `<div class="card" id="av-inv">
-    <h2>Антивирус: расследование</h2>
-    <div class="small muted">Вирус или ложное срабатывание. Щёлкните «разобрать» у угрозы — что делать дальше. Данные обновляются с отчётами агентов.</div>
-    <div class="row" style="margin-top:8px;align-items:center">
-      <label class="small">Клиент <select id="av-cid" style="width:220px"><option value="">Все клиенты</option>${clients.map(c => `<option value="${esc(c.id)}" ${c.id === avSel.cid ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
-      <span class="grow"></span>
-      <button class="btn sm" id="av-refresh" title="Перерисовать по свежему состоянию панели">⟳ Обновить</button>
-    </div>
-    <div class="small muted" style="margin-top:6px">${meta}</div>
-    <div class="small" style="margin-top:4px">${hint}</div>
-    <div style="margin-top:8px"><table class="small"><tr><th>Угроза</th><th>Путь</th><th>Активна с</th><th>Повторов</th><th>Разбор</th></tr>${trs}</table></div>
-  </div>`;
+  const c = clients.find(x => x.id === trDash.cid) || clients[0];
+  let body;
+  if (trDash.err) body = `<div class="card"><div style="color:var(--err)">${esc(trDash.err)}</div></div>`;
+  else if (!trDash.v) body = `<div class="card muted">Загрузка схемы трафика…</div>`;
+  else body = trafficHTML(trDash.v, c, false, true);
+  return `<div class="row" style="align-items:center;gap:8px;margin-bottom:6px">
+    <span class="small muted">Расследование трафика: бэкап это или вирусы — схема сразу, без лишних кнопок</span>
+    <span class="grow"></span>
+    <label class="small">Клиент <select id="tr-dash-cid" style="width:220px">${clients.map(x => `<option value="${esc(x.id)}" ${x.id === trDash.cid ? 'selected' : ''}>${esc(x.name)}</option>`).join('')}</select></label>
+  </div>
+  <div id="tr-dash">${body}</div>`;
 }
-function bindAvInvest() {
-  const sel = $('#av-cid');
-  if (sel) sel.onchange = () => { avSel.cid = sel.value; avSel.set = true; views.dash.refresh(); };
-  const rf = $('#av-refresh');
-  if (rf) rf.onclick = () => views.dash.refresh();
+function bindTrDash() {
+  const sel = $('#tr-dash-cid');
+  if (sel) sel.onchange = () => { trDashReset(sel.value); views.dash.refresh(); };
+  if (!$('#tr-dash')) return;
+  if (trDash.v) trGeoFill(trDash.v); // страны внешних адресов — метки появятся при следующем рендере
+  $$('#tr-dash [data-tr-node]').forEach(g => g.onclick = () => { views.client.trSel = views.client.trSel === g.dataset.trNode ? '' : g.dataset.trNode; views.dash.refresh(); });
+  $$('#tr-dash [data-tr-clear]').forEach(b => b.onclick = () => { views.client.trSel = ''; views.dash.refresh(); });
+  $$('#tr-dash [data-tr-reload]').forEach(b => b.onclick = () => { trDash.ts = 0; trDash.load = false; views.dash.refresh(); });
+  $$('#tr-dash [data-tr-backup]').forEach(b => b.onclick = async e => { // ✅ это бэкапы
+    e.stopPropagation();
+    const match = b.dataset.trBackup, what = b.dataset.trWhat || match;
+    const kind = /^[0-9a-f.:]+$/i.test(match) ? 'адрес' : 'процесс';
+    if (!await confirmBox(`Считать «${what}» бэкапом? Тревоги на этот ${kind} больше не появятся. Фильтр можно удалить позже в «Безопасность → Фильтры».`, 'Это бэкапи')) return;
+    const cid = trDash.cid;
+    act(() => api('POST', 'security/filters', { kind: 'anomaly', match, note: 'бэкап — отмечено при расследовании трафика', scope: 'client:' + cid }), 'Отмечено как бэкап — больше не сигналить')
+      .then(async () => { views.client.trSel = ''; await poll(); trDash.ts = 0; trDash.load = false; if (S.view === 'dash') views.dash.refresh(); })
+      .catch(err => toast(err.message, 'err'));
+  });
+  // догрузка данных: сразу при открытии вкладки и дальше раз в минуту
+  const stale = trDash.ts === 0 || Date.now() - trDash.ts > 60000;
+  if (trDash.cid && !trDash.load && stale) {
+    trDash.load = true;
+    const cid = trDash.cid;
+    api('GET', 'traffic/' + cid)
+      .then(v => { if (trDash.cid === cid) { trDash.v = v; trDash.err = ''; trDash.ts = Date.now(); } })
+      .catch(e => { if (trDash.cid === cid) { if (!trDash.v) trDash.err = e.message || String(e); trDash.ts = Date.now(); } })
+      .finally(() => { if (trDash.cid === cid) { trDash.load = false; if (S.view === 'dash') views.dash.refresh(); } });
+  }
 }
 views.dash = {
   mount() {
@@ -707,7 +676,7 @@ views.dash = {
       <a class="tile go" href="#/agents" title="Открыть список агентов"><b>${ag.filter(a => a.online).length}<small class="muted" style="font-size:15px"> / ${ag.length}</small></b><span>агентов на связи</span></a>
     </div>`;
     if (typeof awayCard === 'function') html += awayCard(); // ux.js: «Пока вас не было»
-    html += avInvestCard(); // антивирус: вирус или ложное срабатывание (1.0.151)
+    html += trDashCard(); // трафик: схема расследования сразу на «Обзоре» (1.0.152)
     if (!clients.length) {
       html += `<div class="card empty"><div class="big">🛰</div><h2>Клиентов пока нет</h2><p>Добавьте первого клиента: его серверы, роутеры и контакты для оперативного устранения сбоев.</p><a class="btn primary" href="#/new">＋ Добавить клиента</a></div>`;
     } else if (!list.length) {
@@ -717,7 +686,7 @@ views.dash = {
     }
     setHTML($('#live'), html);
     $$('#live [data-flt]').forEach(t => t.onclick = e => { e.preventDefault(); S.filter = t.dataset.flt; this.refresh(); });
-    bindAvInvest();
+    bindTrDash();
     if (typeof bindAway === 'function') bindAway('#live');
     masonry();
     $$('#live .ccard').forEach(el => el.onclick = e => {
@@ -962,7 +931,7 @@ function trGeoFill(v) {
       .finally(() => { trGeoPending.delete(ip); trRender(); });
   });
 }
-function trafficHTML(v, c, compact) {
+function trafficHTML(v, c, compact, dash) {
   const ref = 'traffic:' + c.id;
   const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
   const head = compact ? '' : `<h2>Трафик: ${esc(c.name)}</h2>`;
@@ -1048,11 +1017,11 @@ function trafficHTML(v, c, compact) {
     <div class="small muted">Расследование: бэкап это или вирусы. Щёлкните адрес на схеме — что делать дальше.</div>
     ${meta}
     ${svg}${legend}${noNodes}
-    <div class="row" style="margin-top:8px">
+    ${dash ? aiAnsHTML(ref) : `<div class="row" style="margin-top:8px">
       <button class="btn sm aichrome" data-aichrome="${esc(ref)}" data-aichrome-text="${esc(trAIText(v, null))}" title="Отправить текст о трафике в Chrome (режим ИИ Google) — рекомендации появятся ниже">🤖 Google AI — разобрать трафик</button>
       ${v.agentId ? `<button class="btn sm" data-tr-reload title="Перечитать последний отчёт агента">⟳ Обновить</button>` : ''}
     </div>
-    ${aiAnsHTML(ref)}
+    ${aiAnsHTML(ref)}`}
     ${bar}
     ${tbl}
   </div>`;
