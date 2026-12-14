@@ -384,6 +384,39 @@ func (a *App) userActLocked(clientID string) userActData {
 	return d
 }
 
+// apiClientTasks: GET clients/<id>/tasks — инвентарь заданий планировщика
+// клиента для вкладки «Шедулер»: всё, кроме служебных Microsoft. Агент их и
+// так не собирает (TaskPath «Microsoft» пропускается) — фильтр здесь
+// страховка для старых агентов и любого стороннего источника.
+func (a *App) apiClientTasks(w http.ResponseWriter, r *http.Request, clientID string) {
+	if r.Method != http.MethodGet {
+		writeErr(w, 404, "not found")
+		return
+	}
+	a.mu.RLock()
+	d := a.userActLocked(clientID)
+	known := false
+	for _, rec := range a.agents {
+		if rec.ClientID == clientID && rec.Sec != nil && !rec.Sec.TasksAt.IsZero() {
+			known = true
+			break
+		}
+	}
+	a.mu.RUnlock()
+	tasks := make([]taskView, 0, len(d.Tasks))
+	for _, t := range d.Tasks {
+		if !isMicrosoftTask(t.Path) {
+			tasks = append(tasks, t)
+		}
+	}
+	writeJSON(w, map[string]interface{}{"at": d.At, "known": known, "tasks": tasks})
+}
+
+// isMicrosoftTask: служебные задания «\Microsoft\Windows\…» — не выводим.
+func isMicrosoftTask(path string) bool {
+	return strings.HasPrefix(strings.ToLower(strings.TrimSpace(path)), `\microsoft\`)
+}
+
 // apiSecurityUsers: GET security/users — the card data.
 func (a *App) apiSecurityUsers(w http.ResponseWriter, r *http.Request) {
 	if r.Method != http.MethodGet {
