@@ -10,7 +10,7 @@ import (
 
 // 1.0.132: инвентарь заданий планировщика — первый снимок без тревог (база),
 // дальше diff: новое задание → тревога + журнал, изменённое действие →
-// тревога, удаление → журнал; подозрительная команда (-enc) → critical.
+// тревога, удаление → тревога + журнал; подозрительная команда (-enc) → critical.
 func TestAnalyzeTasks(t *testing.T) {
 	a := newTestApp(t)
 	st := &SecState{}
@@ -72,10 +72,10 @@ func TestAnalyzeTasks(t *testing.T) {
 		t.Fatalf("journal changed: %+v", st.Journal)
 	}
 
-	// удаление — только журнал, новых тревог нет
+	// удаление — журнал + тревога taskdel
 	t3 := t0.Add(15 * time.Minute)
 	a.analyzeTasksLocked(st, mk(t3, changed), "agent:a1:", raise, t3)
-	if len(raised) != 2 {
+	if len(raised) != 3 || !strings.Contains(raised[2], "warning|agent:a1:taskdel:updater") {
 		t.Fatalf("removed raised: %v", raised)
 	}
 	found = false
@@ -89,5 +89,95 @@ func TestAnalyzeTasks(t *testing.T) {
 	}
 	if len(st.Tasks) != 1 || st.Tasks[0].Path != "Backup/Job" {
 		t.Fatalf("stored final: %+v", st.Tasks)
+	}
+}
+
+// Отключение/включение задания — вносимое изменение шедулера: журнал + тревога
+// («задание планировщика отключено/включено»); переходы Ready/Running —
+// нормальная работа, молчат; смена уровня прав — изменение действия (taskchg).
+func TestAnalyzeTasksState(t *testing.T) {
+	a := newTestApp(t)
+	st := &SecState{}
+	t0 := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	mk := func(at time.Time, tasks ...report.SecTask) *report.SecReport {
+		return &report.SecReport{At: at, TasksAt: at, Tasks: tasks}
+	}
+	var raised []string
+	raise := func(key, sev, title, msg string, oneShot bool) {
+		raised = append(raised, sev+"|"+key+"|"+title)
+	}
+	ready := report.SecTask{Path: "Backup/Job", Exec: "C:/tools/b.ps1", User: "SYSTEM", State: "Ready", Src: "windows"}
+
+	// база — без тревог
+	a.analyzeTasksLocked(st, mk(t0, ready), "agent:a1:", raise, t0)
+
+	// Ready → Running: штатный запуск, тихо
+	running := ready
+	running.State = "Running"
+	t1 := t0.Add(5 * time.Minute)
+	a.analyzeTasksLocked(st, mk(t1, running), "agent:a1:", raise, t1)
+	if len(raised) != 0 {
+		t.Fatalf("running state must be silent: %v", raised)
+	}
+
+	// Running → Disabled: отключение — тревога + журнал
+	disabled := ready
+	disabled.State = "Disabled"
+	t2 := t0.Add(10 * time.Minute)
+	a.analyzeTasksLocked(st, mk(t2, disabled), "agent:a1:", raise, t2)
+	if len(raised) != 1 || !strings.Contains(raised[0], "warning|agent:a1:taskstate:backup/job") || !strings.Contains(raised[0], "отключено") {
+		t.Fatalf("disabled: %v", raised)
+	}
+
+	// Disabled → Ready: включение — тревога
+	t3 := t0.Add(15 * time.Minute)
+	a.analyzeTasksLocked(st, mk(t3, ready), "agent:a1:", raise, t3)
+	if len(raised) != 2 || !strings.Contains(raised[1], "warning|agent:a1:taskstate:backup/job") || !strings.Contains(raised[1], "включено") {
+		t.Fatalf("enabled: %v", raised)
+	}
+
+	// смена уровня прав — изменение действия → taskchg
+	elevated := ready
+	elevated.Run = "Highest"
+	t4 := t0.Add(20 * time.Minute)
+	a.analyzeTasksLocked(st, mk(t4, elevated), "agent:a1:", raise, t4)
+	if len(raised) != 3 || !strings.Contains(raised[2], "agent:a1:taskchg:backup/job") {
+		t.Fatalf("runlevel: %v", raised)
+	}
+
+	// каждое изменение отражено в журнале
+	note := func(sub string) bool {
+		for _, n := range st.Journal {
+			if n.Kind == "task" && strings.Contains(n.Text, sub) {
+				return true
+			}
+		}
+		return false
+	}
+	if !note("Состояние задания планировщика") || !note("Изменено задание планировщика") {
+		t.Fatalf("journal: %+v", st.Journal)
+	}
+}
+
+// Включение подозрительного задания (обходная команда) — critical, как новое.
+func TestAnalyzeTasksSuspiciousEnable(t *testing.T) {
+	a := newTestApp(t)
+	st := &SecState{}
+	t0 := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	mk := func(at time.Time, tasks ...report.SecTask) *report.SecReport {
+		return &report.SecReport{At: at, TasksAt: at, Tasks: tasks}
+	}
+	var raised []string
+	raise := func(key, sev, title, msg string, oneShot bool) {
+		raised = append(raised, sev+"|"+key+"|"+title)
+	}
+	evil := report.SecTask{Path: "Updater", Exec: "powershell.exe", Args: "-enc SQBFAFgA", User: "SYSTEM", State: "Disabled", Src: "windows"}
+	a.analyzeTasksLocked(st, mk(t0, evil), "agent:a1:", raise, t0) // база
+	on := evil
+	on.State = "Ready"
+	t1 := t0.Add(5 * time.Minute)
+	a.analyzeTasksLocked(st, mk(t1, on), "agent:a1:", raise, t1)
+	if len(raised) != 1 || !strings.Contains(raised[0], "critical|agent:a1:taskstate:updater") {
+		t.Fatalf("suspicious enable: %v", raised)
 	}
 }
