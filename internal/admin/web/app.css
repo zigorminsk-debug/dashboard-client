@@ -671,6 +671,19 @@ details.more-rows > summary::-webkit-details-marker { display: none; }
 details.more-rows > summary::before { content: '▸ '; color: var(--accent); }
 details.more-rows[open] > summary::before { content: '▾ '; }
 details.more-rows > summary:hover { color: var(--text); }
+/* Длинные таблицы свёрнуты по умолчанию (1.0.158, foldPass/moreBlock):
+   лишние строки .mb-x спрятаны, строка-переключатель .mb-t «ещё N (всего M)»
+   разворачивает остаток. !important — иначе stack-режим (.tw.stack tr)
+   возвращает спрятанные строки на узком экране. В печати — полный список. */
+table.mb-folded tr.mb-x { display: none !important; }
+tr.mb-t > td { cursor: pointer; user-select: none; color: var(--muted); font-size: 12px; padding: 5px 0 3px; }
+tr.mb-t > td::before { content: '▸ '; color: var(--accent); }
+table:not(.mb-folded) tr.mb-t > td::before { content: '▾ '; }
+tr.mb-t > td:hover { color: var(--text); }
+@media print {
+  table.mb-folded tr.mb-x { display: table-row !important; }
+  tr.mb-t { display: none !important; }
+}
 /* Профессиональные таблицы (1.0.51): закреплённая шапка при прокрутке,
    подсветка строки под курсором, цифры по разрядам (колонки чисел и дат
    выровнены вертикально — показания читаются сверху вниз). */
