@@ -145,9 +145,12 @@ func shareUsersText(s report.SecShare) string {
 }
 
 // analyzeTasksLocked (1.0.132): инвентарь заданий планировщика. Первый снимок —
-// база, без тревог (как с общими папками). Дальше diff: новое задание —
-// классический persistence шифровальщика → тревога; изменённое действие →
-// тревога; удаление → заметка в журнале. Ключ тревоги — путь задания.
+// база, без тревог (как с общими папками). Дальше diff — каждое вносимое
+// изменение шедулера сразу уведомляет: новое задание (persistence) → тревога;
+// изменённое действие/запуск (включая уровень прав) → тревога; отключение /
+// включение → тревога; удаление → тревога; всё ещё и в журнал. Переходы
+// Ready/Queued/Running — нормальная работа, не отражаются. Ключ тревоги —
+// путь задания.
 func (a *App) analyzeTasksLocked(st *SecState, r *report.SecReport, prefix string, raise func(key, sev, t, msg string, oneShot bool), now time.Time) {
 	if r.TasksAt.IsZero() || r.TasksAt.Equal(st.TasksAt) {
 		return
@@ -186,10 +189,28 @@ func (a *App) analyzeTasksLocked(st *SecState, r *report.SecReport, prefix strin
 				}
 				raise(prefix+"taskchg:"+strings.ToLower(t.Path), sev, "изменено задание планировщика: "+t.Path, taskMsg(t, sev), true)
 			}
+			// Отключение/включение — вносимое изменение шедулера: журнал +
+			// тревога. Переходы Ready/Queued/Running — нормальная работа
+			// задания, их не отражаем.
+			od := strings.EqualFold(o.State, "Disabled")
+			nd := strings.EqualFold(t.State, "Disabled")
+			if od != nd {
+				what := "задание планировщика включено: "
+				sev := "warning"
+				if nd {
+					what = "задание планировщика отключено: "
+				} else if taskSuspicious(t) {
+					sev = "critical"
+				}
+				add("Состояние задания планировщика «" + t.Path + "»: " + o.State + " → " + t.State)
+				raise(prefix+"taskstate:"+strings.ToLower(t.Path), sev, what+t.Path, taskStateMsg(t, o.State, t.State, sev), true)
+			}
 		}
 		for k, o := range om {
 			if _, ok := cm[k]; !ok {
 				add("Удалено задание планировщика «" + o.Path + "»: " + taskText(o))
+				raise(prefix+"taskdel:"+strings.ToLower(o.Path), "warning", "удалено задание планировщика: "+o.Path,
+					"Задание «"+o.Path+"» удалено: "+taskText(o)+". Если это было важное задание (например, бэкап), оно больше не запускается — выясните, кто и зачем его удалил (taskschd.msc, журнал Windows).", true)
 			}
 		}
 		sort.Strings(notes)
@@ -201,9 +222,23 @@ func (a *App) analyzeTasksLocked(st *SecState, r *report.SecReport, prefix strin
 	st.TasksAt = r.TasksAt
 }
 
-// taskKey: что считать «действием задания» при сравнении снимков.
+// taskKey: что считать «действием задания» при сравнении снимков — команда,
+// рабочая папка, кто запускает и уровень прав (RunLevel). Last/Next/Result
+// намеренно не входят: они меняются при каждом штатном запуске.
 func taskKey(t report.SecTask) string {
-	return strings.ToLower(strings.TrimSpace(t.Exec + "|" + t.Args + "|" + t.Dir + "|" + t.User))
+	return strings.ToLower(strings.TrimSpace(t.Exec + "|" + t.Args + "|" + t.Dir + "|" + t.User + "|" + t.Run))
+}
+
+// taskStateMsg: текст тревоги о включении/отключении задания планировщика.
+func taskStateMsg(t report.SecTask, from, to, sev string) string {
+	msg := "Задание «" + t.Path + "»: состояние " + from + " → " + to + ", действие: " + taskText(t) + ". "
+	if strings.EqualFold(to, "Disabled") {
+		return msg + "Отключённое задание не запускается — если это бэкап или важная задача, её больше нет; вернуть можно в taskschd.msc."
+	}
+	if sev == "critical" {
+		return msg + "Команда похожа на вредоносную (скрытый или обходной запуск), а задание включено — оно может выполняться. Проверьте немедленно, удалите задание и выясните, откуда оно (taskschd.msc)."
+	}
+	return msg + "Если задание включали не вы — это способ вернуть закрепление (persistence): проверьте действие и создателя (taskschd.msc)."
 }
 
 func taskText(t report.SecTask) string {
