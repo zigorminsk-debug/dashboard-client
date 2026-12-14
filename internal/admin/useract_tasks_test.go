@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -179,5 +181,57 @@ func TestAnalyzeTasksSuspiciousEnable(t *testing.T) {
 	a.analyzeTasksLocked(st, mk(t1, on), "agent:a1:", raise, t1)
 	if len(raised) != 1 || !strings.Contains(raised[0], "critical|agent:a1:taskstate:updater") {
 		t.Fatalf("suspicious enable: %v", raised)
+	}
+}
+
+// Вкладка «Шедулер»: GET clients/<id>/tasks — задания только этого клиента,
+// служебные Microsoft отфильтрованы, known=true когда инвентарь собран.
+func TestApiClientTasks(t *testing.T) {
+	a := newTestApp(t)
+	at := time.Date(2026, 11, 29, 12, 0, 0, 0, time.UTC)
+	a.mu.Lock()
+	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "srv1", ClientID: "c1",
+		Sec: &SecState{TasksAt: at, Tasks: []report.SecTask{
+			{Path: `\Backup\Job`, Exec: "C:/b.ps1", State: "Ready", Src: "windows"},
+			{Path: `\Updater`, Exec: "powershell.exe", State: "Disabled", Src: "windows"},
+			{Path: `\Microsoft\Windows\Defender\Windows Defender Cache Maintenance`, Exec: "x", Src: "windows"},
+		}}}
+	a.agents["ag2"] = &AgentRec{ID: "ag2", Hostname: "srv2", ClientID: "c2",
+		Sec: &SecState{TasksAt: at, Tasks: []report.SecTask{
+			{Path: `\Other\Job`, Exec: "o.ps1", Src: "windows"},
+		}}}
+	a.mu.Unlock()
+
+	w := httptest.NewRecorder()
+	a.apiClientTasks(w, httptest.NewRequest("GET", "/api/clients/c1/tasks", nil), "c1")
+	if w.Code != 200 {
+		t.Fatalf("code %d", w.Code)
+	}
+	var resp struct {
+		At    time.Time  `json:"at"`
+		Known bool       `json:"known"`
+		Tasks []taskView `json:"tasks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Known {
+		t.Fatal("known must be true when the inventory exists")
+	}
+	if len(resp.Tasks) != 2 {
+		t.Fatalf("tasks: %+v", resp.Tasks)
+	}
+	paths := map[string]bool{}
+	for _, x := range resp.Tasks {
+		paths[x.Path] = true
+		if x.ClientID != "c1" {
+			t.Fatalf("foreign client's task: %+v", x)
+		}
+	}
+	if !paths[`\Backup\Job`] || !paths[`\Updater`] {
+		t.Fatalf("own tasks missing: %v", paths)
+	}
+	if paths[`\Microsoft\Windows\Defender\Windows Defender Cache Maintenance`] {
+		t.Fatalf("Microsoft task must be filtered: %v", paths)
 	}
 }

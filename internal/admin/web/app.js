@@ -1123,7 +1123,7 @@ views.client = {
       <div id="cl-alerts"></div>
       ${top.length ? `<div class="cl-top">${top.join('')}</div>` : ''}
       ${missing.length ? `<div class="cl-missing small muted">Не заполнены ${missing.join(' и ')} — <a href="#/edit/${c.id}">добавить</a></div>` : ''}
-      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="traffic">Трафик</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="works">Учёт времени</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="events">Журнал</a></div>
+      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="traffic">Трафик</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="works">Учёт времени</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="sched">Шедулер</a><a href="#" data-t="events">Журнал</a></div>
       <div id="cl-live"></div>`);
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
     $('#cl-msg').onclick = () => msgModalClient(c);
@@ -1144,6 +1144,17 @@ views.client = {
       if (box && this.tab === 'lan') { setHTML(box, lanHTML(v, c)); bindLan(c, v, () => { this.lanData = null; this.loadLan(c); }); }
     } catch (e) { const box = $('#lan-box'); if (box) box.innerHTML = `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`; }
     this.lanBusy = false;
+  },
+  async loadSched(c) {
+    if (this.schedBusy) return;
+    this.schedBusy = true;
+    try {
+      const v = await api('GET', 'clients/' + c.id + '/tasks');
+      this.schedData = { cid: c.id, v };
+      const box = $('#sched-box');
+      if (box && this.tab === 'sched') setHTML(box, schedHTML(v));
+    } catch (e) { const box = $('#sched-box'); if (box) box.innerHTML = `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`; }
+    this.schedBusy = false;
   },
   async loadTraffic(c) {
     if (this.trBusy) return;
@@ -1195,6 +1206,8 @@ views.client = {
       this.worksBind = wt.bind;
     } else if (this.tab === 'lan') {
       html += `<div id="lan-box">${this.lanData && this.lanData.cid === c.id ? lanHTML(this.lanData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
+    } else if (this.tab === 'sched') {
+      html += `<div id="sched-box">${this.schedData && this.schedData.cid === c.id ? schedHTML(this.schedData.v) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'agent') {
       html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты этого клиента ещё не подключались.</div>'}</div>`;
       const free = (S.st?.agents || []).filter(x => (!x.clientId || !(S.st?.clients || []).some(k => k.id === x.clientId)) && x.online && !x.source);
@@ -1217,6 +1230,7 @@ views.client = {
     if (ca) { setHTML(ca, alertsHTML(al.slice().sort(alSort))); bindAlerts('#cl-alerts'); }
     $$('#cl-live [data-relay-on]').forEach(b => b.onclick = () => act(() => api('POST', `agents/${b.dataset.relayOn}/relay`, { port: RELAY_PORT }), 'Агент станет главным со следующим отчётом (около минуты)').then(() => poll()));
     if (this.tab === 'lan') this.loadLan(c);
+    if (this.tab === 'sched') this.loadSched(c);
     if (this.tab === 'traffic') this.loadTraffic(c);
     $$('#cl-live [data-host]').forEach(b => b.onclick = () => hostInfo(hosts.find(h => h.id === b.dataset.host)));
     $$('#cl-live [data-node]').forEach(n => n.onclick = () => hostInfo(hosts.find(h => h.id === n.dataset.node)));
@@ -1372,6 +1386,42 @@ function lanInstFree(v) {
   (v.installs || []).forEach(i => { if (!inst[i.target]) inst[i.target] = i; });
   return (v.devices || []).filter(d => { const ins = inst[d.ip]; return d.ip && !agIP.has(d.ip) && !d.hw && !d.snmp && (!ins || ins.stage === 'error'); });
 }
+// schedHTML: вкладка «Шедулер» — инвентарь заданий планировщика клиента
+// (все, кроме служебных Microsoft — их сервер отфильтровывает). Снимок
+// собирается агентом раз в 5 минут.
+function schedHTML(v) {
+  const tasks = (v && v.tasks) || [];
+  if (!tasks.length) {
+    return `<div class="card"><h2>Шедулер — задания планировщика</h2><div class="muted">${v && v.known ? 'Заданий планировщика нет (или все — служебные Microsoft).' : 'Инвентарь ещё не собран: агент присылает задания планировщика раз в 5 минут; у старых агентов (до 1.0.132) инвентаря нет.'}</div></div>`;
+  }
+  const ST = { ready: ['готово', 'ok'], queued: ['в очереди', 'info'], running: ['выполняется', 'info'], disabled: ['отключено', 'err'] };
+  const stB = s => {
+    const x = ST[String(s || '').toLowerCase()];
+    return x ? `<span class="badge ${x[1]}">${x[0]}</span>` : (s ? `<span class="badge">${esc(s)}</span>` : '<span class="muted">—</span>');
+  };
+  const resB = r => {
+    if (r === undefined || r === null || r === '') return '<span class="muted">—</span>';
+    if (String(r) === '0') return '<span class="badge ok">✓ 0</span>';
+    return `<span class="badge err" title="LastTaskResult">${esc(String(r))}</span>`;
+  };
+  const tm = x => (x && !String(x).startsWith('0001')) ? fmtTime(x) : '<span class="muted">—</span>';
+  const hosts = [...new Set(tasks.map(t => t.host).filter(Boolean))];
+  const multi = hosts.length > 1;
+  const rows = tasks.map(t => `<tr>
+    <td>${multi && t.host ? `<div class="small muted">${esc(t.host)}</div>` : ''}<span class="mono small">${esc(t.path || '')}</span></td>
+    <td class="small"><span class="mono">${esc(t.exec || '')}</span>${t.args ? `<div class="mono muted small">${esc(t.args)}</div>` : ''}${t.dir ? `<div class="muted small">${esc(t.dir)}</div>` : ''}</td>
+    <td class="small">${esc(t.user || '—')}${t.run ? `<div class="muted small">${esc(t.run)}</div>` : ''}</td>
+    <td>${stB(t.state)}</td>
+    <td class="small">${tm(t.last)}</td>
+    <td class="small">${tm(t.next)}</td>
+    <td>${resB(t.result)}</td>
+    <td class="small muted">${esc(t.src || 'windows')}</td>
+  </tr>`).join('');
+  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Шедулер — задания планировщика</h2><span class="muted small">снимок ${fmtTime(v.at)}</span></div>
+    <div class="small muted" style="margin:6px 0 10px">Все задания планировщика клиента, кроме служебных Microsoft — состояние, кто запускает и результат последнего запуска.</div>
+    <div class="tw"><table><tr><th>Задание</th><th>Действие</th><th>Кто</th><th>Состояние</th><th>Последний запуск</th><th>Следующий</th><th>Результат</th><th>Источник</th></tr>${rows}</table></div></div>`;
+}
+
 function lanHTML(v, c) {
   const mon = new Set(v.monitored || []), zon = new Set(v.zabbixOn || []), hon = new Set(v.hwOn || []);
   const devs = v.devices || [];
