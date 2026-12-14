@@ -3395,8 +3395,24 @@ function periodChips(cur, attr = 'data-days') {
 
 // moreBlock: длинные списки свёрнуты по умолчанию («портянки», 1.0.51):
 // первые limit строк на виду, остальные — в раскрывающемся блоке.
+// 1.0.158: строки <tr> нельзя прятать в <details> — HTML-парсер выносит
+// details из таблицы (foster parenting) и теряет вложенные <tr>: свёртки
+// не было, сверху оставалась чужая подпись. Для таблиц метим лишние строки
+// .mb-x и добавляем строку-переключатель .mb-t — класс свёртки и подпись
+// держит foldPass (общий проход по всем экранам).
+function markMBRow(r) {
+  return r.replace(/^<tr\b([^>]*)>/i, (m, attrs) => {
+    const cm = /\sclass="([^"]*)"/.exec(attrs);
+    return cm ? `<tr class="mb-x ${cm[1]}"${attrs.replace(/\sclass="[^"]*"/, '')}>` : `<tr class="mb-x"${attrs}>`;
+  });
+}
 function moreBlock(rows, what, limit = 8) {
   if (rows.length <= limit + 2) return rows.join('');
+  if (/^\s*<tr[\s>]/i.test(rows[0])) {
+    const cells = Math.max(1, (rows[0].match(/<(td|th)\b/gi) || []).length);
+    return rows.slice(0, limit).join('') + rows.slice(limit).map(markMBRow).join('') +
+      `<tr class="mb-t"><td colspan="${cells}" data-label="">${esc(what)}: ещё ${rows.length - limit} (всего ${rows.length})</td></tr>`;
+  }
   return rows.slice(0, limit).join('') +
     `<details class="more-rows"><summary>${esc(what)}: ещё ${rows.length - limit} (всего ${rows.length})</summary>${rows.slice(limit).join('')}</details>`;
 }
@@ -3410,6 +3426,61 @@ function errFold(text) {
   if (short === text) return `<div class="small brk" style="color:var(--err)">${esc(text)}</div>`;
   return `<div class="small" style="color:var(--err)">${esc(short)}<details class="more-rows" style="margin:2px 0 0"><summary>причина полностью и что делать</summary><div class="brk" style="color:var(--err)">${esc(text)}</div></details></div>`;
 }
+
+// foldPass (1.0.158): любая длинная таблица во всех экранах свёрнута по
+// умолчанию — первые FOLD_DFLT строк на виду, остальные раскрываются по
+// строке-переключателю («ещё N (всего M)» / «свернуть»). Запускается той
+// же очередью, что fitTables (после каждой перерисовки), идемпотентно:
+// таблица со строкой .mb-t не трогается, раскрытая (data-more-open)
+// остаётся раскрытой — восстановление раскрытия делает снимок до записи
+// innerHTML. data-mb="off" — не сворачивать; data-mb="<N>" — свой предел.
+const FOLD_DFLT = 10;
+function foldPass() {
+  const v = document.getElementById('view');
+  if (!v) return;
+  v.querySelectorAll('table').forEach(t => {
+    if (t.dataset.mb === 'off') return;
+    const rows = [...t.rows]; // строки этой таблицы, без вложенных
+    if (!rows.some(r => r.classList.contains('mb-t'))) {
+      const limit = Math.max(1, parseInt(t.dataset.mb, 10) || FOLD_DFLT);
+      // шапка (первая строка с <th>) не считается: на виду limit строк данных,
+      // как у moreBlock — иначе пределы вызывающих и общий проход расходятся
+      const hdr = rows[0] && rows[0].querySelector('th') ? 1 : 0;
+      const dataN = rows.length - hdr;
+      if (dataN <= limit + 2) return;
+      for (let i = hdr + limit; i < rows.length; i++) rows[i].classList.add('mb-x');
+      const tr = document.createElement('tr');
+      tr.className = 'mb-t';
+      const td = document.createElement('td');
+      td.colSpan = Math.max(1, rows[0].cells.length);
+      td.setAttribute('data-label', ''); // в stack-режиме без подписи колонки
+      td.textContent = `ещё ${dataN - limit} (всего ${dataN})`;
+      td.dataset.fold = td.textContent;
+      tr.appendChild(td);
+      const last = rows[rows.length - 1];
+      const host = last.parentNode;
+      (host && host.nodeName === 'TBODY' ? host : t).appendChild(tr);
+    }
+    if (t.dataset.moreOpen) t.classList.remove('mb-folded');
+    else t.classList.add('mb-folded');
+  });
+}
+// раскрытие/свертка по клику; делегирование — переживает перерисовки
+document.addEventListener('click', e => {
+  const td = e.target.closest && e.target.closest('tr.mb-t > td');
+  if (!td) return;
+  const t = td.closest('table'); if (!t) return;
+  if (t.classList.contains('mb-folded')) {
+    t.classList.remove('mb-folded');
+    t.dataset.moreOpen = '1';
+    td.textContent = 'свернуть';
+  } else {
+    t.classList.add('mb-folded');
+    delete t.dataset.moreOpen;
+    td.textContent = td.dataset.fold || 'ещё';
+  }
+  saveBoot();
+});
 
 // incidents & comments
 function commentsHTML(list) {
@@ -5287,7 +5358,13 @@ function route() {
   // ошибка открытия страницы не должна оставлять «Загрузка...» навсегда (1.0.58)
   // (Promise.resolve().then — чтобы поймать и синхронный бросок mount)
   const g = S.gen;
-  Promise.resolve().then(() => views[v].mount(arg)).catch(e => {
+  const firstBoot = !S.booted;
+  S.booted = true;
+  Promise.resolve().then(() => views[v].mount(arg)).then(() => {
+    // F5 (1.0.158): вернуть прокрутку и раскрытые списки этой страницы —
+    // один раз при самой первой загрузке; переходы по меню начинают с верха
+    if (firstBoot && g === S.gen) { try { bootScrollRestore(); } catch (x) { } }
+  }).catch(e => {
     if (g !== S.gen) return;
     setView(`<div class="empty">Не удалось открыть страницу: ${esc(e && e.message || String(e))}<br><br><button class="btn" id="retry-view">⟳ Повторить</button></div>`);
     const rb = $('#retry-view');
@@ -5369,7 +5446,7 @@ function fitTables() {
   });
 }
 let fitPending = false;
-const fitSoon = () => { if (fitPending) return; fitPending = true; requestAnimationFrame(() => { fitPending = false; tablesObs.disconnect(); fitTables(); tablesObs.observe(document.body, { childList: true, subtree: true }); }); };
+const fitSoon = () => { if (fitPending) return; fitPending = true; requestAnimationFrame(() => { fitPending = false; tablesObs.disconnect(); fitTables(); foldPass(); tablesObs.observe(document.body, { childList: true, subtree: true }); }); };
 const tablesObs = new MutationObserver(fitSoon);
 tablesObs.observe(document.body, { childList: true, subtree: true });
 window.addEventListener('resize', fitSoon);
@@ -5383,6 +5460,74 @@ function openKey(d, box) {
   const parts = []; let el = d;
   while (el && el !== box) { const p = el.parentElement; if (!p) return null; parts.unshift([...p.children].indexOf(el)); el = p; }
   return el === box && parts.length ? parts.join('/') : null;
+}
+// innerHTML-перехватчик (1.0.158): прокрутка и раскрытые списки переживают
+// перерисовку любого блока внутри #view — не только полный setView, но и
+// локальные обновления (списки, журналы, карточки), которые пишут innerHTML
+// напрямую. Снимок — перед записью, возврат — сразу после, синхронно: пока
+// не отработал следующий кадр, высота блока не «уехала». Для самого #view
+// дополнительно возвращаем место на странице: якорь scrollInfo, а если он не
+// найден — прежний scrollTop целиком.
+const _ihSet = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML').set;
+const _ihGet = Object.getOwnPropertyDescriptor(Element.prototype, 'innerHTML').get;
+Object.defineProperty(Element.prototype, 'innerHTML', {
+  set(v) {
+    const view = document.getElementById('view');
+    const own = this === view;
+    const inView = !!view && (own || view.contains(this));
+    let opens = null, scrolls = null, a = null, raw = 0;
+    if (inView) {
+      opens = snapOpen(this);
+      scrolls = snapScroll(this);
+      if (own) { a = S.scrollAnchor; raw = $('main') ? $('main').scrollTop : 0; }
+    }
+    _ihSet.call(this, v);
+    if (!inView) return;
+    // кэш кандидатов якоря (scrollInfo) указывает на отстыкованные узлы —
+    // их rect = 0 и якорь получается «первый блок вместо текущего»; после
+    // прямой записи innerHTML (мимо setHTML) кэш сбрасываем принудительно
+    view.__scan = null;
+    restoreOpen(opens, this);
+    restoreScroll(scrolls, this);
+    if (own && $('main')) {
+      if (!(a && restoreAnchor(a))) $('main').scrollTop = raw;
+      S.scrollAnchor = scrollInfo();
+    }
+  },
+  get() { return _ihGet.call(this); },
+});
+// снимок раскрытых списков и прокруток внутри блока; ключи — путь детей от
+// самого блока (блок переживает замену содержимого, путь стабилен)
+function snapOpen(root) {
+  const out = [];
+  root.querySelectorAll('details[open], table[data-more-open]').forEach(el => {
+    const k = openKey(el, root); if (k) out.push([el.nodeName === 'DETAILS' ? 'd' : 't', k]);
+  });
+  return out;
+}
+function restoreOpen(snap, root) {
+  (snap || []).forEach(p => {
+    const el = elemByKey(root, p[1]);
+    if (!el) return;
+    if (p[0] === 'd' && el.nodeName === 'DETAILS') { if (!el.open) el.open = true; }
+    else if (p[0] === 't' && el.nodeName === 'TABLE') el.dataset.moreOpen = '1';
+  });
+}
+function snapScroll(root) {
+  const out = [];
+  if (root.scrollTop > 0 && root.scrollHeight > root.clientHeight + 4) out.push(['', root.scrollTop]);
+  root.querySelectorAll('*').forEach(el => {
+    if (el.scrollTop > 0 && el.scrollHeight > el.clientHeight + 4) {
+      const k = openKey(el, root); if (k) out.push([k, el.scrollTop]);
+    }
+  });
+  return out;
+}
+function restoreScroll(snap, root) {
+  (snap || []).forEach(p => {
+    const el = p[0] ? elemByKey(root, p[0]) : root;
+    if (el) el.scrollTop = Math.min(p[1], Math.max(0, el.scrollHeight - el.clientHeight));
+  });
 }
 function setHTML(box, html) {
   if (!box || box.__html === html) return false;
@@ -5453,18 +5598,23 @@ function scrollInfo() {
   else if (best.dataset && best.classList.contains('ccard') && best.dataset.id) key = 'cl:' + best.dataset.id;
   return { key, pkey: best.parentElement ? openKey(best.parentElement, v) : null, off: y - bestTop };
 }
+// restoreAnchor возвращает true, если место найдено; freezeUntil (1.0.158)
+// вместо флага freezeScroll: прокрутка, которую вызывает сама перерисовка
+// (сжатие контента), затирала якорь следующим кадром — и обновление через
+// 3 с уводило экран вверх. Окно заморозки кончается само (нет «застрявшего»
+// флага при ошибке refresh) и перекрывает кадр восстановления.
 function restoreAnchor(a) {
   const m = $('main'), v = $('#view');
   a = a || S.scrollAnchor;
-  if (!m || !v || !a || !a.key) return;
+  if (!m || !v || !a || !a.key) return false;
   const el = elemByKey(v, a.key) || (a.pkey ? elemByKey(v, a.pkey) : null);
-  if (!el) return;
+  if (!el) return false;
   const t = el.getBoundingClientRect().top - v.getBoundingClientRect().top + a.off;
   if (Math.abs(m.scrollTop - t) > 1) {
-    S.freezeScroll = true;
+    S.freezeUntil = Date.now() + 400;
     m.scrollTop = Math.max(0, t);
-    setTimeout(() => S.freezeScroll = false, 150);
   }
+  return true;
 }
 function elemByKey(root, key) {
   // устойчивые якоря (1.0.79): плашка тревоги и карточка клиента ищутся по
@@ -5495,18 +5645,78 @@ function watchScroll() {
   let raf = 0;
   m.addEventListener('scroll', () => {
     if (raf) return;
-    raf = requestAnimationFrame(() => { raf = 0; if (!S.freezeScroll) S.scrollAnchor = scrollInfo(); });
+    raf = requestAnimationFrame(() => {
+      raf = 0;
+      // во время перерисовки и в кадре восстановления прокрутку-«отскок»
+      // не считаем местом пользователя (иначе якорь затирается наверх)
+      if (S.refreshing || Date.now() < (S.freezeUntil || 0)) return;
+      S.scrollAnchor = scrollInfo();
+      saveBoot();
+    });
   }, { passive: true });
 }
+// сохранённое место страницы для F5: слот на каждый hash
+// (nm-boot-scroll:<hash> = {y, o: раскрытые списки}) — восстанавливается
+// один раз при первой загрузке (bootScrollRestore); переход по меню
+// по-прежнему открывает страницу сверху.
+const BOOT_KEY = 'nm-boot-scroll:';
+let bootT = 0;
+function saveBoot() {
+  clearTimeout(bootT);
+  bootT = setTimeout(() => {
+    try {
+      const m = $('main'), v = document.getElementById('view');
+      if (!m || !v) return;
+      const key = BOOT_KEY + location.hash; // свой слот на каждую страницу
+      if (m.scrollTop < 4) { sessionStorage.removeItem(key); return; }
+      const o = [];
+      v.querySelectorAll('details[open]').forEach(el => { const k = openKey(el, v); if (k) o.push(['d', k]); });
+      v.querySelectorAll('table[data-more-open]').forEach(el => { const k = openKey(el, v); if (k) o.push(['t', k]); });
+      sessionStorage.setItem(key, JSON.stringify({ y: Math.round(m.scrollTop), o }));
+    } catch (e) { /* приватный режим и т.п. — не критично */ }
+  }, 250);
+}
+function bootScrollRestore() {
+  let s = null;
+  try { s = JSON.parse(sessionStorage.getItem(BOOT_KEY + location.hash) || 'null'); } catch (e) { }
+  if (!s || !(s.y > 0)) return;
+  const v = document.getElementById('view'), m = $('main');
+  if (!v || !m) return;
+  (s.o || []).forEach(p => {
+    const el = elemByKey(v, p[1]);
+    if (!el) return;
+    if (p[0] === 'd' && el.nodeName === 'DETAILS') { if (!el.open) el.open = true; }
+    else if (p[0] === 't' && el.nodeName === 'TABLE') el.dataset.moreOpen = '1';
+  });
+  const set = () => { if (m.scrollTop < 4) { m.scrollTop = s.y; S.scrollAnchor = scrollInfo(); } };
+  set();
+  // второй шаг через два кадра: foldPass досвёртывает длинные таблицы,
+  // высота и высота строк над местом меняются — возвращаем якорем
+  requestAnimationFrame(() => requestAnimationFrame(() => {
+    if (S.scrollAnchor) restoreAnchor(S.scrollAnchor); else set();
+  }));
+}
+// раскрытый <details> тоже запоминаем для F5 (toggle не всплывает — на захвате)
+document.addEventListener('toggle', e => { if (e.target && e.target.nodeName === 'DETAILS') saveBoot(); }, true);
 // перерисовать текущий экран, сохранив место прокрутки и раскрытые списки.
 // Якорь читаем ДО перерисовки и возвращаем ПОСЛЕ каждой, включая периодические
 // (1.0.79): раньше возврат был только после полной перерисовки страницы
 // (setView), а списки, обновляющиеся через setHTML каждые 3 с, прыгали вверх.
 async function refreshKeep(view) {
   const a0 = S.scrollAnchor;
+  const m0 = $('main');
+  const raw0 = m0 ? m0.scrollTop : 0;
   S.viewWritten = false;
-  await view.refresh();
-  if (S.gen) restoreAnchor(a0);
+  // refreshing: пока идёт перерисовка, прокрутка от сжатия контента не
+  // должна переписать якорь (1.0.158 — иначе следующее обновление прыгало
+  // вверх: якорь оказывался «у верха» уже на второй перерисовке)
+  S.refreshing = true;
+  try { await view.refresh(); } finally { S.refreshing = false; }
+  if (S.gen) {
+    if (!(a0 && restoreAnchor(a0)) && m0 && raw0 > 0) m0.scrollTop = raw0;
+    S.freezeUntil = Date.now() + 400;
+    S.scrollAnchor = scrollInfo();
+  }
 }
 // Обязательная настройка Google Authenticator после обновления: сервер
 // присылает totpForce (версия сменилась, ключа нет) — окно не закрывается
