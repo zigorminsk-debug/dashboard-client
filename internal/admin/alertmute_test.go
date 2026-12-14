@@ -106,7 +106,7 @@ func TestAvDiagAttach(t *testing.T) {
 	a := newTestApp(t)
 	a.mu.Lock()
 	a.raiseLocked(alertSpec{Key: "avthreat:t1", Severity: "critical", Title: "антивирус обнаружил критическую угрозу",
-		Message: "Антивирус обнаружил угрозы: Trojan:PowerShell/X amsi:\\Device\\x\\powershell.exe.", OneShot: true})
+		Message: "Антивирус обнаружил угрозы: Trojan:PowerShell/X amsi:\\Device\\x\\powershell.exe. Проверьте, удалена ли угроза, и откуда она появилась.", OneShot: true})
 	a.psDiag = map[string]string{"cmd1": "avthreat:t1"}
 	a.avDiagDoneLocked("cmd1",
 		"13.12 14:05 · Trojan:PowerShell/X · процесс: powershell.exe · ресурс: amsi:\\Device\\x · статус: в карантине · вылечена: да · выполнялась: нет\n"+
