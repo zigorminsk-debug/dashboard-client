@@ -533,9 +533,33 @@ func (t *threatMonitor) scriptEvent(c rawCmd, parent string, now time.Time) {
 	t.scriptFinding(sp, c, parent, now)
 }
 
+// ownTempScript: наш собственный временный скрипт — не тревога. runPowerShell
+// и psAs при длинном скрипте кладут его во временный каталог под составным
+// именем («nm-ps-<UnixNano>.ps1», «nm-psas-<UnixNano>[…].ps1»), запускают
+// через -File и тут же удаляют (defer os.Remove) — поэтому в тревоге остаётся
+// «содержимое не прочитано», а файла на диске уже нет. Запуск из temp даёт
+// критическую тревогу, и на сервере пользователя именно такие находки:
+// «запуск скрипта: nm-ps-…ps1, содержимое не прочитано» — фильтр «не наш
+// процесс» их не всегда отсекает (консоль/мост на том же хосте видит запуски
+// агента чужим для себя pid). Имя составное (фиксированный префикс +
+// миллиардное UnixNano) — совпадение с чужим файлом маловероятно; чужие
+// скрипты в temp тревогу получают по-прежнему.
+var ownTempScriptRe = regexp.MustCompile(`^nm-ps-\d+\.ps1$|^nm-psas-\d+(-run)?\.ps1$`)
+
+func ownTempScript(sp string) bool {
+	p := strings.ToLower(strings.ReplaceAll(sp, `\`, "/"))
+	if !strings.Contains(p, "/temp/") && !strings.Contains(p, "/tmp/") {
+		return false
+	}
+	return ownTempScriptRe.MatchString(p[strings.LastIndex(p, "/")+1:])
+}
+
 // scriptFinding (1.0.129): the finding itself — also reached directly by
 // the Linux cron/systemd collector, which extracts the script path itself.
 func (t *threatMonitor) scriptFinding(sp string, c rawCmd, parent string, now time.Time) {
+	if ownTempScript(sp) {
+		return
+	}
 	hash := hashScriptFile(sp)
 	sev := "warning"
 	low := strings.ToLower(sp)

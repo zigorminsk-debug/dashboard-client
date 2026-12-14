@@ -188,3 +188,39 @@ func TestScriptFindingCron(t *testing.T) {
 		t.Fatalf("sev: %s", f.Sev)
 	}
 }
+
+// 1.0.157: свои временные скрипты (nm-ps-<UnixNano>.ps1 во временной папке,
+// агент удаляет их сразу после запуска) — не тревога; чужой скрипт в temp —
+// по-прежнему критично, даже если файла уже нет (хеш не прочитан).
+func TestScriptFindingOwnTemp(t *testing.T) {
+	tm := newThreatMonitor("")
+	tm.selfPID, tm.sysRoot, tm.selfExe = 1, `C:\Windows`, `c:\program files\netmonitor agent\netmonitoragent.exe`
+	t0 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	tm.st.Started = t0.Add(-48 * time.Hour)
+	proc := `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+
+	own := `C:\Windows\TEMP\nm-ps-1797282184027786400.ps1`
+	tm.scriptFinding(own, rawCmd{Proc: proc, Cmd: `powershell -File "` + own + `"`}, "4688", t0)
+	if len(tm.events) != 0 {
+		t.Fatalf("свой временный скрипт не должен давать тревогу: %+v", tm.events)
+	}
+	// то же самое, если TempDir служит в профиле пользователя
+	own2 := `C:\Users\DCMT\AppData\Local\Temp\nm-psas-1797282015063696800-run.ps1`
+	tm.scriptFinding(own2, rawCmd{Proc: proc, Cmd: `powershell -File "` + own2 + `"`}, "4688", t0)
+	if len(tm.events) != 0 {
+		t.Fatalf("nm-psas тоже наш: %+v", tm.events)
+	}
+
+	// чужой скрипт в temp — критично (файла нет — как в реальной тревоге)
+	foreign := `C:\Windows\TEMP\evil.ps1`
+	tm.scriptFinding(foreign, rawCmd{Proc: proc, Cmd: `powershell -File "` + foreign + `"`}, "4688", t0)
+	var got []report.ThreatFinding
+	for _, f := range tm.events {
+		if f.Kind == "script" {
+			got = append(got, f)
+		}
+	}
+	if len(got) != 1 || got[0].Sev != "critical" {
+		t.Fatalf("чужой скрипт в temp: %+v", got)
+	}
+}
