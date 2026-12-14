@@ -235,3 +235,112 @@ func TestApiClientTasks(t *testing.T) {
 		t.Fatalf("Microsoft task must be filtered: %v", paths)
 	}
 }
+
+// Полная цепочка: отчёт агента с инвентарём → handleReport → вкладка «Шедулер».
+func TestSchedIngestChain(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+	at := time.Now().UTC()
+	rep := sampleReport()
+	rep.CollectedAt = at
+	rep.Security = &report.SecReport{At: at, TasksAt: at, Tasks: []report.SecTask{
+		{Path: `\Backup\Job`, Exec: "C:/b.ps1", State: "Ready", Src: "windows"},
+	}}
+	if _, err := a.handleReport("k1", "1.2.3.4", rep); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	a.apiClientTasks(w, httptest.NewRequest("GET", "/api/clients/c1/tasks", nil), "c1")
+	var resp struct {
+		Known  bool       `json:"known"`
+		Reason string     `json:"reason"`
+		Tasks  []taskView `json:"tasks"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Known || resp.Reason != "" || len(resp.Tasks) != 1 || resp.Tasks[0].Path != `\Backup\Job` {
+		t.Fatalf("chain: %+v", resp)
+	}
+}
+
+// Диагностика пустого инвентаря: reason называет причину («почему не собрано»),
+// а не общее «ждите пять минут».
+func TestApiClientTasksReason(t *testing.T) {
+	call := func(t *testing.T, a *App) (string, bool) {
+		t.Helper()
+		w := httptest.NewRecorder()
+		a.apiClientTasks(w, httptest.NewRequest("GET", "/api/clients/c1/tasks", nil), "c1")
+		var resp struct {
+			Known  bool   `json:"known"`
+			Reason string `json:"reason"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		return resp.Reason, resp.Known
+	}
+	withAgent := func(a *App, ver string, sec *SecState) {
+		a.mu.Lock()
+		a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "s1", ClientID: "c1",
+			Report: &report.Report{AgentVersion: ver}, Sec: sec}
+		a.mu.Unlock()
+	}
+
+	t.Run("sec-off", func(t *testing.T) {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1", SecOff: true}}
+		withAgent(a, "1.0.155", nil)
+		if r, known := call(t, a); known || r != "sec-off" {
+			t.Fatalf("got %q known=%v", r, known)
+		}
+	})
+	t.Run("threat-off", func(t *testing.T) {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+		a.data.Settings.SecThreatOff = true
+		withAgent(a, "1.0.155", nil)
+		if r, known := call(t, a); known || r != "threat-off" {
+			t.Fatalf("got %q known=%v", r, known)
+		}
+	})
+	t.Run("no-agents", func(t *testing.T) {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+		if r, known := call(t, a); known || r != "no-agents" {
+			t.Fatalf("got %q known=%v", r, known)
+		}
+	})
+	t.Run("old-agent", func(t *testing.T) {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+		withAgent(a, "1.0.100", nil)
+		if r, known := call(t, a); known || r != "old-agent" {
+			t.Fatalf("got %q known=%v", r, known)
+		}
+	})
+	t.Run("no-sec", func(t *testing.T) {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+		withAgent(a, "1.0.155", nil)
+		if r, known := call(t, a); known || r != "no-sec" {
+			t.Fatalf("got %q known=%v", r, known)
+		}
+	})
+	t.Run("no-inventory", func(t *testing.T) {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+		withAgent(a, "1.0.155", &SecState{})
+		if r, known := call(t, a); known || r != "no-inventory" {
+			t.Fatalf("got %q known=%v", r, known)
+		}
+	})
+	t.Run("known", func(t *testing.T) {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+		withAgent(a, "1.0.155", &SecState{TasksAt: time.Now(), Tasks: []report.SecTask{{Path: `\J`, Exec: "x"}}})
+		if r, known := call(t, a); !known || r != "" {
+			t.Fatalf("got %q known=%v", r, known)
+		}
+	})
+}
