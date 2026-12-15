@@ -236,3 +236,77 @@ func TestSecFilterResolvesTrafficAlert(t *testing.T) {
 		t.Fatalf("комментарий-аудит в инциденте не записан: %+v", in)
 	}
 }
+
+// TestTrafficInbound (1.0.162) — входящие соединения: серверы, к которым
+// обращаются. InAddrs из отчёта агента разбираются в схему с пометкой In,
+// внешние входящие попадают в журнал с суффиксом «входящий».
+func TestTrafficInbound(t *testing.T) {
+	a := newTestApp(t)
+	trSeenMu.Lock()
+	trSeen = map[string]time.Time{}
+	trSeenMu.Unlock()
+	oldFetch := reptFetchIP
+	reptFetchIP = func(ip string) (int, []string, error) { return 0, nil, nil }
+	defer func() { reptFetchIP = oldFetch }()
+	now := time.Now().UTC()
+	a.mu.Lock()
+	a.data.Clients = append(a.data.Clients, &Client{ID: "c1", Name: "Ромашка"})
+	rec := &AgentRec{ID: "agin", Hostname: "SRV-IN", ClientID: "c1", LastSeen: now,
+		Sec: &SecState{Last: &report.SecReport{Activity: &report.Activity{
+			At: now, Interval: 300, NetOK: true,
+			NetTop: []report.ProcActivity{
+				{Name: "nginx.exe", Conns: 6, RemoteAddrs: []string{"10.0.0.5:8443 ×2"},
+					InAddrs: []string{"203.0.113.50:51234 ×4", "192.168.1.77:49152"}},
+			}}}}}
+	a.agents["agin"] = rec
+	a.mu.Unlock()
+
+	// схема: входящие адреса на месте и помечены
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/traffic/c1", nil)
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiRouter(w, r)
+	if w.Code != 200 {
+		t.Fatalf("traffic: %d %s", w.Code, w.Body.String())
+	}
+	var out trOut
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if len(out.Procs) != 1 || len(out.Procs[0].InAddrs) != 2 {
+		t.Fatalf("procs/inAddrs: %+v", out.Procs)
+	}
+	in := out.Procs[0].InAddrs[0]
+	if in.IP != "203.0.113.50" || !in.In || !in.Ext || in.Hits != 4 || in.Port != 51234 {
+		t.Fatalf("внешний входящий: %+v", in)
+	}
+	lan := out.Procs[0].InAddrs[1]
+	if lan.IP != "192.168.1.77" || !lan.In || lan.Ext {
+		t.Fatalf("локальный входящий: %+v", lan)
+	}
+	// исходящие не тронуты
+	if len(out.Procs[0].Addrs) != 1 || out.Procs[0].Addrs[0].In {
+		t.Fatalf("addrs: %+v", out.Procs[0].Addrs)
+	}
+
+	// журнал: внешний входящий адрес — запись с пометкой «входящий»
+	a.mu.Lock()
+	a.trafficJournalLocked(rec, rec.Sec.Last)
+	a.mu.Unlock()
+	time.Sleep(50 * time.Millisecond)
+	a.mu.RLock()
+	var ev *LogEvent
+	for i := range a.events {
+		if a.events[i].Title == "Трафик: новые внешние адреса" && a.events[i].ClientID == "c1" {
+			e := a.events[i]
+			ev = &e
+		}
+	}
+	a.mu.RUnlock()
+	if ev == nil || !strings.Contains(ev.Message, "203.0.113.50 (nginx.exe, входящий)") {
+		t.Fatalf("входящий адрес не в журнале: %+v", ev)
+	}
+	if strings.Contains(ev.Message, "192.168.1.77") {
+		t.Fatalf("локальный адрес не должен попасть: %q", ev.Message)
+	}
+}

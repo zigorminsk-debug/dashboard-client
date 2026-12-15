@@ -29,6 +29,7 @@ type trAddr struct {
 	Hits int    `json:"hits"` // соединений на этот адрес
 	Ext  bool   `json:"ext"`  // внешний (не локальная сеть)
 	Peer string `json:"peer,omitempty"` // имя компьютера NetMonitor, если это пир
+	In   bool   `json:"in,omitempty"`   // входящий: этот адрес обращался к процессу (1.0.162)
 }
 
 type trProc struct {
@@ -39,7 +40,8 @@ type trProc struct {
 	Ports     []int    `json:"ports,omitempty"`
 	UserDir   bool     `json:"userDir,omitempty"` // из пользовательской папки — метка вируса
 	New       bool     `json:"new,omitempty"`     // процесс появился менее суток назад
-	Addrs     []trAddr `json:"addrs,omitempty"`
+	Addrs     []trAddr `json:"addrs,omitempty"`   // исходящие адреса
+	InAddrs   []trAddr `json:"inAddrs,omitempty"` // кто обращался к процессу (1.0.162)
 }
 
 type trHistPt struct {
@@ -147,20 +149,14 @@ func (a *App) trOutLocked(rec *AgentRec) trOut {
 		tp := trProc{Name: p.Name, Path: p.Path, Conns: p.Conns, RemoteIPs: p.RemoteIPs,
 			Ports: p.Ports, UserDir: p.UserDir, New: p.New}
 		for _, raw := range p.RemoteAddrs {
-			m := trAddrRe.FindStringSubmatch(strings.TrimSpace(raw))
-			if m == nil {
-				continue
+			if ad, ok := trParseAddr(raw, false, peers); ok {
+				tp.Addrs = append(tp.Addrs, ad)
 			}
-			ip := strings.Trim(m[1], "[]")
-			hits := 1
-			if m[3] != "" {
-				if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
-					hits = n
-				}
+		}
+		for _, raw := range p.InAddrs { // входящие: сервера, к которым обращаются
+			if ad, ok := trParseAddr(raw, true, peers); ok {
+				tp.InAddrs = append(tp.InAddrs, ad)
 			}
-			port, _ := strconv.Atoi(m[2])
-			tp.Addrs = append(tp.Addrs, trAddr{Raw: raw, IP: ip, Port: port, Hits: hits,
-				Ext: !isPrivateHost(ip), Peer: peers[ip]})
 		}
 		out.Procs = append(out.Procs, tp)
 	}
@@ -171,6 +167,25 @@ func (a *App) trOutLocked(rec *AgentRec) trOut {
 	}
 	sort.SliceStable(out.Procs, func(i, j int) bool { return out.Procs[i].Conns > out.Procs[j].Conns })
 	return out
+}
+
+// trParseAddr: «ip:port [×n]» из отчёта агента → компонент схемы.
+// in — адрес из входящего соединения (к процессу обращались).
+func trParseAddr(raw string, in bool, peers map[string]string) (trAddr, bool) {
+	m := trAddrRe.FindStringSubmatch(strings.TrimSpace(raw))
+	if m == nil {
+		return trAddr{}, false
+	}
+	ip := strings.Trim(m[1], "[]")
+	hits := 1
+	if m[3] != "" {
+		if n, err := strconv.Atoi(m[3]); err == nil && n > 0 {
+			hits = n
+		}
+	}
+	port, _ := strconv.Atoi(m[2])
+	return trAddr{Raw: raw, IP: ip, Port: port, Hits: hits,
+		Ext: !isPrivateHost(ip), Peer: peers[ip], In: in}, true
 }
 
 // actTime: время отчёта о поведении агента (нулевое, если данных нет).
@@ -191,8 +206,9 @@ func actTime(ag *AgentRec) time.Time {
 // репутацией (warning, проверка AlienVault OTX в горутине). Аномалии и
 // угрозы уже пишутся в журнал при поднятии тревоги (alerts.go).
 
-// trExtIP — внешний адрес отчёта и процесс, с ним работающий.
-type trExtIP struct{ ip, proc string }
+// trExtIP — внешний адрес отчёта и процесс, с ним работающий; in — адрес
+// входящего соединения (к процессу обращались).
+type trExtIP struct{ ip, proc string; in bool }
 
 // trSeen — dedup журнала: «агент\x1fадрес» → время последней записи.
 // Отдельный мьютекс: вызывается из-под a.mu, горутина репутации пишет
@@ -212,17 +228,19 @@ func (a *App) trafficJournalLocked(rec *AgentRec, r *report.SecReport) {
 	seen := map[string]bool{}
 	var ext []trExtIP
 	for _, p := range r.Activity.NetTop {
-		for _, raw := range p.RemoteAddrs {
-			m := trAddrRe.FindStringSubmatch(strings.TrimSpace(raw))
-			if m == nil {
-				continue
+		for _, in := range []bool{false, true} { // исходящие, затем входящие
+			raws := p.RemoteAddrs
+			if in {
+				raws = p.InAddrs
 			}
-			ip := strings.Trim(m[1], "[]")
-			if isPrivateHost(ip) || seen[ip] {
-				continue
+			for _, raw := range raws {
+				ad, ok := trParseAddr(raw, in, nil)
+				if !ok || isPrivateHost(ad.IP) || seen[ad.IP] {
+					continue
+				}
+				seen[ad.IP] = true
+				ext = append(ext, trExtIP{ip: ad.IP, proc: p.Name, in: in})
 			}
-			seen[ip] = true
-			ext = append(ext, trExtIP{ip: ip, proc: p.Name})
 		}
 	}
 	if len(ext) == 0 {
@@ -262,7 +280,11 @@ func (a *App) trafficJournalLocked(rec *AgentRec, r *report.SecReport) {
 			fmt.Fprintf(&b, "… и ещё %d", len(fresh)-6)
 			break
 		}
-		fmt.Fprintf(&b, "%s (%s)", h.ip, h.proc)
+		if h.in {
+			fmt.Fprintf(&b, "%s (%s, входящий)", h.ip, h.proc)
+		} else {
+			fmt.Fprintf(&b, "%s (%s)", h.ip, h.proc)
+		}
 	}
 	msg := host + ": " + b.String()
 	if !at.IsZero() {
