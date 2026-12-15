@@ -257,6 +257,9 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "tasks" && m == "GET":
 		// 📅 вкладка «Шедулер»: инвентарь заданий планировщика без Microsoft
 		a.apiClientTasks(w, r, seg[1])
+	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "events" && seg[3] == "report" && m == "GET":
+		// 📄 интерактивный отчёт журнала клиента (eventsreport.go)
+		a.apiClientEventsReport(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "hosts" && seg[2] == "agent" && m == "POST":
 		a.apiHostAgent(w, r, seg[1])
 	case p == "check" && m == "POST":
@@ -489,6 +492,9 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiTraffic(w, r, seg)
 	case p == "geo" && m == "GET":
 		a.apiGeo(w, r)
+	case p == "reputation" && m == "GET":
+		// ⚠ репутация внешнего адреса: AlienVault OTX (rept.go)
+		a.apiReputation(w, r)
 	case p == "isp" && m == "GET":
 		a.apiISP(w, r)
 	case p == "isp/report" && m == "GET":

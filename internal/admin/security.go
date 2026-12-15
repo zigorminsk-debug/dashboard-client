@@ -283,6 +283,7 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 	}
 	first := st.Last == nil
 	st.Last = r
+	a.trafficJournalLocked(rec, r) // события трафика в журнал клиента (1.0.161)
 	raise := func(key, sev, t, msg string, oneShot bool) {
 		if !oneShot {
 			keep[key] = true

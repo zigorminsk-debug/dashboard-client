@@ -1,12 +1,16 @@
 package admin
 
 import (
+	"fmt"
 	"net/http"
 	"regexp"
 	"sort"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
 // ---------------------------------------------------------------- вкладка «Трафик»
@@ -175,4 +179,117 @@ func actTime(ag *AgentRec) time.Time {
 		return time.Time{}
 	}
 	return ag.Sec.Last.Activity.At
+}
+
+// ---------------------------------------------------------------- события трафика в журнал (1.0.161)
+//
+// Тайминги для связывания событий: каждая запись журнала несёт время
+// приёма (LogEvent.Time), а в тексте — время отчёта агента («отчёт
+// 15.01 13:49»), чтобы сопоставлять её с тревогами и инцидентами. Виды
+// записей: новые внешние адреса клиента (info, раз в 7 дней на адрес —
+// одним списком на отчёт, а не строкой на IP) и адреса с опасной
+// репутацией (warning, проверка AlienVault OTX в горутине). Аномалии и
+// угрозы уже пишутся в журнал при поднятии тревоги (alerts.go).
+
+// trExtIP — внешний адрес отчёта и процесс, с ним работающий.
+type trExtIP struct{ ip, proc string }
+
+// trSeen — dedup журнала: «агент\x1fадрес» → время последней записи.
+// Отдельный мьютекс: вызывается из-под a.mu, горутина репутации пишет
+// журнал, беря a.mu сама.
+var (
+	trSeenMu sync.Mutex
+	trSeen   = map[string]time.Time{}
+)
+
+// trafficJournalLocked: события трафика клиента по свежему отчёту
+// агента. Вызывается под a.mu из analyzeSecurityLocked; HTTP-проверка
+// репутации уходит в горутину (a.mu там берётся только на запись).
+func (a *App) trafficJournalLocked(rec *AgentRec, r *report.SecReport) {
+	if r == nil || r.Activity == nil || rec.ClientID == "" {
+		return
+	}
+	seen := map[string]bool{}
+	var ext []trExtIP
+	for _, p := range r.Activity.NetTop {
+		for _, raw := range p.RemoteAddrs {
+			m := trAddrRe.FindStringSubmatch(strings.TrimSpace(raw))
+			if m == nil {
+				continue
+			}
+			ip := strings.Trim(m[1], "[]")
+			if isPrivateHost(ip) || seen[ip] {
+				continue
+			}
+			seen[ip] = true
+			ext = append(ext, trExtIP{ip: ip, proc: p.Name})
+		}
+	}
+	if len(ext) == 0 {
+		return
+	}
+	agentID, clientID, host := rec.ID, rec.ClientID, rec.Hostname
+	at := r.Activity.At
+	now := time.Now()
+	var fresh []trExtIP
+	trSeenMu.Lock()
+	for _, h := range ext {
+		k := agentID + "\x1f" + h.ip
+		if t, ok := trSeen[k]; ok && now.Sub(t) < 7*24*time.Hour {
+			continue
+		}
+		trSeen[k] = now
+		fresh = append(fresh, h)
+	}
+	if len(trSeen) > 20000 { // подчистка: карта не растёт бесконечно
+		for k, t := range trSeen {
+			if now.Sub(t) > 8*24*time.Hour {
+				delete(trSeen, k)
+			}
+		}
+	}
+	trSeenMu.Unlock()
+	if len(fresh) == 0 {
+		return
+	}
+	// одна запись на отчёт со свежими адресами — не спамим строками
+	var b strings.Builder
+	for i, h := range fresh {
+		if i > 0 {
+			b.WriteString(", ")
+		}
+		if i == 6 {
+			fmt.Fprintf(&b, "… и ещё %d", len(fresh)-6)
+			break
+		}
+		fmt.Fprintf(&b, "%s (%s)", h.ip, h.proc)
+	}
+	msg := host + ": " + b.String()
+	if !at.IsZero() {
+		msg += " · отчёт " + at.Format("02.01 15:04")
+	}
+	a.logLocked("info", clientID, "Трафик: новые внешние адреса", msg)
+	go a.reptJournal(clientID, host, fresh, at)
+}
+
+// reptJournal: адреса из свежей порции с опасной репутацией — запись
+// warning в журнал клиента. Горутина: HTTP до 6с на адрес; a.mu берётся
+// только вокруг самой записи.
+func (a *App) reptJournal(clientID, host string, ips []trExtIP, at time.Time) {
+	for _, h := range ips {
+		e := a.reputation(h.ip)
+		if e.Unknown || !e.Bad {
+			continue
+		}
+		msg := fmt.Sprintf("%s ← %s (%s): упоминается в %d угрозах AlienVault OTX", host, h.ip, h.proc, e.Count)
+		if len(e.Names) > 0 {
+			msg += " — " + strings.Join(e.Names, "; ")
+		}
+		if !at.IsZero() {
+			msg += " · отчёт " + at.Format("02.01 15:04")
+		}
+		a.mu.Lock()
+		a.logLocked("warning", clientID, "Трафик: внешний адрес известен как атакующий", msg)
+		a.mu.Unlock()
+	}
 }
