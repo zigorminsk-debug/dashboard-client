@@ -890,8 +890,9 @@ function trRender() {
   if (!trState) return;
   const boxes = $$('.tr-box').filter(b => b.offsetParent !== null);
   if (!boxes.length) return;
-  const html = trafficHTML(trState.v, trState.c, trCompact());
-  boxes.forEach(b => setHTML(b, html));
+  // каждое окно рисует своё: в модалке — компактная схема одного хоста,
+  // на вкладке — чекбоксы «что мониторить» и схемы отмеченных (1.0.160)
+  boxes.forEach(b => setHTML(b, trafficHTML(trState.v, trState.c, !!b.closest('#modal'))));
   bindTraffic(trState.c, trState.v);
   trRenderActions(trState.cid, trState.aid);
   trGeoFill(trState.v); // страны внешних адресов — дозаполняются и перерисовывают схему
@@ -931,12 +932,87 @@ function trGeoFill(v) {
       .finally(() => { trGeoPending.delete(ip); trRender(); });
   });
 }
+// nfmt — Мбит/с с двумя значащими цифрами: до 10 — «7.51», до 100 — «23.6»,
+// дальше — целое. Общий для схемы и списка «что мониторить».
+const nfmt = x => x >= 10 ? (x >= 100 ? Math.round(x) : x.toFixed(1)) : x.toFixed(2);
+// Чекбоксы «что мониторить» (1.0.160): серверы — всегда в списке (по
+// умолчанию включены, пока есть данные), компьютеры — только при заражении
+// или высоком трафике. Выбор запоминается на клиенте в localStorage.
+const trMonKey = cid => 'nm-trmon:' + cid;
+function trMonSaved(cid) {
+  try { const s = localStorage.getItem(trMonKey(cid)); return s ? JSON.parse(s) : null; } catch (e) { return null; }
+}
+function trIsPC(h) {
+  const a = (S.st?.agents || []).find(x => x.id === h.agentId);
+  return !!(a && a.pc);
+}
+// trHostFlags: заражение (активная тревога об угрозе), высокий трафик
+// (аномалия сети либо исходящий поток вдвое выше семидневной нормы),
+// прочие аномалии — бейджи в списке и основание показать компьютер.
+function trHostFlags(h) {
+  const al = (S.st?.alerts || []).filter(a => a.active && a.agentId === h.agentId);
+  const threat = al.some(a => (a.key || '').includes('threat:'));
+  const net = al.some(a => (a.key || '').includes('anomaly:net'));
+  const anom = !net && al.some(a => (a.key || '').includes('anomaly:'));
+  const hist = h.hist || [];
+  const avg = hist.length ? hist.reduce((s, x) => s + x.v, 0) / hist.length : 0;
+  const high = net || (avg > 0 && (h.outMbps || 0) >= Math.max(1, avg * 2));
+  return { threat, high, anom };
+}
+function trMonOn(cid, h) {
+  const saved = trMonSaved(cid);
+  if (saved) return saved.includes(h.agentId);
+  const f = trHostFlags(h);
+  if (f.threat || f.high || f.anom) return true; // беда — показываем всегда
+  if (trIsPC(h)) return false;
+  return !!h.at && !String(h.at).startsWith('0001'); // сервер с данными — включён
+}
+function trPickerHTML(c, all) {
+  const items = all.map(h => ({ h, f: trHostFlags(h) }))
+    .filter(x => !trIsPC(x.h) || x.f.threat || x.f.high || x.f.anom)
+    .sort((x, y) => {
+      const fx = x.f.threat ? 2 : (x.f.high || x.f.anom) ? 1 : 0;
+      const fy = y.f.threat ? 2 : (y.f.high || y.f.anom) ? 1 : 0;
+      if (fx !== fy) return fy - fx;
+      if (!!x.h.online !== !!y.h.online) return x.h.online ? -1 : 1;
+      return String(x.h.hostname || '').localeCompare(String(y.h.hostname || ''));
+    });
+  if (items.length < 2) return ''; // выбирать не из чего — список не показываем
+  const rows = items.map(({ h, f }) => {
+    const fresh = h.at && !String(h.at).startsWith('0001');
+    return `<label class="tr-mon"><input type="checkbox" data-tr-mon="${esc(h.agentId)}" ${trMonOn(c.id, h) ? 'checked' : ''}>
+      <span class="tr-mon-n">${esc(h.hostname || h.agentId)}</span>
+      ${h.online ? '' : '<span class="badge">не на связи</span>'}
+      ${f.threat ? '<span class="badge err" title="Активная тревога об угрозе">🔴 заражение</span>' : ''}
+      ${f.high ? '<span class="badge warn" title="Аномальный исходящий трафик">⚡ высокий трафик</span>' : ''}
+      ${f.anom ? '<span class="badge warn" title="Активная аномалия">⚡ аномалия</span>' : ''}
+      <span class="small muted">${fresh ? nfmt(h.outMbps || 0) + ' Мбит/с' : 'нет данных'}</span></label>`;
+  }).join('');
+  return `<div class="card"><div class="row" style="align-items:center;gap:8px"><h2 style="margin:0">Что мониторить</h2><span class="small muted">отметьте компьютеры — их схемы трафика будут ниже</span></div>
+    <div class="tr-mon-list">${rows}</div>
+    <div class="small muted">Серверы включены по умолчанию. Компьютеры появляются в списке при заражении или высоком трафике.</div></div>`;
+}
 function trafficHTML(v, c, compact, dash) {
+  // Все агенты клиента (1.0.160): на вкладке «Трафик» — чекбоксы и схемы
+  // отмеченных; модальное окно расследования и плитка «Обзора» (compact /
+  // dash) показывают один хост, как раньше.
+  const all = (v && v.hosts) || [];
+  if (!compact && !dash && all.length > 1) {
+    const picker = trPickerHTML(c, all);
+    const shown = all.filter(h => trMonOn(c.id, h));
+    const schemes = shown.length
+      ? shown.map(h => trSchemeHTML(h, c, false, false, h.hostname)).join('')
+      : `<div class="card"><div class="muted">Ни один компьютер не отмечен — поставьте галочку выше.</div></div>`;
+    return picker + schemes;
+  }
+  return trSchemeHTML(v, c, compact, dash);
+}
+function trSchemeHTML(v, c, compact, dash, hname) {
   const ref = 'traffic:' + c.id;
-  const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
-  const head = compact ? '' : `<h2>Трафик: ${esc(c.name)}</h2>`;
+  const head = compact ? '' : `<h2>Трафик: ${esc(c.name)}${hname ? ' · ' + esc(hname) : ''}</h2>`;
   const wrap = sub => `<div class="card">${head}${sub}</div>`;
   if (!v || !v.agentId) return wrap(`<div class="muted">Нет данных о трафике: сведения о процессах и соединениях присылает агент 1.0.33+ (первые данные через 5–10 минут после установки).</div>`);
+  if ((!v.at || String(v.at).startsWith('0001')) && !(v.procs || []).length) return wrap(`<div class="muted">Нет свежего отчёта о поведении с этого компьютера: отчёт о процессах и соединениях присылает агент 1.0.33+ (первые данные через 5–10 минут после установки).</div>`);
   const procs = v.procs || [];
   // узлы схемы: адрес → суммарные соединения, процессы, метки
   const byIP = {};
@@ -955,7 +1031,6 @@ function trafficHTML(v, c, compact, dash) {
   const selIP = views.client.trSel || '';
   const sel = nodes.find(n => n.ip === selIP) || null;
   const col = n => n.danger ? '#e5484d' : n.peer ? '#2fa84f' : n.ext ? '#2f8fff' : '#8a93a3';
-  const nfmt = x => x >= 10 ? (x >= 100 ? Math.round(x) : x.toFixed(1)) : x.toFixed(2);
   const avg = (v.hist || []).length ? (v.hist.reduce((s, h) => s + h.v, 0) / v.hist.length) : 0;
   const meta = `<div class="small muted" style="margin-top:6px">${v.at && !String(v.at).startsWith('0001') ? fmtTime(v.at) : 'нет свежего отчёта'}${v.fresh ? '' : ' — <b style="color:var(--warn)">данные старые</b>'} · наружу <b>${nfmt(v.outMbps || 0)} Мбит/с</b>${avg ? `, обычно ~${nfmt(avg)} Мбит/с (7 дней)` : ''} · внешних адресов: ${nodes.filter(n => n.ext).length} · локальных: ${nodes.filter(n => !n.ext).length}</div>`;
   // схема SVG: источник слева, локальные узлы и пиры — в середине, внешние — справа
@@ -1028,6 +1103,14 @@ function trafficHTML(v, c, compact, dash) {
 }
 function bindTraffic(c, v) {
   if (!v || !v.agentId) return;
+  // чекбоксы «что мониторить»: запоминаем включённые и перерисовываем
+  $$('.tr-box [data-tr-mon]').forEach(b => b.onchange = () => {
+    const on = $$('.tr-box [data-tr-mon]').filter(x => x.checked).map(x => x.dataset.trMon);
+    try { localStorage.setItem(trMonKey(trState.cid), JSON.stringify(on)); } catch (e) {}
+    trRender();
+    const nb = document.querySelector('.tr-box [data-tr-mon="' + CSS.escape(b.dataset.trMon) + '"]');
+    if (nb) nb.focus(); // фокус на той же галочке — можно двигаться к следующей
+  });
   $$('.tr-box [data-tr-node]').forEach(g => g.onclick = () => { views.client.trSel = views.client.trSel === g.dataset.trNode ? '' : g.dataset.trNode; trRender(); });
   $$('.tr-box [data-tr-clear]').forEach(b => b.onclick = () => { views.client.trSel = ''; trRender(); });
   $$('.tr-box [data-tr-reload]').forEach(b => b.onclick = () => views.client.loadTraffic(c));
@@ -1196,7 +1279,7 @@ views.client = {
     } else if (this.tab === 'map') {
       html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name, ($('#cl-live')?.clientWidth || 600) - 34)}</div>`;
     } else if (this.tab === 'traffic') {
-      html += `<div class="tr-box">${trState && trState.cid === c.id ? trafficHTML(trState.v, c, trCompact()) : '<div class="card muted">Загрузка…</div>'}</div>`;
+      html += `<div class="tr-box">${trState && trState.cid === c.id ? trafficHTML(trState.v, c, false) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'incidents') {
       html += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Инциденты</h2><a class="btn sm" href="#/incidents">Весь журнал →</a></div><div style="margin-top:10px">${(incidents || []).map(i => incidentRow(i, false)).join('') || '<div class="muted">Инцидентов не было</div>'}</div></div>`;
     } else if (this.tab === 'works') {
@@ -1386,54 +1469,88 @@ function lanInstFree(v) {
   (v.installs || []).forEach(i => { if (!inst[i.target]) inst[i.target] = i; });
   return (v.devices || []).filter(d => { const ins = inst[d.ip]; return d.ip && !agIP.has(d.ip) && !d.hw && !d.snmp && (!ins || ins.stage === 'error'); });
 }
+// schedWhy: причина пустого инвентаря планировщика приходит с сервера
+// (reason, когда known=false) — называем её, а не общее «ждите пять минут».
+// Общая для вкладки «Шедулер» и карточки хоста (1.0.160).
+function schedWhy(v) {
+  const ver = (v && v.agentVersions || []).join(', ');
+  const WHY = {
+    'sec-off': 'Безопасность этого клиента выключена — сервер данные агента не принимает, инвентарь не собирается. Включите безопасность в настройках клиента.',
+    'threat-off': 'Анализ угроз выключен в настройках — именно он собирает инвентарь заданий планировщика. Включите его, и вкладка начнёт наполняться.',
+    'no-agents': 'У клиента нет агентов — без них задания планировщика не собираются. Установите агента на вкладке «Агент мониторинга».',
+    'old-agent': `Агент устарел${ver ? ' (' + esc(ver) + ')' : ''} — инвентарь заданий появился в версии 1.0.132. Обновите агента («⬆ Обновить агент» на странице компьютера); новые версии обновляются сами в течение получаса.`,
+    'no-sec': `Агент на связи${ver ? ' (' + esc(ver) + ')' : ''}, но данные безопасности не приходят: обновите агента до последней версии и убедитесь, что сбор включён.`,
+    'no-inventory': 'Данные безопасности есть, но инвентарь заданий не приходит: анализ угроз выключен на агенте, версия старше 1.0.132 либо на системе нет команды Get-ScheduledTask (Windows до 8/2012). Подробности — журнал агента (agent.log).',
+  };
+  return (v && WHY[v.reason]) || 'Инвентарь ещё не собран: агент присылает задания планировщика раз в 5 минут.';
+}
+const SCHED_ST = { ready: ['готово', 'ok'], queued: ['в очереди', 'info'], running: ['выполняется', 'info'], disabled: ['отключено', 'err'] };
+const schedStB = s => {
+  const x = SCHED_ST[String(s || '').toLowerCase()];
+  return x ? `<span class="badge ${x[1]}">${x[0]}</span>` : (s ? `<span class="badge">${esc(s)}</span>` : '<span class="muted">—</span>');
+};
+const schedResB = r => {
+  if (r === undefined || r === null || r === '') return '<span class="muted">—</span>';
+  if (String(r) === '0') return '<span class="badge ok">✓ 0</span>';
+  return `<span class="badge err" title="LastTaskResult">${esc(String(r))}</span>`;
+};
+const schedTm = x => (x && !String(x).startsWith('0001')) ? fmtTime(x) : '<span class="muted">—</span>';
 // schedHTML: вкладка «Шедулер» — инвентарь заданий планировщика клиента
 // (все, кроме служебных Microsoft — их сервер отфильтровывает). Снимок
 // собирается агентом раз в 5 минут.
 function schedHTML(v) {
   const tasks = (v && v.tasks) || [];
   if (!tasks.length) {
-    // причина пустого инвентаря приходит с сервера (reason) — называем её,
-    // а не общее «ждите пять минут»
-    const ver = (v && v.agentVersions || []).join(', ');
-    const WHY = {
-      'sec-off': 'Безопасность этого клиента выключена — сервер данные агента не принимает, инвентарь не собирается. Включите безопасность в настройках клиента.',
-      'threat-off': 'Анализ угроз выключен в настройках — именно он собирает инвентарь заданий планировщика. Включите его, и вкладка начнёт наполняться.',
-      'no-agents': 'У клиента нет агентов — без них задания планировщика не собираются. Установите агента на вкладке «Агент мониторинга».',
-      'old-agent': `Агент устарел${ver ? ' (' + esc(ver) + ')' : ''} — инвентарь заданий появился в версии 1.0.132. Обновите агента («⬆ Обновить агент» на странице компьютера); новые версии обновляются сами в течение получаса.`,
-      'no-sec': `Агент на связи${ver ? ' (' + esc(ver) + ')' : ''}, но данные безопасности не приходят: обновите агента до последней версии и убедитесь, что сбор включён.`,
-      'no-inventory': 'Данные безопасности есть, но инвентарь заданий не приходит: анализ угроз выключен на агенте, версия старше 1.0.132 либо на системе нет команды Get-ScheduledTask (Windows до 8/2012). Подробности — журнал агента (agent.log).',
-    };
     const msg = v && v.known
       ? 'Заданий планировщика нет (или все — служебные Microsoft).'
-      : (v && WHY[v.reason]) || 'Инвентарь ещё не собран: агент присылает задания планировщика раз в 5 минут.';
+      : schedWhy(v);
     return `<div class="card"><h2>Шедулер — задания планировщика</h2><div class="muted">${msg}</div></div>`;
   }
-  const ST = { ready: ['готово', 'ok'], queued: ['в очереди', 'info'], running: ['выполняется', 'info'], disabled: ['отключено', 'err'] };
-  const stB = s => {
-    const x = ST[String(s || '').toLowerCase()];
-    return x ? `<span class="badge ${x[1]}">${x[0]}</span>` : (s ? `<span class="badge">${esc(s)}</span>` : '<span class="muted">—</span>');
-  };
-  const resB = r => {
-    if (r === undefined || r === null || r === '') return '<span class="muted">—</span>';
-    if (String(r) === '0') return '<span class="badge ok">✓ 0</span>';
-    return `<span class="badge err" title="LastTaskResult">${esc(String(r))}</span>`;
-  };
-  const tm = x => (x && !String(x).startsWith('0001')) ? fmtTime(x) : '<span class="muted">—</span>';
   const hosts = [...new Set(tasks.map(t => t.host).filter(Boolean))];
   const multi = hosts.length > 1;
   const rows = tasks.map(t => `<tr>
     <td>${multi && t.host ? `<div class="small muted">${esc(t.host)}</div>` : ''}<span class="mono small">${esc(t.path || '')}</span></td>
     <td class="small"><span class="mono">${esc(t.exec || '')}</span>${t.args ? `<div class="mono muted small">${esc(t.args)}</div>` : ''}${t.dir ? `<div class="muted small">${esc(t.dir)}</div>` : ''}</td>
     <td class="small">${esc(t.user || '—')}${t.run ? `<div class="muted small">${esc(t.run)}</div>` : ''}</td>
-    <td>${stB(t.state)}</td>
-    <td class="small">${tm(t.last)}</td>
-    <td class="small">${tm(t.next)}</td>
-    <td>${resB(t.result)}</td>
+    <td>${schedStB(t.state)}</td>
+    <td class="small">${schedTm(t.last)}</td>
+    <td class="small">${schedTm(t.next)}</td>
+    <td>${schedResB(t.result)}</td>
     <td class="small muted">${esc(t.src || 'windows')}</td>
   </tr>`).join('');
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Шедулер — задания планировщика</h2><span class="muted small">снимок ${fmtTime(v.at)}</span></div>
     <div class="small muted" style="margin:6px 0 10px">Все задания планировщика клиента, кроме служебных Microsoft — состояние, кто запускает и результат последнего запуска.</div>
     <div class="tw"><table><tr><th>Задание</th><th>Действие</th><th>Кто</th><th>Состояние</th><th>Последний запуск</th><th>Следующий</th><th>Результат</th><th>Источник</th></tr>${rows}</table></div></div>`;
+}
+// Шедулер в карточке хоста (1.0.160): задания планировщика ИМЕННО этого
+// компьютера — та же инвентарь, что на вкладке, но по одному хосту. Общие
+// данные clients/<id>/tasks берём из кэша вкладки, если он есть.
+async function hiSchedLoad(h, c, ag) {
+  const box = $('#hi-sched'); if (!box) return;
+  let v = views.client.schedData && views.client.schedData.cid === c.id ? views.client.schedData.v : null;
+  if (!v) {
+    try { v = await api('GET', 'clients/' + c.id + '/tasks'); views.client.schedData = { cid: c.id, v }; }
+    catch (e) { box.innerHTML = `<h3>Шедулер</h3><div class="small" style="color:var(--err)">${esc(e.message)}</div>`; return; }
+  }
+  if (!$('#hi-sched')) return; // окно закрыли, пока грузилось
+  const mine = (v.tasks || []).filter(t => t.agent === ag.id || t.host === ag.hostname || t.host === h.name);
+  if (!mine.length) {
+    const msg = v && v.known ? 'На этом компьютере заданий планировщика нет (или все — служебные Microsoft).' : schedWhy(v);
+    box.innerHTML = `<h3>Шедулер — задания планировщика</h3><div class="small muted">${msg}</div>`;
+    return;
+  }
+  box.innerHTML = `<h3>Шедулер — задания планировщика</h3>
+    <div class="small muted" style="margin:2px 0 8px">Задания этого компьютера: состояние, кто запускает и результат последнего запуска.</div>
+    <div class="tw"><table class="small"><tr><th>Задание</th><th>Действие</th><th>Кто</th><th>Состояние</th><th>Последний</th><th>Следующий</th><th>Результат</th></tr>
+    ${mine.map(t => `<tr>
+      <td class="mono small">${esc(t.path || '')}</td>
+      <td class="small"><span class="mono">${esc(t.exec || '')}</span>${t.args ? `<div class="mono muted small">${esc(t.args)}</div>` : ''}${t.dir ? `<div class="muted small">${esc(t.dir)}</div>` : ''}</td>
+      <td class="small">${esc(t.user || '—')}${t.run ? `<div class="muted small">${esc(t.run)}</div>` : ''}</td>
+      <td>${schedStB(t.state)}</td>
+      <td class="small">${schedTm(t.last)}</td>
+      <td class="small">${schedTm(t.next)}</td>
+      <td>${schedResB(t.result)}</td></tr>`).join('')}
+    </table></div>`;
 }
 
 function lanHTML(v, c) {
@@ -1657,6 +1774,7 @@ function hostInfo(h) {
   ${h.notes ? `<h3>Заметки</h3><div class="pre">${esc(h.notes)}</div>` : ''}
   ${h.status.lastError ? `<h3>Последняя ошибка</h3><div class="pre" style="color:var(--err)">${esc(h.status.lastError)}</div>${agentFixBtn(h.status)}${agentAltBtn(h.status, h.id)}` : ''}
   ${hostAgentHTML(h)}
+  ${hostAgent(h) ? '<div id="hi-sched"><h3>Шедулер</h3><div class="small muted">Загрузка заданий планировщика…</div></div>' : ''}
   ${zabbixHTML(h)}
   ${hwHTML(h)}
   ${devHTML(h)}
@@ -1676,6 +1794,7 @@ function hostInfo(h) {
   hostHistory(h, 7);
   if ($('#hi-router')) routerPanel(h);
   if ($('#hi-agent')) hostAgentDetails(h, $('#hi-agent').dataset.agent);
+  if (hcl && $('#hi-sched')) { const ha = hostAgent(h); if (ha) hiSchedLoad(h, hcl, ha); }
 }
 
 // The agent installed on this host (agentSummary.hostId — the same computer,

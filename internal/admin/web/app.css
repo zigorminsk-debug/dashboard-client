@@ -408,6 +408,14 @@ td.acts { white-space: nowrap; }
 .tr-opts { display: flex; flex-direction: column; gap: 8px; margin-top: 12px; }
 .tr-opts label.chk, .tr-list label.chk { align-items: flex-start; }
 .tr-opts label.chk input, .tr-list label.chk input { width: auto; margin-top: 3px; flex: none; }
+/* чекбоксы «что мониторить» на вкладке «Трафик» (1.0.160) */
+.tr-mon-list { display: flex; flex-wrap: wrap; gap: 6px 16px; margin: 8px 0 4px; }
+.tr-mon { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
+.tr-mon input { width: auto; margin: 0; flex: none; }
+.tr-mon-n { font-weight: 600; }
+@media print {
+  .tr-mon-list { display: none; }
+}
 
 /* dashboard card: router + problems, the rest folded into dots */
 .hsum { display: flex; align-items: center; gap: 8px; padding: 6px 0 0; margin-top: 2px; border-top: 1px dashed var(--line); font-size: 12px; color: var(--muted); flex-wrap: wrap; }

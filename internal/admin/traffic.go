@@ -53,12 +53,19 @@ type trOut struct {
 	RemoteIPs int        `json:"remoteIps"`
 	Procs     []trProc   `json:"procs"`
 	Hist      []trHistPt `json:"hist"`
+	// Hosts: все агенты клиента (1.0.160) — вкладка «Трафик» показывает их
+	// по чекбоксам «что мониторить»; верхний уровень ответа — самый свежий
+	// отчёт, как и раньше (модальное окно расследования и плитка «Обзора»).
+	Hosts []trOut `json:"hosts,omitempty"`
 }
 
 // trAddrRe: «ip:port», «[ipv6]:port», опционально « ×n» (сколько соединений).
 var trAddrRe = regexp.MustCompile(`^(.+):(\d+)(?: ×(\d+))?$`)
 
 // apiTraffic: GET traffic/<clientID> — данные для вкладки «Трафик».
+// Верхний уровень ответа — схема самого свежего отчёта (модальное окно
+// расследования и плитка «Обзора» работают как раньше); Hosts — схемы всех
+// агентов клиента, по ним вкладка рисует чекбоксы «что мониторить».
 func (a *App) apiTraffic(w http.ResponseWriter, r *http.Request, seg []string) {
 	if r.Method != http.MethodGet || len(seg) != 2 {
 		writeErr(w, 404, "нет")
@@ -68,12 +75,15 @@ func (a *App) apiTraffic(w http.ResponseWriter, r *http.Request, seg []string) {
 	out := trOut{Procs: []trProc{}, Hist: []trHistPt{}}
 	a.mu.RLock()
 	defer a.mu.RUnlock()
-	// агент клиента со свежайшим отчётом о поведении
+	// агенты клиента: rec — со свежайшим отчётом о поведении (верхний
+	// уровень), all — все (сортировка по имени хоста, порядок стабильный)
+	var all []*AgentRec
 	var rec *AgentRec
 	for _, ag := range a.agents {
 		if ag.ClientID != clientID {
 			continue
 		}
+		all = append(all, ag)
 		if rec == nil {
 			rec = ag
 			continue
@@ -87,9 +97,34 @@ func (a *App) apiTraffic(w http.ResponseWriter, r *http.Request, seg []string) {
 		writeJSON(w, out)
 		return
 	}
-	out.AgentID, out.Hostname = rec.ID, rec.Hostname
-	out.Online = time.Since(rec.LastSeen) < agentStale(a.data.Settings)
-	// адреса всех агентов — чтобы узнать пиров NetMonitor (бэкап server↔server)
+	sort.Slice(all, func(i, j int) bool {
+		if all[i].Hostname != all[j].Hostname {
+			return all[i].Hostname < all[j].Hostname
+		}
+		return all[i].ID < all[j].ID
+	})
+	out = a.trOutLocked(rec)
+	hosts := make([]trOut, 0, len(all))
+	for _, ag := range all {
+		hosts = append(hosts, a.trOutLocked(ag))
+	}
+	out.Hosts = hosts
+	writeJSON(w, out)
+}
+
+// trOutLocked: схема движения одного агента по последнему отчёту о
+// поведении (Sec.Last.Activity) — процессы, адреса, пиров NetMonitor,
+// история исходящего трафика за 7 дней. Агент без данных (старше 1.0.33
+// либо отчёт ещё не приходил) — пустая схема с одной только идентичностью
+// и состоянием онлайн.
+func (a *App) trOutLocked(rec *AgentRec) trOut {
+	out := trOut{AgentID: rec.ID, Hostname: rec.Hostname,
+		Online: time.Since(rec.LastSeen) < agentStale(a.data.Settings),
+		Procs:  []trProc{}, Hist: []trHistPt{}}
+	if rec.Sec == nil || rec.Sec.Last == nil || rec.Sec.Last.Activity == nil {
+		return out
+	}
+	// адреса всех агентов, кроме этого, — чтобы узнать пиров NetMonitor
 	peers := map[string]string{}
 	for _, o := range a.agents {
 		if o.ID == rec.ID {
@@ -100,10 +135,6 @@ func (a *App) apiTraffic(w http.ResponseWriter, r *http.Request, seg []string) {
 				peers[ip] = o.Hostname
 			}
 		}
-	}
-	if rec.Sec == nil || rec.Sec.Last == nil || rec.Sec.Last.Activity == nil {
-		writeJSON(w, out) // агент старше 1.0.33 — данных о поведении нет
-		return
 	}
 	act := rec.Sec.Last.Activity
 	out.At, out.Fresh = act.At, time.Since(act.At) < 20*time.Minute
@@ -135,7 +166,7 @@ func (a *App) apiTraffic(w http.ResponseWriter, r *http.Request, seg []string) {
 		out.Hist = append(out.Hist, trHistPt{T: h.T, V: h.Avg})
 	}
 	sort.SliceStable(out.Procs, func(i, j int) bool { return out.Procs[i].Conns > out.Procs[j].Conns })
-	writeJSON(w, out)
+	return out
 }
 
 // actTime: время отчёта о поведении агента (нулевое, если данных нет).

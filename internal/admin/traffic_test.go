@@ -74,6 +74,59 @@ func TestTrafficEndpoint(t *testing.T) {
 	}
 }
 
+// TestTrafficHosts — вкладка «Трафик» с чекбоксами (1.0.160): верхний
+// уровень ответа — самый свежий отчёт (модальное окно и плитка работают как
+// раньше), Hosts — все агенты клиента в стабильном порядке по имени хоста,
+// включая агента без отчёта о поведении (пустая схема с идентичностью).
+func TestTrafficHosts(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now().UTC()
+	a.mu.Lock()
+	// свежий отчёт — у ag1, он и остаётся на верхнем уровне ответа
+	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "SRV-1", ClientID: "c1", LastSeen: now,
+		Sec: &SecState{Last: &report.SecReport{Activity: &report.Activity{
+			At: now, Interval: 300, NetOK: true, OutMbps: 5}}}}
+	a.agents["ag2"] = &AgentRec{ID: "ag2", Hostname: "AAA-PC", ClientID: "c1", LastSeen: now,
+		Sec: &SecState{Last: &report.SecReport{Activity: &report.Activity{
+			At: now.Add(-time.Minute), Interval: 300, NetOK: true, OutMbps: 1}}}}
+	// агент без данных о поведении — в Hosts пустой схемой
+	a.agents["ag3"] = &AgentRec{ID: "ag3", Hostname: "ZSRV-2", ClientID: "c1", LastSeen: now}
+	a.mu.Unlock()
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/traffic/c1", nil)
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiRouter(w, r)
+	if w.Code != 200 {
+		t.Fatalf("traffic: %d %s", w.Code, w.Body.String())
+	}
+	var out trOut
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.AgentID != "ag1" {
+		t.Fatalf("верхний уровень — не свежайший отчёт: %s", out.AgentID)
+	}
+	if len(out.Hosts) != 3 {
+		t.Fatalf("hosts: %d", len(out.Hosts))
+	}
+	if out.Hosts[0].Hostname != "AAA-PC" || out.Hosts[1].Hostname != "SRV-1" || out.Hosts[2].Hostname != "ZSRV-2" {
+		t.Fatalf("порядок hosts: %s / %s / %s", out.Hosts[0].Hostname, out.Hosts[1].Hostname, out.Hosts[2].Hostname)
+	}
+	if out.Hosts[2].AgentID != "ag3" || !out.Hosts[2].At.IsZero() || len(out.Hosts[2].Procs) != 0 {
+		t.Fatalf("агент без отчёта должен быть пустой схемой: %+v", out.Hosts[2])
+	}
+	// неизвестный клиент — пустой ответ без hosts
+	w2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest("GET", "/api/traffic/nope", nil)
+	r2.Header.Set("X-NetMonitor", "1")
+	a.apiRouter(w2, r2)
+	var empty trOut
+	if err := json.Unmarshal(w2.Body.Bytes(), &empty); err != nil || empty.AgentID != "" || len(empty.Hosts) != 0 {
+		t.Fatalf("неизвестный клиент: %d %s", w2.Code, w2.Body.String())
+	}
+}
+
 // TestSecFilterResolvesTrafficAlert — «✅ Это бэкапы»: фильтр по адресу
 // сохраняется, активная тревога гасится тихо, в инцидент писается
 // комментарий-аудит (расследование фиксируется).
