@@ -127,6 +127,75 @@ func TestTrafficHosts(t *testing.T) {
 	}
 }
 
+// TestTrafficJournal — события трафика в журнал клиента (1.0.161):
+// новые внешние адреса (info, одним списком на отчёт, с таймингом отчёта,
+// локальные адреса не пишутся, дедуп 7 дней) и адрес с опасной
+// репутацией (warning, проверка репутации — подменённый провайдер).
+func TestTrafficJournal(t *testing.T) {
+	a := newTestApp(t)
+	// dedup-состояние общее для процесса — сбрасываем
+	trSeenMu.Lock()
+	trSeen = map[string]time.Time{}
+	trSeenMu.Unlock()
+	oldFetch := reptFetchIP
+	reptFetchIP = func(ip string) (int, []string, error) { return 0, nil, nil } // «чисто», без сети
+	defer func() { reptFetchIP = oldFetch }()
+	now := time.Now().UTC()
+	// репутация адреса в кэше — «опасная»: горутина из trafficJournalLocked
+	// запишет warning, не трогая сеть
+	a.repMu.Lock()
+	a.repCache = map[string]repEntry{"203.0.113.9": {Count: 9, Names: []string{"Botnet"}, Bad: true, Until: time.Now().Add(time.Hour)}}
+	a.repMu.Unlock()
+	a.mu.Lock()
+	a.data.Clients = append(a.data.Clients, &Client{ID: "c1", Name: "Ромашка"})
+	rec := &AgentRec{ID: "agj", Hostname: "SRV-J", ClientID: "c1", LastSeen: now}
+	a.agents["agj"] = rec
+	a.mu.Unlock()
+	r := &report.SecReport{Activity: &report.Activity{At: now, NetTop: []report.ProcActivity{
+		{Name: "upd.exe", RemoteAddrs: []string{"203.0.113.9:443 ×5", "192.168.1.5:445", "203.0.113.9:80"}},
+	}}}
+	find := func(title string) (int, *LogEvent) {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		n := 0
+		var last *LogEvent
+		for i := range a.events {
+			if a.events[i].Title == title && a.events[i].ClientID == "c1" {
+				n++
+				e := a.events[i]
+				last = &e
+			}
+		}
+		return n, last
+	}
+	a.mu.Lock()
+	a.trafficJournalLocked(rec, r)
+	a.mu.Unlock()
+	time.Sleep(50 * time.Millisecond) // горутина репутации (провайдер подменён)
+	n, ev := find("Трафик: новые внешние адреса")
+	if n != 1 || ev == nil {
+		t.Fatalf("записей: %d, event: %+v", n, ev)
+	}
+	if !strings.Contains(ev.Message, "203.0.113.9 (upd.exe)") || strings.Contains(ev.Message, "192.168.1.5") {
+		t.Fatalf("список адресов (локальный не должен попасть): %q", ev.Message)
+	}
+	if !strings.Contains(ev.Message, "отчёт ") {
+		t.Fatalf("нет тайминга отчёта в сообщении: %q", ev.Message)
+	}
+	// дедуп: тот же адрес в течение недели второй раз не пишется
+	a.mu.Lock()
+	a.trafficJournalLocked(rec, r)
+	a.mu.Unlock()
+	if n2, _ := find("Трафик: новые внешние адреса"); n2 != 1 {
+		t.Fatalf("дедуп не сработал: записей %d", n2)
+	}
+	// адрес с опасной репутацией — запись warning из горутины (кэш «опасный»)
+	n3, ev2 := find("Трафик: внешний адрес известен как атакующий")
+	if n3 != 1 || ev2 == nil || ev2.Severity != "warning" || !strings.Contains(ev2.Message, "9 угрозах") || !strings.Contains(ev2.Message, "SRV-J ← 203.0.113.9") {
+		t.Fatalf("репутация: записей %d, event: %+v", n3, ev2)
+	}
+}
+
 // TestSecFilterResolvesTrafficAlert — «✅ Это бэкапы»: фильтр по адресу
 // сохраняется, активная тревога гасится тихо, в инцидент писается
 // комментарий-аудит (расследование фиксируется).

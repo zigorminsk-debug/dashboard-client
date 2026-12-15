@@ -595,7 +595,7 @@ function bindTrDash() {
   const sel = $('#tr-dash-cid');
   if (sel) sel.onchange = () => { trDashReset(sel.value); views.dash.refresh(); };
   if (!$('#tr-dash')) return;
-  if (trDash.v) trGeoFill(trDash.v); // страны внешних адресов — метки появятся при следующем рендере
+  if (trDash.v) { trGeoFill(trDash.v); trRepFill(trDash.v); } // страны и репутация — метки появятся при следующем рендере
   $$('#tr-dash [data-tr-node]').forEach(g => g.onclick = () => { views.client.trSel = views.client.trSel === g.dataset.trNode ? '' : g.dataset.trNode; views.dash.refresh(); });
   $$('#tr-dash [data-tr-clear]').forEach(b => b.onclick = () => { views.client.trSel = ''; views.dash.refresh(); });
   $$('#tr-dash [data-tr-reload]').forEach(b => b.onclick = () => { trDash.ts = 0; trDash.load = false; views.dash.refresh(); });
@@ -895,7 +895,9 @@ function trRender() {
   boxes.forEach(b => setHTML(b, trafficHTML(trState.v, trState.c, !!b.closest('#modal'))));
   bindTraffic(trState.c, trState.v);
   trRenderActions(trState.cid, trState.aid);
-  trGeoFill(trState.v); // страны внешних адресов — дозаполняются и перерисовывают схему
+  // страны и репутация внешних адресов всех схем — дозаполняются и
+  // перерисовывают (кэш общий, грузим по каждому хосту клиента)
+  trAllReports().forEach(x => { trGeoFill(x); trRepFill(x); });
 }
 
 function trAIText(v, only) {
@@ -932,6 +934,40 @@ function trGeoFill(v) {
       .finally(() => { trGeoPending.delete(ip); trRender(); });
   });
 }
+// Репутация внешних адресов (1.0.161): сервер спрашивает AlienVault OTX
+// (без ключа) и кэширует — насколько адрес известен как атакующий (сканы,
+// ботнеты, малварь-списки). {count, names, bad, unknown} либо undefined —
+// ещё не спрашивали; локальные адреса не запрашиваем.
+const trRep = {};
+const trRepPending = new Set();
+const repOf = ip => trRep[ip];
+// все схемы клиента — для стран и репутации (кэш общий на окно)
+function trAllReports() {
+  const v = trState && trState.v;
+  if (!v) return [];
+  return (v.hosts && v.hosts.length) ? v.hosts : [v];
+}
+function trRepFill(v) {
+  if (!v) return;
+  const ips = new Set();
+  (v.procs || []).forEach(p => (p.addrs || []).forEach(a => { if (a.ext && a.ip) ips.add(a.ip); }));
+  ips.forEach(ip => {
+    if (ip in trRep || trRepPending.has(ip)) return;
+    trRepPending.add(ip);
+    api('GET', 'reputation?ip=' + encodeURIComponent(ip))
+      .then(g => { trRep[ip] = { count: (g && g.count) || 0, names: (g && g.names) || [], bad: !!(g && g.bad), unknown: !!(g && g.unknown) }; })
+      .catch(() => { trRep[ip] = { count: 0, names: [], bad: false, unknown: true }; })
+      .finally(() => { trRepPending.delete(ip); trRender(); });
+  });
+}
+// строка репутации в карточке выбранного внешнего адреса
+function trRepLine(ip) {
+  const rp = repOf(ip);
+  if (!rp) return '<div class="small muted" style="margin-top:4px">Репутация: проверяется…</div>';
+  if (rp.unknown) return '<div class="small muted" style="margin-top:4px">Репутация: данные недоступны (AlienVault OTX не ответил)</div>';
+  if (rp.bad) return `<div class="small" style="margin-top:4px;color:var(--err)">⚠ Репутация: упоминается в ${rp.count} угрозах (AlienVault OTX)${rp.names && rp.names.length ? ' — ' + esc(rp.names.join('; ')) : ''}</div>`;
+  return `<div class="small muted" style="margin-top:4px">✓ Репутация чистая: нет упоминаний в угрозных списках (OTX)</div>`;
+}
 // nfmt — Мбит/с с двумя значащими цифрами: до 10 — «7.51», до 100 — «23.6»,
 // дальше — целое. Общий для схемы и списка «что мониторить».
 const nfmt = x => x >= 10 ? (x >= 100 ? Math.round(x) : x.toFixed(1)) : x.toFixed(2);
@@ -954,10 +990,14 @@ function trHostFlags(h) {
   const threat = al.some(a => (a.key || '').includes('threat:'));
   const net = al.some(a => (a.key || '').includes('anomaly:net'));
   const anom = !net && al.some(a => (a.key || '').includes('anomaly:'));
+  // тайминг аномалии — когда она началась: бейдж в списке «что мониторить»
+  // связывает хост с тревогой и журналом по времени
+  const an = al.filter(a => (a.key || '').includes('anomaly:') && a.since && !String(a.since).startsWith('0001'));
+  const since = an.length ? an.map(a => String(a.since)).sort()[0] : '';
   const hist = h.hist || [];
   const avg = hist.length ? hist.reduce((s, x) => s + x.v, 0) / hist.length : 0;
   const high = net || (avg > 0 && (h.outMbps || 0) >= Math.max(1, avg * 2));
-  return { threat, high, anom };
+  return { threat, high, anom, since };
 }
 function trMonOn(cid, h) {
   const saved = trMonSaved(cid);
@@ -984,8 +1024,8 @@ function trPickerHTML(c, all) {
       <span class="tr-mon-n">${esc(h.hostname || h.agentId)}</span>
       ${h.online ? '' : '<span class="badge">не на связи</span>'}
       ${f.threat ? '<span class="badge err" title="Активная тревога об угрозе">🔴 заражение</span>' : ''}
-      ${f.high ? '<span class="badge warn" title="Аномальный исходящий трафик">⚡ высокий трафик</span>' : ''}
-      ${f.anom ? '<span class="badge warn" title="Активная аномалия">⚡ аномалия</span>' : ''}
+      ${f.high ? `<span class="badge warn" title="Аномальный исходящий трафик${f.since ? ' — тревога с ' + esc(fmtTime(f.since)) : ''}">⚡ высокий трафик${f.since ? ' с ' + esc(fmtTime(f.since)) : ''}</span>` : ''}
+      ${f.anom ? `<span class="badge warn" title="Активная аномалия${f.since ? ' — с ' + esc(fmtTime(f.since)) : ''}">⚡ аномалия${f.since ? ' с ' + esc(fmtTime(f.since)) : ''}</span>` : ''}
       <span class="small muted">${fresh ? nfmt(h.outMbps || 0) + ' Мбит/с' : 'нет данных'}</span></label>`;
   }).join('');
   return `<div class="card"><div class="row" style="align-items:center;gap:8px"><h2 style="margin:0">Что мониторить</h2><span class="small muted">отметьте компьютеры — их схемы трафика будут ниже</span></div>
@@ -1030,7 +1070,7 @@ function trSchemeHTML(v, c, compact, dash, hname) {
   nodes = nodes.slice(0, 16);
   const selIP = views.client.trSel || '';
   const sel = nodes.find(n => n.ip === selIP) || null;
-  const col = n => n.danger ? '#e5484d' : n.peer ? '#2fa84f' : n.ext ? '#2f8fff' : '#8a93a3';
+  const col = n => (n.danger || (repOf(n.ip) && repOf(n.ip).bad)) ? '#e5484d' : n.peer ? '#2fa84f' : n.ext ? '#2f8fff' : '#8a93a3';
   const avg = (v.hist || []).length ? (v.hist.reduce((s, h) => s + h.v, 0) / v.hist.length) : 0;
   const meta = `<div class="small muted" style="margin-top:6px">${v.at && !String(v.at).startsWith('0001') ? fmtTime(v.at) : 'нет свежего отчёта'}${v.fresh ? '' : ' — <b style="color:var(--warn)">данные старые</b>'} · наружу <b>${nfmt(v.outMbps || 0)} Мбит/с</b>${avg ? `, обычно ~${nfmt(avg)} Мбит/с (7 дней)` : ''} · внешних адресов: ${nodes.filter(n => n.ext).length} · локальных: ${nodes.filter(n => !n.ext).length}</div>`;
   // схема SVG: источник слева, локальные узлы и пиры — в середине, внешние — справа
@@ -1052,7 +1092,8 @@ function trSchemeHTML(v, c, compact, dash, hname) {
     };
     const lbl = n => {
       const g = n.ext ? geoOf(n.ip) : '';
-      let t = n.ip + (g ? ' · ' + g : '') + (n.peer ? ' ⇄ ' + n.peer : '') + ' ×' + n.hits;
+      const rp = repOf(n.ip);
+      let t = n.ip + (g ? ' · ' + g : '') + (n.peer ? ' ⇄ ' + n.peer : '') + (rp && rp.bad ? ' ⚠' : '') + ' ×' + n.hits;
       if (t.length > 34) t = t.slice(0, 33) + '…';
       return t;
     };
@@ -1064,8 +1105,12 @@ function trSchemeHTML(v, c, compact, dash, hname) {
         const t = lbl(n);
         const w = Math.min(250, Math.round(t.length * 6.9) + 14);
         const px = Math.max(4, Math.min(n.x + 8, W - w - 2)); // не вылезать за край схемы
+        const rp = n.ext ? repOf(n.ip) : null;
+        const repT = !rp ? '' : rp.unknown ? ' · репутация неизвестна'
+          : rp.bad ? ' · ⚠ известен как атакующий: упоминается в ' + rp.count + ' угрозах AlienVault OTX'
+          : ' · репутация чистая (OTX)';
         return `<g class="tr-node" data-tr-node="${esc(n.ip)}" style="cursor:pointer">
-        <title>${esc(n.ip + (n.peer ? ' — пир NetMonitor ' + n.peer : n.ext ? ' — внешний адрес' : ' — локальная сеть') + ': ' + n.hits + ' соед.; ' + n.procs.join(', '))}</title>
+        <title>${esc(n.ip + (n.peer ? ' — пир NetMonitor ' + n.peer : n.ext ? ' — внешний адрес' : ' — локальная сеть') + ': ' + n.hits + ' соед.; ' + n.procs.join(', ') + repT)}</title>
         <circle cx="${n.x}" cy="${n.y}" r="6" fill="${col(n)}" stroke="${sel && sel.ip === n.ip ? '#111' : '#fff'}" stroke-width="${sel && sel.ip === n.ip ? 2.5 : 1.5}"/>
         <rect x="${px}" y="${n.y - 8}" width="${w}" height="16" rx="4" fill="#0b0f14" fill-opacity=".85"/>
         <text x="${px + 6}" y="${n.y + 4}" font-size="12" fill="#e6edf3">${esc(t)}</text>
@@ -1073,9 +1118,10 @@ function trSchemeHTML(v, c, compact, dash, hname) {
       }).join('')}
     </svg>`;
   }
-  const legend = nodes.length ? `<div class="small muted" style="margin-top:2px">🟢 пир NetMonitor (сервер↔сервер — обычно бэкап) · ⚪ локальная сеть · 🔵 внешний адрес · 🔴 процесс из пользовательской папки · толщина линии — число соединений${rest ? ` · и ещё ${rest} адресов (в таблице)` : ''}</div>` : '';
+  const legend = nodes.length ? `<div class="small muted" style="margin-top:2px">🟢 пир NetMonitor (сервер↔сервер — обычно бэкап) · ⚪ локальная сеть · 🔵 внешний адрес · 🔴 процесс из пользовательской папки · ⚠ адрес известен как атакующий (AlienVault OTX) · толщина линии — число соединений${rest ? ` · и ещё ${rest} адресов (в таблице)` : ''}</div>` : '';
   const bar = sel ? `<div class="card" style="margin-top:8px;border-left:3px solid ${col(sel)}">
     <b>${esc(sel.ip)}</b> — ${sel.ext ? 'внешний адрес' + (geoOf(sel.ip) ? ` (${esc(geoOf(sel.ip))})` : '') : 'локальная сеть'}${sel.peer ? `, пир NetMonitor <b>${esc(sel.peer)}</b>` : ''} · ${sel.hits} соединений · процессы: ${esc(sel.procs.join(', '))}
+    ${sel.ext ? trRepLine(sel.ip) : ''}
     <div class="row" style="margin-top:8px">
       <button class="btn sm" data-tr-backup="${esc(sel.ip)}" data-tr-what="${esc(sel.ip)}" title="Создать фильтр уведомлений: тревоги на этот адрес больше не появятся, активная тревога погаснет">✅ Это бэкапи — не сигналить</button>
       <button class="btn sm aichrome" data-aichrome="${esc(ref)}" data-aichrome-text="${esc(trAIText(v, sel))}" title="Отправить текст в Chrome (режим ИИ Google) — рекомендации появятся ниже">🤖 Google AI</button>
@@ -1084,7 +1130,7 @@ function trSchemeHTML(v, c, compact, dash, hname) {
   const tbl = procs.length ? `<div class="tw" style="margin-top:8px"><table class="small"><tr><th>Процесс</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th><th>Адреса (куда уходит)</th><th></th></tr>
     ${procs.map(p => `<tr><td class="mono" style="min-width:180px">${esc(p.name)}${p.path ? `<div class="muted" style="word-break:break-all">${esc(p.path)}</div>` : ''}${p.userDir ? ' <span style="color:var(--err)">⚠ из пользовательской папки</span>' : ''}${p.new ? ' <span class="muted">· новый</span>' : ''}</td>
       <td>${p.conns || 0}</td><td>${p.remoteIps || 0}</td><td class="mono">${(p.ports || []).join(', ') || '—'}</td>
-      <td class="mono" style="min-width:150px;word-break:break-all">${(p.addrs || []).map(a => esc(a.raw) + (a.ext && geoOf(a.ip) ? ` <span class="muted">· ${esc(geoOf(a.ip))}</span>` : '')).join('<br>') || '—'}</td>
+      <td class="mono" style="min-width:150px;word-break:break-all">${(p.addrs || []).map(a => esc(a.raw) + (a.ext && geoOf(a.ip) ? ` <span class="muted">· ${esc(geoOf(a.ip))}</span>` : '') + (a.ext && repOf(a.ip) && repOf(a.ip).bad ? ` <span style="color:var(--err)" title="Известен как атакующий (AlienVault OTX)">⚠</span>` : '')).join('<br>') || '—'}</td>
       <td><button class="btn sm" data-tr-backup="${esc(p.name)}" data-tr-what="${esc(p.name)}" title="Фильтр уведомлений: тревоги на этот процесс больше не появятся">✅ Бэкап</button></td></tr>`).join('')}
     </table></div>` : `<div class="small muted" style="margin-top:6px">Агент не присылает таблицу соединений (отчёт о поведении каждые 5 минут).</div>`;
   const noNodes = !nodes.length ? `<div class="small muted" style="margin-top:6px">В последнем отчёте нет адресов назначения.</div>` : '';
@@ -1297,7 +1343,7 @@ views.client = {
       if (free.length) html += `<div class="card"><h2>Неназначенные агенты на связи</h2><div class="small muted" style="margin-bottom:6px">Эти агенты установлены с общим ключом и не привязаны ни к одному клиенту, поэтому не проверяют узлы «через агента», не сканируют сеть и не получают настройки бэкапов и служб. Если сервер этого клиента среди них — выберите клиента в колонке «Клиент».</div>${agentTable(free, true)}</div>`;
       html += agentTab(c);
     } else {
-      html += `<div class="card">${eventsTable(events || [])}</div>`;
+      html += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Журнал событий</h2><button class="btn sm" id="cl-evrep" title="Интерактивный отчёт: поиск, сортировка по клику на заголовок, фильтр по важности — все события клиента">📄 Интерактивный отчёт</button></div>${eventsTable(events || [])}</div>`;
     }
     // Поля RustDesk («Установка агента»): перерисовка вкладки не должна
     // затирать текст, введённый, но ещё не сохранённый (1.0.100) — значение
@@ -1315,6 +1361,7 @@ views.client = {
     if (this.tab === 'lan') this.loadLan(c);
     if (this.tab === 'sched') this.loadSched(c);
     if (this.tab === 'traffic') this.loadTraffic(c);
+    if ($('#cl-evrep')) $('#cl-evrep').onclick = () => window.open('/api/clients/' + c.id + '/events/report', '_blank');
     $$('#cl-live [data-host]').forEach(b => b.onclick = () => hostInfo(hosts.find(h => h.id === b.dataset.host)));
     $$('#cl-live [data-node]').forEach(n => n.onclick = () => hostInfo(hosts.find(h => h.id === n.dataset.node)));
     bindQuick('#cl-live');

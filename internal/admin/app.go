@@ -138,6 +138,10 @@ type App struct {
 	geoMu   sync.Mutex
 	geoCache map[string]geoEntry
 
+	// Репутация внешних адресов (rept.go): кэш ip → упоминания в угрозах.
+	repMu    sync.Mutex
+	repCache map[string]repEntry
+
 	tray       *winapi.Tray
 	lastSound  time.Time
 	saveCh     chan struct{}
