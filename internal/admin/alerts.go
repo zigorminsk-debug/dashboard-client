@@ -27,6 +27,11 @@ type Alert struct {
 	Since      time.Time  `json:"since"`
 	Active     bool       `json:"active"`
 	Acked      bool       `json:"acked"`
+	// Approved («✅ ОК»): администратор принял ЭТУ сработку. Тревога остаётся
+	// активной внутри (поглощает повторы той же проблемы без новых
+	// уведомлений), но из списков, счётчиков и Telegram уходит сразу,
+	// инцидент закрывается; после исчезновения проблемы резолвится молча.
+	Approved   bool       `json:"approved,omitempty"`
 	OneShot    bool       `json:"oneShot,omitempty"`
 	ResolvedAt *time.Time `json:"resolvedAt,omitempty"`
 	IncidentID string     `json:"incidentId,omitempty"`
@@ -241,6 +246,9 @@ func (a *App) raiseLocked(sp alertSpec) {
 func (a *App) resolveLocked(key, msg string, silent bool) {
 	for _, al := range a.alerts {
 		if al.Key == key && al.Active {
+			if al.Approved {
+				silent = true // одобрённая: закрытие без «Восстановлено»
+			}
 			now := time.Now()
 			al.Active, al.ResolvedAt = false, &now
 			if in := a.findIncident(al.IncidentID); in != nil && in.End == nil {
@@ -353,6 +361,34 @@ func (a *App) Ack(id string) {
 		}
 	}
 	a.updateTrayLocked()
+}
+
+// Approve — «✅ ОК»: принять и одобрить ЭТУ сработку (только её). Тревога
+// остаётся активной внутри — поглощает повторы той же проблемы без новых
+// уведомлений, — но из списков, счётчиков и Telegram уходит сразу, инцидент
+// закрывается. В отличие от «🚫 Не показывать», остальные сработки с этим
+// заголовком не глушатся: после исчезновения проблемы и нового случая
+// тревога появится заново. Вызывается без a.mu.
+func (a *App) Approve(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, al := range a.alerts {
+		if al.ID != id || !al.Active || al.Approved {
+			continue
+		}
+		al.Approved, al.Acked = true, true
+		al.SnoozeUntil = nil
+		if in := a.findIncident(al.IncidentID); in != nil && in.End == nil {
+			now := time.Now()
+			in.End = &now
+			in.Closed = "approved"
+			a.requestIncSave()
+		}
+		a.logLocked("ok", al.ClientID, "✅ Одобрено: "+al.Title,
+			"Сработку принял администратор: закрыта без лечения. Если проблема повторится после исчезновения, тревога появится снова.")
+		a.updateTrayLocked()
+		return
+	}
 }
 
 func humanDuration(d time.Duration) string {

@@ -51,8 +51,9 @@ type Incident struct {
 	Start    time.Time  `json:"start"`
 	End      *time.Time `json:"end,omitempty"`
 	AckedAt  *time.Time `json:"ackedAt,omitempty"`
-	// Closed is "" for a normal recovery and "silent" when the alert was
-	// closed by maintenance mode, a parent outage or deletion.
+	// Closed is "" for a normal recovery, "silent" when the alert was
+	// closed by maintenance mode, a parent outage or deletion, and
+	// "approved" when the administrator pressed «✅ ОК» (alerts.go).
 	Closed   string    `json:"closed,omitempty"`
 	Comments []Comment `json:"comments,omitempty"`
 	// Diagnosis is the verdict of the automatic diagnostics.
@@ -67,6 +68,29 @@ func (in *Incident) Duration(now time.Time) time.Duration {
 		return in.End.Sub(in.Start)
 	}
 	return now.Sub(in.Start)
+}
+
+// newIncidentCountLocked — открытые и не подтверждённые инциденты: то, что
+// ещё не разобрано (счётчик «Инциденты» в меню).
+func (a *App) newIncidentCountLocked() int {
+	n := 0
+	for _, in := range a.incidents {
+		if in.End == nil && in.AckedAt == nil {
+			n++
+		}
+	}
+	return n
+}
+
+// openIncidentsCountLocked — все открытые инциденты (для подсказки счётчика).
+func (a *App) openIncidentsCountLocked() int {
+	n := 0
+	for _, in := range a.incidents {
+		if in.End == nil {
+			n++
+		}
+	}
+	return n
 }
 
 const (

@@ -398,6 +398,131 @@ function aiChromeSend(el) {
     .then(() => toast('Текст ошибки отправлен в Chrome (режим ИИ) — рекомендации появятся здесь'))
     .catch(e => toast(e.message, 'err'));
 }
+// ---------------------------------------------------------------- разбор заражения (ИИ)
+// Кнопка в карточке сервера: панель сама собирает журнал хоста (сервер,
+// aireport.go), отправляет в Google ИИ через канал расширения (aipanel.go)
+// и по ответу собирает интерактивный HTML-отчёт по плану: ВЫВОД /
+// ХРОНОЛОГИЯ / ИСТОЧНИК / РАСПРОСТРАНЕНИЕ / РЕКОМЕНДАЦИИ / ИОК.
+const AI_RSEC = ['ВЫВОД', 'ХРОНОЛОГИЯ', 'ИСТОЧНИК', 'РАСПРОСТРАНЕНИЕ', 'РЕКОМЕНДАЦИИ', 'ИОК'];
+let aiRTimer = null;
+
+function aiReportGo(a) {
+  const ref = 'incident:' + a.id;
+  const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
+  if (ans) { aiReportModal(ans, a); return; }
+  api('POST', 'agents/' + a.id + '/ai-report', {})
+    .then(() => {
+      toast('Журнал хоста отправлен в Google ИИ — отчёт откроется здесь (до ~2 минут; расширение NetMonitor ИИ должно быть запущено)');
+      aiReportWait(a);
+    })
+    .catch(e => toast(e.message, 'err'));
+}
+
+// aiReportWait: ждём ответ из Chrome — state.ai обновляется при каждом опросе
+function aiReportWait(a) {
+  const ref = 'incident:' + a.id;
+  if (aiRTimer) { clearInterval(aiRTimer); aiRTimer = null; }
+  let ticks = 0;
+  aiRTimer = setInterval(() => {
+    const ai = S.st && S.st.ai;
+    const ans = ai && ai.answers && ai.answers[ref];
+    if (ans) { clearInterval(aiRTimer); aiRTimer = null; aiReportModal(ans, a); return; }
+    const st = ai && ai.states && ai.states[ref];
+    if (st === 'failed') {
+      clearInterval(aiRTimer); aiRTimer = null;
+      toast('Разбор не удался: проверьте расширение NetMonitor ИИ (панель и токен в его настройках) и нажмите кнопку ещё раз', 'err');
+      return;
+    }
+    if (++ticks > 96) {
+      clearInterval(aiRTimer); aiRTimer = null;
+      toast('Ответ Google ИИ не пришёл за 4 минуты — нажмите кнопку разбора ещё раз', 'err');
+    }
+  }, 2500);
+}
+
+// aiReportParse: ответ Google разбираем на секции по заголовкам плана;
+// markdown-обвязка (**, #) снимается, текст до первого заголовка — «Ответ ИИ».
+function aiReportParse(ans) {
+  const strip = s => String(s || '').replace(/[*_`]+/g, '').replace(/^#{1,6}\s*/, '').trim();
+  const secs = [];
+  let cur = null;
+  for (const raw of String(ans || '').split(/\r?\n/)) {
+    const s = strip(raw);
+    if (!s) continue;
+    const up = s.toUpperCase();
+    const hit = AI_RSEC.find(h => {
+      if (up === h) return true;
+      if (!up.startsWith(h)) return false;
+      const rest = up.slice(h.length);
+      return /^[:(\s]/.test(rest) || rest.startsWith(' —') || rest.startsWith(' -') || (rest.startsWith(' ') && s.length <= 60);
+    });
+    if (hit) {
+      const rest = s.slice(hit.length).replace(/^\s*[(（][^)]*[)）]\s*/, '').replace(/^[\s:—–-]+/, '');
+      cur = { t: hit, lines: [] };
+      secs.push(cur);
+      if (rest) cur.lines.push(rest);
+      continue;
+    }
+    if (!cur) { cur = { t: 'ОТВЕТ ИИ', lines: [] }; secs.push(cur); }
+    cur.lines.push(s);
+  }
+  return secs.filter(x => x.lines.length);
+}
+
+const aiBullet = /^(?:[•·‣]|\d+[.)])\s+/;
+// aiReportSecsHTML: секции отчёта — сворачиваемые (details), списки для
+// рекомендаций и ИОК, кнопка копирования секции — только в модалке.
+function aiReportSecsHTML(secs, openAll, withCopy) {
+  return secs.map((sec, i) => {
+    const asList = sec.lines.some(l => aiBullet.test(l)) || sec.t === 'РЕКОМЕНДАЦИИ' || sec.t === 'ИОК';
+    const tag = sec.t === 'РЕКОМЕНДАЦИИ' ? 'ol' : 'ul';
+    const body = asList
+      ? `<${tag} class="air-l${sec.t === 'ИОК' ? ' air-ioc' : ''}">${sec.lines.map(l => `<li>${esc(l.replace(aiBullet, ''))}</li>`).join('')}</${tag}>`
+      : sec.lines.map(l => `<p class="air-p">${esc(l)}</p>`).join('');
+    const copy = withCopy ? ` <button class="btn sm air-copy" data-copy="${esc(sec.lines.join('\n'))}" title="Скопировать секцию">📋</button>` : '';
+    return `<details class="air-sec"${openAll || i < 2 ? ' open' : ''}><summary>${esc(sec.t)}${copy}</summary><div class="air-body">${body}</div></details>`;
+  }).join('');
+}
+
+function aiReportModal(ans, a) {
+  const secs = aiReportParse(ans);
+  if (!secs.length) { toast('Пустой ответ ИИ — нажмите «Пересобрать»', 'err'); return; }
+  modal(`<h2>🧠 Разбор заражения — ${esc(a.hostname || a.id)}</h2>
+    <div class="small muted">Отчёт собран Google ИИ по журналу безопасности этого сервера (канал расширения NetMonitor ИИ). ИИ может ошибаться — проверяйте факты.</div>
+    <div class="air" style="margin-top:10px">${aiReportSecsHTML(secs, false, true)}</div>
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px">
+      <button class="btn" id="air-dl" title="Скачать отчёт отдельным файлом HTML — можно отправить или распечатать">📥 Скачать HTML</button>
+      <button class="btn" id="air-again" title="Собрать журнал заново и отправить в Google ИИ ещё раз">🔄 Пересобрать</button>
+      <button class="btn" data-ui="close">Закрыть</button>
+    </div>`);
+  $$('.air-copy').forEach(b => b.onclick = e => {
+    e.stopPropagation(); // не сворачивать секцию
+    navigator.clipboard.writeText(b.dataset.copy || '').then(() => toast('Скопировано')).catch(() => toast('Не удалось скопировать', 'err'));
+  });
+  $('#air-dl').onclick = () => aiReportDownload(secs, a);
+  $('#air-again').onclick = () => { closeModal(); aiReportGo(a, true); };
+}
+
+// aiReportDownload: тот же отчёт отдельным HTML-файлом (все секции открыты)
+function aiReportDownload(secs, a) {
+  const host = a.hostname || a.id;
+  const css = 'body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:#0f141a;color:#e6edf3;padding:28px 22px}main{max-width:860px;margin:0 auto}h1{font-size:21px;margin:0 0 4px}.meta{color:#8b98a5;font-size:13px;margin-bottom:18px}details{background:#161d26;border:1px solid #232c38;border-radius:10px;margin:10px 0;padding:10px 16px}summary{cursor:pointer;font-weight:600;font-size:15px}ul,ol{margin:8px 0 6px;padding-left:22px}li{margin:5px 0;line-height:1.45}.air-p{margin:6px 0;line-height:1.5}.air-ioc li{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all}footer{color:#8b98a5;font-size:12px;margin-top:22px;border-top:1px solid #232c38;padding-top:10px}';
+  const doc = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
+    '<title>Разбор заражения — ' + esc(host) + '</title><style>' + css + '</style></head><body><main>' +
+    '<h1>🧠 Разбор заражения — ' + esc(host) + '</h1>' +
+    '<div class="meta">NetMonitor · Google ИИ · ' + fmtTime(new Date().toISOString()) + '</div>' +
+    aiReportSecsHTML(secs, true, false) +
+    '<footer>Сформировано автоматически по журналу безопасности сервера. ИИ может ошибаться — проверяйте факты.</footer>' +
+    '</main></body></html>';
+  const url = URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }));
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = 'incident-' + String(host).replace(/[^\w.-]+/g, '_') + '-' + new Date().toISOString().slice(0, 10) + '.html';
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
 function confirmBox(text, okText = 'Удалить') {
   return new Promise(res => {
     modal(`<h2>Подтверждение</h2><p>${esc(text)}</p><div class="row" style="justify-content:flex-end"><button class="btn" id="cb-no">Отмена</button><button class="btn danger solid" id="cb-yes">${esc(okText)}</button></div>`);
@@ -439,7 +564,9 @@ function renderShell() {
   const crit = active.filter(a => a.severity === 'critical' && !a.acked);
   // «новых / всего»: the number in red only while something is not acknowledged
   const fresh = active.filter(a => !a.acked).length, na = $('#nav-alerts');
-  na.textContent = active.length ? (fresh ? fresh + ' / ' + active.length : active.length) : '';
+  // в меню — только НОВЫЕ (не подтверждённые): подтверждённые и одобрённые
+  // (✅ ОК) висеть в счётчике не должны; всего активных — в подсказке
+  na.textContent = fresh ? String(fresh) : '';
   na.className = 'count' + (fresh ? (active.some(a => !a.acked && a.severity === 'critical') ? '' : ' warn') : ' muted');
   na.title = `Новых (не подтверждены): ${fresh}\nВсего активных: ${active.length}`;
   const calls = (st.alerts || []).filter(a => a.active && isCallA(a)), cfresh = calls.filter(a => !a.acked).length, nh = $('#nav-help');
@@ -450,7 +577,13 @@ function renderShell() {
   }
   const ns = $('#nav-sec'); if (ns && typeof secAlerts === 'function') ns.textContent = secAlerts(st).length || '';
   const ag = st.agents || [];
-  const ni = $('#nav-incidents'); if (ni) ni.textContent = st.incidents || '';
+  // «Инциденты» — НОВЫЕ (открытые и не подтверждённые): одобренные (✅ ОК)
+  // инциденты закрываются, разобранные — уходят из счётчика
+  const ni = $('#nav-incidents');
+  if (ni) {
+    ni.textContent = st.incidents || '';
+    ni.title = st.incidents ? `Новых (не подтверждено): ${st.incidents}\nОткрытых: ${st.incOpen != null ? st.incOpen : st.incidents}` : 'Нет неразобранных инцидентов';
+  }
   const nd = $('#nav-deadlines'); if (nd) nd.textContent = st.deadlines || '';
   $('#nav-agents').textContent = ag.length ? ag.filter(a => a.online).length + '/' + ag.length : '';
   $('#nav-update').textContent = st.update?.available ? 'new' : '';
@@ -2425,7 +2558,8 @@ function alertHTML(a, opt) {
     ${a.active ? `<button class="btn sm" data-snooze="${a.id}" title="Отложить: до выбранного времени без сирены и эскалации, потом тревога снова станет новой">⏰</button>` : ''}
     ${a.active && a.takenBy ? `<button class="btn sm" data-untake="${a.id}" title="Вы больше не занимаетесь проблемой — тревога снова станет новой, её возьмёт другой администратор">↩ Снять с себя</button>` : ''}
     ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
-    ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}</div></div>`;
+    ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}
+    ${a.active && !isCall ? `<button class="btn sm" data-approve="${a.id}" title="Одобрить ЭТУ сработку: закрыть её и убрать из списков и счётчиков. «🚫 Не показывать» глушит все будущие с таким заголовком — а здесь одобряется только этот раз: после исчезновения проблемы и нового случая тревога появится снова">✅ ОК</button>` : ''}</div></div>`;
 }
 // snoozeMenu: «⏰ Отложить» one or several alerts
 function snoozeMenu(ids) {
@@ -2511,6 +2645,7 @@ async function diagnose(hostId, name) {
 }
 function bindAlerts(root) {
   $$(root + ' [data-ack]').forEach(b => b.onclick = () => act(() => api('POST', 'ack', { id: b.dataset.ack })).then(poll));
+  $$(root + ' [data-approve]').forEach(b => b.onclick = () => act(() => api('POST', 'approve', { id: b.dataset.approve }), 'Сработка одобрена — закрыта, повтор при исчезновении проблемы появится заново').then(poll));
   $$(root + ' [data-mute]').forEach(b => b.onclick = async e => { // 🚫 ложное срабатывание
     e.stopPropagation();
     const t = b.dataset.mtitle || '';
@@ -3027,14 +3162,14 @@ views.alerts = {
     const ids = [...this.sel];
     if (!ids.length) { el.innerHTML = ''; return; }
     el.innerHTML = `<div class="bulkbar"><b>Выбрано: ${ids.length}</b><span class="grow"></span>
-      <button class="btn sm" data-b="ack">Подтвердить</button><button class="btn sm" data-b="take">Беру в работу</button><button class="btn sm" data-b="snooze">⏰ Отложить</button><button class="btn sm" data-b="none">Снять отметку</button></div>`;
+      <button class="btn sm" data-b="ack">Подтвердить</button><button class="btn sm" data-b="approve">✅ ОК</button><button class="btn sm" data-b="take">Беру в работу</button><button class="btn sm" data-b="snooze">⏰ Отложить</button><button class="btn sm" data-b="none">Снять отметку</button></div>`;
     $$('#al-bulk [data-b]').forEach(b => b.onclick = async () => {
       const k = b.dataset.b;
       if (k === 'none') { this.sel.clear(); this.refresh(); return; }
       if (k === 'snooze') { snoozeMenu(ids); this.sel.clear(); return; }
       let ok = 0;
       for (const id of ids) { try { await api('POST', k, { id }); ok++; } catch (e) { } }
-      toast((k === 'ack' ? 'Подтверждено: ' : 'Взято в работу: ') + ok, 'ok');
+      toast((k === 'approve' ? 'Одобрено: ' : k === 'ack' ? 'Подтверждено: ' : 'Взято в работу: ') + ok, 'ok');
       this.sel.clear(); poll();
     });
   }
@@ -5183,6 +5318,13 @@ function secCard(v, a) {
   const canTxt = { ok: '<span class="okc">в порядке</span>', changed: '<b class="errc">ИЗМЕНЁН</b>', renamed: '<b class="errc">ПЕРЕИМЕНОВАН</b>', deleted: '<b class="errc">УДАЛЁН</b>', error: '<span class="muted">не создан</span>' };
   const sevC = { critical: 'critical', warning: 'warning', info: 'info' };
   const remote = (v.logons || []).slice().sort((x, y) => new Date(y.time) - new Date(x.time));
+  // «Разбор заражения (ИИ)»: готовый ответ лежит в state.ai по ref incident:<id>
+  const airRef = 'incident:' + a.id;
+  const airAns = S.st?.ai?.answers && S.st.ai.answers[airRef];
+  const airSt = S.st?.ai?.states && S.st.ai.states[airRef];
+  const airWait = airSt === 'ready' || airSt === 'sent' || airSt === 'wait-script';
+  const airLbl = airAns ? '📊 ИИ-отчёт готов' : airWait ? '⏳ ИИ считает…' : '🧠 Разбор заражения (ИИ)';
+  const airHave = (v.journal || []).length || (v.threats || []).length;
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Безопасность</h2><span class="badge ${B[0]}">${B[1]}</span></div>
     ${(v.problems || []).length ? `<div class="small" style="margin-top:6px;color:var(--${v.status === 'bad' ? 'err' : 'warn'})">${problemsHTML(v.problems, 0, a && a.id)}</div>` : ''}
     <div class="kv" style="margin-top:8px">
@@ -5201,7 +5343,7 @@ function secCard(v, a) {
     ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${journalGroups(v.journal).slice(0, 15).map(g => { const badge = `<span class="sev ${sevC[g.sev] || ''}">${g.sev === 'critical' ? 'КРИТ.' : g.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span>`; return `<tr><td style="width:96px">${fmtTime(g.time)}</td><td>${badge}</td><td>${esc(g.text)}${g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(g.text) : ''}</td></tr>` + g.rest.map(r => `<tr class="jdx" hidden><td style="width:96px">${fmtTime(r.time)}</td><td>${badge}</td><td>${esc(r.text)}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(r.text) : ''}</td></tr>`).join(''); }).join('')}</table>` : ''}
     <h3>Журнал на сервере и фильтры шума <a class="small" href="#/security" style="font-weight:normal">все серверы и настройки — «Безопасность»</a></h3>
     <div class="small">Уведомления безопасности записываются и на самом сервере: хранятся <b>${v.logDays} дн.</b> ${v.logOwn ? '(свой срок этого сервера)' : '(как в настройках)'}${v.filtered ? ` · в последнем отчёте скрыто фильтрами: <b>${v.filtered}</b>` : ''}${(v.filters || []).length ? ` · фильтров: ${v.filters.length}` : ''}</div>
-    <div class="row" style="margin-top:6px"><button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
+    <div class="row" style="margin-top:6px">${airHave ? `<button class="btn sm" id="ai-report" title="Собрать журнал этого сервера и отправить в Google ИИ (режим ИИ): отчёт — откуда пришло заражение, как оно проходило и что делать">${airLbl}</button>` : ''}<button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
     ${(v.hints || []).length ? `<div class="small muted" style="margin-top:8px">💡 ${v.hints.map(esc).join('<br>💡 ')}</div>` : ''}
     ${(v.errors || []).length ? `<div class="small muted" style="margin-top:6px">${esc(v.errors.join('; '))}</div>` : ''}</div>`;
 }
@@ -5286,6 +5428,7 @@ const SEC_KIND_ALL = { lockout: 1, service: 1, logon: 1 }; // may hide every not
 function bindSecLog(a, v, refresh) {
   if (!v || !$('#sl-open')) return;
   $('#sl-open').onclick = () => secLogModal(a);
+  if ($('#ai-report')) $('#ai-report').onclick = () => aiReportGo(a);
   $$('#view [data-afix]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах»').then(() => refresh && refresh()); });
   $('#sl-days').onclick = () => secLogDaysModal(a, v, refresh);
   $('#sl-filters').onclick = () => secFiltersModal(a, refresh);

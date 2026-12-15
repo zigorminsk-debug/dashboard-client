@@ -369,6 +369,18 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		readJSON(r, &req)
 		a.Ack(req.ID)
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "approve" && m == "POST":
+		// «✅ ОК»: принять и одобрить только эту сработку (alerts.go)
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		if req.ID == "" {
+			writeErr(w, 400, "не указана тревога")
+			return
+		}
+		a.Approve(req.ID)
+		writeJSON(w, map[string]bool{"ok": true})
 	case p == "calls/close" && m == "POST":
 		// «✅ Выполнено» в заявке «позвать администратора» (calls.go)
 		var req struct {
@@ -545,6 +557,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAction(w, r)
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "command" && m == "POST":
 		a.apiAgentCommand(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "ai-report" && m == "POST":
+		a.apiAgentAIReport(w, r, seg[1])
 	case seg[0] == "backups":
 		a.apiBackups(w, r, strings.Join(seg[1:], "/"))
 	case seg[0] == "deadlines":
@@ -812,7 +826,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		}
 	}
 	for _, al := range a.alerts {
-		if al.Active && al.AgentID == r.ID {
+		if al.Active && !al.Approved && al.AgentID == r.ID {
 			v.Problems++
 		}
 	}
@@ -971,6 +985,9 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 	a.groupAgentsLocked(agents)
 	var alerts []*Alert
 	for i := len(a.alerts) - 1; i >= 0; i-- {
+		if a.alerts[i].Approved {
+			continue // одобрённые (✅ ОК) в списки и счётчики не попадают
+		}
 		alerts = append(alerts, a.alerts[i])
 	}
 	return map[string]interface{}{
@@ -991,7 +1008,8 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 		"quiet":     quietNow(s, now),
 		"onCall":    a.onCallSummaryLocked(now),
 		"heartbeat": a.heartbeat,
-		"incidents": a.openIncidentCountLocked(),
+		"incidents": a.newIncidentCountLocked(),
+		"incOpen":    a.openIncidentsCountLocked(),
 		"deadlines": a.deadlinesDueLocked(now),
 		"ai":        a.aiStateLocked(),
 		"totpForce": s.NeedTotp && s.TotpSecret == "",
@@ -1202,16 +1220,6 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 		"incidents": incidents, "expiry": a.clientExpiryLocked(id),
 		"deadlines": a.calendarLocked(id, time.Now()), "maintenance": maint, "maintActive": desc,
 		"extscan": a.extScans[id], "mailscan": a.mailScans[id]})
-}
-
-func (a *App) openIncidentCountLocked() int {
-	n := 0
-	for _, al := range a.alerts {
-		if al.Active {
-			n++
-		}
-	}
-	return n
 }
 
 // validateParents clears invalid or cyclic dependencies.
@@ -1694,7 +1702,7 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 	}
 	var alerts []*Alert
 	for _, al := range a.alerts {
-		if al.Active && al.AgentID == id {
+		if al.Active && !al.Approved && al.AgentID == id {
 			alerts = append(alerts, al)
 		}
 	}
