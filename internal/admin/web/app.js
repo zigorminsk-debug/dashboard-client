@@ -902,12 +902,15 @@ function trRender() {
 
 function trAIText(v, only) {
   const parts = ['Аномальная сетевая активность на сервере Windows: исходящий трафик ' + (v.outMbps || 0) + ' Мбит/с.'];
+  // адреса процесса: исходящие + входящие (входящие помечаем явно)
+  const allAddrs = p => (p.addrs || []).map(a => ({ a, in: false })).concat((p.inAddrs || []).map(a => ({ a, in: true })));
   let procs = v.procs || [];
-  if (only && only.ip) procs = procs.filter(p => (p.addrs || []).some(a => a.ip === only.ip));
+  if (only && only.ip) procs = procs.filter(p => allAddrs(p).some(x => x.a.ip === only.ip));
   procs.slice(0, 6).forEach(p => {
     let s = 'Процесс ' + p.name + (p.path ? ' (' + p.path + ')' : '') + ': соединений ' + (p.conns || 0) + ', внешних адресов ' + (p.remoteIps || 0);
     if (p.ports && p.ports.length) s += ', порты ' + p.ports.join(',');
-    if (p.addrs && p.addrs.length) s += '. Адреса: ' + p.addrs.slice(0, 6).map(a => a.raw).join('; ');
+    const lst = allAddrs(p);
+    if (lst.length) s += '. Адреса: ' + lst.slice(0, 6).map(x => x.a.raw + (x.in ? ' (входящий)' : '')).join('; ');
     if (p.userDir) s += '. МЕТКА: процесс из пользовательской папки';
     if (p.new) s += '. МЕТКА: процесс появился менее суток назад';
     parts.push(s);
@@ -1054,25 +1057,31 @@ function trSchemeHTML(v, c, compact, dash, hname) {
   if (!v || !v.agentId) return wrap(`<div class="muted">Нет данных о трафике: сведения о процессах и соединениях присылает агент 1.0.33+ (первые данные через 5–10 минут после установки).</div>`);
   if ((!v.at || String(v.at).startsWith('0001')) && !(v.procs || []).length) return wrap(`<div class="muted">Нет свежего отчёта о поведении с этого компьютера: отчёт о процессах и соединениях присылает агент 1.0.33+ (первые данные через 5–10 минут после установки).</div>`);
   const procs = v.procs || [];
-  // узлы схемы: адрес → суммарные соединения, процессы, метки
+  // узлы схемы: адрес → суммарные соединения, процессы, метки; входящие
+  // (in) — кто обращался К процессу: серверы-приёмники без них не видны
   const byIP = {};
-  procs.forEach(p => (p.addrs || []).forEach(ad => {
+  const fold = (p, ad, inbound) => {
     let n = byIP[ad.ip];
-    if (!n) n = byIP[ad.ip] = { ip: ad.ip, ext: !!ad.ext, peer: ad.peer || '', hits: 0, procs: [], raws: [], danger: false };
+    if (!n) n = byIP[ad.ip] = { ip: ad.ip, ext: !!ad.ext, peer: ad.peer || '', hits: 0, procs: [], raws: [], danger: false, in: false, out: false };
+    if (inbound) n.in = true; else n.out = true;
     n.hits += ad.hits || 1;
     if (ad.peer && !n.peer) n.peer = ad.peer;
     if (p.userDir) n.danger = true;
     if (!n.procs.includes(p.name)) n.procs.push(p.name);
     if (!n.raws.includes(ad.raw)) n.raws.push(ad.raw);
-  }));
+  };
+  procs.forEach(p => {
+    (p.addrs || []).forEach(ad => fold(p, ad, false));
+    (p.inAddrs || []).forEach(ad => fold(p, ad, true));
+  });
   let nodes = Object.values(byIP).sort((a, b) => b.hits - a.hits);
   const rest = Math.max(0, nodes.length - 16);
   nodes = nodes.slice(0, 16);
   const selIP = views.client.trSel || '';
   const sel = nodes.find(n => n.ip === selIP) || null;
-  const col = n => (n.danger || (repOf(n.ip) && repOf(n.ip).bad)) ? '#e5484d' : n.peer ? '#2fa84f' : n.ext ? '#2f8fff' : '#8a93a3';
+  const col = n => (n.danger || (repOf(n.ip) && repOf(n.ip).bad)) ? '#e5484d' : n.peer ? '#2fa84f' : (n.in && !n.out) ? '#a66dd4' : n.ext ? '#2f8fff' : '#8a93a3';
   const avg = (v.hist || []).length ? (v.hist.reduce((s, h) => s + h.v, 0) / v.hist.length) : 0;
-  const meta = `<div class="small muted" style="margin-top:6px">${v.at && !String(v.at).startsWith('0001') ? fmtTime(v.at) : 'нет свежего отчёта'}${v.fresh ? '' : ' — <b style="color:var(--warn)">данные старые</b>'} · наружу <b>${nfmt(v.outMbps || 0)} Мбит/с</b>${avg ? `, обычно ~${nfmt(avg)} Мбит/с (7 дней)` : ''} · внешних адресов: ${nodes.filter(n => n.ext).length} · локальных: ${nodes.filter(n => !n.ext).length}</div>`;
+  const meta = `<div class="small muted" style="margin-top:6px">${v.at && !String(v.at).startsWith('0001') ? fmtTime(v.at) : 'нет свежего отчёта'}${v.fresh ? '' : ' — <b style="color:var(--warn)">данные старые</b>'} · наружу <b>${nfmt(v.outMbps || 0)} Мбит/с</b>${avg ? `, обычно ~${nfmt(avg)} Мбит/с (7 дней)` : ''} · внешних адресов: ${nodes.filter(n => n.ext).length} · локальных: ${nodes.filter(n => !n.ext).length}${nodes.filter(n => n.in && !n.out).length ? ` · входящих: ${nodes.filter(n => n.in && !n.out).length}` : ''}</div>`;
   // схема SVG: источник слева, локальные узлы и пиры — в середине, внешние — справа
   let svg = '';
   if (nodes.length) {
@@ -1093,7 +1102,7 @@ function trSchemeHTML(v, c, compact, dash, hname) {
     const lbl = n => {
       const g = n.ext ? geoOf(n.ip) : '';
       const rp = repOf(n.ip);
-      let t = n.ip + (g ? ' · ' + g : '') + (n.peer ? ' ⇄ ' + n.peer : '') + (rp && rp.bad ? ' ⚠' : '') + ' ×' + n.hits;
+      let t = (n.in && !n.out ? '← ' : '') + n.ip + (g ? ' · ' + g : '') + (n.peer ? ' ⇄ ' + n.peer : '') + (rp && rp.bad ? ' ⚠' : '') + ' ×' + n.hits;
       if (t.length > 34) t = t.slice(0, 33) + '…';
       return t;
     };
@@ -1110,7 +1119,7 @@ function trSchemeHTML(v, c, compact, dash, hname) {
           : rp.bad ? ' · ⚠ известен как атакующий: упоминается в ' + rp.count + ' угрозах AlienVault OTX'
           : ' · репутация чистая (OTX)';
         return `<g class="tr-node" data-tr-node="${esc(n.ip)}" style="cursor:pointer">
-        <title>${esc(n.ip + (n.peer ? ' — пир NetMonitor ' + n.peer : n.ext ? ' — внешний адрес' : ' — локальная сеть') + ': ' + n.hits + ' соед.; ' + n.procs.join(', ') + repT)}</title>
+        <title>${esc(n.ip + (n.peer ? ' — пир NetMonitor ' + n.peer : n.ext ? ' — внешний адрес' : ' — локальная сеть') + (n.in && !n.out ? ' — входящее соединение (к серверу обращались)' : '') + ': ' + n.hits + ' соед.; ' + n.procs.join(', ') + repT)}</title>
         <circle cx="${n.x}" cy="${n.y}" r="6" fill="${col(n)}" stroke="${sel && sel.ip === n.ip ? '#111' : '#fff'}" stroke-width="${sel && sel.ip === n.ip ? 2.5 : 1.5}"/>
         <rect x="${px}" y="${n.y - 8}" width="${w}" height="16" rx="4" fill="#0b0f14" fill-opacity=".85"/>
         <text x="${px + 6}" y="${n.y + 4}" font-size="12" fill="#e6edf3">${esc(t)}</text>
@@ -1118,19 +1127,19 @@ function trSchemeHTML(v, c, compact, dash, hname) {
       }).join('')}
     </svg>`;
   }
-  const legend = nodes.length ? `<div class="small muted" style="margin-top:2px">🟢 пир NetMonitor (сервер↔сервер — обычно бэкап) · ⚪ локальная сеть · 🔵 внешний адрес · 🔴 процесс из пользовательской папки · ⚠ адрес известен как атакующий (AlienVault OTX) · толщина линии — число соединений${rest ? ` · и ещё ${rest} адресов (в таблице)` : ''}</div>` : '';
+  const legend = nodes.length ? `<div class="small muted" style="margin-top:2px">🟢 пир NetMonitor (сервер↔сервер — обычно бэкап) · ⚪ локальная сеть · 🔵 внешний адрес · 🟣 входящий — к серверу обращались (без исходящих) · 🔴 процесс из пользовательской папки · ⚠ адрес известен как атакующий (AlienVault OTX) · толщина линии — число соединений${rest ? ` · и ещё ${rest} адресов (в таблице)` : ''}</div>` : '';
   const bar = sel ? `<div class="card" style="margin-top:8px;border-left:3px solid ${col(sel)}">
-    <b>${esc(sel.ip)}</b> — ${sel.ext ? 'внешний адрес' + (geoOf(sel.ip) ? ` (${esc(geoOf(sel.ip))})` : '') : 'локальная сеть'}${sel.peer ? `, пир NetMonitor <b>${esc(sel.peer)}</b>` : ''} · ${sel.hits} соединений · процессы: ${esc(sel.procs.join(', '))}
+    <b>${esc(sel.ip)}</b> — ${sel.ext ? 'внешний адрес' + (geoOf(sel.ip) ? ` (${esc(geoOf(sel.ip))})` : '') : 'локальная сеть'}${sel.peer ? `, пир NetMonitor <b>${esc(sel.peer)}</b>` : ''} · ${sel.hits} соединений${sel.in && !sel.out ? ' (все входящие)' : ''} · процессы: ${esc(sel.procs.join(', '))}
     ${sel.ext ? trRepLine(sel.ip) : ''}
     <div class="row" style="margin-top:8px">
       <button class="btn sm" data-tr-backup="${esc(sel.ip)}" data-tr-what="${esc(sel.ip)}" title="Создать фильтр уведомлений: тревоги на этот адрес больше не появятся, активная тревога погаснет">✅ Это бэкапи — не сигналить</button>
       <button class="btn sm aichrome" data-aichrome="${esc(ref)}" data-aichrome-text="${esc(trAIText(v, sel))}" title="Отправить текст в Chrome (режим ИИ Google) — рекомендации появятся ниже">🤖 Google AI</button>
       <button class="btn sm" data-tr-clear>← Снять выбор</button>
     </div></div>` : '';
-  const tbl = procs.length ? `<div class="tw" style="margin-top:8px"><table class="small"><tr><th>Процесс</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th><th>Адреса (куда уходит)</th><th></th></tr>
+  const tbl = procs.length ? `<div class="tw" style="margin-top:8px"><table class="small"><tr><th>Процесс</th><th>Соединений</th><th>Внешних адресов</th><th>Порты</th><th>Адреса (← входящие)</th><th></th></tr>
     ${procs.map(p => `<tr><td class="mono" style="min-width:180px">${esc(p.name)}${p.path ? `<div class="muted" style="word-break:break-all">${esc(p.path)}</div>` : ''}${p.userDir ? ' <span style="color:var(--err)">⚠ из пользовательской папки</span>' : ''}${p.new ? ' <span class="muted">· новый</span>' : ''}</td>
       <td>${p.conns || 0}</td><td>${p.remoteIps || 0}</td><td class="mono">${(p.ports || []).join(', ') || '—'}</td>
-      <td class="mono" style="min-width:150px;word-break:break-all">${(p.addrs || []).map(a => esc(a.raw) + (a.ext && geoOf(a.ip) ? ` <span class="muted">· ${esc(geoOf(a.ip))}</span>` : '') + (a.ext && repOf(a.ip) && repOf(a.ip).bad ? ` <span style="color:var(--err)" title="Известен как атакующий (AlienVault OTX)">⚠</span>` : '')).join('<br>') || '—'}</td>
+      <td class="mono" style="min-width:150px;word-break:break-all">${(p.addrs || []).map(a => esc(a.raw) + (a.ext && geoOf(a.ip) ? ` <span class="muted">· ${esc(geoOf(a.ip))}</span>` : '') + (a.ext && repOf(a.ip) && repOf(a.ip).bad ? ` <span style="color:var(--err)" title="Известен как атакующий (AlienVault OTX)">⚠</span>` : '')).concat((p.inAddrs || []).map(a => '← ' + esc(a.raw) + (a.ext && geoOf(a.ip) ? ` <span class="muted">· ${esc(geoOf(a.ip))}</span>` : '') + (a.ext && repOf(a.ip) && repOf(a.ip).bad ? ` <span style="color:var(--err)" title="Известен как атакующий (AlienVault OTX)">⚠</span>` : ''))).join('<br>') || '—'}</td>
       <td><button class="btn sm" data-tr-backup="${esc(p.name)}" data-tr-what="${esc(p.name)}" title="Фильтр уведомлений: тревоги на этот процесс больше не появятся">✅ Бэкап</button></td></tr>`).join('')}
     </table></div>` : `<div class="small muted" style="margin-top:6px">Агент не присылает таблицу соединений (отчёт о поведении каждые 5 минут).</div>`;
   const noNodes = !nodes.length ? `<div class="small muted" style="margin-top:6px">В последнем отчёте нет адресов назначения.</div>` : '';
@@ -1281,7 +1290,7 @@ views.client = {
       const v = await api('GET', 'clients/' + c.id + '/tasks');
       this.schedData = { cid: c.id, v };
       const box = $('#sched-box');
-      if (box && this.tab === 'sched') setHTML(box, schedHTML(v));
+      if (box && this.tab === 'sched') setHTML(box, schedHTML(v, this.d && this.d.agents));
     } catch (e) { const box = $('#sched-box'); if (box) box.innerHTML = `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`; }
     this.schedBusy = false;
   },
@@ -1336,7 +1345,7 @@ views.client = {
     } else if (this.tab === 'lan') {
       html += `<div id="lan-box">${this.lanData && this.lanData.cid === c.id ? lanHTML(this.lanData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'sched') {
-      html += `<div id="sched-box">${this.schedData && this.schedData.cid === c.id ? schedHTML(this.schedData.v) : '<div class="card muted">Загрузка…</div>'}</div>`;
+      html += `<div id="sched-box">${this.schedData && this.schedData.cid === c.id ? schedHTML(this.schedData.v, agents) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'agent') {
       html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты этого клиента ещё не подключались.</div>'}</div>`;
       const free = (S.st?.agents || []).filter(x => (!x.clientId || !(S.st?.clients || []).some(k => k.id === x.clientId)) && x.online && !x.source);
@@ -1542,32 +1551,51 @@ const schedResB = r => {
   return `<span class="badge err" title="LastTaskResult">${esc(String(r))}</span>`;
 };
 const schedTm = x => (x && !String(x).startsWith('0001')) ? fmtTime(x) : '<span class="muted">—</span>';
-// schedHTML: вкладка «Шедулер» — инвентарь заданий планировщика клиента
-// (все, кроме служебных Microsoft — их сервер отфильтровывает). Снимок
-// собирается агентом раз в 5 минут.
-function schedHTML(v) {
+// schedHTML: вкладка «Шедулер» (1.0.162, пересборка по просьбе) — СЕКЦИИ ПО
+// ХОСТАМ: список компьютеров клиента, под каждым его задания планировщика
+// (кроме служебных Microsoft — их сервер отфильтровывает). Снимок собирается
+// агентом раз в 5 минут. Общая таблица по всему клиенту ничего не говорила,
+// где именно что настроено.
+function schedHTML(v, agents) {
   const tasks = (v && v.tasks) || [];
-  if (!tasks.length) {
-    const msg = v && v.known
-      ? 'Заданий планировщика нет (или все — служебные Microsoft).'
-      : schedWhy(v);
-    return `<div class="card"><h2>Шедулер — задания планировщика</h2><div class="muted">${msg}</div></div>`;
+  const why = v && v.known ? '' : schedWhy(v || {});
+  const head = `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Шедулер — задания планировщика по хостам</h2><span class="muted small">снимок ${v && v.at ? fmtTime(v.at) : '—'}</span></div>
+    <div class="small muted" style="margin:6px 0 0">По каждому компьютеру клиента — задания его планировщика (кроме служебных Microsoft).</div>
+    ${why ? `<div class="small" style="margin-top:6px;color:var(--warn)">${why}</div>` : ''}</div>`;
+  // хосты: агенты клиента; хосты из заданий, чей агент уже не в списке, — тоже
+  const byAg = {};
+  tasks.forEach(t => {
+    const k = t.agent || '?';
+    (byAg[k] = byAg[k] || []).push(t);
+  });
+  const list = (agents || []).slice();
+  const seen = new Set(list.map(a => a.id));
+  Object.keys(byAg).forEach(id => {
+    if (!seen.has(id)) list.push({ id, hostname: (byAg[id][0] || {}).host || id });
+  });
+  list.sort((a, b) => String(a.hostname || a.id).localeCompare(String(b.hostname || b.id), 'ru'));
+  if (!list.length) {
+    return head + `<div class="card"><div class="muted">Ни одного компьютера клиента: задания появятся, когда агенты свяжутся с сервером.</div></div>`;
   }
-  const hosts = [...new Set(tasks.map(t => t.host).filter(Boolean))];
-  const multi = hosts.length > 1;
-  const rows = tasks.map(t => `<tr>
-    <td>${multi && t.host ? `<div class="small muted">${esc(t.host)}</div>` : ''}<span class="mono small">${esc(t.path || '')}</span></td>
-    <td class="small"><span class="mono">${esc(t.exec || '')}</span>${t.args ? `<div class="mono muted small">${esc(t.args)}</div>` : ''}${t.dir ? `<div class="muted small">${esc(t.dir)}</div>` : ''}</td>
-    <td class="small">${esc(t.user || '—')}${t.run ? `<div class="muted small">${esc(t.run)}</div>` : ''}</td>
-    <td>${schedStB(t.state)}</td>
-    <td class="small">${schedTm(t.last)}</td>
-    <td class="small">${schedTm(t.next)}</td>
-    <td>${schedResB(t.result)}</td>
-    <td class="small muted">${esc(t.src || 'windows')}</td>
-  </tr>`).join('');
-  return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Шедулер — задания планировщика</h2><span class="muted small">снимок ${fmtTime(v.at)}</span></div>
-    <div class="small muted" style="margin:6px 0 10px">Все задания планировщика клиента, кроме служебных Microsoft — состояние, кто запускает и результат последнего запуска.</div>
-    <div class="tw"><table><tr><th>Задание</th><th>Действие</th><th>Кто</th><th>Состояние</th><th>Последний запуск</th><th>Следующий</th><th>Результат</th><th>Источник</th></tr>${rows}</table></div></div>`;
+  const blocks = list.map(ag => {
+    const mine = byAg[ag.id] || [];
+    let body;
+    if (mine.length) {
+      body = `<div class="tw"><table class="small"><tr><th>Задание</th><th>Действие</th><th>Кто</th><th>Состояние</th><th>Последний</th><th>Следующий</th><th>Результат</th><th>Источник</th></tr>${mine.map(t => `<tr>
+        <td class="mono small">${esc(t.path || '')}</td>
+        <td class="small"><span class="mono">${esc(t.exec || '')}</span>${t.args ? `<div class="mono muted small">${esc(t.args)}</div>` : ''}${t.dir ? `<div class="muted small">${esc(t.dir)}</div>` : ''}</td>
+        <td class="small">${esc(t.user || '—')}${t.run ? `<div class="muted small">${esc(t.run)}</div>` : ''}</td>
+        <td>${schedStB(t.state)}</td>
+        <td class="small">${schedTm(t.last)}</td>
+        <td class="small">${schedTm(t.next)}</td>
+        <td>${schedResB(t.result)}</td>
+        <td class="small muted">${esc(t.src || 'windows')}</td></tr>`).join('')}</table></div>`;
+    } else {
+      body = `<div class="small muted">${v && v.known ? 'Заданий нет (или все — служебные Microsoft).' : 'Данных с этого хоста ещё нет: агент присылает инвентарь каждые 5 минут.'}</div>`;
+    }
+    return `<div class="card"><div class="row"><h3 class="grow" style="margin:0;font-size:16px">⛁ ${esc(ag.hostname || ag.id)}</h3>${ag.online === false ? '<span class="badge">не на связи</span>' : ''}</div>${body}</div>`;
+  }).join('');
+  return head + blocks;
 }
 // Шедулер в карточке хоста (1.0.160): задания планировщика ИМЕННО этого
 // компьютера — та же инвентарь, что на вкладке, но по одному хосту. Общие

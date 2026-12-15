@@ -28,3 +28,31 @@ TINVK	end=1
 		t.Fatalf("cmds: %+v", r.Cmds)
 	}
 }
+
+// 1.0.162: вывод без команд, но с инвентарём заданий (TINVK) — сохраняем:
+// тихий сервер без запусков скриптов иначе никогда не пришлёт Шедулер.
+func TestKeepThreatRaw(t *testing.T) {
+	onlyTasks := parseThreat("TINVK\tend=1\n", time.Now())
+	if !onlyTasks.TasksOK {
+		t.Fatal("TasksOK не установлен")
+	}
+	if keepThreatRaw(onlyTasks, true) != true {
+		t.Error("инвентарь заданий без команд должен сохраняться")
+	}
+	if keepThreatRaw(onlyTasks, false) {
+		t.Error("инвентарь выключен — сохранять нечего")
+	}
+	withCmd := parseThreat("TINV\tpath=MyTask\tuser=SYSTEM\trun=Highest\tstate=Ready\texec=C:/tools/b.ps1\targs=--run\tdir=C:/work\tlast=2026-11-29T10:00:00Z\tnext=\tresult=0\nTINVK\tend=1\n", time.Now())
+	if len(withCmd.Cmds) == 0 {
+		t.Fatal("команды не разобраны")
+	}
+	if !keepThreatRaw(withCmd, false) {
+		t.Error("с командами вывод сохраняется всегда")
+	}
+	if keepThreatRaw(parseThreat("", time.Now()), true) {
+		t.Error("пустой вывод не сохраняется")
+	}
+	if keepThreatRaw(nil, true) {
+		t.Error("nil не сохраняется")
+	}
+}

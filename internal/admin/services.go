@@ -281,6 +281,15 @@ func svcNameFromMessage(msg string) string {
 	return ""
 }
 
+// ownNMSvc: сообщение о падении службы самого NetMonitor. Автообновление агента
+// перезапускает службу — 7031 приходит от всех клиентов после КАЖДОГО обновления
+// и только шумит (просьба 1.0.162: «это мусорное уведомление не выводи»).
+// Настоящее падение агента закрывают тревоги «агент не на связи», падение
+// серверной службы — watchdog.
+func ownNMSvc(e report.Event) bool {
+	return strings.Contains(strings.ToLower(e.Message), "netmonitor")
+}
+
 // retitleSvcCrashLocked: алерты svc-crash, поднятые до 1.0.50 (имя службы не
 // извлеклось из сообщения без кавычек), получают имя в названии — из текста
 // последнего события, сохранённого в алерте. Идемпотентно: у алертов с именем
@@ -330,7 +339,7 @@ func keyEvents(r *report.Report) []KeyEvent {
 		return out
 	}
 	for _, e := range r.Events {
-		if ru := matchEventRule(e); ru != nil {
+		if ru := matchEventRule(e); ru != nil && !(ru.Key == "svc-crash" && ownNMSvc(e)) {
 			out = append(out, KeyEvent{Event: e, Rule: ru.Key, Sev: ru.Sev, Title: eventTitle(ru, []report.Event{e}), Advice: ru.Advice})
 		}
 	}
@@ -393,6 +402,9 @@ func (a *App) analyzeEventRulesLocked(rec *AgentRec, s Settings, prefix, title s
 			continue
 		}
 		if ru.Key == "svc-crash" {
+			if ownNMSvc(e) { // 7031 собственной службы после автообновления — не сигналить
+				continue
+			}
 			if n := svcNameFromMessage(e.Message); n != "" && matchIgnored(n, s.IgnoredServices) {
 				continue
 			}

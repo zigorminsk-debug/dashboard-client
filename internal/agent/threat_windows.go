@@ -300,7 +300,11 @@ func collectScriptsOS(sinceMin int, inv bool) *threatRaw {
 	if err != nil && len(out) == 0 {
 		r.Errors = append(r.Errors, "PowerShell: "+err.Error())
 	}
-	if len(r.Cmds) == 0 {
+	// Пустой вывод (ни команд, ни инвентаря) не несём; но инвентарь заданий
+	// (TINVK → TasksOK) ценен сам по себе — тихий сервер без запусков
+	// скриптов иначе никогда не пришлёт Шедулер, и клиент видит «нет данных»
+	// вместо реальных заданий (просьба 1.0.162: «Шедулер так и не работает»).
+	if !keepThreatRaw(r, inv) {
 		return nil
 	}
 	return r

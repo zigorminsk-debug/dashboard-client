@@ -526,6 +526,9 @@ type ProcActivity struct {
 	// top outgoing endpoints "ip:port" (with " ×n" when several connections
 	// go to the same one) — so an anomaly alert says WHERE the traffic goes
 	RemoteAddrs []string `json:"remoteAddrs,omitempty"`
+	// top incoming endpoints: who was connecting TO this process (1.0.162) —
+	// servers that only accept connections were invisible without it
+	InAddrs []string `json:"inAddrs,omitempty"`
 	New         bool     `json:"new,omitempty"`     // first seen less than a day ago
 	UserDir     bool     `json:"userDir,omitempty"` // runs from a folder writable by users (Temp, AppData, Public…)
 }

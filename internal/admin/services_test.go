@@ -199,3 +199,52 @@ func TestRetitleSvcCrash(t *testing.T) {
 		t.Fatalf("named kept: %q", title2)
 	}
 }
+
+// TestEventRulesOwnService (1.0.162) — 7031 службы самого NetMonitor после
+// автообновления НЕ поднимает тревогу («мусорное уведомление» после каждого
+// обновления от всех клиентов); чужая служба по-прежнему сигналится.
+func TestEventRulesOwnService(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	mk := func(min int, svc string) report.Event {
+		return report.Event{Time: now.Add(-time.Duration(min) * time.Minute), Log: "System",
+			Source: "Service Control Manager", ID: 7031, Level: 2,
+			Message: `Служба "` + svc + `" неожиданно завершена. Это произошло 1 раз(а).`}
+	}
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1", LastEventTime: now.Add(-24 * time.Hour),
+		Report: &report.Report{Hostname: "SRV-1", Events: []report.Event{
+			mk(5, "NetMonitor Agent"),
+			mk(4, "NetMonitor"),
+			mk(3, "Spooler"),
+		}}}
+	a.mu.Lock()
+	a.agents["ag1"] = rec
+	a.analyzeLocked(rec, a.data.Settings)
+	var titles []string
+	for _, al := range a.alerts {
+		if al.Active && al.AgentID == "ag1" {
+			titles = append(titles, al.Title)
+		}
+	}
+	a.mu.Unlock()
+	for _, ti := range titles {
+		if strings.Contains(strings.ToLower(ti), "netmonitor") {
+			t.Errorf("тревога о собственной службе не должна подниматься: %q", ti)
+		}
+	}
+	found := false
+	for _, ti := range titles {
+		if strings.Contains(ti, "Spooler") {
+			found = true
+		}
+	}
+	if !found {
+		t.Errorf("чужая служба должна сигналиться, titles: %v", titles)
+	}
+	// и «Важные события» (keyEvents) тоже без собственных служб
+	for _, ke := range keyEvents(rec.Report) {
+		if strings.Contains(strings.ToLower(ke.Title), "netmonitor") {
+			t.Errorf("keyEvents содержит службу NetMonitor: %q", ke.Title)
+		}
+	}
+}

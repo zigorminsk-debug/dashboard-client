@@ -793,12 +793,23 @@ func maskSecrets(s string) string {
 
 type procNet struct {
 	est, syn   int
+	inN        int // входящие соединения (кто обращался к слушателю)
 	pubIPs     map[string]bool
 	synTargets map[string]bool
 	byPort     map[int]map[string]bool // remote port -> addresses (also local network)
 	ports      map[int]int
 	addrs      map[string]int // "ip:port" -> connections, outgoing only
+	in         map[string]int // "ip:port" -> incoming connections (1.0.162)
 	poolPort   int
+}
+
+// keepThreatRaw: сохранять ли вывод сбора угроз. Пусто (ни команд, ни
+// инвентаря) — нечего отправлять; но инвентарь заданий планировщика (TasksOK,
+// маркер TINVK) ценен сам по себе: тихий сервер без запусков скриптов иначе
+// никогда не пришлёт данные Шедулера (просьба 1.0.162: «Шедулер так и не
+// работает» — «нет данных» вместо реальных заданий).
+func keepThreatRaw(r *threatRaw, inv bool) bool {
+	return r != nil && (len(r.Cmds) > 0 || (inv && r.TasksOK))
 }
 
 // update processes a new snapshot. fileChanges: files changed in the
@@ -855,7 +866,7 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 		}
 		pn := nets[c.PID]
 		if pn == nil {
-			pn = &procNet{pubIPs: map[string]bool{}, synTargets: map[string]bool{}, byPort: map[int]map[string]bool{}, ports: map[int]int{}, addrs: map[string]int{}}
+			pn = &procNet{pubIPs: map[string]bool{}, synTargets: map[string]bool{}, byPort: map[int]map[string]bool{}, ports: map[int]int{}, addrs: map[string]int{}, in: map[string]int{}}
 			nets[c.PID] = pn
 		}
 		pub := isPublicIP(c.RemoteIP)
@@ -869,6 +880,12 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 				allPub[c.RemoteIP] = true
 			}
 			if raw.Listen[c.PID][c.LocalPort] {
+				// Входящее: кто обращается К процессу. Без этого сетевой топ
+				// серверов-приёмников пуст вовсе — у слушателя нет исходящих
+				// (просьба 1.0.162: «сервера, к которым точно обращаются, но
+				// по ним тишина»).
+				pn.in[netAddr(c.RemoteIP, c.RemotePort)]++
+				pn.inN++
 				continue // an incoming connection to this process
 			}
 			pn.est++
@@ -937,7 +954,8 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 		isNew := seen[0] > startedU+3600 && nowU-seen[0] < int64(newProcAge/time.Second)
 		pa := report.ProcActivity{PID: p.PID, Name: p.Name, Path: p.Path, CPU: round1(cpu), MemMB: p.MemMB, New: isNew, UserDir: userDir(p.Path)}
 		if pn := nets[p.PID]; pn != nil {
-			pa.Conns, pa.RemoteIPs, pa.Ports = pn.est+pn.syn, len(pn.pubIPs), topPorts(pn.ports, 3)
+			pa.Conns, pa.RemoteIPs, pa.Ports = pn.est+pn.syn+pn.inN, len(pn.pubIPs), topPorts(pn.ports, 3)
+			pa.InAddrs = topAddrs(pn.in, 5)
 			pa.RemoteAddrs = topAddrs(pn.addrs, 5)
 		}
 		procs = append(procs, pa)
