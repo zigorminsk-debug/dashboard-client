@@ -15,11 +15,12 @@ import (
 // задания планировщика — без клиентов, узлов и прочего контекста.
 
 // AIReq — одна задача канала: error (текст ошибки из тревоги), script
-// (скрипт задания на анализ ИИ) или vt (тот же файл — на проверку в
-// VirusTotal); script и vt запрашиваются у агента командой script-get.
+// (скрипт задания на анализ ИИ), vt (тот же файл — на проверку в
+// VirusTotal) или report (разбор заражения хоста целиком, aireport.go);
+// script и vt запрашиваются у агента командой script-get.
 type AIReq struct {
 	ID      string    `json:"id"`
-	Kind    string    `json:"kind"`           // error | script
+	Kind    string    `json:"kind"`           // error | script | vt | report
 	Ref     string    `json:"ref,omitempty"`  // id тревоги или «script:<путь>»
 	Text    string    `json:"text,omitempty"` // готовый текст для Google
 	AgentID string    `json:"agentId,omitempty"`
@@ -187,7 +188,13 @@ func (a *App) apiAIResult(w http.ResponseWriter, r *http.Request) {
 				if a.data.AIMap == nil {
 					a.data.AIMap = map[string]string{}
 				}
-				a.data.AIMap[q.Ref] = trimRunes(strings.TrimSpace(in.Answer), 8000)
+				// отчёт разбора длиннее обычного ответа: content.js отдаёт
+				// из Google до 12000 знаков
+				limit := 8000
+				if q.Kind == "report" {
+					limit = 12000
+				}
+				a.data.AIMap[q.Ref] = trimRunes(strings.TrimSpace(in.Answer), limit)
 				a.requestSave()
 			}
 		} else {

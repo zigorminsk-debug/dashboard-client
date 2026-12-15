@@ -768,3 +768,12 @@ body.board-open { overflow: hidden; }
 .bd-tile.ok .bd-state { color: var(--ok); }
 .bd-tile.unknown .bd-state, .bd-tile.paused .bd-state { color: var(--idle); }
 .bd-tile.paused { opacity: .75; }
+
+/* разбор заражения (ИИ): секции отчёта в модалке и в скачанном файле */
+.air details { background: rgba(127,127,127,.06); border: 1px solid rgba(127,127,127,.18); border-radius: 8px; margin: 8px 0; padding: 8px 12px; }
+.air details > summary { cursor: pointer; font-weight: 600; user-select: none; }
+.air details > summary .btn { float: right; margin: -3px 0 0 8px; }
+.air .air-p { margin: 6px 0; line-height: 1.45; }
+.air .air-l { margin: 6px 0; padding-left: 20px; }
+.air .air-l li { margin: 4px 0; line-height: 1.4; }
+.air .air-ioc li { font-family: ui-monospace, Menlo, Consolas, monospace; font-size: 12.5px; word-break: break-all; }

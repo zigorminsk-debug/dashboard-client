@@ -354,7 +354,7 @@ func (a *App) inventoryReportLocked(clientID string, now time.Time) invRepData {
 
 	// the active problems of the client
 	for _, al := range a.alerts {
-		if !al.Active || (clientID != "" && al.ClientID != clientID) {
+		if !al.Active || al.Approved || (clientID != "" && al.ClientID != clientID) {
 			continue
 		}
 		d.NAlerts++

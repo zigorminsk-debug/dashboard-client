@@ -459,7 +459,7 @@ func (a *App) matchClients(q string) []*Client {
 func (a *App) activeAlertsSorted() []*Alert {
 	var out []*Alert
 	for _, al := range a.alerts {
-		if al.Active {
+		if al.Active && !al.Approved { // одобрённые (✅ ОК) в Telegram не уходят
 			out = append(out, al)
 		}
 	}
