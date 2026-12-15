@@ -1520,3 +1520,43 @@ func TestStickyHeaders(t *testing.T) {
 		}
 	}
 }
+
+// 1.0.163: RustDesk — только на рабочих ПК (просьба владельца). ПК без
+// RustDesk обновился — ставим; ПК со стоящим — не трогаем; сервер обновился
+// и RustDesk стоит — снимаем командой rustdesk-uninstall; сервер без
+// RustDesk, агент старше 1.0.163 или версия не менялась — ничего.
+func TestAutoRustDeskPCOnly(t *testing.T) {
+	a := newTestApp(t)
+	actions := func(rec *AgentRec) []string {
+		var out []string
+		for _, cl := range rec.Commands {
+			out = append(out, cl.Action)
+		}
+		return out
+	}
+	run := func(osName, ver, rdID, oldVer string) *AgentRec {
+		a.commands = nil
+		rec := &AgentRec{ID: "ag1", Hostname: "H", Report: &report.Report{OS: osName, AgentVersion: ver, RustDeskID: rdID}}
+		a.agents["ag1"] = rec
+		a.autoRustDeskLocked(rec, oldVer)
+		return rec
+	}
+	if got := actions(run("Microsoft Windows 10 Pro", "1.0.163", "", "1.0.162")); len(got) != 1 || got[0] != "rustdesk-install" {
+		t.Errorf("ПК без RustDesk должен получить установку: %v", got)
+	}
+	if got := actions(run("Microsoft Windows 10 Pro", "1.0.163", "123456789", "1.0.162")); len(got) != 0 {
+		t.Errorf("ПК со стоящим RustDesk не трогаем: %v", got)
+	}
+	if got := actions(run("Microsoft Windows Server 2016 Standard", "1.0.163", "123456789", "1.0.162")); len(got) != 1 || got[0] != "rustdesk-uninstall" {
+		t.Errorf("сервер со RustDesk должен получить удаление: %v", got)
+	}
+	if got := actions(run("Microsoft Windows Server 2016 Standard", "1.0.163", "", "1.0.162")); len(got) != 0 {
+		t.Errorf("сервер без RustDesk не трогаем: %v", got)
+	}
+	if got := actions(run("Microsoft Windows Server 2016 Standard", "1.0.162", "123456789", "1.0.161")); len(got) != 0 {
+		t.Errorf("агент до 1.0.163 команду не знает — не ставим в очередь: %v", got)
+	}
+	if got := actions(run("Microsoft Windows Server 2016 Standard", "1.0.163", "123456789", "1.0.163")); len(got) != 0 {
+		t.Errorf("без смены версии не трогаем: %v", got)
+	}
+}

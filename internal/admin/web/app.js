@@ -4431,7 +4431,7 @@ function osLifeKv(o) {
 }
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', 'spooler-clean': 'Очистка очереди печати', 'rustdesk-install': 'Установить RustDesk', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'threat-heal': 'Лечение угрозы', 'ps-as': 'PowerShell от имени администратора' };
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-off': 'Выключение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-off': 'Выключение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'rustdesk-uninstall': 'Удаление RustDesk', 'threat-heal': 'Лечение угрозы', 'ps-as': 'PowerShell от имени администратора' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;
 // msgModal: the on-screen message for the users of one agent (💬 on the agent
@@ -4887,6 +4887,10 @@ const gbAuto = v => v >= 1 << 30 ? (v / (1 << 30)).toFixed(1) + ' ГБ' : v >= 1
 
 function agentExtras(a, r, verdicts) {
   const s = S.st?.settings || {};
+  // рабочий ПК (та же логика, что agentIsPC на сервере): RustDesk ставится
+  // и проверяется только на ПК (1.0.163); на серверах его убирают при
+  // обновлении агента
+  const isPc = a.kind === 'pc' || (a.kind !== 'server' && !/server/i.test(r.os || ''));
   const fc = Object.fromEntries((a.forecasts || []).map(f => [f.mount, f]));
   const backups = (r.backups || []).map(b => backupRow(b, verdicts?.[b.name], s)).join('');
   const memTotalMB = (r.memTotal || 0) / 1048576;
@@ -4921,16 +4925,33 @@ function agentExtras(a, r, verdicts) {
         <button class="btn sm" data-cmd="refresh" title="Агент сразу соберёт полные данные (диски, службы, бэкапы, обновления) и пришлёт их со следующим отчётом">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns" title="Очистить кэш DNS на сервере (ipconfig /flushdns) — если сервер «не видит» сайт или компьютер после смены адреса">Сброс DNS</button>
         ${verLess(r.agentVersion || '', '1.0.12') ? '' : `<button class="btn sm${agentOld(r.agentVersion) ? ' primary' : ''}" data-cmd="update-agent" title="Агент сразу проверит GitHub и, если есть новая версия, обновится и перезапустится">⬆ Обновить агент${agentOld(r.agentVersion) ? ' до ' + esc(S.st.version) : ''}</button>`}
         <button class="btn sm" data-cmd="clean-temp" title="Удалить временные файлы старше суток из папок TEMP Windows и пользователей — освобождает место на диске C:">🧹 Очистить TEMP (старше суток)</button>
-        ${r.rdp && !r.rdp.enabled ? `<button class="btn sm" data-cmd="rdp-on" title="Включить удалённый рабочий стол (fDenyTSConnections=0) и правила брандмауэра «Удалённый рабочий стол»">🖥 Включить RDP</button>` : ''}
+        ${r.rdp ? (r.rdp.enabled
+          ? `<button class="btn sm" data-cmd="rdp-off" title="Выключить удалённый рабочий стол: fDenyTSConnections=1 и правила брандмауэра «Удалённый рабочий стол». Сейчас: RDP включён (порт ${r.rdp.port || 3389}${r.rdp.nla ? ', NLA ✓' : ', без NLA ⚠'})">🔴 RDP включён — выключить</button>`
+          : `<button class="btn sm primary" data-cmd="rdp-on" title="Включить удалённый рабочий стол (fDenyTSConnections=0) и правила брандмауэра «Удалённый рабочий стол». Сейчас: RDP выключен">🟢 RDP выключен — включить</button>`) : ''}
         ${r.rdp && !r.rdp.nla ? `<button class="btn sm" data-cmd="rdp-nla-on" title="Включить проверку учётных данных на уровне сети (NLA) в RDP: подбор пароля станет невозможен до входа. Старые клиенты (Windows XP/7 без обновлений) подключаться не смогут">🔑 Включить NLA в RDP</button>` : ''}
-        ${r.antivirus && r.antivirus.name && (!r.antivirus.enabled || !r.antivirus.realTime) ? `<button class="btn sm" data-cmd="av-on" title="Включить защиту Microsoft Defender в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $false); если служба остановлена — запустить. Откажет, если защитой управляет политика или другой антивирус">🛡 Включить защиту</button>` : ''}
-        ${r.antivirus && r.antivirus.name ? `<button class="btn sm" data-cmd="av-update" title="Обновить базы Microsoft Defender (Update-MpSignature), обычно 1–2 минуты">⬇ Обновить базы</button><button class="btn sm" data-cmd="av-scan" title="Запустить быструю проверку Microsoft Defender — в фоне, отчёт агента не задерживается">🔍 Быстрая проверка</button>` : ''}
+        ${r.antivirus && r.antivirus.name ? (r.antivirus.enabled && r.antivirus.realTime
+          ? `<button class="btn sm" data-cmd="av-off" title="Выключить защиту в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $true). Сейчас: защита включена. Команда из панели не поднимет тревогу «отключение защиты» — она останется в журнале команд. Откажет политика или защита от подделки — причина будет в выводе">🔴 Защита включена — выключить</button>`
+          : `<button class="btn sm primary" data-cmd="av-on" title="Включить защиту Microsoft Defender в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $false); если служба остановлена — запустить. Сейчас: защита ВЫКЛЮЧЕНА. Откажет, если защитой управляет политика или другой антивирус">🟢 Защита выключена — включить</button>`)
+          + `<button class="btn sm" data-cmd="av-update" title="Обновить базы Microsoft Defender (Update-MpSignature), обычно 1–2 минуты">⬇ Обновить базы</button><button class="btn sm" data-cmd="av-scan" title="Запустить быструю проверку Microsoft Defender — в фоне, отчёт агента не задерживается">🔍 Быстрая проверка</button>` : ''}
+        ${(() => {
+          const w = r.winUpdate, scanning = !!(w && w.scanning);
+          const pend = w && w.pending != null ? w.pending : -1;
+          const checked = w && w.checkedAt && !String(w.checkedAt).startsWith('0001') ? new Date(w.checkedAt) : null;
+          const stale = !checked || Date.now() - checked.getTime() > 48 * 3600e3;
+          const hint = scanning ? '⏳ скан обновлений идёт'
+            : pend < 0 ? '⚪ обновления ещё не проверялись'
+            : pend > 0 ? `⚠ ждут установки: ${pend}${w.security ? ` (безопасности: ${w.security})` : ''}`
+            : `✓ ожидающих нет${stale ? ' · проверка старая' : ''}`;
+          const hot = scanning || (!stale && pend === 0) ? '' : ' primary';
+          const col = scanning || (pend >= 0 && pend === 0 && !stale) ? 'muted' : 'style="color:var(--warn)"';
+          return `<button class="btn sm${hot}" data-cmd="wu-scan" title="Проверить обновления Windows (Microsoft.Update.Session): агент найдёт ожидающие установки и пришлёт их в раздел «Обновления Windows». Сейчас: ${esc(hint)}">🔄 Проверить обновления Windows</button> <span class="small ${col === 'muted' ? 'muted' : ''}" ${col === 'muted' ? '' : col}>${hint}</span>`;
+        })()}
         ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>
         <button class="btn sm primary" id="ag-ask" title="Запросить согласие пользователя на удалённое управление: на его экране появится окно «Разрешить?» (1.0.73). После «Да» откроется панель управления">🔓 Запросить доступ</button>` : ''}
         <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
         <button class="btn sm" data-cmd="spooler-clean" title="Если печать встала: остановить диспетчер печати, удалить файлы из C:\Windows\System32\spool\PRINTERS и запустить службу заново. В выводе команды — сколько файлов удалено и состояние Spooler (нужен агент 1.0.90+)">🖨 Очистить очередь печати</button>
         <button class="btn sm" data-cmd="ps-as" title="Консоль PowerShell на этом компьютере: вводите команды и видите результат под каждой. Выполняются от имени введённой вами учётной записи — свои права, профиль, сетевые ресурсы домена; логин и пароль живут только в открытом окне и никуда не сохраняются (нужен агент 1.0.113+)">⌨ PowerShell-консоль</button>
-        ${`<button class="btn sm" data-cmd="rustdesk-install" title="Скачать MSI RustDesk (официальный с сайта разработчика, или свой — ссылка в Настройках) и установить молча. Если заданы адрес сервера и ключ (Настройки → «Подключение агентов»), запишет их в конфиг RustDesk и перезапустит службу. После установки ID появится в карточке «Система». При обновлении агента на этом ПК сервер запрашивает установку RustDesk автоматически, если он не установлен (агент 1.0.90+)">⬇ Установить RustDesk</button>`}
+        ${isPc ? `<button class="btn sm" data-cmd="rustdesk-install" title="Скачать MSI RustDesk (официальный с сайта разработчика, или свой — ссылка в Настройках) и установить молча. Если заданы адрес сервера и ключ (Настройки → «Подключение агентов»), запишет их в конфиг RustDesk и перезапустит службу. После установки ID появится в карточке «Система». При обновлении агента на этом ПК сервер запрашивает установку RustDesk автоматически, если он не установлен (агент 1.0.90+). Ставится только на рабочие ПК">⬇ Установить RustDesk</button>` : (r.rustdeskId ? `<span class="small muted" title="RustDesk ставится и проверяется только на рабочих ПК (1.0.163)">RustDesk на сервере не нужен — будет удалён при следующем обновлении агента</span>` : '')}
         ${r.rustdeskId ? `<span class="rd-open"><a class="btn sm" href="rustdesk://connection/new/${esc(r.rustdeskId)}" data-rd="${esc(r.rustdeskId)}" title="Открыть RustDesk и подставить ID ${esc(r.rustdeskId)} в окно подключения (программа должна быть установлена на этом компьютере). Если протокол не настроен и программа не откроется — ID автоматически скопируется">🟩 RustDesk</a><span class="small muted">ID: <span class="mono copy" data-copy="${esc(r.rustdeskId)}" title="Нажмите, чтобы скопировать ID клиента">${esc(r.rustdeskId)}</span></span></span>` : ''}
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}

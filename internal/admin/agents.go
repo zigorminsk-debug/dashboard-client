@@ -317,6 +317,9 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	reply.SecLog = a.secLogReplyLocked(rec, now)
 	reply.RelaySet, reply.RelayPort = true, rec.RelayPort
 	reply.CommandsSet, reply.AllowCommands = true, s.AgentCommands
+	// Тип «ПК/сервер» (1.0.163): на серверах агент убирает ярлык
+	// «Позвать администратора» — он нужен только на рабочих ПК.
+	reply.WorkstationSet, reply.Workstation = true, agentIsPC(rec)
 	reply.ConsoleAuth = a.consoleAuthReplyLocked(rec, r, relayRec != nil && relayRec != rec)
 	reply.Commands = a.takeCommandsLocked(rec)
 	reply.Help = a.helpConsumeLocked(rec) // remote support session control (help.go)
@@ -576,18 +579,42 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	}
 }
 
-// autoRustDeskLocked (1.0.125): агент обновился на этом ПК (в отчёте другая
-// версия), а RustDesk не установлен (нет ID) — сервер сам ставит в очередь
-// rustdesk-install, как кнопка «⬇ Установить RustDesk»: тихая установка MSI,
-// ссылка/сервер/ключ из Настроек. Одна попытка на обновление (при повторе той
-// же версии и при установленном RustDesk — не ставим); не-Windows и версии
-// ниже 1.0.90 (команда не поддерживается) пропускаются.
+// autoRustDeskLocked (1.0.125, пересмотр 1.0.163): агент обновился (в отчёте
+// другая версия). RustDesk — только на рабочих ПК (просьба владельца):
+//   - ПК без RustDesk (нет ID) — ставим, как раньше (1.0.125);
+//   - сервер со стоящим RustDesk — при обновлении снимаем командой
+//     rustdesk-uninstall (нужен агент 1.0.163+);
+//   - сервер без RustDesk — ничего не делаем.
+//
+// Одна попытка на обновление (при повторе той же версии — не трогаем);
+// не-Windows пропускается.
 func (a *App) autoRustDeskLocked(rec *AgentRec, oldVer string) {
 	r := rec.Report
 	if r == nil || oldVer == "" || r.AgentVersion == "" || oldVer == r.AgentVersion {
 		return
 	}
-	if r.RustDeskID != "" || !strings.Contains(strings.ToLower(r.OS), "windows") {
+	if !strings.Contains(strings.ToLower(r.OS), "windows") {
+		return
+	}
+	if !agentIsPC(rec) {
+		// сервер: RustDesk не нужен — при обновлении удалить, если стоит
+		if r.RustDeskID == "" || versionLess(r.AgentVersion, "1.0.163") {
+			return
+		}
+		for _, c := range a.commands {
+			if c.AgentID == rec.ID && c.Action == "rustdesk-uninstall" {
+				return // уже в очереди
+			}
+		}
+		if _, _, err := a.queueLocked(rec.ID, "rustdesk-uninstall", "", nil); err != nil {
+			return
+		}
+		a.logLocked("info", rec.ClientID, a.agentTitle(rec)+": агент обновлён до "+r.AgentVersion+" — это сервер, RustDesk не нужен, удаление запрошено автоматически",
+			"RustDesk ставится и проверяется только на рабочих ПК. Служба и программа снимаются при ближайшем отчёте агента (1.0.163+).")
+		return
+	}
+	// ПК: RustDesk не установлен → поставить
+	if r.RustDeskID != "" {
 		return
 	}
 	if versionLess(r.AgentVersion, "1.0.90") {

@@ -126,3 +126,57 @@ func TestExpandUserPath(t *testing.T) {
 		}
 	}
 }
+
+// 1.0.163: сервер (тип «ПК/сервер» из ответа сервера) — общий ярлык
+// «Позвать администратора» убирается; на рабочем ПК ставится как раньше.
+func TestAssistShortcutServer(t *testing.T) {
+	dir := t.TempDir()
+	files := map[string]string{}
+	saved := shortcuts
+	savedOff := assistOff.Load()
+	defer func() {
+		shortcuts, adminCache, commonCleaned = saved, map[string]adminInfo{}, false
+		assistOff.Store(savedOff)
+	}()
+	adminCache, commonCleaned = map[string]adminInfo{}, false
+	assistOff.Store(false)
+
+	const admin = "S-1-5-21-1-1001"
+	pub := filepath.Join(dir, "public")
+	shortcuts = shortcutOps{
+		supported:    true,
+		users:        func() []string { return []string{admin} },
+		folder:       func(sid, kind string) string { return filepath.Join(dir, sid, kind) },
+		isAdmin:      func(sid string) (bool, bool) { return true, true },
+		common:       func() []string { return nil },
+		commonFolder: func(kind string) string { return filepath.Join(pub, kind) },
+		exe:          func() (string, error) { return `C:\nm\NetMonitorAgent.exe`, nil },
+		create: func(lnk, target, args, desc string) error {
+			files[lnk] = target
+			return nil
+		},
+		exists: func(p string) bool { _, ok := files[p]; return ok },
+		remove: func(p string) error { delete(files, p); return nil },
+		state:  func() string { return filepath.Join(dir, "shortcuts.json") },
+	}
+	assistDesk := filepath.Join(pub, scAssistDesk, AssistShortcutName)
+	assistMenu := filepath.Join(pub, scAssistMenu, AssistShortcutName)
+
+	syncShortcuts(false)
+	if _, ok := files[assistDesk]; !ok {
+		t.Fatal("на ПК ярлык «Позвать администратора» должен появиться")
+	}
+	setAssistPC(false) // сервер
+	syncShortcuts(false)
+	if _, ok := files[assistDesk]; ok {
+		t.Fatal("на сервере ярлык с рабочего стола должен уйти")
+	}
+	if _, ok := files[assistMenu]; ok {
+		t.Fatal("на сервере ярлык в меню «Пуск» должен уйти")
+	}
+	setAssistPC(true) // снова ПК: состояние потеряно — ярлык ставится заново
+	syncShortcuts(false)
+	if _, ok := files[assistDesk]; !ok {
+		t.Fatal("на ПК ярлык должен вернуться")
+	}
+}

@@ -82,6 +82,18 @@ Write-Output ('Удалённый рабочий стол включён (' + $f
 	return strings.TrimSpace(string(out)), err
 }
 
+// rdpOff выключает удалённый рабочий стол и правила брандмауэра RDP
+// (1.0.163 — кнопка «RDP включён — выключить» в панели).
+func rdpOff() (string, error) {
+	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+Set-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -Value 1 -Type DWord
+$fw = 'правила брандмауэра не тронуты'
+try { Disable-NetFirewallRule -Name RemoteDesktop-UserMode-In-TCP,RemoteDesktop-UserMode-In-UDP -ErrorAction Stop; $fw = 'правила брандмауэра выключены' } catch {}
+Write-Output ('Удалённый рабочий стол выключен (' + $fw + '). Подключения по RDP с других компьютеров не пройдут; открытые сеансы продолжат работать.')`
+	out, err := runPowerShell(script, 3*time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
 // rdpNLAOn включает проверку учётных данных на уровне сети (NLA) в RDP —
 // подбор паролей становится невозможен до входа (1.0.51).
 func rdpNLAOn() (string, error) {
@@ -107,6 +119,23 @@ $s = Get-Service WinDefend -ErrorAction SilentlyContinue
 if ($s -and $s.Status -ne 'Running') { try { Start-Service WinDefend -ErrorAction Stop } catch {} }
 $st = Get-MpComputerStatus
 Write-Output ('Служба: ' + (Get-Service WinDefend).Status + '; защита в реальном времени: ' + $(if ($st.RealTimeProtectionEnabled) {'включена'} else {'ВЫКЛЮЧЕНА — проверьте политику и защиту от подделки'}))`
+	out, err := runPowerShell(script, 3*time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
+// avOff выключает защиту в реальном времени (1.0.163 — кнопка «Защита
+// включена — выключить»). Может отказать: политика, защита от подделки или
+// другой антивирус — причина в выводе. Тревога «отключение защиты» на эту
+// команду из панели сервером подавляется (threats.go, ownCmdThreats).
+func avOff() (string, error) {
+	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch {
+  Write-Output ('Не удалось изменить настройки Defender: ' + $_.Exception.Message)
+  Write-Output 'Возможно, защитой управляет политика, включена защита от подделки (Tamper Protection) или установлен другой антивирус.'
+  exit 1
+}
+$st = Get-MpComputerStatus
+Write-Output ('Защита в реальном времени выключена (служба WinDefend: ' + (Get-Service WinDefend).Status + '). Состояние: ' + $(if ($st.RealTimeProtectionEnabled) { 'ещё включена — проверьте политику' } else { 'выключена' }) + '. Включить снова — кнопкой «Защита выключена — включить» в NetMonitor.')`
 	out, err := runPowerShell(script, 3*time.Minute)
 	return strings.TrimSpace(string(out)), err
 }
@@ -387,6 +416,27 @@ func rustdeskInstall(url, server, key, password string, col *Collector) (string,
 	// файл с ID. Без этого «ID появится в ближайшем отчёте» оставляло
 	// вопрос без ответа, когда ID так и не приходил.
 	return fmt.Sprintf("MSI скачан (%.1f МБ) и установлен, msiexec код %d.%s Служба RustDesk: %s%s. ID появится в «Системе» в ближайшем отчёте%s.", float64(n)/(1<<20), code, cleanSuffix, svc, cfgNote, pwdNote) + "\n— состояние —\n" + rustDeskDiag(), nil
+}
+
+// rustdeskUninstall (1.0.163): снять RustDesk — на серверах он не нужен,
+// ставится и проверяется только на рабочих ПК (просьба владельца). Те же
+// шаги, что чистка остатков при установке: остановить службу, снять
+// MSI-продукты и ключи реестра, удалить каталоги. Пустой итог — нечего
+// удалять; если служба осталась — ошибка с диагностикой в выводе.
+func rustdeskUninstall(col *Collector) (string, error) {
+	note := cleanRustDeskRemnants()
+	removeRustDeskShortcuts()
+	if col != nil {
+		col.ForceHeavy() // RustDesk2.toml больше не собирается — ID исчезнет из ближайшего отчёта
+	}
+	if note == "" {
+		return "RustDesk не установлен — нечего удалять.", nil
+	}
+	if rustDeskServiceExists() {
+		return "Остатки удалены, но служба RustDesk ещё зарегистрирована:\n" + note + "\n— диагностика —\n" + rustDeskDiag(),
+			fmt.Errorf("служба RustDesk не удалилась")
+	}
+	return "RustDesk удалён: " + note + ".", nil
 }
 
 // rustDeskConfigPaths: файлы RustDesk2.toml, в которые пишутся опции, —
