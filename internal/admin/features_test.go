@@ -1536,7 +1536,8 @@ func TestAutoRustDeskPCOnly(t *testing.T) {
 	}
 	run := func(osName, ver, rdID, oldVer string) *AgentRec {
 		a.commands = nil
-		rec := &AgentRec{ID: "ag1", Hostname: "H", Report: &report.Report{OS: osName, AgentVersion: ver, RustDeskID: rdID}}
+		rec := &AgentRec{ID: "ag1", Hostname: "H",
+			Report: &report.Report{OS: osName, AgentVersion: ver, RustDeskID: rdID, CommandsEnabled: true}}
 		a.agents["ag1"] = rec
 		a.autoRustDeskLocked(rec, oldVer)
 		return rec
