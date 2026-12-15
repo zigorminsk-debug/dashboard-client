@@ -93,6 +93,10 @@ var (
 	shortcutMu    sync.Mutex
 	adminCache    = map[string]adminInfo{} // SID → membership, rechecked every 30 minutes
 	commonCleaned bool
+	// assistOff: сервер сообщил, что агент работает на сервере, а не на ПК
+	// (1.0.163): ярлык «Позвать администратора» там не нужен — убираем и не
+	// ставим. Старый сервер поле не шлёт — false, поведение как раньше.
+	assistOff atomic.Bool
 )
 
 type adminInfo struct {
@@ -143,6 +147,18 @@ func (o shortcutOps) admin(sid string) (bool, bool) {
 	a, k := o.isAdmin(sid)
 	adminCache[sid] = adminInfo{a, k, time.Now()}
 	return a, k
+}
+
+// setAssistPC: сервер сообщил тип компьютера («ПК или сервер», 1.0.163).
+// На серверах ярлык «Позвать администратора» не нужен: assistOff, и
+// ближайшая синхронизация (не реже раза в минуту) убирает его. Старый сервер
+// поле не шлёт — вызова нет, флаг не меняется.
+func setAssistPC(pc bool) {
+	was := assistOff.Load()
+	assistOff.Store(!pc)
+	if !pc && !was {
+		log.Printf("Агент на сервере: ярлык «Позвать администратора» будет убран — он нужен только на рабочих ПК")
+	}
 }
 
 // syncShortcuts creates the missing shortcuts of the logged-on administrators
@@ -221,9 +237,26 @@ func syncShortcuts(main bool) {
 	}
 	// «Позвать администратора» (1.0.49, assist.go): общий ярлык для всех
 	// пользователей — на общем рабочем столе и в общем меню «Пуск».
-	// Создаётся один раз: удалённый ярлык не восстанавливается.
+	// Создаётся один раз: удалённый ярлык не восстанавливается. На серверах
+	// (тип от сервера, 1.0.163) ярлык не нужен — assistOff убирает его.
 	for _, kind := range []string{scAssistDesk, scAssistMenu} {
 		key := "common|" + kind
+		if assistOff.Load() {
+			p := st[key]
+			if p == "" {
+				if dir := o.commonFolder(kind); dir != "" {
+					p = filepath.Join(dir, AssistShortcutName)
+				}
+			}
+			if p != "" && o.exists(p) && o.remove(p) == nil {
+				log.Printf("Ярлык «Позвать администратора» убран (не рабочий ПК): %s", p)
+			}
+			if st[key] != "" {
+				delete(st, key)
+				changed = true
+			}
+			continue
+		}
 		if _, done := st[key]; done {
 			continue
 		}

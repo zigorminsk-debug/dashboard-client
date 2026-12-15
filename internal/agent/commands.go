@@ -268,6 +268,8 @@ func execute(c report.Command, col *Collector) (string, error) {
 			rKey = parts[2]
 		}
 		return rustdeskInstall(rURL, rSrv, rKey, c.Password, col)
+	case "rustdesk-uninstall": // снять RustDesk с сервера (1.0.163)
+		return rustdeskUninstall(col)
 	case "threat-heal": // «🧹 Лечение угрозы»: процессы, карантин, автозагрузка (1.0.90)
 		return threatHeal()
 	case "clean-temp":
@@ -297,10 +299,14 @@ func execute(c report.Command, col *Collector) (string, error) {
 		return avdiag()
 	case "rdp-on":
 		return rdpOn()
+	case "rdp-off":
+		return rdpOff()
 	case "rdp-nla-on":
 		return rdpNLAOn()
 	case "av-on":
 		return avOn()
+	case "av-off":
+		return avOff()
 	case "av-update":
 		return avUpdate()
 	case "av-scan":

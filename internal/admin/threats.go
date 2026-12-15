@@ -454,6 +454,46 @@ func firstNonEmptyA(a ...string) string {
 	return ""
 }
 
+// ownCmdThreats (просьба 1.0.163): кнопка «Защита включена — выключить» в
+// панели — это действие администратора, а не вторжение: находка av-off,
+// время которой совпадает с командой av-off этого агента из журнала,
+// подавляется. Сама команда остаётся в журнале команд (аудит); сторонние
+// и случайные отключения защиты по-прежнему поднимают тревогу.
+func ownCmdThreats(rec *AgentRec, in []report.ThreatFinding) []report.ThreatFinding {
+	if rec == nil || len(in) == 0 {
+		return in
+	}
+	var queued []time.Time
+	for _, cl := range rec.Commands {
+		if cl.Action == "av-off" && (cl.Status == "sent" || cl.Status == "done") {
+			queued = append(queued, cl.Created)
+		}
+	}
+	if len(queued) == 0 {
+		return in
+	}
+	out := make([]report.ThreatFinding, 0, len(in))
+	for _, t := range in {
+		if t.Kind == "tamper" && strings.HasPrefix(t.Key, "av-off:") && ownCmdHit(queued, t.Time) {
+			continue
+		}
+		out = append(out, t)
+	}
+	return out
+}
+
+// ownCmdHit: время находки совпадает с постановкой команды — агент
+// выполняет её через секунды после получения (в пределах жизни очереди
+// 15 минут).
+func ownCmdHit(queued []time.Time, at time.Time) bool {
+	for _, c := range queued {
+		if !at.Before(c.Add(-2*time.Minute)) && !at.After(c.Add(30*time.Minute)) {
+			return true
+		}
+	}
+	return false
+}
+
 // analyzeThreatsLocked: an event (a command that was run) gives a one-time
 // alert; a lasting state (a running miner, a flood) an alert that is closed
 // when the agent no longer finds it.

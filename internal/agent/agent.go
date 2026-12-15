@@ -399,6 +399,11 @@ func Run(stop <-chan struct{}) error {
 				}
 				quick = true // report CommandsEnabled right away
 			}
+			if reply.WorkstationSet {
+				// сервер сообщает «ПК или сервер» (1.0.163): на серверах
+				// ярлык «Позвать администратора» убирается
+				setAssistPC(reply.Workstation)
+			}
 			if reply.ConsoleAuth != nil {
 				// accounts of the local console: only from the server authenticated by
 				// its pinned certificate — never over plain http

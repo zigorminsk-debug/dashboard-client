@@ -1095,6 +1095,13 @@ type Reply struct {
 	CommandsSet   bool `json:"commandsSet,omitempty"`
 	AllowCommands bool `json:"allowCommands,omitempty"`
 
+	// WorkstationSet/Workstation: is this agent a workstation (PC)? The
+	// assist shortcut «Позвать администратора» is needed on office PCs only;
+	// on servers the agent drops it (1.0.163). Set-flag: an older server
+	// sends neither and the agent keeps its current behaviour.
+	WorkstationSet bool `json:"workstationSet,omitempty"`
+	Workstation    bool `json:"workstation,omitempty"`
+
 	// Failover: standby servers in the order of preference (URLs), the
 	// candidates to check, and "go back to the main server" from a standby
 	// that stops working.

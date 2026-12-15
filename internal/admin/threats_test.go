@@ -290,3 +290,31 @@ func TestThreatCheckCats(t *testing.T) {
 		}
 	}
 }
+
+// 1.0.163: av-off, сделанный кнопкой из панели («Защита включена —
+// выключить»), — не тревога: находка подавляется, если её время совпадает
+// с командой av-off этого агента из журнала. Стороннее отключение и
+// находки других видов — тревога как раньше.
+func TestOwnCmdThreats(t *testing.T) {
+	base := time.Now().Add(-10 * time.Minute)
+	mine := &AgentRec{Commands: []*CommandLog{
+		{Action: "av-off", Status: "done", Created: base},
+	}}
+	fresh := report.ThreatFinding{Key: "av-off:aaa", Kind: "tamper", Time: base.Add(2 * time.Minute)}
+	late := report.ThreatFinding{Key: "av-off:bbb", Kind: "tamper", Time: base.Add(2 * time.Hour)}
+	otherKey := report.ThreatFinding{Key: "stops:ccc", Kind: "tamper", Time: base.Add(2 * time.Minute)}
+	got := ownCmdThreats(mine, []report.ThreatFinding{fresh, late, otherKey})
+	if len(got) != 2 || got[0].Key != "av-off:bbb" || got[1].Key != "stops:ccc" {
+		t.Fatalf("своя команда подавляет только своё и в окне: %+v", got)
+	}
+	pending := &AgentRec{Commands: []*CommandLog{{Action: "av-off", Status: "expired", Created: base}}}
+	if got := ownCmdThreats(pending, []report.ThreatFinding{fresh}); len(got) != 1 {
+		t.Fatalf("не выполненная команда не подавляет: %+v", got)
+	}
+	if got := ownCmdThreats(&AgentRec{}, []report.ThreatFinding{fresh}); len(got) != 1 {
+		t.Fatalf("без своей команды av-off — тревога остаётся: %+v", got)
+	}
+	if got := ownCmdThreats(nil, nil); got != nil {
+		t.Fatalf("nil: %+v", got)
+	}
+}

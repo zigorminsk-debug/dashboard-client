@@ -17,10 +17,13 @@ func threatHeal() (string, error)        { return "", errNotWindows }
 func reboot(cancel bool) (string, error) { return "", errNotWindows }
 func flushDNS() (string, error)          { return "", errNotWindows }
 func rdpOn() (string, error)             { return "", errNotWindows }
+func rdpOff() (string, error)            { return "", errNotWindows }
 func rdpNLAOn() (string, error)          { return "", errNotWindows }
 func avOn() (string, error)              { return "", errNotWindows }
+func avOff() (string, error)             { return "", errNotWindows }
 func avUpdate() (string, error)          { return "", errNotWindows }
 func avScan() (string, error)            { return "", errNotWindows }
+func rustdeskUninstall(col *Collector) (string, error) { return "", errNotWindows }
 func psAs(user, password, script string) (string, error) {
 	return "", errNotWindows
 }
