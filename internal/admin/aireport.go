@@ -52,11 +52,11 @@ func aiReportPrompt(host, osName, ver string, journal []SecNote, threats []repor
 	}
 	if len(cmds) > 0 {
 		b.WriteString("Последние команды администратора:\n")
-		n := len(cmds)
-		if n > 6 {
-			n = len(cmds) - 6
+		from := 0
+		if len(cmds) > 6 {
+			from = len(cmds) - 6
 		}
-		for _, cl := range cmds[n:] {
+		for _, cl := range cmds[from:] {
 			line := " - " + cl.Action
 			if cl.Arg != "" {
 				line += " " + trimRunes(cl.Arg, 60)
