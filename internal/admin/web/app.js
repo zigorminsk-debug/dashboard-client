@@ -2325,7 +2325,7 @@ function logonsCard(r, sm) {
     <table><tr><th>Вход</th><th>Пользователь</th><th>Как</th></tr><tbody id="lg-tbody">${rows.slice(0, 300).map(x => `<tr${hit(x) ? '' : ' style="display:none"'} data-hay="${esc([x.user, x.kind, x.ip].join(' ').toLowerCase())}"><td class="small" data-sort="${-new Date(x.t)}">${fmtTime(x.t)}<div class="muted">${ago(x.t)}</div></td><td><b>${esc(x.user)}</b></td><td>${kind(x)}</td></tr>`).join('')}</tbody></table>${rows.length > 300 ? '<div class="small muted">Показаны последние 300 входов (из ' + rows.length + ').</div>' : ''}`;
   return `<div class="card"><h2>👥 История входов</h2>${body}<div class="small muted" style="margin-top:6px">Журнал Security Windows: вход за компьютером (консоль) и по RDP. Поиск — по последним 500 входам, которые хранит NetMonitor (90 дней). Рабочие компьютеры в выходные обычно выключены — пропусков в истории это не создаёт: агент передаёт пропущенное при выходе на связь.</div></div>`;
 }
-function agentTable(agents, withClient) {
+function agentTable(agents, withClient, foldKey) {
   const ids = new Set(agents.map(a => a.id)), kids = {};
   agents.forEach(a => { if (a.parent && a.parent !== a.id && ids.has(a.parent)) (kids[a.parent] = kids[a.parent] || []).push(a); });
   const bad = a => (!a.online && !a.pc) || a.problems > 0 || (a.hwState && HWB[a.hwState] && HWB[a.hwState] !== 'ok');
@@ -2348,7 +2348,7 @@ function agentTable(agents, withClient) {
       <td>${withClient && !a.source ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`;
   };
   const top = agents.filter(a => !(a.parent && a.parent !== a.id && ids.has(a.parent)));
-  return `<table><tr><th title="Состояние">●</th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
+  return `<table${foldKey ? ` data-fold-key="${esc(foldKey)}"` : ''}><tr><th title="Состояние">●</th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
     ${top.map(a => kids[a.id] ? row(a, 'main') + kids[a.id].map(k => row(k, 'kid')).join('') : row(a, '')).join('')}</table>`;
 }
 function clientSelect(a) {
@@ -3215,6 +3215,18 @@ views.helpme = {
     bindAlerts('#live');
   }
 };
+// Секции «Агенты по клиентам» (1.0.165): вместо одной общей таблицы — у
+// каждого клиента своя карточка и своя таблица: свёртка «ещё N (всего M)» и
+// её состояние раскрытия — per-клиент (data-fold-key), а не на всех сразу.
+function agentGroups(ag) {
+  const nameOf = cid => (S.st?.clients || []).find(c => c.id === cid)?.name || '';
+  const by = new Map();
+  ag.forEach(a => { const cid = a.clientId || ''; if (!by.has(cid)) by.set(cid, []); by.get(cid).push(a); });
+  const out = [...by.entries()].map(([cid, list]) => ({ cid, name: cid ? (nameOf(cid) || 'Клиент ' + cid) : 'Не назначены', list }));
+  // «Не назначены» в конце, остальные — по алфавиту
+  out.sort((x, y) => (x.cid === '' ? 1 : 0) - (y.cid === '' ? 1 : 0) || x.name.localeCompare(y.name, 'ru'));
+  return out;
+}
 views.agents = {
   mount() {
     setView(`<div class="toolbar"><h1>Агенты на серверах клиентов</h1><span class="grow"></span><span id="ag-old" class="small muted"></span><button class="btn sm" id="ag-upd" title="Поставить команду «Обновить агент» всем устаревшим агентам">⬆ Обновить все агенты</button></div><div id="live"></div><div id="guide"></div>`);
@@ -3230,7 +3242,10 @@ views.agents = {
     const rejHtml = rej.length ? `<div class="alert warning"><div>⚠</div><div><div class="t">Отклонённые подключения агентов за сутки: ${rej.length}</div>
       <div class="small">Эти серверы пытаются отправить отчёт, но NetMonitor его не принимает — такие агенты «не на связи». Чаще всего ключ агента не совпадает ни с одним ключом клиента (ключ сменили кнопкой «Новый ключ», ввели с ошибкой или взяли из другой программы). Исправить на сервере клиента: <span class="mono">NetMonitorAgent.exe config --key КЛЮЧ</span> (ключ — в карточке клиента, вкладка «Агент мониторинга»).</div>
       <table class="small" style="margin-top:6px"><tr><th>Сервер</th><th>Адрес</th><th>Версия</th><th>Причина</th><th>Последняя попытка</th><th>Попыток</th></tr>${rej.map(r => `<tr><td><b>${esc(r.host || '—')}</b></td><td class="mono">${esc(r.ip)}</td><td>${esc(r.version || '—')}</td><td>${esc(r.reason)}</td><td>${fmtTime(r.at)} (${ago(r.at)})</td><td>${r.count}</td></tr>`).join('')}</table></div></div>` : '';
-    setHTML($('#live'), rejHtml + `<div class="card">${ag.length ? agentTable(ag, true) : '<div class="muted">Агенты ещё не подключались. Установите агент на сервер клиента — инструкция ниже или в карточке клиента (вкладка «Агент мониторинга»).</div>'}</div>`);
+    // секции по клиентам: у каждого своя таблица и своя свёртка (1.0.165)
+    setHTML($('#live'), rejHtml + (ag.length ? agentGroups(ag).map(g =>
+      `<div class="card"><h3>${esc(g.name)} <span class="muted small">${g.list.length}</span></h3>${agentTable(g.list, true, g.cid ? 'ag:' + g.cid : 'ag:none')}</div>`).join('')
+      : '<div class="card"><div class="muted">Агенты ещё не подключались. Установите агент на сервер клиента — инструкция ниже или в карточке клиента (вкладка «Агент мониторинга»).</div></div>'));
     bindAgentRows('#live');
     if (!$('#guide').innerHTML) $('#guide').innerHTML = installGuide(S.st?.agentInfo?.globalKey || '', '', '') + '<p class="small muted">Общий ключ подходит для любого клиента — такие агенты появятся как «не назначен», и их можно привязать к клиенту в таблице выше. Ключ клиента (в карточке клиента) привязывает агента автоматически.</p>';
   }
@@ -5816,7 +5831,15 @@ let polling = false;
 // а при реальной пересборке открытые списки переоткрываются (1.0.51).
 function openKey(d, box) {
   const parts = []; let el = d;
-  while (el && el !== box) { const p = el.parentElement; if (!p) return null; parts.unshift([...p.children].indexOf(el)); el = p; }
+  while (el && el !== box) {
+    const p = el.parentElement; if (!p) return null;
+    // .tw (обёртка fitTables) прозрачна для пути: снимок «до перерисовки»
+    // видит таблицу уже в .tw, восстановление «после записи» — ещё без
+    // обёртки (fitTables отработает позже); без пропуска глубина путей
+    // расходилась и раскрытие «ещё N» терялось на каждой живой перерисовке
+    if (p !== box && p.classList && p.classList.contains('tw')) { el = p; continue; }
+    parts.unshift([...p.children].indexOf(el)); el = p;
+  }
   return el === box && parts.length ? parts.join('/') : null;
 }
 // innerHTML-перехватчик (1.0.158): прокрутка и раскрытые списки переживают
@@ -5859,16 +5882,28 @@ Object.defineProperty(Element.prototype, 'innerHTML', {
 function snapOpen(root) {
   const out = [];
   root.querySelectorAll('details[open], table[data-more-open]').forEach(el => {
-    const k = openKey(el, root); if (k) out.push([el.nodeName === 'DETAILS' ? 'd' : 't', k]);
+    // data-fold-key (1.0.165): секции «Агенты по клиентам» дают таблицам
+    // постоянный ключ — раскрытие переживает пересортировку и появление
+    // соседних секций, в отличие от пути-«координат»
+    const fk = el.dataset.foldKey;
+    const k = fk ? 'k:' + fk : openKey(el, root);
+    if (k) out.push([el.nodeName === 'DETAILS' ? 'd' : 't', k]);
   });
   return out;
 }
 function restoreOpen(snap, root) {
   (snap || []).forEach(p => {
-    const el = elemByKey(root, p[1]);
+    let el = elemByKey(root, p[1]);
     if (!el) return;
-    if (p[0] === 'd' && el.nodeName === 'DETAILS') { if (!el.open) el.open = true; }
-    else if (p[0] === 't' && el.nodeName === 'TABLE') el.dataset.moreOpen = '1';
+    // путь мог «застрять» в строке, соседнем узле или самой обёртке .tw,
+    // если структура между снимком и записью сдвинулась — поднимаемся к
+    // узлу ожидаемого типа (в .tw лежит ровно одна таблица — ныряем)
+    const want = p[0] === 'd' ? 'details' : 'table';
+    if (el.nodeName.toLowerCase() !== want) el = el.closest(want) ||
+      (el.classList && el.classList.contains('tw') ? el.querySelector(want) : null);
+    if (!el || !root.contains(el)) return;
+    if (p[0] === 'd') { if (!el.open) el.open = true; }
+    else el.dataset.moreOpen = '1';
   });
 }
 function snapScroll(root) {
@@ -5979,6 +6014,8 @@ function elemByKey(root, key) {
   // своему id — они переживают пересортировку списка
   if (key.startsWith('al:')) return root.querySelector('.alert[data-al="' + CSS.escape(key.slice(3)) + '"]');
   if (key.startsWith('cl:')) return root.querySelector('.ccard[data-id="' + CSS.escape(key.slice(3)) + '"]');
+  // постоянный ключ свёртки (1.0.165): таблица-секция ищется по data-fold-key
+  if (key.startsWith('k:')) return root.querySelector('[data-fold-key="' + CSS.escape(key.slice(2)) + '"]');
   let el = root;
   for (const i of (key || '').split('/')) { if (!key) return null; el = el.children[+i]; if (!el) return null; }
   return el;
@@ -6040,12 +6077,7 @@ function bootScrollRestore() {
   if (!s || !(s.y > 0)) return;
   const v = document.getElementById('view'), m = $('main');
   if (!v || !m) return;
-  (s.o || []).forEach(p => {
-    const el = elemByKey(v, p[1]);
-    if (!el) return;
-    if (p[0] === 'd' && el.nodeName === 'DETAILS') { if (!el.open) el.open = true; }
-    else if (p[0] === 't' && el.nodeName === 'TABLE') el.dataset.moreOpen = '1';
-  });
+  restoreOpen(s.o, v);
   const set = () => { if (m.scrollTop < 4) { m.scrollTop = s.y; S.scrollAnchor = scrollInfo(); } };
   set();
   // второй шаг через два кадра: foldPass досвёртывает длинные таблицы,
