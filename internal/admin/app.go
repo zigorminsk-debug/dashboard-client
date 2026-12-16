@@ -123,6 +123,7 @@ type App struct {
 	ai         []*AIReq   // очередь AI-канала (aipanel.go): ждёт отправки в Chrome
 	aiExtSeen  time.Time  // расширение опрашивало очередь (pending/ping) — extSeen в state
 	psDiag     map[string]string // cmdID → ключ avthreat: ждём разбор угрозы (avdiag)
+	wpi        map[string]*wpiCache // clientID → последний список папки WPI (wpi.go, 1.0.172)
 	// grace/graceUntil: пауза сигналов и уведомлений после обновления
 	// программы (grace.go, 1.0.66) — до связи с агентами снимка, ≤ 5 минут.
 	grace      *updateGrace

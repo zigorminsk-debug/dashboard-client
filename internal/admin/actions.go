@@ -355,6 +355,8 @@ var allowedCommands = map[string]string{
 	"threat-heal":      "Лечение угрозы (процессы, карантин, автозагрузка)",
 	"wol":              "Включить компьютер по сети (WOL)",
 	"ps-as":            "PowerShell от имени администратора",
+	"wpi-list":         "Список программ папки WPI (главный агент)",
+	"sw-install":       "Установка программ из папки WPI",
 }
 
 var cmdServiceRe = regexp.MustCompile(`^[A-Za-z0-9_.$@ -]{1,80}$`)
@@ -428,6 +430,20 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 		}
 		arg = fmt.Sprintf("%d|%s", timeout, text) // the normalized form in the journal
 	}
+	if action == "wpi-list" {
+		// папка: пустая и слишком длинная — здесь; что в ней — решает агент
+		if strings.TrimSpace(arg) == "" {
+			return nil, nil, fmt.Errorf("укажите папку с программами в настройках клиента")
+		}
+		if len(arg) > 300 {
+			return nil, nil, fmt.Errorf("путь к папке слишком длинный (лимит 300 знаков)")
+		}
+	}
+	if action == "sw-install" {
+		if err := wpiCheckInstallArg(arg); err != nil {
+			return nil, nil, err
+		}
+	}
 	if action == "update-agent" {
 		// агент перезапустится для установки новой версии: пауза тревоги
 		// «агент не выходит на связь» до его следующего отчёта (grace.go, 1.0.66)
@@ -443,6 +459,11 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 	}
 	if action == "update-agent" && rec.Report != nil && !agentCanUpdateCmd(rec.Report.AgentVersion) {
 		return nil, nil, fmt.Errorf("агент %s ещё не умеет обновляться по команде (это появилось в 1.0.12). Он обновится сам: через 2 минуты после запуска службы и затем каждые 6 часов — перезапустите службу NetMonitorAgent на сервере или переустановите агент", rec.Report.AgentVersion)
+	}
+	if (action == "wpi-list" || action == "sw-install") && rec.Report != nil && !agentCanWPI(rec.Report.AgentVersion) {
+		// список и установка — только с новыми агентами: старый не знает
+		// ни команд, ни папки, ни проверки sha256 (WPI, 1.0.172)
+		return nil, nil, fmt.Errorf("нужен агент %s и новее (на этом компьютере %s) — обновите агента", minWPI, rec.Report.AgentVersion)
 	}
 	cmd := &PendingCommand{Command: report.Command{ID: newID(), Action: action, Arg: arg, Password: pwd, Cred: cred}, AgentID: agentID, Created: time.Now()}
 	a.commands = append(a.commands, cmd)
@@ -524,6 +545,9 @@ func (a *App) storeResultsLocked(rec *AgentRec, results []report.CommandResult) 
 		if r.Action == "avdiag" {
 			a.avDiagDoneLocked(r.ID, r.Output, r.OK)
 		}
+		if r.Action == "wpi-list" {
+			a.wpiStoreLocked(rec.ClientID, r.Output, r.OK)
+		}
 		state := "выполнена"
 		if !r.OK {
 			state = "ОШИБКА"
@@ -541,6 +565,14 @@ const minUpdateCmd = "1.0.12"
 
 func agentCanUpdateCmd(ver string) bool {
 	return ver != "" && !updater.Newer(minUpdateCmd, ver)
+}
+
+// minWPI — первый агент с командами «wpi-list» (скан папки) и «sw-install»
+// (WPI, 1.0.172): до этой версии команды не ставим ни на главного, ни на цели.
+const minWPI = "1.0.172"
+
+func agentCanWPI(ver string) bool {
+	return ver != "" && !updater.Newer(minWPI, ver)
 }
 
 // agentLatestLocked: the newest agent version to tell the agents about
@@ -625,9 +657,11 @@ func (a *App) apiAgentCommand(w http.ResponseWriter, r *http.Request, id string)
 		writeErr(w, 400, err.Error())
 		return
 	}
-	if (req.Action == "msg" || req.Action == "ps-as") && r.Header.Get("X-NM-Role") == "view" {
-		// a workstation with the «view» role shows nothing to users and
-		// does not run scripts under entered credentials
+	if (req.Action == "msg" || req.Action == "ps-as" ||
+		req.Action == "sw-install" || req.Action == "wpi-list") && r.Header.Get("X-NM-Role") == "view" {
+		// a workstation with the «view» role shows nothing to users, does
+		// not run scripts under entered credentials and does not install
+		// programs (WPI, 1.0.172)
 		writeErr(w, 403, "недостаточно прав")
 		return
 	}
@@ -638,6 +672,22 @@ func (a *App) apiAgentCommand(w http.ResponseWriter, r *http.Request, id string)
 		}
 	}
 	a.mu.Lock()
+	// WPI (1.0.172): папка для wpi-list — только из настроек клиента, аргумент
+	// из запроса не берём (его мог прислать кто угодно с правами «полный»)
+	if req.Action == "wpi-list" {
+		folder := ""
+		if rec := a.agents[id]; rec != nil {
+			if c := a.findClient(rec.ClientID); c != nil {
+				folder = strings.TrimSpace(c.WPIFolder)
+			}
+		}
+		if folder == "" {
+			a.mu.Unlock()
+			writeErr(w, 400, "укажите папку с программами в настройках клиента (страница клиента → «Программы»)")
+			return
+		}
+		req.Arg = folder
+	}
 	// (1.0.68) со страницы агента сообщение уходит на любой компьютер — в том
 	// числе на рабочие машины пользователей (просьба владельца); в рассылке
 	// на весь клиент (message.go) по-прежнему только серверы

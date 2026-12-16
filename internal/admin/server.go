@@ -257,6 +257,15 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "tasks" && m == "GET":
 		// 📅 вкладка «Шедулер»: инвентарь заданий планировщика без Microsoft
 		a.apiClientTasks(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "wpi" && m == "GET":
+		// ⬇ Программы (WPI, 1.0.172): кэш списка папки главного агента
+		a.apiClientWPI(w, seg[1])
+	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "wpi" && seg[3] == "refresh" && m == "POST":
+		// ⬇ Программы: перескан папки главным агентом (wpi-list)
+		a.apiClientWPIRefresh(w, r, seg[1])
+	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "wpi" && seg[3] == "install" && m == "POST":
+		// ⬇ Программы: очередь установки на выбранные компьютеры (sw-install)
+		a.apiClientWPIInstall(w, r, seg[1])
 	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "events" && seg[3] == "report" && m == "GET":
 		// 📄 интерактивный отчёт журнала клиента (eventsreport.go)
 		a.apiClientEventsReport(w, r, seg[1])

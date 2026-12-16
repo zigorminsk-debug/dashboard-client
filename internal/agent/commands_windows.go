@@ -504,6 +504,43 @@ func rustDeskServiceExists() bool {
 	return serr == nil && strings.TrimSpace(string(sout)) == "yes"
 }
 
+// runInstallerOS — запуск установщика из папки WPI (1.0.172): msiexec /qn
+// с журналом, exe — напрямую с аргументами из wpi.json (без оболочки).
+// Код возврата как есть; сверка со списком допустимых — в swInstall (wpi.go).
+func runInstallerOS(path string, args []string) (int, string, error) {
+	if strings.EqualFold(filepath.Ext(path), ".msi") {
+		log := filepath.Join(os.TempDir(), "nm-wpi-install.log")
+		os.Remove(log)
+		full := append([]string{"/i", path, "/qn", "/norestart", "/l*v", log}, args...)
+		cmd := exec.Command("msiexec", full...)
+		out, _ := cmd.CombinedOutput()
+		code := -1
+		if cmd.ProcessState != nil {
+			code = cmd.ProcessState.ExitCode()
+		}
+		msg := strings.TrimSpace(string(out))
+		if code != 0 && code != 3010 {
+			if tl := logDiag(log, 25); tl != "" {
+				if msg != "" {
+					msg += "\n"
+				}
+				msg += "— журнал установки —\n" + tl
+			}
+		}
+		return code, msg, nil
+	}
+	cmd := exec.Command(path, args...)
+	out, err := cmd.CombinedOutput()
+	code := -1
+	if cmd.ProcessState != nil {
+		code = cmd.ProcessState.ExitCode()
+	}
+	if err != nil && code < 0 {
+		return -1, strings.TrimSpace(string(out)), err
+	}
+	return code, strings.TrimSpace(string(out)), nil
+}
+
 // rustDeskDiag: компактная диагностика для журнала команд — какие службы с
 // «rust» есть, лежит ли RustDesk.exe и найден ли файл с ID (пути те же,
 // что в сборщике отчёта, collect_windows.go). Одна строка сразу показывает,

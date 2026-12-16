@@ -31,3 +31,9 @@ func psAs(user, password, script string) (string, error) {
 }
 
 func tempDirs() []string { return nil }
+
+// runInstallerOS — установка из папки WPI доступна только в Windows; код
+// возврата ≠ 0, так что swInstall честно вернёт ошибку вместо «установлено».
+func runInstallerOS(path string, args []string) (int, string, error) {
+	return 1, "", errNotWindows
+}
