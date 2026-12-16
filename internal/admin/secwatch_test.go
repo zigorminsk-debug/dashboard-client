@@ -7,7 +7,7 @@ func TestSplitWatchPaths(t *testing.T) {
 	got := splitWatchPaths("C:\\Windows\\Temp\\iis.exe\r\ntsched:\\Mysal;  reg:\\HKLM\\X:Actions  \n\n")
 	want := []string{`C:\Windows\Temp\iis.exe`, `tsched:\Mysal`, `reg:\HKLM\X:Actions`}
 	if len(got) != len(want) {
-		t.Fatalf("splitWatchPaths: %d путей (%q), ждали %d", len(got), got, len(want))
+		t.Fatalf("splitWatchPaths: %d путей (%v), ждали %d", len(got), got, len(want))
 	}
 	for i := range want {
 		if got[i] != want[i] {

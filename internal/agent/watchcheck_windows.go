@@ -49,12 +49,8 @@ func regExists(target string) bool {
 	if value == "" {
 		return true
 	}
-	v, err := k.OpenValue(value)
-	if err != nil {
-		return false
-	}
-	v.Close()
-	return true
+	_, err = k.OpenValue(value)
+	return err == nil
 }
 
 func splitRegHive(p string) (registry.Key, string, bool) {
