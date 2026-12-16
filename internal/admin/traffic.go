@@ -346,6 +346,18 @@ func (a *App) apiTrafficChart(w http.ResponseWriter, r *http.Request) {
 		days = 7
 	}
 	now := time.Now()
+	evs, pts, from := a.trafficChartData(clientID, days, now)
+	writeJSON(w, map[string]interface{}{
+		"days": days, "from": from.Unix(), "to": now.Unix(),
+		"points": pts, "events": evs,
+	})
+}
+
+// trafficChartData: данные «Журнала трафика» — события «Трафик: …» за
+// период (свежие сверху, лимит 200) и точки истории act:outmbps / act:rips
+// по всем агентам клиента, сложенные в общие корзины. Общее для API
+// графика и интерактивного отчёта (traffic/chart/report).
+func (a *App) trafficChartData(clientID string, days int, now time.Time) ([]LogEvent, []trChartPt, time.Time) {
 	from := now.Add(-time.Duration(days) * 24 * time.Hour)
 	var ids []string
 	var evs []LogEvent
@@ -381,8 +393,5 @@ func (a *App) apiTrafficChart(w http.ResponseWriter, r *http.Request) {
 		pts = append(pts, trChartPt{T: t, Mbps: round4(m[0]), Rips: round4(m[1])})
 	}
 	sort.Slice(pts, func(i, j int) bool { return pts[i].T < pts[j].T })
-	writeJSON(w, map[string]interface{}{
-		"days": days, "from": from.Unix(), "to": now.Unix(),
-		"points": pts, "events": evs,
-	})
+	return evs, pts, from
 }
