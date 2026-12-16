@@ -66,7 +66,7 @@ func parseWatchEntry(raw string) (string, string) {
 	case strings.HasPrefix(ls, "tsched:"):
 		return "task", strings.Trim(strings.TrimSpace(s[len("tsched:"):]), `\`)
 	case strings.HasPrefix(ls, "reg:"):
-		return "reg", strings.TrimSpace(s[len("reg:"):])
+		return "reg", strings.Trim(strings.TrimSpace(s[len("reg:"):]), `\`)
 	default:
 		return "file", s
 	}
