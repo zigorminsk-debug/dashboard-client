@@ -33,6 +33,7 @@ type heavyData struct {
 	LastUpdate    string
 	Antivirus     *report.Antivirus
 	RDP           *report.RdpStatus
+	AMSI          *report.AmsiStatus // провайдеры AMSI (collect_windows.go, 1.0.169)
 	RustDeskID    string // RustDesk.toml / AnyDesk config (collect_windows.go)
 	AnyDeskID     string
 	TopProcs      []report.Process
@@ -237,6 +238,7 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 			h.OS, h.OSVersion, h.Manufacturer, h.Model, h.Serial, h.CPUName, h.Domain
 		r.PhysDisks, r.Events, r.StoppedSvcs, r.AutoSvcs = h.PhysDisks, h.Events, h.StoppedSvcs, h.AutoSvcs
 		r.PendingReboot, r.LastUpdate, r.Antivirus, r.RDP, r.TopProcs, r.Temps = h.PendingReboot, h.LastUpdate, h.Antivirus, h.RDP, h.TopProcs, h.Temps
+		r.AMSI = h.AMSI
 		r.RustDeskID, r.AnyDeskID = h.RustDeskID, h.AnyDeskID
 		r.Errors = h.Errors
 		r.Backups = append(append([]report.Backup(nil), h.folderBackups...), h.Backups...)

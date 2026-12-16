@@ -347,6 +347,8 @@ var allowedCommands = map[string]string{
 	"rdp-nla-on":       "Включить проверку NLA в RDP",
 	"av-on":            "Включить защиту антивируса (Defender)",
 	"av-off":           "Выключить защиту антивируса (Defender)",
+	"amsi-on":          "Включить AMSI (провайдеры сканирования)",
+	"amsi-off":         "Выключить AMSI (провайдеры сканирования)",
 	"rustdesk-uninstall": "Удаление RustDesk",
 	"av-update":        "Обновить базы антивируса (Defender)",
 	"av-scan":          "Быстрая проверка антивируса (Defender, фоном)",

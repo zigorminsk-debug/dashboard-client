@@ -3215,7 +3215,7 @@ views.agent = {
         <div>
           ${sessCard(r, a, sm)}
           ${logonsCard(r, sm)}
-          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${rdpKv(r.rdp)}${remoteKv(r)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
+          <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${rdpKv(r.rdp)}${amsiKv(r.amsi)}${remoteKv(r)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
             ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
@@ -4753,6 +4753,13 @@ function rdpKv(rdp) {
   const port = rdp.port && rdp.port !== 3389 ? ':' + rdp.port : '';
   return kv('RDP', rdp.enabled ? `включён${port} · ${rdp.nla ? 'NLA ✓' : '<span style="color:var(--warn)">NLA выключен ⚠</span>'}` : `выключен${port}`);
 }
+// amsiKv: состояние AMSI из отчёта агента (1.0.169) — строка «Система».
+// Цвет по состоянию, как в панели действий: включён — норма, выключен — красным.
+function amsiKv(amsi) {
+  if (!amsi) return '';
+  const kv = (k, v) => v ? `<div>${k}</div><div>${v}</div>` : '';
+  return kv('AMSI', amsi.enabled ? `включён · провайдеров: ${amsi.providers}` : '<span style="color:var(--err)">выключен</span>');
+}
 // remoteKv: ID удалённого доступа из отчёта агента (1.0.90) — ссылка открывает
 // установленную на рабочем месте администратора программу подключения.
 function remoteKv(r) {
@@ -4767,7 +4774,7 @@ function osLifeKv(o) {
 }
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', 'spooler-clean': 'Очистка очереди печати', 'rustdesk-install': 'Установить RustDesk', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-off': 'Выключение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-off': 'Выключение защиты', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'rustdesk-uninstall': 'Удаление RustDesk', 'threat-heal': 'Лечение угрозы', 'ps-as': 'PowerShell от имени администратора' };
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-off': 'Выключение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-off': 'Выключение защиты', 'amsi-on': 'Включение AMSI', 'amsi-off': 'Выключение AMSI', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'rustdesk-uninstall': 'Удаление RustDesk', 'threat-heal': 'Лечение угрозы', 'ps-as': 'PowerShell от имени администратора' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;
 // msgModal: the on-screen message for the users of one agent (💬 on the agent
@@ -5221,6 +5228,11 @@ function backupRow(b, v, s, extra) {
 }
 const gbAuto = v => v >= 1 << 30 ? (v / (1 << 30)).toFixed(1) + ' ГБ' : v >= 1 << 20 ? (v / (1 << 20)).toFixed(1) + ' МБ' : v >= 1024 ? Math.round(v / 1024) + ' КБ' : v + ' Б';
 
+// agentExtras: карточка агента — «Удалённые действия», службы, базы.
+// Цвета кнопок-состояний (RDP / Защита / AMSI, 1.0.169): 🟢 primary —
+// состояние БЕЗОПАСНО (защита включена, RDP выключен, AMSI включён),
+// 🔴 — небезопасно. Раньше «Защита включена — выключить» горела красным,
+// как будто включённая защита — проблема; пользователь просил логику.
 function agentExtras(a, r, verdicts) {
   const s = S.st?.settings || {};
   // рабочий ПК (та же логика, что agentIsPC на сервере): RustDesk ставится
@@ -5266,9 +5278,12 @@ function agentExtras(a, r, verdicts) {
           : `<button class="btn sm primary" data-cmd="rdp-on" title="Включить удалённый рабочий стол (fDenyTSConnections=0) и правила брандмауэра «Удалённый рабочий стол». Сейчас: RDP выключен">🟢 RDP выключен — включить</button>`) : ''}
         ${r.rdp && !r.rdp.nla ? `<button class="btn sm" data-cmd="rdp-nla-on" title="Включить проверку учётных данных на уровне сети (NLA) в RDP: подбор пароля станет невозможен до входа. Старые клиенты (Windows XP/7 без обновлений) подключаться не смогут">🔑 Включить NLA в RDP</button>` : ''}
         ${r.antivirus && r.antivirus.name ? (r.antivirus.enabled && r.antivirus.realTime
-          ? `<button class="btn sm" data-cmd="av-off" title="Выключить защиту в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $true). Сейчас: защита включена. Команда из панели не поднимет тревогу «отключение защиты» — она останется в журнале команд. Откажет политика или защита от подделки — причина будет в выводе">🔴 Защита включена — выключить</button>`
-          : `<button class="btn sm primary" data-cmd="av-on" title="Включить защиту Microsoft Defender в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $false); если служба остановлена — запустить. Сейчас: защита ВЫКЛЮЧЕНА. Откажет, если защитой управляет политика или другой антивирус">🟢 Защита выключена — включить</button>`)
+          ? `<button class="btn sm primary" data-cmd="av-off" title="Выключить защиту в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $true). Сейчас: защита включена. Команда из панели не поднимет тревогу «отключение защиты» — она останется в журнале команд. Откажет политика или защита от подделки — причина будет в выводе">🟢 Защита включена — выключить</button>`
+          : `<button class="btn sm" data-cmd="av-on" title="Включить защиту Microsoft Defender в реальном времени (Set-MpPreference -DisableRealtimeMonitoring $false); если служба остановлена — запустить. Сейчас: защита ВЫКЛЮЧЕНА. Откажет, если защитой управляет политика или другой антивирус">🔴 Защита выключена — включить</button>`)
           + `<button class="btn sm" data-cmd="av-update" title="Обновить базы Microsoft Defender (Update-MpSignature), обычно 1–2 минуты">⬇ Обновить базы</button><button class="btn sm" data-cmd="av-scan" title="Запустить быструю проверку Microsoft Defender — в фоне, отчёт агента не задерживается">🔍 Быстрая проверка</button>` : ''}
+        ${r.amsi ? (r.amsi.enabled
+          ? `<button class="btn sm primary" data-cmd="amsi-off" title="Выключить AMSI: переименовать ключ провайдеров HKLM\\SOFTWARE\\Microsoft\\AMSI\\Providers в Providers.disabled — новые процессы (PowerShell и другие) сканирование не получат. Сейчас: AMSI включён (провайдеров: ${r.amsi.providers}). Защита от подделки может запретить — причина будет в выводе. Нужен агент 1.0.169+">🟢 AMSI включён — выключить</button>`
+          : `<button class="btn sm" data-cmd="amsi-on" title="Включить AMSI обратно: переименовать Providers.disabled на место, а если его нет — восстановить провайдер Microsoft Defender. Сейчас: AMSI ВЫКЛЮЧЕН${r.amsi.providers === 0 ? ' (ключ провайдеров пуст)' : ' (ключ провайдеров отсутствует)'}. Нужен агент 1.0.169+">🔴 AMSI выключен — включить</button>`) : ''}
         ${(() => {
           const w = r.winUpdate, scanning = !!(w && w.scanning);
           const pend = w && w.pending != null ? w.pending : -1;
