@@ -2688,6 +2688,42 @@ function alertsHTML(list, opt) {
     return `<div class="al-grp">${alertHTML(g.main, o)}${dups}</div>`;
   }).join('');
 }
+// alertBtns: полный набор кнопок строки тревоги — общий источник для
+// «Тревог» (alertHTML), «Безопасности» (security.js) и «Инцидентов»
+// (incidentRow): одни и те же ИИ/В Chrome/Расследовать/Не показывать/
+// На экран/RustDesk/пауза/Беру в работу/Подтвердить/✅ ОК везде
+// (просьба 1.0.169). a — объект тревоги или его точная копия
+// (инцидент маппится в incidentRow: id тревоги, incidentId, acked…).
+function alertBtns(a) {
+  const isCall = (a.key || '').startsWith('call:');
+  const cag = isCall ? callAgent(a) : null; // агент заявки: свой или подобранный (1.0.77)
+  // ID для ссылки 🔗: из заявки (заморожен при создании) или живой у агента,
+  // как только отчёт его принёс (1.0.111)
+  const agRd = (S.st?.agents || []).find(x => x.id === a.agentId);
+  const rdId = a.callRustDeskId || (cag && cag.rustdeskId) || (agRd && agRd.rustdeskId) || '';
+  const cv = a.clientId ? (S.st?.clients || []).find(c => c.id === a.clientId) : null;
+  return `${aiBtn(a.message)}
+    ${a.message ? `<button class="btn sm aichrome" data-aichrome="${esc(a.id)}" data-aichrome-text="${esc(a.message)}" title="Отправить ТОЛЬКО текст этой ошибки в Chrome (режим ИИ Google) и получить рекомендации прямо сюда">🧩 В Chrome</button>` : ''}
+    ${aiScriptBtn(a.message, a.agentId)}${vtBtn(a.message, a.agentId)}
+    ${investBtn(a)}
+    ${a.active && !isCall ? `<button class="btn sm" data-mute="${esc(a.id)}" data-mtitle="${esc(a.title)}" data-mclient="${esc(a.clientId || '')}" title="Ложное срабатывание: убрать эту тревогу и больше не показывать уведомления с таким заголовком у этого клиента">🚫 Не показывать</button>` : ''}
+    ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
+    ${a.active && !isCall && rdId ? `<a class="btn sm" href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID ${esc(rdId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a>` : ''}
+    ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
+    ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
+    ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
+    ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
+    ${isCall && cag && cag.rustdeskId ? `<span class="rd-open"><a class="btn sm" href="rustdesk://connection/new/${esc(cag.rustdeskId)}" data-rd="${esc(cag.rustdeskId)}" title="Открыть RustDesk и подставить ID ${esc(cag.rustdeskId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a><span class="small muted">ID: <span class="mono copy" data-copy="${esc(cag.rustdeskId)}" title="Нажмите, чтобы скопировать ID">${esc(cag.rustdeskId)}</span></span></span>` : ''}
+    ${isCall && a.active && cag && cag.anydeskId ? `<a class="btn sm" href="anydesk://${esc(cag.anydeskId)}" title="Открыть AnyDesk и подключиться к ${esc(cag.hostname || '')} (ID ${esc(cag.anydeskId)})">🔴 AnyDesk</a>` : ''}
+    ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
+    ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
+    ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
+    ${a.active ? `<button class="btn sm" data-snooze="${a.id}" title="Отложить: до выбранного времени без сирены и эскалации, потом тревога снова станет новой">⏰</button>` : ''}
+    ${a.active && a.takenBy ? `<button class="btn sm" data-untake="${a.id}" title="Вы больше не занимаетесь проблемой — тревога снова станет новой, её возьмёт другой администратор">↩ Снять с себя</button>` : ''}
+    ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
+    ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}
+    ${a.active && !isCall ? `<button class="btn sm" data-approve="${a.id}" title="Одобрить ЭТУ сработку: закрыть её и убрать из списков и счётчиков. «🚫 Не показывать» глушит все будущие с таким заголовком — а здесь одобряется только этот раз: после исчезновения проблемы и нового случая тревога появится снова">✅ ОК</button>` : ''}`;
+}
 function alertHTML(a, opt) {
   opt = opt && typeof opt === 'object' ? opt : {};
   const tg = alertTarget(a);
@@ -2724,28 +2760,7 @@ function alertHTML(a, opt) {
       ${afix ? `<div class="row" style="margin-top:6px">${afix}</div>` : ''}
       ${qa ? `<div class="row al-qa">${qa}</div>` : ''}
       ${commentsHTML(a.comments)}</div>
-    <div class="al-btns">
-    ${aiBtn(a.message)}
-    ${a.message ? `<button class="btn sm aichrome" data-aichrome="${esc(a.id)}" data-aichrome-text="${esc(a.message)}" title="Отправить ТОЛЬКО текст этой ошибки в Chrome (режим ИИ Google) и получить рекомендации прямо сюда">🧩 В Chrome</button>` : ''}
-    ${aiScriptBtn(a.message, a.agentId)}${vtBtn(a.message, a.agentId)}
-    ${investBtn(a)}
-    ${a.active && !isCall ? `<button class="btn sm" data-mute="${esc(a.id)}" data-mtitle="${esc(a.title)}" data-mclient="${esc(a.clientId || '')}" title="Ложное срабатывание: убрать эту тревогу и больше не показывать уведомления с таким заголовком у этого клиента">🚫 Не показывать</button>` : ''}
-    ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
-    ${a.active && !isCall && rdId ? `<a class="btn sm" href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID ${esc(rdId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a>` : ''}
-    ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
-    ${a.incidentId && a.clientId && typeof canEditServer === 'function' && canEditServer() ? `<button class="btn sm" data-work="1" data-wclient="${esc(a.clientId)}" data-wincident="${esc(a.incidentId)}" data-wkey="${esc(a.key || '')}" data-wtitle="${esc(a.title)}" data-wsince="${esc(a.since)}" title="Добавить работу в «Учёт времени» (дата и длительность — из инцидента; попадёт в акт за месяц)">⏱</button>` : ''}
-    ${isCall && a.active && a.clientId && cv ? `<button class="btn sm" data-call-msg="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Показать сообщение на экранах компьютеров клиента (заявка пришла${a.callUser ? ' от ' + esc(a.callUser) : ''})">💬 Ответить на экране</button>` : ''}
-    ${isCall && a.active ? `<button class="btn sm" data-call-done="${esc(a.id)}" title="Заявка обработана: тревога закроется, в Telegram уйдёт «выполнено»">✅ Выполнено</button>` : ''}
-    ${isCall && cag && cag.rustdeskId ? `<span class="rd-open"><a class="btn sm" href="rustdesk://connection/new/${esc(cag.rustdeskId)}" data-rd="${esc(cag.rustdeskId)}" title="Открыть RustDesk и подставить ID ${esc(cag.rustdeskId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a><span class="small muted">ID: <span class="mono copy" data-copy="${esc(cag.rustdeskId)}" title="Нажмите, чтобы скопировать ID">${esc(cag.rustdeskId)}</span></span></span>` : ''}
-    ${isCall && a.active && cag && cag.anydeskId ? `<a class="btn sm" href="anydesk://${esc(cag.anydeskId)}" title="Открыть AnyDesk и подключиться к ${esc(cag.hostname || '')} (ID ${esc(cag.anydeskId)})">🔴 AnyDesk</a>` : ''}
-    ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
-    ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
-    ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
-    ${a.active ? `<button class="btn sm" data-snooze="${a.id}" title="Отложить: до выбранного времени без сирены и эскалации, потом тревога снова станет новой">⏰</button>` : ''}
-    ${a.active && a.takenBy ? `<button class="btn sm" data-untake="${a.id}" title="Вы больше не занимаетесь проблемой — тревога снова станет новой, её возьмёт другой администратор">↩ Снять с себя</button>` : ''}
-    ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
-    ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}
-    ${a.active && !isCall ? `<button class="btn sm" data-approve="${a.id}" title="Одобрить ЭТУ сработку: закрыть её и убрать из списков и счётчиков. «🚫 Не показывать» глушит все будущие с таким заголовком — а здесь одобряется только этот раз: после исчезновения проблемы и нового случая тревога появится снова">✅ ОК</button>` : ''}</div></div>`;
+    <div class="al-btns">${alertBtns(a)}</div></div>`;
 }
 // snoozeMenu: «⏰ Отложить» one or several alerts
 function snoozeMenu(ids) {
@@ -2829,33 +2844,37 @@ async function diagnose(hostId, name) {
     : `<div class="diag big"><div class="diag-v"><b>Вывод:</b> ${esc(d.verdict)}</div>${d.advice ? `<div><b>Что делать:</b> ${esc(d.advice)}</div>` : ''}</div>${diagDetails(d)}`;
   poll();
 }
-function bindAlerts(root) {
-  $$(root + ' [data-ack]').forEach(b => b.onclick = () => act(() => api('POST', 'ack', { id: b.dataset.ack })).then(poll));
-  $$(root + ' [data-approve]').forEach(b => b.onclick = () => act(() => api('POST', 'approve', { id: b.dataset.approve }), 'Сработка одобрена — закрыта, повтор при исчезновении проблемы появится заново').then(poll));
+// done — дополнительно перерисовать свою страницу после действия: журнал
+// инцидентов poll намеренно не перерисовывает (views.incidents исключён из
+// live-refresh), иначе обновление затирало бы поиск и выделение (1.0.169).
+function bindAlerts(root, done) {
+  const fin = () => { poll(); if (done) done(); };
+  $$(root + ' [data-ack]').forEach(b => b.onclick = () => act(() => api('POST', 'ack', { id: b.dataset.ack })).then(fin));
+  $$(root + ' [data-approve]').forEach(b => b.onclick = () => act(() => api('POST', 'approve', { id: b.dataset.approve }), 'Сработка одобрена — закрыта, повтор при исчезновении проблемы появится заново').then(fin));
   $$(root + ' [data-mute]').forEach(b => b.onclick = async e => { // 🚫 ложное срабатывание
     e.stopPropagation();
     const t = b.dataset.mtitle || '';
     if (!await confirmBox(`Скрыть тревогу «${t}» и больше не показывать такие уведомления${b.dataset.mclient ? ' у этого клиента' : ''}? Нажимайте, только если срабатывание ложное.`, 'Не показывать')) return;
-    act(() => api('POST', 'mute', { id: b.dataset.mute, title: t, clientId: b.dataset.mclient || '' }), 'Такие тревоги больше не будут появляться').then(poll);
+    act(() => api('POST', 'mute', { id: b.dataset.mute, title: t, clientId: b.dataset.mclient || '' }), 'Такие тревоги больше не будут появляться').then(fin);
   });
-  $$(root + ' [data-take]').forEach(b => b.onclick = () => act(() => api('POST', 'take', { id: b.dataset.take }), 'Отмечено: вы занимаетесь этой проблемой').then(poll));
-  $$(root + ' [data-untake]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'untake', { id: b.dataset.untake }), 'Тревога снова новая — её увидят другие администраторы').then(poll); });
+  $$(root + ' [data-take]').forEach(b => b.onclick = () => act(() => api('POST', 'take', { id: b.dataset.take }), 'Отмечено: вы занимаетесь этой проблемой').then(fin));
+  $$(root + ' [data-untake]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', 'untake', { id: b.dataset.untake }), 'Тревога снова новая — её увидят другие администраторы').then(fin); });
   $$(root + ' [data-snooze]').forEach(b => b.onclick = e => { e.stopPropagation(); snoozeMenu([b.dataset.snooze]); });
-  $$(root + ' [data-pause1h]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', `clients/${b.dataset.pause1h}/pause`, { paused: true, minutes: 60 }), `«${b.dataset.cname}»: обслуживание на 1 час`).then(poll); });
+  $$(root + ' [data-pause1h]').forEach(b => b.onclick = e => { e.stopPropagation(); act(() => api('POST', `clients/${b.dataset.pause1h}/pause`, { paused: true, minutes: 60 }), `«${b.dataset.cname}»: обслуживание на 1 час`).then(fin); });
   $$(root + ' [data-call-msg]').forEach(b => b.onclick = e => { e.stopPropagation(); msgModalClient({ id: b.dataset.callMsg, name: b.dataset.cname || 'клиент' }); });
   $$(root + ' [data-screen-msg]').forEach(b => b.onclick = e => { // (1.0.69) написать пользователю компьютера прямо с тревоги
     e.stopPropagation();
     const ag = (S.st?.agents || []).find(x => x.id === b.dataset.screenMsg);
     if (ag) msgModal(ag); else toast('Агент не найден — откройте страницу компьютера', 'err');
   });
-  $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(poll); });
+  $$(root + ' [data-call-done]').forEach(b => b.onclick = async e => { e.stopPropagation(); if (await confirmBox('Заявка выполнена? Тревога закроется, в Telegram уйдёт «выполнено».', 'Заявка выполнена')) act(() => api('POST', 'calls/close', { id: b.dataset.callDone }), 'Заявка закрыта').then(fin); });
   $$(root + ' [data-help-start]').forEach(b => b.onclick = e => { e.stopPropagation(); helpStart(b.dataset.helpStart, b.dataset.helpCall); });
   $$(root + ' [data-work]').forEach(b => b.onclick = e => { e.stopPropagation(); worksFromAlert({ client: b.dataset.wclient, key: b.dataset.wkey, title: b.dataset.wtitle, since: b.dataset.wsince, incident: b.dataset.wincident || b.dataset.work }); });
   $$(root + ' [data-diag]').forEach(b => b.onclick = e => { e.stopPropagation(); e.preventDefault(); diagnose(b.dataset.diag, b.dataset.name); });
   $$(root + ' [data-afix]').forEach(b => b.onclick = async e => {
     e.stopPropagation(); e.preventDefault();
     if (b.dataset.afix === 'threat-heal' && !(await confirmBox('Завершить процессы угроз, переместить их файлы в карантин и снять автозагрузку? Если угроза вернётся, придёт тревога «лечение не помогло».', '🧹 Лечить'))) return;
-    act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах» страницы сервера').then(poll);
+    act(() => api('POST', 'agents/' + b.dataset.afixAg + '/command', { action: b.dataset.afix, arg: '' }), 'Команда отправлена — результат в «Последних командах» страницы сервера').then(fin);
   });
   $$(root + ' details[data-dk]').forEach(d => d.ontoggle = () => { DIAG_OPEN[d.dataset.dk] = d.open; });
   $$(root + ' .alert[data-go]').forEach(el => el.onclick = e => {
@@ -2863,7 +2882,7 @@ function bindAlerts(root) {
     e.stopPropagation();
     goTo(el.dataset.go);
   });
-  bindComments(root, poll);
+  bindComments(root, fin);
 }
 // goTo: opens a page; «#/client/<id>/host/<host>» on the page of that client
 // opens the host window at once (no reload).
@@ -4126,14 +4145,21 @@ function investGo(cid, alertId) { investOpen(cid, true, alertId); }
 function incidentRow(i, withClient) {
   const d = i.durationSec;
   const tg = alertTarget(i); // the same fields as an alert: clientId, hostId, agentId
+  // маппинг инцидента в объект тревоги для alertBtns (1.0.169): кнопки
+  // «Беру в работу»/«Подтвердить»/«✅ ОК» работают с ТРЕВОГОЙ инцидента —
+  // сервер принимает только её id (alertId из apiIncidents)
+  const ab = Object.assign({}, i, {
+    id: i.alertId || '', incidentId: i.id, acked: !!i.ackedAt, since: i.start,
+    diag: i.diagnosis || null, resolvedAt: i.end || null, takenBy: i.takenBy || '',
+  });
   return `<div class="incident ${i.severity} ${i.active ? 'open' : ''}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     <div class="ic">${i.active ? (i.severity === 'critical' ? '🔴' : '🟡') : i.closed === 'silent' ? '⚪' : '✅'}</div>
-    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}${aiBtn(i.message)}${aiScriptBtn(i.message, i.agentId)}${vtBtn(i.message, i.agentId)}${investBtn(i)}</div>
+    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}${aiAnsHTML(ab.id)}${aiBtn(i.message)}${aiScriptBtn(i.message, i.agentId)}${vtBtn(i.message, i.agentId)}${investBtn(ab)}</div>
       <div class="small muted">${fmtTime(i.start)} — ${i.active ? 'продолжается' : fmtTime(i.end)} · ${dur(d)}${i.ackedAt ? ' · подтверждено через ' + dur((new Date(i.ackedAt) - new Date(i.start)) / 1000) : ''}${i.closed === 'silent' ? ' · закрыт без уведомления (обслуживание/зависимость)' : ''}${withClient && i.client ? ` · <a href="#/client/${i.clientId}">${esc(i.client)}</a>` : ''}</div>
       ${i.takenBy ? `<div class="small"><span class="badge taken">🛠 ${esc(i.takenBy)}</span></div>` : ''}
       ${i.diagnosis ? `<div class="small diag-inc">🔎 ${esc(i.diagnosis)}</div>` : ''}
-      ${commentsHTML(i.comments)}</div>
-    <button class="btn sm" data-comment="${i.id}" data-title="${esc(i.title)}">💬</button></div>`;
+      ${commentsHTML(i.comments)}
+      <div class="al-btns start">${alertBtns(ab)}</div></div></div>`;
 }
 // a click on an incident opens its host / server (links and buttons inside work as usual)
 document.addEventListener('click', e => {
@@ -4613,7 +4639,7 @@ views.incidents = {
       <div class="tile"><b>${dur(total)}</b><span>суммарная длительность сбоев</span></div>
       <div class="tile"><b>${list.filter(i => (i.comments || []).length).length}</b><span>с комментариями</span></div></div>
       <div class="card">${list.length ? moreBlock(list.map(i => incidentRow(i, true)), 'инциденты', 15) : '<div class="muted">Инцидентов нет 🎉</div>'}</div>`);
-    bindComments('#live', () => this.refresh());
+    bindAlerts('#live', () => this.refresh());
   }
 };
 

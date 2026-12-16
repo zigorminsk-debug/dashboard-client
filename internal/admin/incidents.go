@@ -60,6 +60,10 @@ type Incident struct {
 	Diagnosis string `json:"diagnosis,omitempty"`
 	// TakenBy is the administrator who took the incident ("Беру в работу").
 	TakenBy string `json:"takenBy,omitempty"`
+	// AlertID — тревога этого инцидента (1.0.169): кнопки журнала «Беру в
+	// работу» / «Подтвердить» / «✅ ОК» шлют id тревоги, а не инцидента.
+	// Заполняется в apiIncidents, в хранилище не пишется.
+	AlertID string `json:"alertId,omitempty"`
 }
 
 // Duration returns the incident duration up to now for open incidents.
@@ -290,9 +294,28 @@ func (a *App) apiIncidents(w http.ResponseWriter, r *http.Request) {
 			skipped++
 			continue
 		}
-		out = append(out, incidentView{Incident: in, Client: cn, Duration: in.Duration(now).Seconds(), Active: in.End == nil})
+		iv := *in
+		iv.AlertID = a.alertIDForIncidentLocked(in.ID)
+		out = append(out, incidentView{Incident: &iv, Client: cn, Duration: in.Duration(now).Seconds(), Active: in.End == nil})
 	}
 	writeJSON(w, out)
+}
+
+// alertIDForIncident: id тревоги, закреплённой за инцидентом, — кнопки
+// журнала инцидентов (1.0.169) действуют по тревоге, API принимает только
+// её id. Активная тревога предпочтительнее закрытой. Под a.mu.
+func (a *App) alertIDForIncidentLocked(incidentID string) string {
+	var any string
+	for _, al := range a.alerts {
+		if al.IncidentID != incidentID {
+			continue
+		}
+		if al.Active {
+			return al.ID
+		}
+		any = al.ID
+	}
+	return any
 }
 
 // clientIncidents returns incidents of a client that overlap [from, to).

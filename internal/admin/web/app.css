@@ -472,6 +472,7 @@ td.acts { white-space: nowrap; }
 
 /* automatic diagnostics, "taken" alerts, watchdog */
 .al-btns { display: flex; gap: 6px; flex-wrap: wrap; justify-content: flex-end; align-items: flex-start; }
+.al-btns.start { justify-content: flex-start; } /* внутри карточки (Безопасность, Инциденты) — влево, а не колонкой вправо */
 .badge.taken { background: rgba(77,163,255,.16); color: #7fb8ff; }
 .diag { margin: 6px 0 2px; padding: 7px 10px; border-radius: 7px; background: rgba(77,163,255,.07); border: 1px solid rgba(77,163,255,.22); }
 .diag-v { line-height: 1.4; }

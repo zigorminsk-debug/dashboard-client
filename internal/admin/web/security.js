@@ -236,7 +236,10 @@ views.security = {
   alerts() {
     const el = $('#sec-alerts'); if (!el) return;
     const al = secAlerts(S.st);
-    el.innerHTML = al.length ? `<div class="card section"><h2>Тревоги безопасности (${al.length})</h2>${al.slice(0, 20).map(a => `<div class="small" style="margin:4px 0"><span class="sev ${a.severity === 'critical' ? 'critical' : 'warning'}">${a.severity === 'critical' ? 'КРИТ.' : 'ВАЖНО'}</span> ${a.agentId ? `<a href="#/agent/${esc(a.agentId)}"><b>${esc(a.title)}</b></a>` : `<b>${esc(a.title)}</b>`} <span class="muted">${fmtTime(a.since)}</span>${a.message ? `<div class="muted al-msg${a.message.length > 160 ? ' clamped' : ''}">${esc(a.message)}${a.message.length > 160 ? ' <span class="al-x">▾</span>' : ''}</div>` : ''}${aiBtn(a.message)}${aiScriptBtn(a.message, a.agentId)}${vtBtn(a.message, a.agentId)}${investBtn(a)}</div>`).join('')}${al.length > 20 ? `<div class="small muted">… и ещё ${al.length - 20} — на странице «Тревоги»</div>` : ''}</div>` : '';
+    // Полный набор кнопок тревоги (1.0.169, просьба «кнопки и в
+    // безопасности»): общий alertBtns + те же обработчики bindAlerts.
+    el.innerHTML = al.length ? `<div class="card section"><h2>Тревоги безопасности (${al.length})</h2>${al.slice(0, 20).map(a => `<div class="small" style="margin:4px 0"><span class="sev ${a.severity === 'critical' ? 'critical' : 'warning'}">${a.severity === 'critical' ? 'КРИТ.' : 'ВАЖНО'}</span> ${a.agentId ? `<a href="#/agent/${esc(a.agentId)}"><b>${esc(a.title)}</b></a>` : `<b>${esc(a.title)}</b>`} <span class="muted">${fmtTime(a.since)}</span>${a.message ? `<div class="muted al-msg${a.message.length > 160 ? ' clamped' : ''}">${esc(a.message)}${a.message.length > 160 ? ' <span class="al-x">▾</span>' : ''}</div>` : ''}${aiAnsHTML(a.id)}${aiBtn(a.message)}${aiScriptBtn(a.message, a.agentId)}${vtBtn(a.message, a.agentId)}${investBtn(a)}<div class="al-btns start">${alertBtns(a)}</div></div>`).join('')}${al.length > 20 ? `<div class="small muted">… и ещё ${al.length - 20} — на странице «Тревоги»</div>` : ''}</div>` : '';
+    if (al.length && typeof bindAlerts === 'function') bindAlerts('#sec-alerts');
   },
   // the security settings live on this page (the «Безопасность» section of Settings before 1.0.35)
   async form() {
