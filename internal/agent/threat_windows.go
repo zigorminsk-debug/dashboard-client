@@ -232,6 +232,98 @@ try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } c
 $since = (Get-Date).AddMinutes(-__SINCE__)
 $me = 0; try { $me = [int](Get-WmiObject Win32_Process -Filter ('ProcessId=' + $PID)).ParentProcessId } catch {}
 $scrRe = '(?i)\.(ps1|psm1|bat|cmd|vbs|vbe|js|jse|wsf|hta)([\s"''|]|$)'
+# 41/2 (1.0.173): задания планировщика — ПЕРВЫМ блоком. Раньше стоял после
+# тяжёлых запросов событий: таймаут 50с добивал его последним, а пустой
+# catch скрывал причину — на сервере «Шедулер: reason=no-inventory, TasksAt=0».
+# __INV__=1 — полный снимок TINV (расписание, кто, действие, LastRun/NextRun/
+# Result) + маркер TINVK (успех) или TINF с текстом ошибки (идёт на сервер,
+# поле tasksErr); иначе — старый поток действий TASK. Служебные задачи
+# Microsoft пропускаются. Если cmdlet Get-ScheduledTask недоступен (Windows
+# до 8/2012, урезанные системы) — фолбэк COM Schedule.Service: он есть на
+# всех Windows и там, где модуля ScheduledTasks нет, и там, где cmdlet падает.
+$invOk = $false
+$invErr = ''
+if (__INV__ -eq 1) {
+  $buf = @()
+  if ($null -ne (Get-Command Get-ScheduledTask -ErrorAction SilentlyContinue)) {
+    try {
+      $buf = @(& {
+        foreach ($t in @(Get-ScheduledTask -ErrorAction Stop)) {
+          if ($t.TaskPath -match 'Microsoft') { continue }
+          $info = $null; try { $info = $t | Get-ScheduledTaskInfo -ErrorAction Stop } catch {}
+          $last = ''; $next = ''; $res = ''
+          if ($info) {
+            if ($info.LastRunTime -gt [datetime]::MinValue) { $last = ISO $info.LastRunTime }
+            if ($info.NextRunTime -gt [datetime]::MinValue) { $next = ISO $info.NextRunTime }
+            $res = [string]$info.LastTaskResult
+          }
+          foreach ($a in @($t.Actions)) {
+            $ex = [string]$a.Execute
+            if ($ex -eq '') { continue }
+            O 'TINV' @{path=($t.TaskPath + $t.TaskName); user=([string]$t.Principal.UserId); run=([string]$t.Principal.RunLevel); state=([string]$t.State); exec=$ex; args=([string]$a.Arguments); dir=([string]$a.WorkingDirectory); last=$last; next=$next; result=$res}
+          }
+        }
+      })
+      $invOk = $true
+    } catch { $invErr = 'Get-ScheduledTask: ' + $_.Exception.Message }
+  } else {
+    $invErr = 'нет команды Get-ScheduledTask'
+  }
+  if (-not $invOk) {
+    try {
+      $buf = @(& {
+        $svc = New-Object -ComObject Schedule.Service
+        $svc.Connect()
+        $stack = New-Object System.Collections.Stack
+        $stack.Push($svc.GetFolder('\'))
+        while ($stack.Count -gt 0) {
+          $folder = $stack.Pop()
+          foreach ($t in @($folder.GetTasks(0))) {
+            if ($t.Path -match 'Microsoft') { continue }
+            $d = $null; try { $d = $t.Definition } catch {}
+            if (-not $d) { continue }
+            $last = ''; $next = ''; $res = ''
+            try {
+              if ($t.LastRunTime -gt [datetime]::MinValue) { $last = ISO $t.LastRunTime }
+              if ($t.NextRunTime -gt [datetime]::MinValue) { $next = ISO $t.NextRunTime }
+              $res = [string]$t.LastTaskResult
+            } catch {}
+            $user = ''; $run = ''
+            try { $user = [string]$d.Principal.UserId } catch {}
+            try { if ([int]$d.Principal.RunLevel -eq 1) { $run = 'HighestAvailable' } else { $run = 'Limited' } } catch {}
+            $stt = ''
+            try { $stt = switch ([int]$t.State) { 1 {'Disabled'} 2 {'Queued'} 3 {'Ready'} 4 {'Running'} default {''} } } catch {}
+            foreach ($a in @($d.Actions)) {
+              $ex = [string]$a.Execute
+              if ($ex -eq '') { continue }
+              O 'TINV' @{path=$t.Path; user=$user; run=$run; state=$stt; exec=$ex; args=([string]$a.Arguments); dir=([string]$a.WorkingDirectory); last=$last; next=$next; result=$res}
+            }
+          }
+          foreach ($f in @($folder.GetFolders(0))) { $stack.Push($f) }
+        }
+      })
+      $invOk = $true
+      $invErr = ''
+    } catch { $invErr = $invErr + '; Schedule.Service: ' + $_.Exception.Message }
+  }
+  if ($invOk) {
+    Write-Output $buf
+    O 'TINVK' @{}
+  } else {
+    O 'TINF' @{e=(CUT $invErr 300)}
+  }
+} else {
+  try {
+    foreach ($t in @(Get-ScheduledTask -ErrorAction Stop)) {
+      if ($t.TaskPath -match 'Microsoft') { continue }
+      foreach ($a in @($t.Actions)) {
+        $ex = [string]$a.Execute
+        if ($ex -eq '') { continue }
+        O 'TASK' @{exec=$ex; args=([string]$a.Arguments); task=($t.TaskPath + $t.TaskName)}
+      }
+    }
+  } catch {}
+}
 foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Security'; Id=4688; StartTime=$since} -MaxEvents 600)) {
   if (-not $e) { continue }
   $pp = $e.Properties
@@ -252,32 +344,6 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Sysm
   if ($me -ne 0 -and $cr -eq $me) { continue }
   O 'CMD' @{t=(ISO $e.TimeCreated); pid=$d['ProcessId']; ppid=$cr; proc=$img; cmd=(CUT $cl 2000); user=$d['User']; parent=[string]$d['ParentImage']; src='sysmon'}
 }
-# 1.0.129/1.0.132: задания планировщика. __INV__=1 (раз в 5 минут) — полный
-# инвентарь TINV с расписанием-кто-действием и LastRun/NextRun/Result для
-# анализа на сервере; иначе — старый поток действий TASK. Служебные задачи
-# Microsoft пропускаются (тысячи, не анализируются).
-try {
-  foreach ($t in @(Get-ScheduledTask -ErrorAction Stop)) {
-    if ($t.TaskPath -match 'Microsoft') { continue }
-    foreach ($a in @($t.Actions)) {
-      $ex = [string]$a.Execute
-      if ($ex -eq '') { continue }
-      if (__INV__ -eq 1) {
-        $info = $null; try { $info = $t | Get-ScheduledTaskInfo -ErrorAction Stop } catch {}
-        $last = ''; $next = ''; $res = ''
-        if ($info) {
-          if ($info.LastRunTime -gt [datetime]::MinValue) { $last = ISO $info.LastRunTime }
-          if ($info.NextRunTime -gt [datetime]::MinValue) { $next = ISO $info.NextRunTime }
-          $res = [string]$info.LastTaskResult
-        }
-        O 'TINV' @{path=($t.TaskPath + $t.TaskName); user=([string]$t.Principal.UserId); run=([string]$t.Principal.RunLevel); state=([string]$t.State); exec=$ex; args=([string]$a.Arguments); dir=([string]$a.WorkingDirectory); last=$last; next=$next; result=$res}
-      } else {
-        O 'TASK' @{exec=$ex; args=([string]$a.Arguments); task=($t.TaskPath + $t.TaskName)}
-      }
-    }
-  }
-  if (__INV__ -eq 1) { O 'TINVK' @{} }
-} catch {}
 O 'END' @{}
 `
 

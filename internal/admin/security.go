@@ -79,6 +79,10 @@ type SecState struct {
 	// изменённых заданиях (persistence шифровальщика).
 	Tasks   []report.SecTask `json:"tasks,omitempty"`
 	TasksAt time.Time        `json:"tasksAt,omitempty"`
+	// TasksErr (41/2): текст ошибки сбора инвентаря (агент прислал TINF —
+	// упали и cmdlet, и COM-фолбэк); вкладка «Шедулер» отвечает
+	// reason=tasks-error с этим текстом вместо загадочного no-inventory.
+	TasksErr string `json:"tasksErr,omitempty"`
 }
 
 // ScriptSeen: one script of the «Скрипты» list (kind=script findings).

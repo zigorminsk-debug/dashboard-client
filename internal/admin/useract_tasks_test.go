@@ -343,4 +343,72 @@ func TestApiClientTasksReason(t *testing.T) {
 			t.Fatalf("got %q known=%v", r, known)
 		}
 	})
+	// 41/2: агент прислал TINF (обе попытки сбора упали) — причина называется
+	// tasks-error с текстом ошибки, а не безликий no-inventory.
+	t.Run("tasks-error", func(t *testing.T) {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+		withAgent(a, "1.0.155", &SecState{TasksErr: "нет команды Get-ScheduledTask; Schedule.Service: отказ"})
+		w := httptest.NewRecorder()
+		a.apiClientTasks(w, httptest.NewRequest("GET", "/api/clients/c1/tasks", nil), "c1")
+		var resp struct {
+			Known    bool   `json:"known"`
+			Reason   string `json:"reason"`
+			TasksErr string `json:"tasksErr"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+			t.Fatal(err)
+		}
+		if resp.Known || resp.Reason != "tasks-error" {
+			t.Fatalf("got reason=%q known=%v", resp.Reason, resp.Known)
+		}
+		if !strings.Contains(resp.TasksErr, "Schedule.Service") {
+			t.Fatalf("tasksErr: %q", resp.TasksErr)
+		}
+	})
+}
+
+// 41/2: полная цепочка ошибки сбора — отчёт с TasksErr (маркер TINF) →
+// handleReport → вкладка «Шедулер» отвечает reason=tasks-error с текстом.
+func TestSchedTasksErrChain(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+	at := time.Now().UTC()
+	rep := sampleReport()
+	rep.AgentVersion = "1.0.173" // не старше 1.0.132 — иначе old-agent перебивает tasks-error
+	rep.CollectedAt = at
+	rep.Security = &report.SecReport{At: at, TasksErr: "нет команды Get-ScheduledTask; Schedule.Service: отказ"}
+	if _, err := a.handleReport("k1", "1.2.3.4", rep); err != nil {
+		t.Fatal(err)
+	}
+	w := httptest.NewRecorder()
+	a.apiClientTasks(w, httptest.NewRequest("GET", "/api/clients/c1/tasks", nil), "c1")
+	var resp struct {
+		Known    bool   `json:"known"`
+		Reason   string `json:"reason"`
+		TasksErr string `json:"tasksErr"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if resp.Known || resp.Reason != "tasks-error" || !strings.Contains(resp.TasksErr, "Schedule.Service") {
+		t.Fatalf("chain: %+v", resp)
+	}
+	// успешный снимок позже стирает ошибку
+	at2 := at.Add(5 * time.Minute)
+	rep2 := sampleReport()
+	rep2.AgentVersion = "1.0.173"
+	rep2.CollectedAt = at2
+	rep2.Security = &report.SecReport{At: at2, TasksAt: at2, Tasks: []report.SecTask{{Path: `\J`, Exec: "x", Src: "windows"}}}
+	if _, err := a.handleReport("k1", "1.2.3.4", rep2); err != nil {
+		t.Fatal(err)
+	}
+	w = httptest.NewRecorder()
+	a.apiClientTasks(w, httptest.NewRequest("GET", "/api/clients/c1/tasks", nil), "c1")
+	if err := json.Unmarshal(w.Body.Bytes(), &resp); err != nil {
+		t.Fatal(err)
+	}
+	if !resp.Known || resp.Reason != "" || resp.TasksErr != "" {
+		t.Fatalf("after recovery: %+v", resp)
+	}
 }

@@ -1,6 +1,7 @@
 package agent
 
 import (
+	"strings"
 	"testing"
 	"time"
 )
@@ -54,5 +55,31 @@ func TestKeepThreatRaw(t *testing.T) {
 	}
 	if keepThreatRaw(nil, true) {
 		t.Error("nil не сохраняется")
+	}
+}
+
+// 41/2: TINF — инвентарь собрать не удалось (упали и cmdlet, и COM-фолбэк):
+// текст ошибки уходит на сервер (TasksErr → reason=tasks-error), TasksOK не
+// ставится, но вывод сохраняется — иначе сервер видит лишь no-inventory.
+func TestParseTINF(t *testing.T) {
+	out := "TINF\te=нет команды Get-ScheduledTask; Schedule.Service: отказ\n"
+	r := parseThreat(out, time.Now())
+	if r.TasksOK {
+		t.Fatal("TasksOK не должен быть установлен")
+	}
+	if !strings.Contains(r.TasksErr, "Schedule.Service") || !strings.Contains(r.TasksErr, "Get-ScheduledTask") {
+		t.Fatalf("TasksErr: %q", r.TasksErr)
+	}
+	if !keepThreatRaw(r, true) {
+		t.Fatal("вывод с ошибкой инвентаря должен сохраняться")
+	}
+	if keepThreatRaw(r, false) {
+		t.Fatal("без inv ошибка инвентаря не сохраняется")
+	}
+	// маркеры в одном выводе (теоретически): приоритет у успеха решает
+	// secMonitor.runScripts, парсер лишь фиксирует оба факта
+	mix := parseThreat("TINF\te=x\nTINVK\tend=1\n", time.Now())
+	if !mix.TasksOK || !strings.Contains(mix.TasksErr, "x") {
+		t.Fatalf("mix: ok=%v err=%q", mix.TasksOK, mix.TasksErr)
 	}
 }

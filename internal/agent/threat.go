@@ -107,8 +107,12 @@ type threatRaw struct {
 	Sysmon       bool
 	// Scheduled-task inventory (1.0.132): TasksOK = the collector reported a
 	// complete inventory this round (possibly empty); Tasks = the inventory.
-	Tasks   []report.SecTask
-	TasksOK bool
+	// TasksErr (1.0.173, 41/2): both collection paths failed (cmdlet and COM
+	// Schedule.Service) — the text travels to the server (reason=tasks-error
+	// instead of a silent no-inventory).
+	Tasks    []report.SecTask
+	TasksOK  bool
+	TasksErr string
 }
 
 // parseThreat parses the output of psThreat (see threat_windows.go).
@@ -162,6 +166,10 @@ func parseThreat(out string, at time.Time) *threatRaw {
 		case "TINVK":
 			// маркер: инвентарь собран полностью (даже если заданий нет)
 			r.TasksOK = true
+		case "TINF":
+			// маркер (41/2): инвентарь собрать не удалось — текст ошибки
+			// уходит на сервер: report.Sec.TasksErr → reason=tasks-error
+			r.TasksErr = kv()["e"]
 		case "P":
 			m := kv()
 			cpu, _ := strconv.ParseFloat(m["cpu"], 64)
@@ -807,9 +815,11 @@ type procNet struct {
 // инвентаря) — нечего отправлять; но инвентарь заданий планировщика (TasksOK,
 // маркер TINVK) ценен сам по себе: тихий сервер без запусков скриптов иначе
 // никогда не пришлёт данные Шедулера (просьба 1.0.162: «Шедулер так и не
-// работает» — «нет данных» вместо реальных заданий).
+// работает» — «нет данных» вместо реальных заданий). Ошибка сбора (TasksErr,
+// маркер TINF) — тоже носим: без неё сервер видит лишь no-inventory и причину
+// приходится гадать (41/2).
 func keepThreatRaw(r *threatRaw, inv bool) bool {
-	return r != nil && (len(r.Cmds) > 0 || (inv && r.TasksOK))
+	return r != nil && (len(r.Cmds) > 0 || (inv && (r.TasksOK || r.TasksErr != "")))
 }
 
 // update processes a new snapshot. fileChanges: files changed in the
