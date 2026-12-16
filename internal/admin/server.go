@@ -500,6 +500,9 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]bool{"ok": true})
 	case p == "history" && m == "GET":
 		a.apiHistory(w, r)
+	case p == "traffic/chart" && m == "GET":
+		// отдельный журнал трафика для графика за день/неделю (1.0.166)
+		a.apiTrafficChart(w, r)
 	case len(seg) == 2 && seg[0] == "traffic" && m == "GET":
 		a.apiTraffic(w, r, seg)
 	case p == "geo" && m == "GET":

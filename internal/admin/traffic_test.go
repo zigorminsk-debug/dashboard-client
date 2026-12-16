@@ -310,3 +310,84 @@ func TestTrafficInbound(t *testing.T) {
 		t.Fatalf("локальный адрес не должен попасть: %q", ev.Message)
 	}
 }
+
+// TestTrafficChart — «Журнал трафика» (вкладка «График трафика»): точки
+// истории act:outmbps/act:rips по агентам КЛИЕНТА (чужие не учитываются,
+// суммируются в общие корзины) + только записи журнала «Трафик: …» этого
+// клиента за период, свежие сверху.
+func TestTrafficChart(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.mu.Lock()
+	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "SRV-1", ClientID: "c1"}
+	a.agents["ag2"] = &AgentRec{ID: "ag2", Hostname: "SRV-2", ClientID: "c1"}
+	a.agents["ag3"] = &AgentRec{ID: "ag3", Hostname: "SRV-OTHER", ClientID: "c2"}
+	a.events = append(a.events,
+		LogEvent{Time: now.Add(-time.Hour), Severity: "info", ClientID: "c1",
+			Title: "Трафик: новые внешние адреса", Message: "SRV-1: 203.0.113.9 (sqlbak.exe)"},
+		LogEvent{Time: now.Add(-time.Hour), Severity: "info", ClientID: "c2",
+			Title: "Трафик: новые внешние адреса", Message: "чужой клиент"},
+		LogEvent{Time: now.Add(-30 * 24 * time.Hour), Severity: "info", ClientID: "c1",
+			Title: "Трафик: новые внешние адреса", Message: "старая запись"},
+		LogEvent{Time: now.Add(-time.Hour), Severity: "critical", ClientID: "c1",
+			Title: "Сбой: диск", Message: "не трафик"},
+	)
+	a.mu.Unlock()
+	// история: по одной точке на каждого агента c1 в одной корзине + чужая
+	at := now.Add(-time.Hour)
+	for _, id := range []string{"ag1", "ag2"} {
+		a.history.Add("agent:"+id+":act:outmbps", at, 10)
+		a.history.Add("agent:"+id+":act:rips", at, 3)
+	}
+	a.history.Add("agent:ag3:act:outmbps", at, 99)
+
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("GET", "/api/traffic/chart?client=c1&days=1", nil)
+	r.Header.Set("X-NetMonitor", "1")
+	a.apiRouter(w, r)
+	if w.Code != 200 {
+		t.Fatalf("chart: %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		Days   int         `json:"days"`
+		Points []trChartPt `json:"points"`
+		Events []LogEvent  `json:"events"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if out.Days != 1 {
+		t.Fatalf("days: %d", out.Days)
+	}
+	if len(out.Points) != 1 || out.Points[0].Mbps != 20 || out.Points[0].Rips != 6 {
+		t.Fatalf("points: %+v", out.Points)
+	}
+	if len(out.Events) != 1 || !strings.Contains(out.Events[0].Message, "sqlbak") {
+		t.Fatalf("events: %+v", out.Events)
+	}
+	// период «за неделю» принимается
+	w2 := httptest.NewRecorder()
+	r2 := httptest.NewRequest("GET", "/api/traffic/chart?client=c1&days=7", nil)
+	r2.Header.Set("X-NetMonitor", "1")
+	a.apiRouter(w2, r2)
+	if w2.Code != 200 {
+		t.Fatalf("chart 7d: %d %s", w2.Code, w2.Body.String())
+	}
+	var out2 struct {
+		Days int `json:"days"`
+	}
+	if err := json.Unmarshal(w2.Body.Bytes(), &out2); err != nil {
+		t.Fatal(err)
+	}
+	if out2.Days != 7 {
+		t.Fatalf("days 7: %d", out2.Days)
+	}
+	// без клиента — 400
+	w3 := httptest.NewRecorder()
+	r3 := httptest.NewRequest("GET", "/api/traffic/chart", nil)
+	r3.Header.Set("X-NetMonitor", "1")
+	a.apiRouter(w3, r3)
+	if w3.Code != 400 {
+		t.Fatalf("без клиента: %d", w3.Code)
+	}
+}

@@ -413,6 +413,17 @@ td.acts { white-space: nowrap; }
 .tr-mon { display: inline-flex; align-items: center; gap: 6px; cursor: pointer; white-space: nowrap; }
 .tr-mon input { width: auto; margin: 0; flex: none; }
 .tr-mon-n { font-weight: 600; }
+/* журнал трафика: график за день/неделю + список событий (1.0.166) */
+.tc-svg { display: block; width: 100%; height: auto; margin-top: 10px; overflow: visible; }
+.tc-ax { font-size: 10px; fill: var(--muted); }
+.tc-empty { padding: 16px 4px 6px; }
+.tc-legend { margin-top: 6px; color: var(--muted); }
+.tc-lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
+.tc-list { max-height: 340px; overflow: auto; margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
+.tc-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.tc-row .sev { flex: none; }
+.tc-msg { min-width: 0; }
+.tc-msg .small { word-break: break-word; }
 @media print {
   .tr-mon-list { display: none; }
 }

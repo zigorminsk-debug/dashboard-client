@@ -1325,9 +1325,109 @@ function bindTraffic(c, v) {
   }
 }
 
+// ---------------------------------------------------------------- журнал трафика (график)
+// Отдельный журнал с графиком за день/неделю (вкладка «График трафика»,
+// 1.0.166): линия исходящего трафика (Мбит/с) и внешних адресов (шт) по
+// всем агентам клиента — точки GET traffic/chart; кружки сверху — события
+// журнала «Трафик: …» за период; ниже — сам журнал списком.
+function trChartSVG(d) {
+  const pts = d.points || [];
+  const W = 960, H = 250, L = 48, R = 46, T = 24, B = 26;
+  if (!pts.length) {
+    return `<div class="tc-empty muted small">Пока нет данных: график заполняется по мере отчётов агентов (история ведётся с установки сервера).</div>`;
+  }
+  const from = d.from * 1000, to = d.to * 1000;
+  const x = t => L + (t - from) / Math.max(1, to - from) * (W - L - R);
+  const nice = m => { if (m <= 0) return 1; const p = Math.pow(10, Math.floor(Math.log10(m))); const n = m / p; return (n <= 1 ? 1 : n <= 2 ? 2 : n <= 5 ? 5 : 10) * p; };
+  const maxM = nice(Math.max(...pts.map(p => p.mbps)));
+  const maxR = nice(Math.max(...pts.map(p => p.rips)));
+  const yM = v => T + (1 - v / maxM) * (H - T - B);
+  const yR = v => T + (1 - v / maxR) * (H - T - B);
+  // линии ломаем на паузе длиннее 2.5 интервалов корзины (агент молчал)
+  const step = (d.days === 7 ? 3600 : 300) * 2.5;
+  const segs = [];
+  pts.forEach((p, i) => {
+    if (!i || p.t - pts[i - 1].t > step) segs.push([]);
+    segs[segs.length - 1].push(p);
+  });
+  let lm = '', lr = '', ar = '';
+  segs.forEach(sg => {
+    const px = p => x(p.t * 1000).toFixed(1);
+    if (sg.length === 1) { // один отчёт в сегменте — точка, не линия
+      lm += `M${px(sg[0])},${yM(sg[0].mbps).toFixed(1)}l0.01,0`;
+      lr += `M${px(sg[0])},${yR(sg[0].rips).toFixed(1)}l0.01,0`;
+      return;
+    }
+    const line = sg.map((p, i) => `${i ? 'L' : 'M'}${px(p)},${yM(p.mbps).toFixed(1)}`).join('');
+    lm += line;
+    lr += sg.map((p, i) => `${i ? 'L' : 'M'}${px(p)},${yR(p.rips).toFixed(1)}`).join('');
+    ar += line + `L${px(sg[sg.length - 1])},${H - B}L${px(sg[0])},${H - B}Z`;
+  });
+  // сетка + подписи осей: слева Мбит/с, справа шт
+  let g = '';
+  for (let i = 0; i <= 3; i++) {
+    const y = T + i * (H - T - B) / 3;
+    g += `<line x1="${L}" y1="${y}" x2="${W - R}" y2="${y}" stroke="var(--line)" stroke-width="1"/>`;
+    g += `<text x="${L - 6}" y="${y + 3}" text-anchor="end" class="tc-ax">${(maxM * (1 - i / 3)).toFixed(maxM < 2 ? 1 : 0)}</text>`;
+    g += `<text x="${W - R + 6}" y="${y + 3}" class="tc-ax">${(maxR * (1 - i / 3)).toFixed(0)}</text>`;
+  }
+  // ось времени: за сутки — каждые 3 часа, за неделю — по дням
+  let xl = '';
+  const pad2 = n => String(n).padStart(2, '0');
+  if (d.days === 7) {
+    const day = 86400000;
+    for (let t = Math.ceil(from / day) * day; t <= to; t += day) {
+      const dt = new Date(t);
+      xl += `<text x="${x(t).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="tc-ax">${pad2(dt.getDate())}.${pad2(dt.getMonth() + 1)}</text>`;
+    }
+  } else {
+    const h3 = 10800000;
+    for (let t = Math.ceil(from / h3) * h3; t <= to; t += h3) {
+      const dt = new Date(t);
+      xl += `<text x="${x(t).toFixed(1)}" y="${H - 8}" text-anchor="middle" class="tc-ax">${pad2(dt.getHours())}:00</text>`;
+    }
+  }
+  // события журнала — кружки над графиком, наведение показывает запись
+  const mk = (d.events || []).map(e => {
+    const X = x(new Date(e.time).getTime());
+    if (!(X >= L - 2 && X <= W - R + 2)) return '';
+    const col = e.severity === 'critical' ? 'var(--err)' : e.severity === 'warning' ? 'var(--warn)' : 'var(--info)';
+    const tip = esc(fmtTime(e.time) + ' — ' + e.title + (e.message ? ': ' + e.message : ''));
+    return `<circle cx="${X.toFixed(1)}" cy="${T - 10}" r="4" fill="${col}"><title>${tip}</title></circle>`;
+  }).join('');
+  return `<svg class="tc-svg" viewBox="0 0 ${W} ${H}" role="img" aria-label="График исходящего трафика и внешних адресов">
+    ${g}${xl}
+    <path d="${ar}" fill="var(--accent)" opacity=".14"/>
+    <path d="${lm}" fill="none" stroke="var(--accent)" stroke-width="2"/>
+    <path d="${lr}" fill="none" stroke="var(--info)" stroke-width="1.6" stroke-dasharray="4 3"/>
+    ${mk}
+  </svg>`;
+}
+function trChartHTML(d, c) {
+  const days = d.days === 7 ? 7 : 1;
+  const evs = d.events || [];
+  const chips = `<div class="chips">${[[1, 'За день'], [7, 'За неделю']].map(([v, t]) =>
+    `<span class="chip${v === days ? ' active' : ''}" data-tcdays="${v}">${t}</span>`).join('')}</div>`;
+  const rows = evs.map(e => `<div class="tc-row">
+      <span class="sev ${e.severity === 'critical' ? 'critical' : e.severity === 'warning' ? 'warning' : 'info'}">${fmtTime(e.time)}</span>
+      <div class="tc-msg"><b>${esc(e.title)}</b><div class="small muted">${esc(e.message || '')}</div></div>
+    </div>`).join('');
+  return `<div class="card">
+    <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Журнал трафика</h2>${chips}<span class="grow"></span><span class="small muted">${esc(c.name)}</span></div>
+    <div class="small muted" style="margin-top:4px">Исходящий трафик и внешние адреса по всем серверам клиента; кружки сверху — события журнала за период (наведите — текст записи).</div>
+    ${trChartSVG(d)}
+    <div class="tc-legend small"><span class="tc-lg" style="background:var(--accent)"></span>исходящий, Мбит/с&nbsp;&nbsp;<span class="tc-lg" style="background:var(--info)"></span>внешние адреса, шт</div>
+    <div class="row" style="margin-top:12px"><h3 style="margin:0">События за период: ${evs.length}</h3></div>
+    ${rows ? `<div class="tc-list">${rows}</div>` : '<div class="muted small" style="margin-top:6px">Записей «Трафик: …» за период нет — они появляются, когда агент находит новые внешние адреса.</div>'}
+  </div>`;
+}
+
 views.client = {
   tab: 'main',
   worksMonth: '',
+  // «График трафика»: период журнала (1 = сутки, 7 = неделя), запоминается
+  trDays: localStorage.getItem('nm-tr-days') === '7' ? 7 : 1,
+  tcData: null, // последний ответ traffic/chart {cid, days, …}
   async mount(id) {
     this.id = id;
     setView('<div class="muted">Загрузка…</div>');
@@ -1394,7 +1494,7 @@ views.client = {
       <div id="cl-alerts"></div>
       ${top.length ? `<div class="cl-top">${top.join('')}</div>` : ''}
       ${missing.length ? `<div class="cl-missing small muted">Не заполнены ${missing.join(' и ')} — <a href="#/edit/${c.id}">добавить</a></div>` : ''}
-      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="traffic">Трафик</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="works">Учёт времени</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="sched">Шедулер</a><a href="#" data-t="events">Журнал</a></div>
+      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="traffic">Трафик</a><a href="#" data-t="chart">График трафика</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="works">Учёт времени</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="sched">Шедулер</a><a href="#" data-t="events">Журнал</a></div>
       <div id="cl-live"></div>`);
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
     $('#cl-msg').onclick = () => msgModalClient(c);
@@ -1437,6 +1537,34 @@ views.client = {
     } catch (e) { $$('.tr-box').forEach(b => setHTML(b, `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`)); }
     this.trBusy = false;
   },
+  // «График трафика»: журнал за день/неделю — точки истории + события
+  // «Трафик: …» (GET traffic/chart). Рисуется сразу в #trchart-box, без
+  // полной перерисовки страницы; период запоминается в localStorage.
+  async loadChart(c) {
+    if (this.tcBusy) return;
+    this.tcBusy = true;
+    try {
+      const d = await api('GET', `traffic/chart?client=${encodeURIComponent(c.id)}&days=${this.trDays || 1}`);
+      this.tcData = Object.assign({ cid: c.id }, d);
+      const box = $('#trchart-box');
+      if (box && this.tab === 'chart' && S.view === 'client' && this.id === c.id) {
+        setHTML(box, trChartHTML(this.tcData, c));
+        this.bindChart(c);
+      }
+    } catch (e) {
+      const box = $('#trchart-box');
+      if (box && this.tab === 'chart') setHTML(box, `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`);
+    }
+    this.tcBusy = false;
+  },
+  bindChart(c) {
+    $$('#trchart-box [data-tcdays]').forEach(ch => ch.onclick = () => {
+      this.trDays = +ch.dataset.tcdays;
+      localStorage.setItem('nm-tr-days', String(this.trDays));
+      this.tcData = null;
+      this.loadChart(c);
+    });
+  },
   pauseMenu() {
     const c = this.d.client;
     if (c.paused) { act(() => api('POST', `clients/${c.id}/pause`, { paused: false }), 'Мониторинг возобновлён').then(() => this.refresh(true)); return; }
@@ -1468,6 +1596,8 @@ views.client = {
       html += `<div class="card"><h2>Схема сети: ${esc(c.name)}</h2>${netMap(hosts, c.name, ($('#cl-live')?.clientWidth || 600) - 34)}</div>`;
     } else if (this.tab === 'traffic') {
       html += `<div class="tr-box">${trState && trState.cid === c.id ? trafficHTML(trState.v, c, false) : '<div class="card muted">Загрузка…</div>'}</div>`;
+    } else if (this.tab === 'chart') {
+      html += `<div id="trchart-box">${this.tcData && this.tcData.cid === c.id ? trChartHTML(this.tcData, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'incidents') {
       html += `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Инциденты</h2><a class="btn sm" href="#/incidents">Весь журнал →</a></div><div style="margin-top:10px">${(incidents || []).map(i => incidentRow(i, false)).join('') || '<div class="muted">Инцидентов не было</div>'}</div></div>`;
     } else if (this.tab === 'works') {
@@ -1503,6 +1633,10 @@ views.client = {
     if (this.tab === 'lan') this.loadLan(c);
     if (this.tab === 'sched') this.loadSched(c);
     if (this.tab === 'traffic') this.loadTraffic(c);
+    if (this.tab === 'chart') { // журнал трафика: перерисовка не сбрасывает период
+      this.bindChart(c);
+      if (!(this.tcData && this.tcData.cid === c.id && this.tcData.days === (this.trDays || 1))) this.loadChart(c);
+    }
     if ($('#cl-evrep')) $('#cl-evrep').onclick = () => window.open('/api/clients/' + c.id + '/events/report', '_blank');
     $$('#cl-live [data-host]').forEach(b => b.onclick = () => hostInfo(hosts.find(h => h.id === b.dataset.host)));
     $$('#cl-live [data-node]').forEach(n => n.onclick = () => hostInfo(hosts.find(h => h.id === n.dataset.node)));

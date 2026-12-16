@@ -315,3 +315,74 @@ func (a *App) reptJournal(clientID, host string, ips []trExtIP, at time.Time) {
 		a.mu.Unlock()
 	}
 }
+
+// ---------------------------------------------------------------- журнал трафика (график)
+
+// trChartPt — точка графика «Журнала трафика»: исходящий трафик и внешние
+// адреса, сложенные по всем агентам клиента за общую корзину истории.
+type trChartPt struct {
+	T    int64   `json:"t"`
+	Mbps float64 `json:"mbps"`
+	Rips float64 `json:"rips"`
+}
+
+// apiTrafficChart: GET traffic/chart?client=<id>&days=1|7 — данные вкладки
+// «График трафика»: точки истории act:outmbps / act:rips по агентам клиента
+// (5-минутные корзины за сутки, часовые за неделю) + записи журнала
+// «Трафик: …» за тот же период, свежие сверху.
+func (a *App) apiTrafficChart(w http.ResponseWriter, r *http.Request) {
+	if r.Method != http.MethodGet {
+		writeErr(w, 404, "нет")
+		return
+	}
+	q := r.URL.Query()
+	clientID := q.Get("client")
+	if clientID == "" {
+		writeErr(w, 400, "нет клиента")
+		return
+	}
+	days := 1
+	if q.Get("days") == "7" {
+		days = 7
+	}
+	now := time.Now()
+	from := now.Add(-time.Duration(days) * 24 * time.Hour)
+	var ids []string
+	var evs []LogEvent
+	a.mu.RLock()
+	for _, ag := range a.agents {
+		if ag.ClientID == clientID {
+			ids = append(ids, ag.ID)
+		}
+	}
+	for i := len(a.events) - 1; i >= 0 && len(evs) < 200; i-- { // свежие сверху
+		e := a.events[i]
+		if e.ClientID == clientID && e.Time.After(from) && strings.HasPrefix(e.Title, "Трафик") {
+			evs = append(evs, e)
+		}
+	}
+	a.mu.RUnlock()
+	// точки: общие корзины истории, сумма по агентам клиента
+	merged := map[int64][2]float64{}
+	for _, id := range ids {
+		for _, p := range a.history.Query("agent:"+id+":act:outmbps", from, now.Add(time.Minute)) {
+			m := merged[p.T]
+			m[0] += p.Avg
+			merged[p.T] = m
+		}
+		for _, p := range a.history.Query("agent:"+id+":act:rips", from, now.Add(time.Minute)) {
+			m := merged[p.T]
+			m[1] += p.Avg
+			merged[p.T] = m
+		}
+	}
+	pts := make([]trChartPt, 0, len(merged))
+	for t, m := range merged {
+		pts = append(pts, trChartPt{T: t, Mbps: round4(m[0]), Rips: round4(m[1])})
+	}
+	sort.Slice(pts, func(i, j int) bool { return pts[i].T < pts[j].T })
+	writeJSON(w, map[string]interface{}{
+		"days": days, "from": from.Unix(), "to": now.Unix(),
+		"points": pts, "events": evs,
+	})
+}
