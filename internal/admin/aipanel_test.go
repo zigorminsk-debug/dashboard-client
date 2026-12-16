@@ -237,3 +237,28 @@ func TestAIPanelVT(t *testing.T) {
 		t.Fatalf("у vt не должно быть prompt: %q", pend["prompt"])
 	}
 }
+
+// TestAIExtSeen — панель видит, когда расширение последний раз опрашивало
+// очередь: pending и ping пишут aiExtSeen, state отдаёт extSeen (мс) — по нему
+// в карточке сервера рисуется «расширение на связи / не опрашивает панель».
+func TestAIExtSeen(t *testing.T) {
+	a := newTestApp(t)
+	ai := a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})
+	if v, _ := ai["extSeen"].(int64); v != 0 {
+		t.Fatalf("до опроса extSeen = %v, ждали 0", ai["extSeen"])
+	}
+	w := httptest.NewRecorder()
+	a.apiAIPing(w, httptest.NewRequest("GET", "/api/ai/ping", nil))
+	ai = a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})
+	seen, _ := ai["extSeen"].(int64)
+	if seen <= 0 {
+		t.Fatalf("после ping extSeen = %v, ждали >0", ai["extSeen"])
+	}
+	// pending (его и шлёт расширение каждые 30 с) тоже пишет время
+	w = httptest.NewRecorder()
+	a.apiAIPending(w, httptest.NewRequest("GET", "/api/ai/pending", nil))
+	ai = a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})
+	if v, _ := ai["extSeen"].(int64); v < seen {
+		t.Fatalf("после pending extSeen = %v < %v", v, seen)
+	}
+}

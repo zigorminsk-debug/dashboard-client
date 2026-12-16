@@ -131,6 +131,9 @@ func (a *App) apiAIPending(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
+	// расширение живо — панель покажет «на связи» и объяснит, где цепочка
+	// оборвалась, если ответ так и не придёт (диагностика 1.0.171)
+	a.aiExtSeen = now
 	for _, q := range a.ai {
 		if q.State == "sent" && now.Sub(q.Picked) > 3*time.Minute {
 			q.State = "ready"
@@ -244,7 +247,14 @@ func (a *App) aiStateLocked() map[string]interface{} {
 			}
 		}
 	}
-	return map[string]interface{}{"answers": ans, "queued": n, "states": states}
+	// extSeen — когда расширение последний раз забирало очередь (мс Date.now()
+	// в панели): 0 = ещё не опрашивало. Панель по этому полю говорит
+	// «расширение на связи» или «не опрашивает — проверьте настройки».
+	var ext int64
+	if !a.aiExtSeen.IsZero() {
+		ext = a.aiExtSeen.UnixMilli()
+	}
+	return map[string]interface{}{"answers": ans, "queued": n, "states": states, "extSeen": ext}
 }
 
 // apiAIPing: GET — проверка связи из настроек расширения (ничего не выдаёт
@@ -254,13 +264,14 @@ func (a *App) apiAIPing(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusNoContent)
 		return
 	}
-	a.mu.RLock()
+	a.mu.Lock()
+	a.aiExtSeen = time.Now()
 	n := 0
 	for _, q := range a.ai {
 		if q.State == "ready" || q.State == "wait-script" || q.State == "sent" {
 			n++
 		}
 	}
-	a.mu.RUnlock()
+	a.mu.Unlock()
 	writeJSON(w, map[string]interface{}{"ok": true, "queued": n})
 }

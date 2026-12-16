@@ -406,12 +406,46 @@ function aiChromeSend(el) {
 const AI_RSEC = ['ВЫВОД', 'ХРОНОЛОГИЯ', 'ИСТОЧНИК', 'РАСПРОСТРАНЕНИЕ', 'РЕКОМЕНДАЦИИ', 'ИОК'];
 let aiRTimer = null;
 
-function aiReportGo(a) {
+// airLocal — локальный статус ожидания отчёта по ref: тост живёт секунды,
+// а жалоба «нажал — и ничего не выводит» — главная, поэтому статус рисуется
+// под кнопкой постоянно и переживает перерисовку страницы (1.0.171).
+const airLocal = {}; // ref → {kind: 'wait'|'failed'|'timeout'|'done', at}
+// airExtHTML — связь с расширением: state.ai.extSeen панель пишет при каждом
+// опросе очереди (pending/ping). Свежее (≤90 с) — «на связи», иначе — где
+// именно цепочка оборвалась и что делать.
+function airExtHTML(live) {
+  if (!live) return '';
+  const seen = S.st?.ai?.extSeen || 0;
+  const age = seen ? (Date.now() - seen) / 1000 : Infinity;
+  if (age >= 90) return `<div class="small" style="color:var(--warn);margin-top:4px">⚠ Расширение NetMonitor ИИ не опрашивает панель${seen ? ' — последний раз ' + dur(age) + ' назад' : ' (ещё не опрашивало)'}: откройте его в Chrome, значок расширения → Настройки, проверьте ссылку панели и токен (кнопка «Проверить связь»).</div>`;
+  return `<div class="small muted" style="margin-top:4px">⏳ Расширение на связи (${dur(age)} назад) — ждём ответ Google…</div>`;
+}
+// airStatusHTML — постоянная строка состояния под кнопкой «Разбор заражения»:
+// ответа ещё нет / расширение молчит / прошлый разбор упал — видно всегда,
+// а не только в тосте на несколько секунд.
+function airStatusHTML(a) {
+  const ref = 'incident:' + a.id;
+  const ai = S.st?.ai;
+  const ans = ai?.answers && ai.answers[ref];
+  const st = ai?.states && ai.states[ref];
+  const loc = airLocal[ref];
+  if (ans && (!loc || loc.kind === 'done')) return ''; // кнопка уже «📊 ИИ-отчёт готов»
+  const err = m => `<div class="small" style="color:var(--err);margin-top:4px">${m}</div>`;
+  if (loc && loc.kind === 'failed') return err('❌ Разбор не удался: расширение не получило ответ Google (вкладка закрылась или ответ не появился). Нажмите кнопку ещё раз.') + airExtHTML(true);
+  if (loc && loc.kind === 'timeout') return err('❌ Ответ Google не пришёл за 4 минуты — нажмите кнопку разбора ещё раз.') + airExtHTML(true);
+  if (st === 'failed') return err('❌ Последний разбор не удался — расширение не получило ответ Google. Нажмите кнопку ещё раз.') + airExtHTML(true);
+  const live = st === 'ready' || st === 'sent' || st === 'wait-script' || (loc && loc.kind === 'wait');
+  if (live) return airExtHTML(true);
+  return '';
+}
+function aiReportGo(a, force) {
   const ref = 'incident:' + a.id;
   const ans = S.st?.ai?.answers && S.st.ai.answers[ref];
-  if (ans) { aiReportModal(ans, a); return; }
-  api('POST', 'agents/' + a.id + '/ai-report', {})
+  if (ans && !force) { aiReportModal(ans, a); return; }
+  delete airLocal[ref];
+  api('POST', 'agents/' + a.id + '/ai-report', force ? { force: true } : {})
     .then(() => {
+      airLocal[ref] = { kind: 'wait', at: Date.now() };
       toast('Журнал хоста отправлен в Google ИИ — отчёт откроется здесь (до ~2 минут; расширение NetMonitor ИИ должно быть запущено)');
       aiReportWait(a);
     })
@@ -426,15 +460,21 @@ function aiReportWait(a) {
   aiRTimer = setInterval(() => {
     const ai = S.st && S.st.ai;
     const ans = ai && ai.answers && ai.answers[ref];
-    if (ans) { clearInterval(aiRTimer); aiRTimer = null; aiReportModal(ans, a); return; }
+    if (ans) {
+      clearInterval(aiRTimer); aiRTimer = null;
+      airLocal[ref] = { kind: 'done', at: Date.now() };
+      aiReportModal(ans, a); return;
+    }
     const st = ai && ai.states && ai.states[ref];
     if (st === 'failed') {
       clearInterval(aiRTimer); aiRTimer = null;
+      airLocal[ref] = { kind: 'failed', at: Date.now() };
       toast('Разбор не удался: проверьте расширение NetMonitor ИИ (панель и токен в его настройках) и нажмите кнопку ещё раз', 'err');
       return;
     }
     if (++ticks > 96) {
       clearInterval(aiRTimer); aiRTimer = null;
+      airLocal[ref] = { kind: 'timeout', at: Date.now() };
       toast('Ответ Google ИИ не пришёл за 4 минуты — нажмите кнопку разбора ещё раз', 'err');
     }
   }, 2500);
@@ -5586,6 +5626,7 @@ function secCard(v, a) {
     <h3>Журнал на сервере и фильтры шума <a class="small" href="#/security" style="font-weight:normal">все серверы и настройки — «Безопасность»</a></h3>
     <div class="small">Уведомления безопасности записываются и на самом сервере: хранятся <b>${v.logDays} дн.</b> ${v.logOwn ? '(свой срок этого сервера)' : '(как в настройках)'}${v.filtered ? ` · в последнем отчёте скрыто фильтрами: <b>${v.filtered}</b>` : ''}${(v.filters || []).length ? ` · фильтров: ${v.filters.length}` : ''}</div>
     <div class="row" style="margin-top:6px">${airHave ? `<button class="btn sm" id="ai-report" title="Собрать журнал этого сервера и отправить в Google ИИ (режим ИИ): отчёт — откуда пришло заражение, как оно проходило и что делать">${airLbl}</button>` : ''}<button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
+    ${airStatusHTML(a)}
     ${(v.hints || []).length ? `<div class="small muted" style="margin-top:8px">💡 ${v.hints.map(esc).join('<br>💡 ')}</div>` : ''}
     ${(v.errors || []).length ? `<div class="small muted" style="margin-top:6px">${esc(v.errors.join('; '))}</div>` : ''}</div>`;
 }

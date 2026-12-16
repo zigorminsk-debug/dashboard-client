@@ -21,6 +21,12 @@
   if (!location.search.includes('udm=50')) return;
 
   const started = Date.now();
+  // kind=report (разбор заражения): Google пишет длинный отчёт дольше обычного
+  // ответа — бюджет 3 минуты; и не отправляем обрывок, пока текст растёт
+  // (раньше брался первый блок >80 знаков — в модалке оказывался хвост).
+  const budget = act.kind === 'report' ? 180000 : 90000;
+  const stableFor = act.kind === 'report' ? 6000 : 2500;
+  let lastTxt = '', lastChange = Date.now();
   function grab() {
     // VwiC3b — классический AI Overview; data-md — блоки AI Mode/Gemini.
     // Берём самый длинный блок: ответ обычно самый крупный на странице.
@@ -37,8 +43,13 @@
 
   const timer = setInterval(async () => {
     const text = grab();
-    const timeout = Date.now() - started > 90000;
-    if (!text && !timeout) return;
+    const now = Date.now();
+    if (text !== lastTxt) { lastTxt = text; lastChange = now; }
+    const timeout = now - started > budget;
+    if (!timeout) {
+      if (!text) return;
+      if (now - lastChange < stableFor) return; // ответ ещё дописывается — ждём
+    }
     clearInterval(timer);
     await chrome.storage.local.remove('active');
     for (let i = 0; i < 3; i++) {

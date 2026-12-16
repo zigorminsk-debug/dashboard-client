@@ -113,6 +113,11 @@ func (a *App) apiAgentAIReport(w http.ResponseWriter, r *http.Request, agentID s
 		writeErr(w, 405, "нужен POST")
 		return
 	}
+	// тело опционально: обычная кнопка шлёт {}, «Пересобрать» — {force:true}
+	var in struct {
+		Force bool `json:"force"`
+	}
+	_ = readJSON(r, &in)
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	rec := a.agents[agentID]
@@ -146,13 +151,20 @@ func (a *App) apiAgentAIReport(w http.ResponseWriter, r *http.Request, agentID s
 	}
 	prompt := aiReportPrompt(rec.Hostname, osName, ver, v.Journal, v.Threats, alerts, cmds)
 
-	// одна живая задача на ref: повторная кнопка заменяет старую
+	// одна живая задача на ref: повторная кнопка заменяет старую (в любом
+	// состоянии — done/failed в очереди больше не нужны)
 	ref := "incident:" + rec.ID
 	for i, q := range a.ai {
-		if q.Ref == ref && (q.State == "ready" || q.State == "wait-script" || q.State == "sent") {
+		if q.Ref == ref {
 			a.ai = append(a.ai[:i], a.ai[i+1:]...)
 			break
 		}
+	}
+	// «Пересобрать»: прошлый отчёт убираем, иначе кнопка откроет старый,
+	// а не свежий разбор
+	if in.Force && a.data.AIMap != nil {
+		delete(a.data.AIMap, ref)
+		a.requestSave()
 	}
 	q := &AIReq{ID: newID(), Kind: "report", Ref: ref, Text: prompt, State: "ready", Created: now}
 	a.ai = append(a.ai, q)
