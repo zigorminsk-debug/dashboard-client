@@ -84,6 +84,9 @@ if (Get-Command Get-MpComputerStatus -ErrorAction SilentlyContinue) {
 
 # RDP: включён ли удалённый рабочий стол и NLA (1.0.51)
 try { $rd = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server' -Name fDenyTSConnections -ErrorAction Stop; $rt = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Server\WinStations\RDP-Tcp' -Name UserAuthentication,PortNumber -ErrorAction Stop; O 'RDP' @{deny=$rd.fDenyTSConnections; nla=$rt.UserAuthentication; port=$rt.PortNumber} } catch {}
+# AMSI (1.0.169): провайдеры подключённого сканирования — их список в
+# HKLM\SOFTWARE\Microsoft\AMSI\Providers; пустой или удалённый ключ = AMSI выключено
+try { $am = Get-Item 'HKLM:\SOFTWARE\Microsoft\AMSI\Providers' -ErrorAction Stop; O 'AMSI' @{n=@($am.GetSubKeyNames()).Count} } catch { O 'AMSI' @{n=-1} }
 # ---- remote access IDs (1.0.90): RustDesk (config) and AnyDesk — the panel
 # shows them in «Система» as links that open the administrator's program
 # id: официальный сервис держит его в config\RustDesk.toml (1.0.110 — все
@@ -348,6 +351,9 @@ func collectHeavy() *heavyData {
 			h.Antivirus = &report.Antivirus{Name: kv["name"], Enabled: strings.EqualFold(kv["enabled"], "True"), RealTime: strings.EqualFold(kv["rt"], "True"), SigAgeDay: int(inum(kv["age"]))}
 		case "RDP":
 			h.RDP = &report.RdpStatus{Enabled: kv["deny"] == "0", NLA: kv["nla"] == "1", Port: int(inum(kv["port"]))}
+		case "AMSI":
+			h.AMSI = &report.AmsiStatus{Providers: int(inum(kv["n"]))}
+			h.AMSI.Enabled = h.AMSI.Providers > 0
 		case "RID":
 			h.RustDeskID = kv["rust"]
 			if h.RustDeskID == "" {

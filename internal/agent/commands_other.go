@@ -23,6 +23,8 @@ func avOn() (string, error)              { return "", errNotWindows }
 func avOff() (string, error)             { return "", errNotWindows }
 func avUpdate() (string, error)          { return "", errNotWindows }
 func avScan() (string, error)            { return "", errNotWindows }
+func amsiOn() (string, error)            { return "", errNotWindows }
+func amsiOff() (string, error)           { return "", errNotWindows }
 func rustdeskUninstall(col *Collector) (string, error) { return "", errNotWindows }
 func psAs(user, password, script string) (string, error) {
 	return "", errNotWindows

@@ -86,6 +86,15 @@ type RdpStatus struct {
 	Port    int  `json:"port,omitempty"` // 0 — стандартный 3389
 }
 
+// AmsiStatus: AMSI providers registered on the machine (1.0.169). AMSI works
+// while at least one provider is registered under
+// HKLM\SOFTWARE\Microsoft\AMSI\Providers; Providers -1 means the key itself
+// is absent (turned off or never present).
+type AmsiStatus struct {
+	Enabled   bool `json:"enabled"`
+	Providers int  `json:"providers"`
+}
+
 // Report is the full snapshot sent by the agent.
 type Report struct {
 	AgentVersion string `json:"agentVersion"`
@@ -119,6 +128,7 @@ type Report struct {
 	VPNs          []VPNAddr  `json:"vpns,omitempty"` // VPN adapters of the server
 	Antivirus     *Antivirus `json:"antivirus,omitempty"`
 	RDP           *RdpStatus `json:"rdp,omitempty"`
+	AMSI          *AmsiStatus `json:"amsi,omitempty"`
 	// RustDeskID, AnyDeskID: the remote access IDs found on the computer
 	// (agent 1.0.90) — «Система» shows them as links that open the
 	// administrator's program of connection (rustdesk://, anydesk://).

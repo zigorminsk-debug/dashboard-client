@@ -162,6 +162,37 @@ Write-Output ('Быстрая проверка запущена в фоне (п�
 	return strings.TrimSpace(string(out)), err
 }
 
+// amsiOff выключает AMSI, переименовывая ключ провайдеров сканирования
+// (1.0.169 — кнопка «AMSI включён — выключить»): новые процессы (PowerShell
+// и другие) сканирование не получают. Защита от подделки может запретить —
+// причина будет в выводе. Тревогу «отключение защиты» это не поднимает
+// (правило tamper смотрит на Set-MpPreference/sc, не на переименование).
+func amsiOff() (string, error) {
+	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+$p = 'HKLM:\SOFTWARE\Microsoft\AMSI\Providers'
+if (-not (Test-Path $p)) { Write-Output 'AMSI уже выключен: ключ провайдеров отсутствует.'; exit 0 }
+if (Test-Path ($p + '.disabled')) { Write-Output 'Ключ провайдеров уже переименован в Providers.disabled — включите AMSI кнопкой «AMSI выключен — включить».'; exit 1 }
+Rename-Item -Path $p -NewName 'Providers.disabled' -ErrorAction Stop
+Write-Output 'AMSI выключено: ключ провайдеров переименован в Providers.disabled. Включить снова — кнопкой «AMSI выключен — включить» в NetMonitor.'`
+	out, err := runPowerShell(script, 3*time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
+// amsiOn включает AMSI обратно (1.0.169): переименовывает ключ назад, а если
+// его нет вообще — восстанавливает провайдер Microsoft Defender.
+func amsiOn() (string, error) {
+	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+$p = 'HKLM:\SOFTWARE\Microsoft\AMSI\Providers'
+if (Test-Path $p) { Write-Output 'AMSI уже включено: ключ провайдеров на месте.'; exit 0 }
+if (Test-Path ($p + '.disabled')) { Rename-Item -Path ($p + '.disabled') -NewName 'Providers' -ErrorAction Stop; Write-Output 'AMSI включено: ключ провайдеров переименован обратно.'; exit 0 }
+if (-not (Test-Path 'HKLM:\SOFTWARE\Microsoft\AMSI')) { New-Item -Path 'HKLM:\SOFTWARE\Microsoft\AMSI' -Force | Out-Null }
+New-Item -Path $p -Force | Out-Null
+New-Item -Path ($p + '\{2781761E-28E0-4109-990B-5CB9701DFDCA}') -Force | Out-Null
+Write-Output 'AMSI включено: восстановлен провайдер Microsoft Defender ({2781761E-28E0-4109-990B-5CB9701DFDCA}). Если сканирование не заработает — проверьте службу Defender.'`
+	out, err := runPowerShell(script, 3*time.Minute)
+	return strings.TrimSpace(string(out)), err
+}
+
 func sysExe(name string) string {
 	p := filepath.Join(os.Getenv("SystemRoot"), "System32", name)
 	if _, err := os.Stat(p); err == nil {

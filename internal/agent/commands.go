@@ -307,6 +307,10 @@ func execute(c report.Command, col *Collector) (string, error) {
 		return avOn()
 	case "av-off":
 		return avOff()
+	case "amsi-on":
+		return amsiOn()
+	case "amsi-off":
+		return amsiOff()
 	case "av-update":
 		return avUpdate()
 	case "av-scan":
