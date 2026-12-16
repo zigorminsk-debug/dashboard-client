@@ -128,3 +128,46 @@ func TestAgentAIReport(t *testing.T) {
 		t.Fatalf("нет агента: %d %s", w.Code, w.Body.String())
 	}
 }
+
+// TestAIReportForce — «Пересобрать»: {force:true} удаляет прошлый ответ из
+// AIMap (иначе кнопка открывает старый отчёт), обычная кнопка ответ не трогает;
+// задачи в очереди на ref всегда одна — повтор заменяет, а не дублирует.
+func TestAIReportForce(t *testing.T) {
+	a := newTestApp(t)
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-IMG",
+		Report: &report.Report{OS: "Windows Server 2019", AgentVersion: "1.0.163"}}
+	rec.Sec = &SecState{
+		Last:    &report.SecReport{At: time.Now()},
+		Journal: []SecNote{{Time: time.Now(), Sev: "critical", Kind: "lolbin", Text: "certutil"}},
+	}
+	a.agents["ag1"] = rec
+	a.data.AIMap = map[string]string{"incident:ag1": "старый отчёт"}
+
+	ask := func(body string) *httptest.ResponseRecorder {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/agents/ag1/ai-report", bytes.NewBufferString(body))
+		a.apiAgentAIReport(w, r, "ag1")
+		return w
+	}
+	if w := ask(`{}`); w.Code != 200 {
+		t.Fatalf("обычная кнопка: %d %s", w.Code, w.Body.String())
+	}
+	if a.data.AIMap["incident:ag1"] == "" {
+		t.Fatalf("обычная кнопка не должна удалять прошлый ответ")
+	}
+	if w := ask(`{"force":true}`); w.Code != 200 {
+		t.Fatalf("force: %d %s", w.Code, w.Body.String())
+	}
+	if _, ok := a.data.AIMap["incident:ag1"]; ok {
+		t.Fatalf("force должен удалить прошлый ответ: %q", a.data.AIMap["incident:ag1"])
+	}
+	n := 0
+	for _, q := range a.ai {
+		if q.Ref == "incident:ag1" {
+			n++
+		}
+	}
+	if n != 1 {
+		t.Fatalf("задач с ref incident:ag1: %d, ждали 1", n)
+	}
+}

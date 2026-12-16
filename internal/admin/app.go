@@ -120,8 +120,9 @@ type App struct {
 	agents   map[string]*AgentRec
 	update   UpdateInfo
 	soundOff bool     // temporary mute from the tray
-	ai       []*AIReq // очередь AI-канала (aipanel.go): ждёт отправки в Chrome
-	psDiag   map[string]string // cmdID → ключ avthreat: ждём разбор угрозы (avdiag)
+	ai         []*AIReq   // очередь AI-канала (aipanel.go): ждёт отправки в Chrome
+	aiExtSeen  time.Time  // расширение опрашивало очередь (pending/ping) — extSeen в state
+	psDiag     map[string]string // cmdID → ключ avthreat: ждём разбор угрозы (avdiag)
 	// grace/graceUntil: пауза сигналов и уведомлений после обновления
 	// программы (grace.go, 1.0.66) — до связи с агентами снимка, ≤ 5 минут.
 	grace      *updateGrace
