@@ -1578,7 +1578,7 @@ views.client = {
       <div id="cl-alerts"></div>
       ${top.length ? `<div class="cl-top">${top.join('')}</div>` : ''}
       ${missing.length ? `<div class="cl-missing small muted">Не заполнены ${missing.join(' и ')} — <a href="#/edit/${c.id}">добавить</a></div>` : ''}
-      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="traffic">Трафик</a><a href="#" data-t="chart">График трафика</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="works">Учёт времени</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="sched">Шедулер</a><a href="#" data-t="events">Журнал</a></div>
+      <div class="tabs" id="cl-tabs"><a href="#" data-t="main">Узлы и состояние</a><a href="#" data-t="map">Схема сети</a><a href="#" data-t="traffic">Трафик</a><a href="#" data-t="chart">График трафика</a><a href="#" data-t="incidents">Инциденты</a><a href="#" data-t="works">Учёт времени</a><a href="#" data-t="agent">Агент мониторинга</a><a href="#" data-t="lan">Устройства</a><a href="#" data-t="wpi">Программы</a><a href="#" data-t="sched">Шедулер</a><a href="#" data-t="events">Журнал</a></div>
       <div id="cl-live"></div>`);
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
     $('#cl-msg').onclick = () => msgModalClient(c);
@@ -1610,6 +1610,48 @@ views.client = {
       if (box && this.tab === 'sched') setHTML(box, schedHTML(v, this.d && this.d.agents));
     } catch (e) { const box = $('#sched-box'); if (box) box.innerHTML = `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`; }
     this.schedBusy = false;
+  },
+  // ⬇ Программы (WPI, 1.0.172): кэш списка папки главного агента. Повторные
+  // перерисовки страницы не перезапрашивают список (поле папки и чекбоксы
+  // не должны дёргаться) — обновление только по кнопке или опросу после неё.
+  async loadWpi(c) {
+    if (this.wpiData && this.wpiData.cid === c.id && $('#wpi-box')) return;
+    if (this.wpiBusy) return;
+    this.wpiBusy = true;
+    try {
+      const v = await api('GET', 'clients/' + c.id + '/wpi');
+      this.wpiData = { cid: c.id, v };
+      const box = $('#wpi-box');
+      if (box && this.tab === 'wpi') { setHTML(box, wpiHTML(v, c, this.d && this.d.agents)); this.bindWpi(c, v); }
+    } catch (e) { const box = $('#wpi-box'); if (box) box.innerHTML = `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`; }
+    this.wpiBusy = false;
+  },
+  bindWpi(c, v) {
+    const sel = wpiSel(c.id);
+    $$('[data-wpi-file]').forEach(b => b.onchange = () => { if (b.checked) sel.files.add(b.dataset.wpiFile); else sel.files.delete(b.dataset.wpiFile); wpiUpdBtn(); });
+    $$('[data-wpi-ag]').forEach(b => b.onchange = () => { if (b.checked) sel.agents.add(b.dataset.wpiAg); else sel.agents.delete(b.dataset.wpiAg); wpiUpdBtn(); });
+    wpiUpdBtn();
+    const fs = $('#wpi-folder-save');
+    if (fs) fs.onclick = async () => {
+      const val = ($('#wpi-folder') || { value: '' }).value.trim();
+      try {
+        await api('POST', 'clients', Object.assign({}, c, { wpiFolder: val }));
+        c.wpiFolder = val;
+        if (this.wpiData) this.wpiData.v.folder = val; // перерисовка не откатит поле
+        toast('Папка сохранена — нажмите «Обновить список»', 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    };
+    const rf = $('#wpi-refresh');
+    if (rf) rf.onclick = async () => {
+      rf.disabled = true;
+      try {
+        const r = await api('POST', `clients/${c.id}/wpi/refresh`);
+        toast(`Список запрошен у главного агента «${r.main}» — обновится в течение минуты`, 'ok');
+        wpiPoll(this, c, this.wpiData ? this.wpiData.v : {});
+      } catch (e) { toast(e.message, 'err'); rf.disabled = false; }
+    };
+    const ins = $('#wpi-inst');
+    if (ins) ins.onclick = () => wpiInstall(c);
   },
   async loadTraffic(c) {
     if (this.trBusy) return;
@@ -1701,6 +1743,8 @@ views.client = {
       html += `<div id="lan-box">${this.lanData && this.lanData.cid === c.id ? lanHTML(this.lanData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'sched') {
       html += `<div id="sched-box">${this.schedData && this.schedData.cid === c.id ? schedHTML(this.schedData.v, agents) : '<div class="card muted">Загрузка…</div>'}</div>`;
+    } else if (this.tab === 'wpi') {
+      html += `<div id="wpi-box">${this.wpiData && this.wpiData.cid === c.id ? wpiHTML(this.wpiData.v, c, agents) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'agent') {
       html += `<div class="card"><h2>Серверы с агентом</h2>${agents?.length ? agentTable(agents, false) : '<div class="muted">Агенты этого клиента ещё не подключались.</div>'}</div>`;
       const free = (S.st?.agents || []).filter(x => (!x.clientId || !(S.st?.clients || []).some(k => k.id === x.clientId)) && x.online && !x.source);
@@ -1724,6 +1768,10 @@ views.client = {
     $$('#cl-live [data-relay-on]').forEach(b => b.onclick = () => act(() => api('POST', `agents/${b.dataset.relayOn}/relay`, { port: RELAY_PORT }), 'Агент станет главным со следующим отчётом (около минуты)').then(() => poll()));
     if (this.tab === 'lan') this.loadLan(c);
     if (this.tab === 'sched') this.loadSched(c);
+    if (this.tab === 'wpi') { // ⬇ Программы (WPI, 1.0.172): список + установка
+      this.loadWpi(c);
+      if (this.wpiData && this.wpiData.cid === c.id) this.bindWpi(c, this.wpiData.v);
+    } else if (this.wpiTimer) { clearInterval(this.wpiTimer); this.wpiTimer = null; }
     if (this.tab === 'traffic') this.loadTraffic(c);
     if (this.tab === 'chart') { // журнал трафика: перерисовка не сбрасывает период
       this.bindChart(c);
@@ -2061,6 +2109,117 @@ async function autoInstallModal(reload) {
       reload();
     } catch (e) { body.password = ''; toast(e.message, 'err'); }
   };
+}
+// ---------------------------------------------------------------- ⬇ Программы (WPI, 1.0.172)
+// Папка с установщиками живёт на компьютере ГЛАВНОГО агента: панель шлёт ему
+// wpi-list (скан + sha256), показывает список с чекбоксами, а на выбранные
+// компьютеры — sw-install: целевой агент качает файлы у главного по локальной
+// сети (реле, пин TLS), проверяет контрольную сумму, ставит молча и сверяет
+// установку со списком программ ПК. Панель файлы не хостит.
+const WPI_SEL = { cid: '', files: new Set(), agents: new Set() };
+function wpiSel(cid) {
+  if (WPI_SEL.cid !== cid) { WPI_SEL.cid = cid; WPI_SEL.files = new Set(); WPI_SEL.agents = new Set(); }
+  return WPI_SEL;
+}
+function wpiUpdBtn() {
+  const b = $('#wpi-inst'); if (!b) return;
+  const f = $$('[data-wpi-file]:checked').length, a = $$('[data-wpi-ag]:checked').length;
+  b.disabled = !(f && a);
+  b.textContent = f && a ? `Установить: ${f} × ${a}` : 'Установить';
+}
+// wpiPoll: после «Обновить список» опрашиваем кэш, пока не придёт новый at
+// (у агента команда идёт до следующего отчёта — обычно 10–60 секунд).
+function wpiPoll(st, c, prev) {
+  if (st.wpiTimer) clearInterval(st.wpiTimer);
+  const prevAt = prev.at || '';
+  let n = 0;
+  st.wpiTimer = setInterval(async () => {
+    n++;
+    if (st.tab !== 'wpi' || st.id !== c.id) { clearInterval(st.wpiTimer); st.wpiTimer = null; return; } // ушли со вкладки или клиента
+    let v;
+    try { v = await api('GET', `clients/${c.id}/wpi`); } catch (e) { return; }
+    const changed = (v.at || '') !== prevAt;
+    if (!changed && n < 45) return;
+    clearInterval(st.wpiTimer); st.wpiTimer = null;
+    st.wpiData = { cid: c.id, v };
+    if (st.tab === 'wpi' && st.id === c.id) {
+      const box = $('#wpi-box');
+      if (box) { setHTML(box, wpiHTML(v, c, st.d && st.d.agents)); st.bindWpi(c, v); }
+    }
+    if (changed) toast(v.err ? 'Список папки: ' + v.err : 'Список программ обновлён', v.err ? 'err' : 'ok');
+    else toast('Список ещё не пришёл — главный агент отчитается позже', 'err');
+  }, 2000);
+}
+async function wpiInstall(c) {
+  const sel = wpiSel(c.id);
+  const files = [...sel.files], ags = [...sel.agents];
+  if (!files.length || !ags.length) { toast('Отметьте программы и компьютеры', 'err'); return; }
+  const nProg = files.length, nAg = ags.length;
+  const pl = n => (n % 10 === 1 && n % 100 !== 11) ? 'у' : (n % 10 >= 2 && n % 10 <= 4 && (n % 100 < 12 || n % 100 > 14) ? 'ы' : 'ей');
+  modal(`<h2>⬇ Установить ${nProg} программ${pl(nProg)} на ${nAg} ${nAg === 1 ? 'компьютер' : nAg < 5 ? 'компьютера' : 'компьютеров'}</h2>
+    <div class="small" style="max-height:140px;overflow:auto;margin-bottom:8px">${files.map(esc).join('<br>')}</div>
+    <p class="small muted">Каждый компьютер скачает файлы у главного агента по локальной сети, сверит контрольную сумму и установит молча; после установки компьютер сверяет программу со своим списком программ. Результат — в «Последних командах» на странице компьютера. Если файл в папке изменится после списка — установка честно остановится с ошибкой «файл изменился» (обновите список), остальные пачки ставятся.</p>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="wpi-ok">Установить на ${nAg}</button></div>`);
+  $('#wpi-ok').onclick = async () => {
+    closeModal();
+    try {
+      const r = await api('POST', `clients/${c.id}/wpi/install`, { files, agents: ags });
+      sel.files.clear(); sel.agents.clear();
+      if (r.queued && r.queued.length) toast(`Установка запущена на ${r.queued.length} — результат в «Последних командах»`, 'ok');
+      const sk = r.skipped || [];
+      if (sk.length) modal(`<h2>${r.queued && r.queued.length ? 'Запущено: ' + r.queued.length + ', пропущено: ' + sk.length : 'Установка не запущена'}</h2>
+        <ul class="small" style="max-height:260px;overflow:auto;padding-left:18px">${sk.map(x => `<li>${esc(x.host)} — ${esc(x.why)}</li>`).join('')}</ul>
+        <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">Понятно</button></div>`);
+      const st = views.client, box = $('#wpi-box');
+      if (box && st.wpiData && st.wpiData.cid === c.id) { setHTML(box, wpiHTML(st.wpiData.v, c, st.d && st.d.agents)); st.bindWpi(c, st.wpiData.v); }
+    } catch (e) { toast(e.message, 'err'); }
+  };
+}
+function wpiHTML(v, c, agents) {
+  const sel = wpiSel(c.id);
+  const canEdit = typeof canEditServer === 'function' ? canEditServer() : true;
+  const progs = v.programs || [];
+  const ags = (agents || []).filter(a => !a.source);
+  const mainOk = !!v.mainId;
+  const mainLine = mainOk
+    ? `Главный агент: <b>${esc(v.main)}</b> — папка должна быть на этом компьютере`
+    : `<span style="color:var(--err)">${esc(v.mainWhy || 'нет главного агента')}</span>`;
+  const at = v.at ? `список от ${fmtTime(v.at)}` : 'список ещё не запрашивался';
+  const progRows = progs.map(p => {
+    const quiet = (p.args && p.args.length) || p.file.toLowerCase().endsWith('.msi')
+      ? '<span title="Тихая установка: msi /qn или аргументы из wpi.json">🔇</span>'
+      : '<span style="color:var(--warn)" title="Для этого exe в wpi.json нет тихих аргументов — установка может показать окно">⚠️</span>';
+    return `<label class="row" style="gap:8px;padding:3px 0;align-items:center"><input type="checkbox" data-wpi-file="${esc(p.file)}" ${sel.files.has(p.file) ? 'checked' : ''} ${canEdit && mainOk ? '' : 'disabled'}>
+      <span class="grow">${esc(p.name)}</span><span class="small muted">${esc(p.file)}</span>
+      <span class="small muted">${p.size ? (p.size / 1048576).toFixed(1) + ' МБ' : ''}</span>${quiet}</label>`;
+  }).join('');
+  const agRows = ags.map(a => {
+    const old = !a.version || verLess(a.version, '1.0.172');
+    const via = a.viaRelay && a.viaRelay === v.mainId;
+    return `<label class="row" style="gap:8px;padding:3px 0;align-items:center"><input type="checkbox" data-wpi-ag="${esc(a.id)}" ${sel.agents.has(a.id) ? 'checked' : ''} ${canEdit && !old && mainOk ? '' : 'disabled'}>
+      <span class="grow">${esc(a.hostname || a.id)}</span>
+      ${old ? `<span class="small" style="color:var(--err)" title="Команды установки появились в 1.0.172 — обновите агента на этом компьютере">нужен 1.0.172+</span>` : `<span class="small muted">${esc(a.version)}</span>`}
+      <span class="small">${a.online ? '🟢' : '⚪'}</span>
+      <span class="small muted" title="${via ? 'Файлы качает у главного агента по локальной сети' : 'Файлы качает у главного агента по его адресу (реле)'}">${via ? 'через главного' : 'напрямую'}</span></label>`;
+  }).join('');
+  const notes = (v.notes || []).map(esc).join('<br>');
+  return `<div class="card">
+    <div class="row" style="align-items:center"><h2 class="grow" style="margin:0">⬇ Программы (папка WPI)</h2>
+      <button class="btn sm" id="wpi-refresh" ${canEdit && mainOk ? '' : 'disabled'} title="Попросить главный агент пересканировать папку">⟳ Обновить список</button></div>
+    <div class="small muted" style="margin-top:4px">${mainLine}. Панель не хостит файлы: установщики скачиваются с главного агента по локальной сети.</div>
+    <div class="row" style="gap:8px;margin-top:8px;align-items:center">
+      <input id="wpi-folder" style="flex:1" placeholder="Папка с установщиками, например D:\\WPI" value="${esc(v.folder || '')}" ${canEdit ? '' : 'disabled'}>
+      <button class="btn sm" id="wpi-folder-save" ${canEdit ? '' : 'disabled'} title="Сохранить папку в настройках клиента">💾 Сохранить папку</button></div>
+    ${v.err ? `<div class="alert danger" style="margin-top:8px"><div>⚠</div><div class="small">${esc(v.err)}</div></div>` : ''}
+    <div class="small muted" style="margin-top:6px">${at}${notes ? '<br>' + notes : ''}</div>
+    <div style="margin-top:10px"><b>Программы</b> <span class="small muted">— из папки .msi/.exe; тихие аргументы и подпись — из wpi.json</span></div>
+    <div style="max-height:260px;overflow:auto">${progRows || '<div class="muted">Пока нет списка — укажите папку и нажмите «Обновить список».</div>'}</div>
+    <div style="margin-top:10px"><b>Компьютеры</b></div>
+    <div style="max-height:220px;overflow:auto">${agRows || '<div class="muted">У клиента нет агентов.</div>'}</div>
+    <div class="row" style="margin-top:12px;gap:8px;align-items:center">
+      <button class="btn primary" id="wpi-inst" disabled>Установить</button>
+      <span class="small muted">Отметьте программы и компьютеры — файлы и параметры берутся из последнего списка.</span></div>
+  </div>`;
 }
 function bindLan(c, v, reload) {
   const dev = k => (v.devices || []).find(d => d.key === k);

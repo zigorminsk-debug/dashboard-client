@@ -414,6 +414,10 @@ type Client struct {
 	// WatchServices: extra Windows services to watch on the client's
 	// servers (names or display names, comma-separated).
 	WatchServices string `json:"watchServices,omitempty"`
+	// WPIFolder — папка с установщиками на компьютере ГЛАВНОГО агента
+	// (вкладка «Программы», 1.0.172): оттуда агенты качают файлы для
+	// sw-install, панель её только запоминает и шлёт в wpi-list.
+	WPIFolder string `json:"wpiFolder,omitempty"`
 	// LanScanOff disables the local network scan by the client's agents;
 	// LanAlerts raises an alert for every new device found.
 	LanScanOff bool `json:"lanScanOff,omitempty"`

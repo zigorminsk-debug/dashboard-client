@@ -123,6 +123,23 @@ func (m *swMonitor) requestScan() string {
 	return "Опись программ запущена — результат придёт со следующими отчётами (до минуты)"
 }
 
+// hasName — есть ли в описи программа с подстрокой: сверка после установки из
+// папки WPI («✓ найдено в описи»), тот же список, что и по кнопке «Программы».
+func (m *swMonitor) hasName(substr string) bool {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	substr = strings.ToLower(strings.TrimSpace(substr))
+	if m.inv == nil || substr == "" {
+		return false
+	}
+	for _, it := range m.inv.Items {
+		if strings.Contains(strings.ToLower(it.Name), substr) {
+			return true
+		}
+	}
+	return false
+}
+
 // attach puts the inventory into the report: the list only when NetMonitor
 // does not have it.
 func (m *swMonitor) attach(rep *report.Report) {

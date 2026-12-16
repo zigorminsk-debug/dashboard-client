@@ -40,6 +40,9 @@ func Execute(c report.Command, col *Collector) report.CommandResult {
 	if c.Action == "script-get" { // содержимое скрипта — почти целиком для анализа
 		limit = 60000
 	}
+	if c.Action == "wpi-list" { // опись папки WPI: до 300 программ с sha256 и аргументами (1.0.172)
+		limit = 150000
+	}
 	if len(out) > limit {
 		out = out[:limit] + "…"
 	}
@@ -332,6 +335,10 @@ func execute(c report.Command, col *Collector) (string, error) {
 			return "", fmt.Errorf("опись программ недоступна")
 		}
 		return swMon.requestScan(), nil
+	case "wpi-list": // ГЛАВНЫЙ: скан папки с установщиками (WPI, 1.0.172)
+		return wpiListCmd(c.Arg)
+	case "sw-install": // ПК: скачать у главного агента и установить (1.0.172)
+		return swInstall(c.Arg, col)
 	case "msg": // сообщение пользователям на экран (1.0.48, message.go)
 		return messageToUsers(c.Arg)
 	case "ps-as": // PowerShell от имени учётной записи администратора (1.0.113)

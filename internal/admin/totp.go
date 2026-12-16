@@ -91,7 +91,7 @@ func totpPath(p string) bool {
 	case strings.HasPrefix(p, "agents/") && (strings.HasSuffix(p, "/command") ||
 		strings.HasSuffix(p, "/vm-off") || strings.HasSuffix(p, "/hw-resetpin")):
 	case strings.HasPrefix(p, "clients/") && (strings.HasSuffix(p, "/pause") ||
-		strings.HasSuffix(p, "/regenkey")):
+		strings.HasSuffix(p, "/regenkey") || strings.HasSuffix(p, "/wpi/install")):
 	default:
 		return false
 	}

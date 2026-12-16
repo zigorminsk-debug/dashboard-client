@@ -256,6 +256,14 @@ func (r *relay) serve(w http.ResponseWriter, req *http.Request) {
 		r.latest(w, req)
 	case strings.HasPrefix(req.URL.Path, updater.RelayAssetPath) && req.Method == "GET":
 		r.asset(w, req, strings.TrimPrefix(req.URL.Path, updater.RelayAssetPath))
+	case strings.HasPrefix(req.URL.Path, "/api/v1/wpi/file/") && req.Method == "GET":
+		// Установщик из папки WPI (1.0.172): гейт как у отчётов — LAN + ключ
+		// клиента; файл отдаёт serveWPIFile (wpi.go), только базовое имя.
+		if !r.keyOK(req) {
+			r.rejectSlow(w, ip.String(), "релей: неверный ключ")
+			return
+		}
+		serveWPIFile(w, strings.TrimPrefix(req.URL.Path, "/api/v1/wpi/file/"))
 	default:
 		http.NotFound(w, req)
 	}
@@ -287,6 +295,27 @@ func (r *relay) client(c *Config) *http.Client {
 		r.cl, r.clFor = c.httpClient(), k
 	}
 	return r.cl
+}
+
+// keyOK — Bearer-ключ клиента (как в forward): файлы папки WPI отдаём только
+// агенту, зарегистрированному на этом клиенте, и только из локальной сети.
+func (r *relay) keyOK(req *http.Request) bool {
+	c := r.current()
+	key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
+	return c != nil && c.Key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(c.Key)) == 1
+}
+
+// rejectSlow — отказ + паузa по времени: частые неверные ключи на раздаче
+// файлов топим по времени (как forward), чтобы не было перебора.
+func (r *relay) rejectSlow(w http.ResponseWriter, ip, what string) {
+	r.reject(ip, what)
+	if pip := net.ParseIP(ip); pip != nil && (pip.IsPrivate() || pip.IsLoopback()) {
+		select {
+		case <-r.ctx.Done():
+		case <-time.After(2 * time.Second):
+		}
+	}
+	http.Error(w, "forbidden", http.StatusForbidden)
 }
 
 func (r *relay) forward(w http.ResponseWriter, req *http.Request, ip string) {
