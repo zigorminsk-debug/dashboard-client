@@ -1413,13 +1413,57 @@ function trChartHTML(d, c) {
       <div class="tc-msg"><b>${esc(e.title)}</b><div class="small muted">${esc(e.message || '')}</div></div>
     </div>`).join('');
   return `<div class="card">
-    <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Журнал трафика</h2>${chips}<span class="grow"></span><span class="small muted">${esc(c.name)}</span></div>
+    <div class="row" style="align-items:center;gap:10px;flex-wrap:wrap"><h2 style="margin:0">Журнал трафика</h2>${chips}<span class="grow"></span><button class="btn sm" data-tc-rep title="Интерактивный отчёт для детального анализа: поиск, сортировка по клику, фильтр важности — события журнала и точки графика за период">📄 Интерактивный отчёт</button><span class="small muted">${esc(c.name)}</span></div>
     <div class="small muted" style="margin-top:4px">Исходящий трафик и внешние адреса по всем серверам клиента; кружки сверху — события журнала за период (наведите — текст записи).</div>
     ${trChartSVG(d)}
     <div class="tc-legend small"><span class="tc-lg" style="background:var(--accent)"></span>исходящий, Мбит/с&nbsp;&nbsp;<span class="tc-lg" style="background:var(--info)"></span>внешние адреса, шт</div>
     <div class="row" style="margin-top:12px"><h3 style="margin:0">События за период: ${evs.length}</h3></div>
     ${rows ? `<div class="tc-list">${rows}</div>` : '<div class="muted small" style="margin-top:6px">Записей «Трафик: …» за период нет — они появляются, когда агент находит новые внешние адреса.</div>'}
   </div>`;
+}
+// Подробности записи журнала трафика (1.0.167): полный текст + провалиться
+// в расследование трафика, на страницу сервера или проверить репутацию IP.
+function trEventDetails(e, c) {
+  const msg = e.message || '';
+  const host = (msg.split(/[:←]/)[0] || '').trim();
+  const ipM = msg.match(/\b(?:\d{1,3}\.){3}\d{1,3}\b/);
+  const ip = ipM ? ipM[0] : '';
+  const ag = (S.st?.agents || []).find(a => a.clientId === c.id && a.hostname && a.hostname.toLowerCase() === host.toLowerCase());
+  const sev = e.severity === 'critical' ? 'critical' : e.severity === 'warning' ? 'warning' : 'info';
+  modal(`<h2>📜 Подробности записи</h2>
+    <div style="margin:8px 0"><span class="sev ${sev}">${fmtTime(e.time)}</span> <b>${esc(e.title)}</b></div>
+    <div class="codebox" style="white-space:pre-wrap">${esc(msg)}</div>
+    <div class="row" style="margin-top:12px;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+      <button class="btn sm" data-copy="${esc(e.title + ': ' + msg)}">📋 Копировать текст</button>
+      ${ag ? `<button class="btn sm" data-ed="host">🖥 Открыть сервер</button>` : ''}
+      ${ip ? `<button class="btn sm" data-ed="rep" data-ip="${esc(ip)}">🛡 Репутация</button>` : ''}
+      <button class="btn sm primary" data-ed="invest">🔍 Расследование трафика</button>
+      <button class="btn" data-ui="close">Закрыть</button>
+    </div>`);
+  $$('#modal [data-ed]').forEach(b => b.onclick = () => {
+    const act = b.dataset.ed;
+    if (act === 'host' && ag) { closeModal(); location.hash = '#/agent/' + ag.id; return; }
+    if (act === 'invest') { investOpen(c.id, false, null); return; }
+    if (act === 'rep') { trRepModal(b.dataset.ip); return; }
+  });
+}
+// Репутация внешнего адреса: живая проверка AlienVault OTX (1.0.167)
+function trRepModal(ip) {
+  modal(`<h2>🛡 Репутация ${esc(ip)}</h2><div id="rep-body" class="muted">Проверяем AlienVault OTX…</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Закрыть</button></div>`);
+  api('GET', 'reputation?ip=' + encodeURIComponent(ip))
+    .then(rp => {
+      const box = $('#rep-body'); if (!box) return;
+      if (!rp || rp.unknown) { box.className = 'muted'; box.textContent = 'Данные недоступны (AlienVault OTX не ответил)'; return; }
+      if (rp.bad) {
+        box.className = '';
+        box.innerHTML = `<span style="color:var(--err)">⚠ Упоминается в ${rp.count} угрозах (AlienVault OTX)</span>${rp.names && rp.names.length ? `<div class="small">${esc(rp.names.join('; '))}</div>` : ''}`;
+        return;
+      }
+      box.className = 'muted';
+      box.textContent = '✓ Чистая репутация: нет упоминаний в угрозных списках (OTX)';
+    })
+    .catch(err => { const box = $('#rep-body'); if (box) { box.className = ''; box.textContent = err.message; } });
 }
 
 views.client = {
@@ -1563,6 +1607,14 @@ views.client = {
       localStorage.setItem('nm-tr-days', String(this.trDays));
       this.tcData = null;
       this.loadChart(c);
+    });
+    const rep = $('#trchart-box [data-tc-rep]');
+    if (rep) rep.onclick = () => window.open('/api/traffic/chart/report?client=' + encodeURIComponent(c.id) + '&days=' + (this.trDays || 1), '_blank');
+    // клик по записи журнала — подробности (полный текст + переходы)
+    $$('#trchart-box .tc-row').forEach((row, i) => row.onclick = e => {
+      if (e.target.closest('button,[data-copy]') || (window.getSelection && String(window.getSelection()))) return;
+      const ev = ((this.tcData && this.tcData.events) || [])[i];
+      if (ev) trEventDetails(ev, c);
     });
   },
   pauseMenu() {

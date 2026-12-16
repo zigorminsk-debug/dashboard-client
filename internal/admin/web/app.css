@@ -420,7 +420,8 @@ td.acts { white-space: nowrap; }
 .tc-legend { margin-top: 6px; color: var(--muted); }
 .tc-lg { display: inline-block; width: 10px; height: 10px; border-radius: 3px; margin-right: 4px; vertical-align: -1px; }
 .tc-list { max-height: 340px; overflow: auto; margin-top: 6px; display: flex; flex-direction: column; gap: 6px; }
-.tc-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; }
+.tc-row { display: flex; gap: 8px; align-items: flex-start; padding: 6px 8px; background: var(--card); border: 1px solid var(--line); border-radius: 8px; cursor: pointer; }
+.tc-row:hover { border-color: var(--accent); }
 .tc-row .sev { flex: none; }
 .tc-msg { min-width: 0; }
 .tc-msg .small { word-break: break-word; }
