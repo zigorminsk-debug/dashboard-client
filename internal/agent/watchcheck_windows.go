@@ -49,7 +49,9 @@ func regExists(target string) bool {
 	if value == "" {
 		return true
 	}
-	_, err = k.OpenValue(value)
+	// GetValue с пустым буфером: только тип и размер; ErrNotExist, если
+	// значения нет (v0.28.0 — OpenValue у этого Key нет).
+	_, _, err = k.GetValue(value, nil)
 	return err == nil
 }
 
