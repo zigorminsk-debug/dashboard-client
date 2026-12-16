@@ -152,6 +152,13 @@ func shareUsersText(s report.SecShare) string {
 // Ready/Queued/Running — нормальная работа, не отражаются. Ключ тревоги —
 // путь задания.
 func (a *App) analyzeTasksLocked(st *SecState, r *report.SecReport, prefix string, raise func(key, sev, t, msg string, oneShot bool), now time.Time) {
+	// 41/2: ошибка сбора (TINF) фиксируется ДО раннего return ниже — иначе
+	// отчёт без TasksAt теряет причину, и вкладка отвечает no-inventory.
+	if !r.TasksAt.IsZero() {
+		st.TasksErr = "" // успешный инвентарь стирает прошлую ошибку
+	} else if r.TasksErr != "" {
+		st.TasksErr = r.TasksErr
+	}
 	if r.TasksAt.IsZero() || r.TasksAt.Equal(st.TasksAt) {
 		return
 	}
@@ -399,6 +406,7 @@ func (a *App) apiClientTasks(w http.ResponseWriter, r *http.Request, clientID st
 	// Диагностика для вкладки: почему инвентарь ещё не собран (reason),
 	// когда known=false — причина называется прямо, а не «ждите пять минут».
 	known, reason := false, ""
+	tasksErr := ""
 	hasAgents, secSeen := false, false
 	seenVer := map[string]bool{}
 	var vers []string
@@ -411,6 +419,9 @@ func (a *App) apiClientTasks(w http.ResponseWriter, r *http.Request, clientID st
 			secSeen = true
 			if !rec.Sec.TasksAt.IsZero() {
 				known = true
+			}
+			if rec.Sec.TasksErr != "" && tasksErr == "" {
+				tasksErr = rec.Sec.TasksErr // первая ошибка среди агентов клиента
 			}
 		}
 		if rec.Report != nil {
@@ -439,6 +450,8 @@ func (a *App) apiClientTasks(w http.ResponseWriter, r *http.Request, clientID st
 			reason = "old-agent" // инвентарь появился в 1.0.132
 		case !secSeen:
 			reason = "no-sec" // агент есть, но данные безопасности не приходят
+		case tasksErr != "":
+			reason = "tasks-error" // 41/2: обе попытки сбора упали, агент прислал текст
 		default:
 			reason = "no-inventory" // данные есть, TasksAt ноль — сбор не удался
 		}
@@ -450,7 +463,7 @@ func (a *App) apiClientTasks(w http.ResponseWriter, r *http.Request, clientID st
 			tasks = append(tasks, t)
 		}
 	}
-	writeJSON(w, map[string]interface{}{"at": d.At, "known": known, "reason": reason, "agentVersions": vers, "tasks": tasks})
+	writeJSON(w, map[string]interface{}{"at": d.At, "known": known, "reason": reason, "tasksErr": tasksErr, "agentVersions": vers, "tasks": tasks})
 }
 
 // isMicrosoftTask: служебные задания «\Microsoft\Windows\…» — не выводим.

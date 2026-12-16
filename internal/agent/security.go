@@ -120,6 +120,10 @@ type secMonitor struct {
 	// the scheduled-task inventory (1.0.132): the last complete snapshot
 	tasks   []report.SecTask
 	tasksAt time.Time
+	// tasksErr (41/2): текст ошибки последней попытки сбора (маркер TINF) —
+	// уходит в отчёт, сервер отвечает reason=tasks-error вместо загадочного
+	// no-inventory, и текст виден во вкладке «Шедулер».
+	tasksErr string
 	// user activity (1.0.129): denied-access events already counted
 	denyRecs  map[int64]bool
 	denyOrder []int64
@@ -360,6 +364,9 @@ func (m *secMonitor) runScripts(now time.Time) {
 	if inv && raw.TasksOK {
 		m.tasks = raw.Tasks // полный снимок (возможно, пустой — заданий нет)
 		m.tasksAt = now
+		m.tasksErr = "" // успешный снимок стирает прошлую ошибку
+	} else if inv && raw.TasksErr != "" {
+		m.tasksErr = raw.TasksErr // обе попытки (cmdlet и COM) упали
 	}
 	before := map[string]bool{}
 	for _, f := range m.threat.findings() {
@@ -862,7 +869,7 @@ func (m *secMonitor) snapshotLocked() *report.SecReport {
 		s.Denies = append([]report.SecDeny(nil), m.osRep.Denies...)
 		s.Shares = append([]report.SecShare(nil), m.osRep.Shares...)
 	} else {
-		if len(m.canaries) == 0 && len(m.events) == 0 && len(m.ransom) == 0 && m.tasksAt.IsZero() && (m.threat == nil || m.threat.activity == nil && len(m.threat.events) == 0) {
+		if len(m.canaries) == 0 && len(m.events) == 0 && len(m.ransom) == 0 && m.tasksAt.IsZero() && m.tasksErr == "" && (m.threat == nil || m.threat.activity == nil && len(m.threat.events) == 0) {
 			return nil
 		}
 		s.Shadows = -1
@@ -884,6 +891,11 @@ func (m *secMonitor) snapshotLocked() *report.SecReport {
 		// после if/else: копия osRep выше не должна затирать инвентарь
 		s.Tasks = append([]report.SecTask(nil), m.tasks...)
 		s.TasksAt = m.tasksAt
+	}
+	if m.tasksErr != "" {
+		// ошибка сбора (41/2): без неё отчёт без TasksAt выглядит как «данных
+		// нет», и сервер отвечает no-inventory, не называя причину
+		s.TasksErr = m.tasksErr
 	}
 	return &s
 }

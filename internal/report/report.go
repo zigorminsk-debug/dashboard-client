@@ -437,6 +437,10 @@ type SecReport struct {
 	// time of the inventory; absent = this report carries no inventory.
 	Tasks   []SecTask `json:"tasks,omitempty"`
 	TasksAt time.Time `json:"tasksAt,omitempty"`
+	// TasksErr (41/2): the agent could not collect the inventory (marker
+	// TINF — both Get-ScheduledTask and the COM fallback failed); the server
+	// answers reason=tasks-error with this text instead of bare no-inventory.
+	TasksErr string `json:"tasksErr,omitempty"`
 }
 
 // SecTask (1.0.132): one scheduled task — Windows Task Scheduler action or a

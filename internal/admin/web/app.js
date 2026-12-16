@@ -1607,7 +1607,7 @@ views.client = {
       const v = await api('GET', 'clients/' + c.id + '/tasks');
       this.schedData = { cid: c.id, v };
       const box = $('#sched-box');
-      if (box && this.tab === 'sched') setHTML(box, schedHTML(v, this.d && this.d.agents));
+      if (box && this.tab === 'sched') setHTML(box, schedHTML(v, this.d && this.d.agents, this.d && this.d.hosts));
     } catch (e) { const box = $('#sched-box'); if (box) box.innerHTML = `<div class="card" style="color:var(--err)">${esc(e.message)}</div>`; }
     this.schedBusy = false;
   },
@@ -1742,7 +1742,7 @@ views.client = {
     } else if (this.tab === 'lan') {
       html += `<div id="lan-box">${this.lanData && this.lanData.cid === c.id ? lanHTML(this.lanData.v, c) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'sched') {
-      html += `<div id="sched-box">${this.schedData && this.schedData.cid === c.id ? schedHTML(this.schedData.v, agents) : '<div class="card muted">Загрузка…</div>'}</div>`;
+      html += `<div id="sched-box">${this.schedData && this.schedData.cid === c.id ? schedHTML(this.schedData.v, agents, hosts) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'wpi') {
       html += `<div id="wpi-box">${this.wpiData && this.wpiData.cid === c.id ? wpiHTML(this.wpiData.v, c, agents) : '<div class="card muted">Загрузка…</div>'}</div>`;
     } else if (this.tab === 'agent') {
@@ -1943,9 +1943,14 @@ function schedWhy(v) {
     'no-agents': 'У клиента нет агентов — без них задания планировщика не собираются. Установите агента на вкладке «Агент мониторинга».',
     'old-agent': `Агент устарел${ver ? ' (' + esc(ver) + ')' : ''} — инвентарь заданий появился в версии 1.0.132. Обновите агента («⬆ Обновить агент» на странице компьютера); новые версии обновляются сами в течение получаса.`,
     'no-sec': `Агент на связи${ver ? ' (' + esc(ver) + ')' : ''}, но данные безопасности не приходят: обновите агента до последней версии и убедитесь, что сбор включён.`,
-    'no-inventory': 'Данные безопасности есть, но инвентарь заданий не приходит: анализ угроз выключен на агенте, версия старше 1.0.132 либо на системе нет команды Get-ScheduledTask (Windows до 8/2012). Подробности — журнал агента (agent.log).',
+    'no-inventory': 'Данные безопасности есть, но инвентарь заданий не приходит: анализ угроз выключен на агенте, версия старше 1.0.132 либо сбор ещё ни разу не удался. Подробности — журнал агента (agent.log).',
+    'tasks-error': 'Агент не смог собрать инвентарь: не работает ни команда Get-ScheduledTask, ни запасной способ через COM Schedule.Service.',
   };
-  return (v && WHY[v.reason]) || 'Инвентарь ещё не собран: агент присылает задания планировщика раз в 5 минут.';
+  const base = (v && WHY[v.reason]) || 'Инвентарь ещё не собран: агент присылает задания планировщика раз в 5 минут.';
+  // 41/2: текст ошибки сбора (поле tasksErr) — показываем прямо в причине,
+  // иначе «не работает шедулер» остаётся без диагностики.
+  if (v && v.reason === 'tasks-error' && v.tasksErr) return base + ' Текст ошибки: ' + esc(v.tasksErr) + '.';
+  return base;
 }
 const SCHED_ST = { ready: ['готово', 'ok'], queued: ['в очереди', 'info'], running: ['выполняется', 'info'], disabled: ['отключено', 'err'] };
 const schedStB = s => {
@@ -1963,7 +1968,7 @@ const schedTm = x => (x && !String(x).startsWith('0001')) ? fmtTime(x) : '<span 
 // (кроме служебных Microsoft — их сервер отфильтровывает). Снимок собирается
 // агентом раз в 5 минут. Общая таблица по всему клиенту ничего не говорила,
 // где именно что настроено.
-function schedHTML(v, agents) {
+function schedHTML(v, agents, hosts) {
   const tasks = (v && v.tasks) || [];
   const why = v && v.known ? '' : schedWhy(v || {});
   const head = `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Шедулер — задания планировщика по хостам</h2><span class="muted small">снимок ${v && v.at ? fmtTime(v.at) : '—'}</span></div>
@@ -1981,8 +1986,15 @@ function schedHTML(v, agents) {
     if (!seen.has(id)) list.push({ id, hostname: (byAg[id][0] || {}).host || id });
   });
   list.sort((a, b) => String(a.hostname || a.id).localeCompare(String(b.hostname || b.id), 'ru'));
+  // Хосты клиента БЕЗ агента (41/2): они не присылают ни заданий, ни ошибки
+  // сбора — раньше молча не показывались вовсе, и «Шедулер» выглядел пустым
+  // без объяснения. Сверка по hostId агента и по имени хоста.
+  const agHostIds = new Set(list.map(a => a.hostId).filter(Boolean));
+  const agNames = new Set(list.map(a => String(a.hostname || a.id).toLowerCase()));
+  const orphan = (hosts || []).filter(h => h && h.name && !agHostIds.has(h.id) && !agNames.has(String(h.name).toLowerCase()));
+  const orphanCard = orphan.length ? `<div class="card"><div class="row"><h3 class="grow" style="margin:0;font-size:16px">⛔ Без агента</h3></div><div class="small muted">Эти компьютеры клиента не отправляют задания планировщика — агент NetMonitor на них не установлен: ${orphan.map(h => esc(h.name)).join(', ')}.</div></div>` : '';
   if (!list.length) {
-    return head + `<div class="card"><div class="muted">Ни одного компьютера клиента: задания появятся, когда агенты свяжутся с сервером.</div></div>`;
+    return head + (orphanCard || `<div class="card"><div class="muted">Ни одного компьютера клиента: задания появятся, когда агенты свяжутся с сервером.</div></div>`);
   }
   const blocks = list.map(ag => {
     const mine = byAg[ag.id] || [];
@@ -2002,7 +2014,7 @@ function schedHTML(v, agents) {
     }
     return `<div class="card"><div class="row"><h3 class="grow" style="margin:0;font-size:16px">⛁ ${esc(ag.hostname || ag.id)}</h3>${ag.online === false ? '<span class="badge">не на связи</span>' : ''}</div>${body}</div>`;
   }).join('');
-  return head + blocks;
+  return head + blocks + orphanCard;
 }
 // Шедулер в карточке хоста (1.0.160): задания планировщика ИМЕННО этого
 // компьютера — та же инвентарь, что на вкладке, но по одному хосту. Общие
