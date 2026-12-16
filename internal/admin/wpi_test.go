@@ -170,11 +170,15 @@ func TestWPIInstallQueuesSpec(t *testing.T) {
 	a.mu.Lock()
 	arg = a.commands[0].Arg
 	a.mu.Unlock()
-	if err := json.Unmarshal([]byte(arg), &spec); err != nil {
+	// в новый объект: Unmarshal не чистит omitempty-поля в существующем
+	var spec2 struct {
+		Programs []wpiSpec `json:"programs"`
+	}
+	if err := json.Unmarshal([]byte(arg), &spec2); err != nil {
 		t.Fatalf("spec via: %s", arg)
 	}
-	if !spec.Programs[0].ViaServer || spec.Programs[0].URL != "" {
-		t.Fatalf("viaServer: %+v", spec.Programs[0])
+	if len(spec2.Programs) != 1 || !spec2.Programs[0].ViaServer || spec2.Programs[0].URL != "" {
+		t.Fatalf("viaServer: %+v", spec2.Programs)
 	}
 }
 
