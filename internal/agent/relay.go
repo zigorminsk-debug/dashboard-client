@@ -305,15 +305,12 @@ func (r *relay) keyOK(req *http.Request) bool {
 	return c != nil && c.Key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(c.Key)) == 1
 }
 
-// rejectSlow — отказ + паузa по времени: частые неверные ключи на раздаче
+// rejectSlow — отказ + пауза по времени: частые неверные ключи на раздаче
 // файлов топим по времени (как forward), чтобы не было перебора.
 func (r *relay) rejectSlow(w http.ResponseWriter, ip, what string) {
 	r.reject(ip, what)
 	if pip := net.ParseIP(ip); pip != nil && (pip.IsPrivate() || pip.IsLoopback()) {
-		select {
-		case <-r.ctx.Done():
-		case <-time.After(2 * time.Second):
-		}
+		time.Sleep(2 * time.Second) // slow down key guessing (as in forward)
 	}
 	http.Error(w, "forbidden", http.StatusForbidden)
 }
