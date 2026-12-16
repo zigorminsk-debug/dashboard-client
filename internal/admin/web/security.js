@@ -19,6 +19,7 @@ const SEC_MORE = [
   ['anomalyFactor', 'Аномалия — если показатель 15 минут подряд в N раз выше обычного (2–50; 0 — 4). Меньше — чувствительнее', 'number'],
   ['secBlacklistDays', 'Чёрный список для MikroTik: хранить атакующий адрес N дней после последней попытки (0 — 30)', 'number'],
   ['secLogDays', 'Журнал безопасности на самих серверах (агенты 1.0.33+): хранить N дней (0 — 90). Свой срок сервера — кнопкой «🗓» в таблице серверов', 'number'],
+  ['secWatchPaths', 'Пути контроля — файл, задание планировщика или запись реестра, чьё появление на сервере означает заражение (по одному на строку; tsched:\\ — задание, reg:\\ — реестр; proc:\\ и pmem:\\ не проверяются — системные процессы есть всегда)', 'ta'],
 ];
 const SECLOG_CMD = '& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" seclog --days 7';
 const SEC_KEYS = SEC_MAIN.map(f => f[0]).concat(SEC_MORE.map(f => f[0]));
@@ -254,7 +255,9 @@ views.security = {
         ${SEC_AUDIT_CMDS.map(c => `<div class="code">${esc(c)}</div>`).join('')}<button class="btn sm" style="margin-top:6px" data-copy="${esc(SEC_AUDIT_CMDS.join('\r\n'))}">Копировать все команды</button>
         <p class="muted" style="margin:6px 0 0">1 — аудит создания процессов; 2 — командная строка в событиях 4688; 3 — аудит неудачных входов (подбор паролей); 4 — журнал Security 256 МБ.</p></details>
       ${ro ? '' : '<div class="row" style="margin-top:10px"><button class="btn primary" data-sec-save>💾 Сохранить</button><span class="small muted">Агенты применят настройки со следующим отчётом.</span></div>'}`;
-    o.innerHTML = `<div class="grid2">${SEC_MORE.map(([k, label, t]) => `<label class="f"><span>${esc(label)}</span><input data-sec="${k}" type="${t === 'number' ? 'number' : 'text'}" value="${esc(s[k] ?? '')}" ${dis}></label>`).join('')}</div>
+    o.innerHTML = `<div class="grid2">${SEC_MORE.map(([k, label, t]) => t === 'ta'
+      ? `<label class="f" style="grid-column:1/-1"><span>${esc(label)}</span><textarea data-sec="${k}" rows="5" placeholder="C:\\Windows\\Temp\\iis.exe&#10;tsched:\\Mysal&#10;reg:\\HKLM\\SOFTWARE\\Microsoft\\Windows NT\\CurrentVersion\\TaskCache\\Tasks\\{GUID}:Actions" ${dis}>${esc(s[k] ?? '')}</textarea></label>`
+      : `<label class="f"><span>${esc(label)}</span><input data-sec="${k}" type="${t === 'number' ? 'number' : 'text'}" value="${esc(s[k] ?? '')}" ${dis}></label>`).join('')}</div>
       <p class="small muted">Свои проверки для клиента — галочки «Проверки безопасности серверов» в его карточке. Свой срок журнала и фильтры шума для сервера — кнопки в таблице «Серверы».</p>
       ${ro ? '' : '<div class="row" style="margin-top:10px"><button class="btn primary" data-sec-save>💾 Сохранить</button></div>'}`;
     $$('[data-sec]').forEach(el => { if (el.type === 'checkbox') el.onchange = () => { const it = el.closest('.sec-it'); it.classList.toggle('on', el.checked); it.classList.toggle('off', !el.checked); }; });

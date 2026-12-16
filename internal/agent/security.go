@@ -304,6 +304,12 @@ func (m *secMonitor) runThreat(now time.Time) {
 	}
 	before := crit()
 	m.threat.update(raw, m.fileChanges, now)
+	// Пути контроля (1.0.168): настройки NetMonitor — файл/задание/запись
+	// реестра из списка существует = индикатор прошлого заражения. Обычный
+	// конвейер находок: ключ watch:<hash>, дедупликация в addEvent.
+	for _, f := range watchFindings(m.opts.WatchPaths, now) {
+		m.threat.addEvent(f, now)
+	}
 	// turn on the process-creation audit when NetMonitor asks (every 6 h
 	// while it is off: a domain policy may switch it off again)
 	if m.opts.ProcAudit && m.threat.auditKnown && (!m.threat.procAudit || !m.threat.cmdLine) && now.Sub(m.threat.auditTried) > 6*time.Hour {
