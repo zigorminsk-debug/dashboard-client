@@ -241,11 +241,23 @@ func (a *App) secOffFor(clientID string, s Settings) bool {
 	return c != nil && c.SecOff
 }
 
+// splitWatchPaths: control paths from the settings textarea — one per line
+// (also ';' as a separator; commas would break Windows paths). 1.0.168.
+func splitWatchPaths(s string) []string {
+	var out []string
+	for _, p := range strings.FieldsFunc(s, func(r rune) bool { return r == '\n' || r == '\r' || r == ';' }) {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
 // secSettingsFor are the options sent to the agent.
 func (a *App) secSettingsFor(c *Client, s Settings, rec *AgentRec) *report.SecSettings {
 	o := &report.SecSettings{Off: s.SecOff, CanaryOff: s.SecCanaryOff, ThreatOff: s.SecThreatOff, ProcAudit: s.SecProcAudit && !s.SecThreatOff,
 		LogDays: secLogKeepFor(rec, s), FailsPerHour: secFailThreshold(s), IgnoreIPs: s.SecIgnoreIPs,
-		Filters: secFiltersFor(rec, s)}
+		Filters: secFiltersFor(rec, s), WatchPaths: splitWatchPaths(s.SecWatchPaths)}
 	if c != nil {
 		o.Off = o.Off || c.SecOff
 		o.CanaryOff = o.CanaryOff || c.SecCanaryOff

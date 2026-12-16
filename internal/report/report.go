@@ -651,6 +651,12 @@ type SecSettings struct {
 	// agent still writes them to its local log, marked as hidden, but does
 	// not send them to NetMonitor — no alerts, no journal entries.
 	Filters []SecFilter `json:"filters,omitempty"`
+	// WatchPaths (1.0.168): control paths — files, scheduler tasks and
+	// registry entries whose presence on a server is an indicator of past
+	// infection (one per entry; tsched:\ — a task, reg:\ — the registry,
+	// proc:\ and pmem:\ are ignored — system processes are always there).
+	// Checked every threat cycle (agent/watchpaths.go).
+	WatchPaths []string `json:"watchPaths,omitempty"`
 }
 
 // DefaultSecLogDays: how long an agent keeps its security log by default.

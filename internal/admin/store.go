@@ -158,7 +158,12 @@ type Settings struct {
 	SecOff          bool   `json:"secOff,omitempty"`
 	SecFailsPerHour int    `json:"secFailsPerHour"`
 	SecIgnoreIPs    string `json:"secIgnoreIps,omitempty"`
-	SecCanaryOff    bool   `json:"secCanaryOff,omitempty"`
+	// SecWatchPaths: control paths — presence of these files, scheduler
+	// tasks or registry entries raises an alert (1.0.168, agent/watchpaths.go).
+	// One per line; tsched:\ — a task, reg:\ — the registry; proc:\ and
+	// pmem:\ are ignored (system processes, always present).
+	SecWatchPaths string `json:"secWatchPaths,omitempty"`
+	SecCanaryOff  bool   `json:"secCanaryOff,omitempty"`
 	// SecThreatOff: no behaviour / malware rules on the agents (threats.go);
 	// AnomalyOff: no comparison of servers and devices with their usual
 	// level; AnomalyFactor: how many times above the usual level is an
