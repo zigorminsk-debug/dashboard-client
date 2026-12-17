@@ -259,6 +259,25 @@ func hwDetails(hw *report.Hardware, mem uint64, cores int) string {
 	if cores > 0 {
 		det = append(det, strconv.Itoa(cores)+" ядер")
 	}
+	// ESXi (1.0.178): физический запас и выданное на ВМ (заполняет collectESXi;
+	// у Redfish/SSH этих полей нет — пропускается само)
+	if hw.CPUCores > 0 {
+		t := strconv.Itoa(hw.CPUCores) + " ядер"
+		if hw.CPUThreads > hw.CPUCores {
+			t += "/" + strconv.Itoa(hw.CPUThreads) + " потоков"
+		}
+		if hw.CPUReserveMhz > 0 {
+			t += fmt.Sprintf(" (запас %.1f ГГц)", float64(hw.CPUReserveMhz)/1000)
+		}
+		det = append(det, t)
+		var vcpu int
+		for _, v := range hw.VMs {
+			vcpu += v.VCPU
+		}
+		if vcpu > 0 {
+			det = append(det, fmt.Sprintf("выдано %d vCPU на %d ВМ", vcpu, len(hw.VMs)))
+		}
+	}
 	if mem > 0 {
 		det = append(det, fmt.Sprintf("ОЗУ %.0f ГБ", float64(mem)/(1<<30)))
 	}

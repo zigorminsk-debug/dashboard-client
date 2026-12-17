@@ -48,7 +48,9 @@ const esxiProps = `<?xml version="1.0" encoding="UTF-8"?>
  <propSet><name>summary.config.product.fullName</name><val xsi:type="xsd:string">VMware ESXi 7.0.3 build-21930508</val></propSet>
  <propSet><name>summary.overallStatus</name><val xsi:type="ManagedEntityStatus">red</val></propSet>
  <propSet><name>summary.hardware</name><val xsi:type="HostHardwareSummary"><vendor>Dell Inc.</vendor><model>PowerEdge R730</model>
+   <cpuModel>Intel(R) Xeon(R) CPU E5-2630 v4 @ 2.20GHz</cpuModel><numCpuPkgs>2</numCpuPkgs><numCpuCores>16</numCpuCores><numCpuThreads>32</numCpuThreads><cpuMhz>2200</cpuMhz>
    <otherIdentifyingInfo><identifierValue>7XK2JH2</identifierValue><identifierType><label>Service tag</label><summary>x</summary><key>ServiceTag</key></identifierType></otherIdentifyingInfo></val></propSet>
+ <propSet><name>summary.quickStats</name><val xsi:type="HostQuickStats"><overallCpuUsage>18300</overallCpuUsage></val></propSet>
  <propSet><name>runtime.healthSystemRuntime</name><val xsi:type="HealthSystemRuntime">
   <systemHealthInfo>
    <numericSensorInfo><name>System Board 1 Inlet Temp</name><healthState><label>Green</label><summary>ok</summary><key>green</key></healthState><currentReading>2300</currentReading><unitModifier>-2</unitModifier><baseUnits>Degrees C</baseUnits><sensorType>temperature</sensorType></numericSensorInfo>
@@ -73,6 +75,8 @@ const esxiProps = `<?xml version="1.0" encoding="UTF-8"?>
  <propSet><name>name</name><val>SRV-DC01</val></propSet><propSet><name>config.uuid</name><val>4231A2B3-1C2D-3E4F-5A6B-7C8D9E0F1A2B</val></propSet>
  <propSet><name>config.template</name><val>false</val></propSet><propSet><name>runtime.powerState</name><val>poweredOn</val></propSet>
  <propSet><name>runtime.host</name><val type="HostSystem">ha-host</val></propSet>
+ <propSet><name>config.hardware</name><val xsi:type="VirtualHardware"><numCPU>4</numCPU><memoryMB>8192</memoryMB></val></propSet>
+ <propSet><name>summary.quickStats</name><val xsi:type="VirtualMachineQuickStats"><overallCpuUsage>2400</overallCpuUsage></val></propSet>
  <propSet><name>snapshot</name><val xsi:type="VirtualMachineSnapshotInfo"><rootSnapshotList><createTime>2026-10-01T10:00:00Z</createTime><childSnapshotList><createTime>2026-11-01T10:00:00Z</createTime></childSnapshotList></rootSnapshotList></val></propSet></returnval>
 <returnval><obj type="VirtualMachine">2</obj>
  <propSet><name>name</name><val>template-2019</val></propSet><propSet><name>config.template</name><val>true</val></propSet></returnval>
@@ -154,6 +158,18 @@ func TestESXi(t *testing.T) {
 	}
 	if hw.Host != "esx01.local" || hw.Vendor != "Dell Inc." || hw.Model != "PowerEdge R730" || hw.Serial != "7XK2JH2" || hw.Overall != "critical" || hw.Pin == "" {
 		t.Fatalf("host: %+v", hw)
+	}
+	// процессоры и их распределение (1.0.178): запас 16×2200 МГц, потребление
+	// хоста, у включённой ВМ — vCPU/потребление/ОЗУ; у шаблона поля не нужны
+	if hw.CPUModel != "Intel(R) Xeon(R) CPU E5-2630 v4 @ 2.20GHz" || hw.CPUSockets != 2 || hw.CPUCores != 16 || hw.CPUThreads != 32 || hw.CPUMhz != 2200 {
+		t.Fatalf("cpu summary: %+v", hw)
+	}
+	if hw.CPUReserveMhz != 16*2200 || hw.CPUUsageMHz != 18300 {
+		t.Fatalf("cpu reserve/usage: %d/%d", hw.CPUReserveMhz, hw.CPUUsageMHz)
+	}
+	vm1 := byName(t, hw.VMs, func(v report.HWVM) string { return v.Name }, "SRV-DC01")
+	if vm1.VCPU != 4 || vm1.CPUUsageMHz != 2400 || vm1.MemMB != 8192 {
+		t.Fatalf("vm cpu: %+v", vm1)
 	}
 	if len(hw.Controllers) != 1 || hw.Controllers[0].Battery != "Battery on Controller 0" || hw.Controllers[0].BatteryStatus != "warning" {
 		t.Fatalf("controller with its battery: %+v", hw.Controllers)
