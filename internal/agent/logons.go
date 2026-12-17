@@ -170,12 +170,18 @@ func (m *LogonMonitor) sent() {
 
 // before is the latest logon at or before t — «кто был залогинен, когда
 // остановили службы» for threat.go (the ring is kept sorted by mergeLogons).
+// Power events (reboot/off/emergency, 1.0.177) are not «кто был залогинен» —
+// they are skipped.
 func (m *LogonMonitor) before(t time.Time) (report.LogonEvent, bool) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	for i := len(m.ring) - 1; i >= 0; i-- {
-		if !m.ring[i].T.After(t) {
-			return m.ring[i], true
+		e := m.ring[i]
+		if e.Kind != "console" && e.Kind != "rdp" {
+			continue
+		}
+		if !e.T.After(t) {
+			return e, true
 		}
 	}
 	return report.LogonEvent{}, false
@@ -226,8 +232,26 @@ func parseLogonsOutput(out string) []report.LogonEvent {
 		if err != nil || t.IsZero() {
 			continue
 		}
+		tp := strings.TrimSpace(kv["type"])
+		// power events of the System journal (1.0.177): reboot/off (1074 —
+		// the initiator in user, details in text) and emergency (6008). The
+		// logon filters below do not apply to them: the initiator is often
+		// NT AUTHORITY\SYSTEM, and there is no IP at all.
+		if tp == "reboot" || tp == "off" || tp == "emergency" {
+			user := strings.TrimSpace(kv["user"])
+			if strings.HasPrefix(user, "NT AUTHORITY\\") || strings.HasPrefix(user, "NT SERVICE\\") || strings.HasSuffix(user, "$") {
+				user = "система" // the script already maps these, a defensive repeat
+			}
+			e := report.LogonEvent{Key: logonsKey(t, user, tp, ""), T: t.UTC(), User: user, Kind: tp, Text: strings.TrimSpace(kv["text"])}
+			if seen[e.Key] {
+				continue
+			}
+			seen[e.Key] = true
+			evs = append(evs, e)
+			continue
+		}
 		kind := "console"
-		if strings.TrimSpace(kv["type"]) == "10" {
+		if tp == "10" {
 			kind = "rdp"
 		}
 		user := strings.TrimSpace(kv["user"])

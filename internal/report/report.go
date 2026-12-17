@@ -1311,15 +1311,19 @@ type RelayPeer struct {
 }
 
 // LogonEvent: one user logon into Windows — console or RDP («История
-// входов», 1.0.48). Key is the identity for the dedup on both sides
-// (time|user|kind|ip); a repeated delivery after a lost reply does not
-// create a duplicate.
+// входов», 1.0.48) — or a power event of the server (1.0.177): Kind=reboot
+// «перезагрузка», off «выключение» (журнал System, событие 1074 — инициатор
+// в User), emergency — внезапное выключение (6008, инициатора нет).
+// Key is the identity for the dedup on both sides (time|user|kind|ip); a
+// repeated delivery after a lost reply does not create a duplicate.
+// Text — процесс/причина инициатора (1074) или текст события (6008).
 type LogonEvent struct {
 	Key  string    `json:"key"`
 	T    time.Time `json:"t"` // UTC
 	User string    `json:"user"`
-	Kind string    `json:"kind"` // console, rdp
+	Kind string    `json:"kind"` // console, rdp, reboot, off, emergency
 	IP   string    `json:"ip,omitempty"`
+	Text string    `json:"text,omitempty"`
 }
 
 // ConsoleEvent: an action made in the local console of a main agent

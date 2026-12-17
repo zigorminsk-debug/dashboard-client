@@ -219,6 +219,12 @@ func TestLogonsMergeServer(t *testing.T) {
 	if u := logonUsers([]report.LogonEvent{mk(30*24*60, "old")}, now); len(u) != 0 {
 		t.Errorf("two weeks: %v", u)
 	}
+	// power events (1.0.177) are not «пользователи» for Ctrl+K
+	pwT := now.Add(-time.Hour)
+	pw := report.LogonEvent{Key: pwT.UTC().Format(time.RFC3339) + "|система|reboot|", T: pwT.UTC(), User: "система", Kind: "reboot", Text: "процесс: shutdown.exe"}
+	if u := logonUsers(append(append([]report.LogonEvent{}, got...), pw), now); len(u) != 2 {
+		t.Errorf("logonUsers с перезагрузкой: %v", u)
+	}
 }
 
 func TestLogonsReportAndSearch(t *testing.T) {
@@ -229,8 +235,11 @@ func TestLogonsReportAndSearch(t *testing.T) {
 		tm := now.Add(-time.Duration(minAgo) * time.Minute)
 		return report.LogonEvent{Key: tm.UTC().Format(time.RFC3339) + "|" + user + "|rdp|192.168.1.55", T: tm.UTC(), User: user, Kind: "rdp", IP: "192.168.1.55"}
 	}
+	// a power event (1.0.177): not a user for Ctrl+K, but delivered to the card
+	pwT := now.Add(-45 * time.Minute)
+	pw := report.LogonEvent{Key: pwT.UTC().Format(time.RFC3339) + "|система|reboot|", T: pwT.UTC(), User: "система", Kind: "reboot", Text: "процесс: shutdown.exe"}
 	a.agents = map[string]*AgentRec{
-		"a1": {ID: "a1", Hostname: "SRV", ClientID: "c1", LastSeen: now, Logons: []report.LogonEvent{mk(30, "ALFA\\buh"), mk(600, "ALFA\\adm")},
+		"a1": {ID: "a1", Hostname: "SRV", ClientID: "c1", LastSeen: now, Logons: []report.LogonEvent{mk(30, "ALFA\\buh"), mk(600, "ALFA\\adm"), pw},
 			Report: &report.Report{Hostname: "SRV", OS: "Microsoft Windows Server 2022 Standard"}},
 	}
 	// the report brings the same events again — no duplicates in the record
@@ -253,11 +262,14 @@ func TestLogonsReportAndSearch(t *testing.T) {
 	if len(sm.LogonUsers) != 2 || sm.LogonUsers[0] != "ALFA\\buh" || sm.LogonUsers[1] != "ALFA\\adm" {
 		t.Errorf("summary: %v", sm.LogonUsers)
 	}
-	// the agent page has the history
+	// the agent page has the history — logons and the power event
 	w := httptest.NewRecorder()
 	a.apiGetAgent(w, "a1")
 	if !strings.Contains(w.Body.String(), `"logons"`) || !strings.Contains(w.Body.String(), "ALFA\\\\buh") {
 		t.Errorf("apiGetAgent lacks the history")
+	}
+	if !strings.Contains(w.Body.String(), `"kind":"reboot"`) || !strings.Contains(w.Body.String(), "процесс: shutdown.exe") {
+		t.Errorf("apiGetAgent lacks the power event")
 	}
 }
 

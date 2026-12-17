@@ -2706,21 +2706,27 @@ function sessCard(r, a, sm) {
       <td><span class="badge ${x.state === 'active' ? 'ok' : x.state === 'disconnected' ? 'warn' : ''}">${esc(SESS_ST[x.state] || x.state)}</span></td><td class="small">${fmtTime(x.logonTime)}<div class="muted">${ago(x.logonTime)}</div></td><td class="small">${idle(x.idleSec)}</td></tr>`).join('')}</table>`;
   return `<div class="card"><h2>👤 Кто сейчас вошёл в систему</h2>${body}${sm && !sm.online ? '<div class="small muted" style="margin-top:6px">Агент не на связи: данные последнего отчёта.</div>' : ''}</div>`;
 }
-// logonsCard: the logon history (1.0.48, «История входов») — who, when,
-// console or RDP; search over the list. The data is the Security log 4624
-// collected by the agent every 15 minutes (console and RDP logons only).
+// logonsCard: the logon history (1.0.48, «История входов») and the power
+// events of the server (1.0.177) — who, when, console or RDP, who rebooted
+// or shut the server down; search over the list. The data is the Security
+// log 4624 (console and RDP logons only) and System 1074/6008 collected by
+// the agent every 15 minutes.
 function logonsCard(r, sm) {
   if (sm && sm.source) return '';
   const all = r.logons || [];
   if (!all.length) return '';
   const q = (logonsCard.q || '').trim().toLowerCase();
   const rows = all.slice().reverse();
-  const kind = x => x.kind === 'rdp' ? `<span class="badge info" title="Вход по удалённому рабочему столу${x.ip ? ' с ' + esc(x.ip) : ''}">RDP${x.ip ? ' · ' + esc(x.ip) : ''}</span>` : '<span class="badge ok" title="Вход за компьютером (локальная консоль)">консоль</span>';
-  const hit = x => !q || [x.user, x.kind, x.ip].join(' ').toLowerCase().includes(q);
+  const kind = x => x.kind === 'rdp' ? `<span class="badge info" title="Вход по удалённому рабочему столу${x.ip ? ' с ' + esc(x.ip) : ''}">RDP${x.ip ? ' · ' + esc(x.ip) : ''}</span>`
+    : x.kind === 'reboot' ? '<span class="badge warn" title="Инициатор перезагрузки — журнал System, событие 1074">🔄 перезагрузка</span>'
+    : x.kind === 'off' ? '<span class="badge warn" title="Инициатор выключения — журнал System, событие 1074">⏻ выключение</span>'
+    : x.kind === 'emergency' ? '<span class="badge err" title="Внезапное выключение — журнал System, событие 6008: сбой питания или нажатие кнопки">⚡ аварийное</span>'
+    : '<span class="badge ok" title="Вход за компьютером (локальная консоль)">консоль</span>';
+  const hit = x => !q || [x.user, x.kind, x.ip, x.text || ''].join(' ').toLowerCase().includes(q);
   const n = rows.filter(hit).length;
-  const body = `<div class="row" style="margin-bottom:8px"><input class="search" id="lg-q" placeholder="Поиск: пользователь, RDP, адрес…" value="${esc(logonsCard.q || '')}" style="width:240px"><span class="small muted" id="lg-n">${n ? n + ' из ' + all.length : 'ничего не найдено'}</span></div>
-    <table><tr><th>Вход</th><th>Пользователь</th><th>Как</th></tr><tbody id="lg-tbody">${rows.slice(0, 300).map(x => `<tr${hit(x) ? '' : ' style="display:none"'} data-hay="${esc([x.user, x.kind, x.ip].join(' ').toLowerCase())}"><td class="small" data-sort="${-new Date(x.t)}">${fmtTime(x.t)}<div class="muted">${ago(x.t)}</div></td><td><b>${esc(x.user)}</b></td><td>${kind(x)}</td></tr>`).join('')}</tbody></table>${rows.length > 300 ? '<div class="small muted">Показаны последние 300 входов (из ' + rows.length + ').</div>' : ''}`;
-  return `<div class="card"><h2>👥 История входов</h2>${body}<div class="small muted" style="margin-top:6px">Журнал Security Windows: вход за компьютером (консоль) и по RDP. Поиск — по последним 500 входам, которые хранит NetMonitor (90 дней). Рабочие компьютеры в выходные обычно выключены — пропусков в истории это не создаёт: агент передаёт пропущенное при выходе на связь.</div></div>`;
+  const body = `<div class="row" style="margin-bottom:8px"><input class="search" id="lg-q" placeholder="Поиск: пользователь, RDP, адрес, причина…" value="${esc(logonsCard.q || '')}" style="width:240px"><span class="small muted" id="lg-n">${n ? n + ' из ' + all.length : 'ничего не найдено'}</span></div>
+    <table><tr><th>Вход</th><th>Пользователь</th><th>Как</th></tr><tbody id="lg-tbody">${rows.slice(0, 300).map(x => `<tr${hit(x) ? '' : ' style="display:none"'} data-hay="${esc([x.user, x.kind, x.ip, x.text || ''].join(' ').toLowerCase())}"><td class="small" data-sort="${-new Date(x.t)}">${fmtTime(x.t)}<div class="muted">${ago(x.t)}</div></td><td><b>${esc(x.user || '—')}</b></td><td>${kind(x)}${x.text ? `<div class="small muted">${esc(x.text)}</div>` : ''}</td></tr>`).join('')}</tbody></table>${rows.length > 300 ? '<div class="small muted">Показаны последние 300 записей (из ' + rows.length + ').</div>' : ''}`;
+  return `<div class="card"><h2>👥 История входов и перезагрузок</h2>${body}<div class="small muted" style="margin-top:6px">Журнал Security Windows: вход за компьютером (консоль) и по RDP; выключения и перезагрузки — журнал System (1074 — с инициатором, 6008 — внезапное; агенты 1.0.177+). Поиск — по последним 500 записям, которые хранит NetMonitor (90 дней). Рабочие компьютеры в выходные обычно выключены — пропусков в истории это не создаёт: агент передаёт пропущенное при выходе на связь.</div></div>`;
 }
 function agentTable(agents, withClient, foldKey) {
   const ids = new Set(agents.map(a => a.id)), kids = {};
