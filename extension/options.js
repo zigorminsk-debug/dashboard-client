@@ -21,7 +21,12 @@ $('save').onclick = async () => {
     if (!u.origin || u.origin === 'null') throw new Error('не похоже на ссылку панели');
     if (!t) throw new Error('в ссылке нет токена ?t=…');
     await chrome.storage.local.set({ panel: u.origin, token: t });
-    $('st').textContent = 'Сохранено: ' + u.origin;
+    // 127.0.0.1/localhost работает только на этом же компьютере: на клиентах
+    // панель обычно на другом сервере — подсказываем, где взять рабочую ссылку
+    const loop = u.hostname === 'localhost' || u.hostname === '::1' || /^127\./.test(u.hostname);
+    $('st').textContent = 'Сохранено: ' + u.origin + (loop
+      ? ' — 127.0.0.1 работает только на этом же компьютере. Если панель на другом сервере: в трее NetMonitor → «🔗 Ссылка для расширения NetMonitor ИИ» (ссылка теперь содержит адрес сети/VPN).'
+      : '');
     showStatus();
     chrome.runtime.sendMessage({ nmRefresh: true }).catch(() => {}); // значок на панели инструментов
   } catch (e) {

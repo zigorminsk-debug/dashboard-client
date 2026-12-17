@@ -1,10 +1,14 @@
 package admin
 
 import (
+	"net"
 	"net/http"
+	"net/url"
 	"path/filepath"
 	"strings"
 	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 )
 
 // ---------------------------------------------------------------- AI-канал (1.0.135)
@@ -123,6 +127,68 @@ func (a *App) apiAIAsk(w http.ResponseWriter, r *http.Request) {
 // apiAIPending: GET — расширение забирает готовую задачу. После выдачи
 // (state=sent) не отдаём повторно 3 минуты — если вкладка не открылась,
 // задача возвращается в очередь.
+// aiExtAddr — адрес панели, доступный с других компьютеров: PublicAddress
+// из настроек (по нему ходят агенты), затем VPN-адаптеры (Radmin — первым),
+// затем первый LAN IPv4; 127.0.0.1 — последний запас.
+func aiExtAddr(pub string, vpns []vpn.Adapter, lanIPs []string, host string) string {
+	if pub != "" {
+		return pub
+	}
+	for _, ad := range vpns {
+		if ad.Kind == "radmin" {
+			return ad.IP
+		}
+	}
+	if len(vpns) > 0 {
+		return vpns[0].IP
+	}
+	if len(lanIPs) > 0 {
+		return lanIPs[0]
+	}
+	return host
+}
+
+// lanIPv4s — IPv4-адреса включённых не-loopback адаптеров этого компьютера.
+func lanIPv4s() []string {
+	ifs, _ := net.Interfaces()
+	var out []string
+	for _, i := range ifs {
+		if i.Flags&net.FlagUp == 0 || i.Flags&net.FlagLoopback != 0 {
+			continue
+		}
+		addrs, _ := i.Addrs()
+		for _, sa := range addrs {
+			if n, ok := sa.(*net.IPNet); ok {
+				if v := n.IP.To4(); v != nil {
+					out = append(out, v.String())
+				}
+			}
+		}
+	}
+	return out
+}
+
+// aiExtURL — ссылка для настроек расширения NetMonitor ИИ: адрес, доступный
+// с других компьютеров (см. aiExtAddr), + токен ?t=…. guiURL построен от
+// адреса прослушивания (127.0.0.1 при 0.0.0.0:порт) — он работает только на
+// самой машине панели, а расширение часто настраивают с другого компьютера:
+// трей копировал 127.0.0.1, и на клиентах расширение не подключалось.
+func (a *App) aiExtURL() string {
+	a.mu.RLock()
+	gui, token := a.guiURL, a.data.Settings.GUIToken
+	pub := a.data.Settings.PublicAddress
+	a.mu.RUnlock()
+	host, port := "127.0.0.1", ""
+	if u, err := url.Parse(gui); err == nil {
+		host, port = u.Hostname(), u.Port()
+	}
+	addr := aiExtAddr(pub, vpn.Detect(), lanIPv4s(), host)
+	if port != "" {
+		addr = net.JoinHostPort(addr, port)
+	}
+	return "http://" + addr + "/?t=" + token
+}
+
 func (a *App) apiAIPending(w http.ResponseWriter, r *http.Request) {
 	if aiCORS(w, r) {
 		w.WriteHeader(http.StatusNoContent)

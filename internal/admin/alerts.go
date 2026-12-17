@@ -659,16 +659,20 @@ func (a *App) setupTray() {
 		case menuLogs:
 			winapi.OpenURL(a.dir)
 		case menuCopyAI:
-			// ссылка для настроек расширения NetMonitor ИИ: origin панели +
-			// токен ?t=… — ровно то, что ждёт options.js расширения
-			if err := winapi.SetClipboardText(a.guiURL); err != nil {
+			// ссылка для настроек расширения NetMonitor ИИ: адрес, доступный с
+			// других компьютеров (PublicAddress / VPN / LAN — aiExtURL), плюс
+			// токен ?t=… — ровно то, что ждёт options.js расширения. Раньше
+			// копировался guiURL (127.0.0.1 при 0.0.0.0:порт) — он работал только
+			// на самой машине панели, и на клиентах расширение не подключалось.
+			link := a.aiExtURL()
+			if err := winapi.SetClipboardText(link); err != nil {
 				if a.tray != nil {
 					a.tray.Notify("Не удалось скопировать ссылку", err.Error(), winapi.NotifyError)
 				}
 				return
 			}
 			if a.tray != nil {
-				a.tray.Notify("Ссылка скопирована", "Вставьте её в настройки расширения NetMonitor ИИ", winapi.NotifyInfo)
+				a.tray.Notify("Ссылка для расширения скопирована — вставьте её в настройках расширения", link, winapi.NotifyInfo)
 			}
 		case menuExit:
 			a.Quit()
