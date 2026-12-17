@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"fmt"
 	"net/http"
 	"sort"
 	"strconv"
@@ -223,6 +224,150 @@ func (a *App) apiVMJournal(w http.ResponseWriter, r *http.Request, agentID strin
 		prefix = "hv:" + rec.ID + ":vm:"
 	}
 	writeJSON(w, map[string]interface{}{"prefix": prefix, "pairs": pairs})
+}
+
+// aiJournalPrompt — текст запроса «Анализ журнала (ИИ)»: статистика серий
+// журнала за выбранный период (среднее/пик ЦП каждой ВМ, balloon/swap ESXi,
+// ОЗУ Hyper-V) + текущая сверка с гостями. Ref «vmj:<agentId>». Наружу
+// уходит только техданные узла — без клиентов и контекста. Пустая строка —
+// журнал за период пуст (показываем ошибку, а не пустой запрос).
+func (a *App) aiJournalPrompt(rec *AgentRec, days int, vm string, now time.Time) string {
+	r := rec.Report
+	hw := rec.isHW() && r != nil && r.Hardware != nil
+	kind := "Microsoft Hyper-V"
+	if hw {
+		kind = "VMware ESXi"
+	}
+	period := "сутки (24 ч)"
+	if days > 1 {
+		period = fmt.Sprintf("%d дн.", days)
+	}
+	var b strings.Builder
+	b.WriteString("Ты — эксперт по виртуализации " + kind + ". По журналу нагрузки ВМ хоста за " + period + " оцени работу, найди узкие места и дай рекомендации по оптимальной настройке. Строго по плану, без вступления; каждую часть начинай с новой строки заглавными, ровно так:\n" +
+		"СВОДКА\nОЦЕНКА\nСВЕРКА С ГОСТЯМИ\nУЗКИЕ МЕСТА\nРЕКОМЕНДАЦИИ\nПРОГНОЗ\n" +
+		"В СВОДКЕ — 2–3 предложения о нагрузке за период, в ОЦЕНКЕ — по каждой заметной ВМ её средние и пики из журнала с числами, в СВЕРКЕ С ГОСТЯМИ — по ВМ с расхождением «хост спокоен, а внутри тормозит», в УЗКИЕ МЕСТА — хронические пики, давление памяти, переподписку, в РЕКОМЕНДАЦИИ — нумерованный список (какую ВМ ужимать/расширять и на сколько), в ПРОГНОЗ — что будет при росте нагрузки. Пиши по-русски.\n\n")
+	meta := "Хост: " + rec.Hostname + " (" + kind + "), журнал за " + period
+	if r != nil && r.AgentVersion != "" {
+		meta += ", агент " + r.AgentVersion
+	}
+	b.WriteString(meta + "\n")
+	pre := "hw:" + rec.ID + ":vm:"
+	if !hw {
+		pre = "hv:" + rec.ID + ":vm:"
+	}
+	names := map[string]bool{}
+	if hw {
+		for _, v := range r.Hardware.VMs {
+			if v.Name != "" {
+				names[v.Name] = true
+			}
+		}
+	} else if r != nil && r.HyperV != nil {
+		for _, v := range r.HyperV.VMs {
+			if v.Name != "" {
+				names[v.Name] = true
+			}
+		}
+	}
+	type jr struct {
+		name             string
+		cpuAvg, cpuMax   float64
+		balAvg, balMax   float64
+		swapMax          float64
+		memAvg           float64
+	}
+	var rows []jr
+	for name := range names {
+		if vm != "" && name != vm {
+			continue
+		}
+		x := jr{name: name}
+		x.cpuAvg, x.cpuMax = a.vmStats(pre+name+":cpu", now, days)
+		if hw {
+			x.balAvg, x.balMax = a.vmStats(pre+name+":balloon", now, days)
+			_, x.swapMax = a.vmStats(pre+name+":swap", now, days)
+		} else {
+			x.memAvg, _ = a.vmStats(pre+name+":mem", now, days)
+		}
+		if x.cpuAvg == 0 && x.cpuMax == 0 && x.balAvg == 0 && x.balMax == 0 && x.memAvg == 0 {
+			continue // по этой ВМ за период ничего не писалось
+		}
+		rows = append(rows, x)
+	}
+	sort.Slice(rows, func(i, j int) bool { return rows[i].cpuAvg > rows[j].cpuAvg })
+	if len(rows) > 15 {
+		rows = rows[:15]
+	}
+	if len(rows) == 0 {
+		return ""
+	}
+	b.WriteString("Журнал за период (среднее и пик):\n")
+	for _, x := range rows {
+		line := fmt.Sprintf(" - %s: ЦП ср %.0f%% (пик %.0f%%)", x.name, x.cpuAvg, x.cpuMax)
+		if hw {
+			if x.balMax > 0 {
+				line += fmt.Sprintf(", balloon ср %.0f МБ (пик %.0f)", x.balAvg, x.balMax)
+			}
+			if x.swapMax > 0 {
+				line += fmt.Sprintf(", swap пик %.0f МБ", x.swapMax)
+			}
+		} else if x.memAvg > 0 {
+			line += fmt.Sprintf(", ОЗУ назначено ср %.0f ГБ", x.memAvg)
+		}
+		b.WriteString(line + "\n")
+	}
+	pairs := a.vmGuestPairs(rec, now)
+	if vm != "" {
+		var f []vmPair
+		for _, p := range pairs {
+			if p.Name == vm {
+				f = append(f, p)
+			}
+		}
+		pairs = f
+	}
+	aiGuestsSection(&b, pairs)
+	return trimRunes(b.String(), 4000)
+}
+
+// apiAgentAIJournal: POST agents/{id}/ai-journal — журнал нагрузки ВМ за
+// выбранный период (тело {days, vm, force}) в Google ИИ (канал aipanel.go).
+// Ответ панели: {ok, id, ref}; готовый отчёт приходит в state.ai.answers
+// по ref «vmj:<agentId>».
+func (a *App) apiAgentAIJournal(w http.ResponseWriter, r *http.Request, agentID string) {
+	if r.Method != http.MethodPost {
+		writeErr(w, 405, "нужен POST")
+		return
+	}
+	var in struct {
+		Days  int    `json:"days"`
+		VM    string `json:"vm"`
+		Force bool   `json:"force"`
+	}
+	_ = readJSON(r, &in)
+	if in.Days <= 0 {
+		in.Days = 7
+	}
+	if in.Days > 365 {
+		in.Days = 365
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rec := a.agents[agentID]
+	if rec == nil {
+		writeErr(w, 404, "агент не найден")
+		return
+	}
+	if rec.Report == nil || (rec.Report.Hardware == nil && rec.Report.HyperV == nil) {
+		writeErr(w, 400, "данных гипервизора пока нет — опрос не выполнялся")
+		return
+	}
+	prompt := a.aiJournalPrompt(rec, in.Days, in.VM, time.Now())
+	if prompt == "" {
+		writeErr(w, 400, "журнал ещё пуст — за выбранный период ничего не записано")
+		return
+	}
+	a.queueAI(w, "vmj:"+rec.ID, prompt, in.Force)
 }
 
 // guestVerdicts — бейджи расхождений для строки ВМ (UI и ИИ одинаково).
