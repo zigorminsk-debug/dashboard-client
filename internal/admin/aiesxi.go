@@ -22,11 +22,13 @@ import (
 
 // aiEsxiPrompt — текст запроса для Google. Уходит в адресной строке
 // (как kind=report в aipanel.go), поэтому жёстко ограничен 4000 знаков.
-func aiEsxiPrompt(hw *report.Hardware, ver string, alerts []string) string {
+// pairs — сверка «хост vs гость» (vmjournal.go): главный источник диагноза
+// «Windows внутри тормозит, а ресурсы ВМ вроде в норме».
+func aiEsxiPrompt(hw *report.Hardware, ver string, alerts []string, pairs []vmPair) string {
 	var b strings.Builder
-	b.WriteString("Ты — эксперт по виртуализации VMware vSphere. По данным мониторинга хоста ESXi оцени распределение вычислительных ресурсов и дай рекомендации. Строго по плану, без вступления; каждую часть начинай с новой строки заглавными, ровно так:\n" +
-		"СВОДКА\nОЦЕНКА\nУЗКИЕ МЕСТА\nРЕКОМЕНДАЦИИ\nПРОГНОЗ\n" +
-		"В СВОДКЕ — 2–3 предложения о хосте, в ОЦЕНКЕ — запас, потребление и переподписку с числами, в УЗКИЕ МЕСТА — список проблем, в РЕКОМЕНДАЦИИ — нумерованный список (какую ВМ ужимать/расширять и на сколько), в ПРОГНОЗ — что будет при росте нагрузки. Пиши по-русски.\n\n")
+	b.WriteString("Ты — эксперт по виртуализации VMware vSphere. По данным мониторинга хоста ESXi оцени распределение вычислительных ресурсов и дай рекомендации по оптимальной настройке. Строго по плану, без вступления; каждую часть начинай с новой строки заглавными, ровно так:\n" +
+		"СВОДКА\nОЦЕНКА\nСВЕРКА С ГОСТЯМИ\nУЗКИЕ МЕСТА\nРЕКОМЕНДАЦИИ\nПРОГНОЗ\n" +
+		"В СВОДКЕ — 2–3 предложения о хосте, в ОЦЕНКЕ — запас, потребление и переподписку с числами, в СВЕРКЕ С ГОСТЯМИ — по каждой ВМ с расхождением: хост спокоен, а внутри тормозит (или balloon/swap/молчание агента), в УЗКИЕ МЕСТА — список проблем, в РЕКОМЕНДАЦИИ — нумерованный список (какую ВМ ужимать/расширять и на сколько), в ПРОГНОЗ — что будет при росте нагрузки. Пиши по-русски.\n\n")
 	meta := "Хост: " + strings.TrimSpace(hw.Product)
 	if hw.Host != "" {
 		meta = "Хост: " + hw.Host + " (" + strings.TrimSpace(hw.Product) + ")"
@@ -115,7 +117,39 @@ func aiEsxiPrompt(hw *report.Hardware, ver string, alerts []string) string {
 		}
 		b.WriteString("\n")
 	}
+	aiGuestsSection(&b, pairs)
 	return trimRunes(b.String(), 4000)
+}
+
+// aiGuestsSection — блок «Сверка с гостями» для промптов ESXi и Hyper-V:
+// по каждой ВМ с расхождением — показания хоста и гостя, среднее/пик за
+// 3 дня, вердикты (переподписка, balloon/swap, молчание агента).
+func aiGuestsSection(b *strings.Builder, pairs []vmPair) {
+	var rows []string
+	for _, p := range pairs {
+		v := guestVerdicts(p)
+		if len(v) == 0 && p.GuestCPU == 0 {
+			continue // нет расхождений и нет данных гостя — строка не нужна
+		}
+		line := fmt.Sprintf(" - %s: хост ЦП %.0f%% (ср. 3 дн %.0f%%, пик %.0f%%)", p.Name, p.HostCPU, p.AvgCPU, p.MaxCPU)
+		if p.GuestCPU > 0 {
+			line += fmt.Sprintf(", гость: ЦП %.0f%%, ОЗУ %.0f%%", p.GuestCPU, p.GuestMem)
+		}
+		if p.GuestDisk > 0 {
+			line += fmt.Sprintf(", свободно %.0f%%", p.GuestDisk)
+		}
+		if len(v) > 0 {
+			line += " — " + strings.Join(v, "; ")
+		}
+		rows = append(rows, line)
+	}
+	if len(rows) == 0 {
+		return
+	}
+	b.WriteString("Сверка с гостями (хост vs Windows внутри ВМ; расхождения — главный признак «ресурсы вроде в норме, а тормозит»):\n")
+	for _, r := range rows {
+		b.WriteString(trimRunes(r, 240) + "\n")
+	}
 }
 
 // apiAgentAIEsxi: POST agents/{id}/ai-esxi — постановка полной картины узла
@@ -156,18 +190,126 @@ func (a *App) apiAgentAIEsxi(w http.ResponseWriter, r *http.Request, agentID str
 	if rec.Report != nil {
 		ver = rec.Report.AgentVersion
 	}
-	prompt := aiEsxiPrompt(hw, ver, alerts)
+	prompt := aiEsxiPrompt(hw, ver, alerts, a.vmGuestPairs(rec, time.Now()))
 	// одна живая задача на ref: повторная кнопка заменяет старую (в любом
 	// состоянии — done/failed в очереди больше не нужны)
-	ref := "esxi:" + rec.ID
+	a.queueAI(w, "esxi:"+rec.ID, prompt, in.Force)
+}
+
+// aiHVPrompt — текст запроса для Hyper-V хоста: назначение vCPU/памяти,
+// давление динамической памяти, сверка с гостями, тревоги. Ref = «hv:<id>».
+func aiHVPrompt(host, ver string, hv *report.HyperV, alerts []string, pairs []vmPair) string {
+	var b strings.Builder
+	b.WriteString("Ты — эксперт по виртуализации Microsoft Hyper-V. По данным мониторинга хоста оцени распределение вычислительных ресурсов и дай рекомендации по оптимальной настройке. Строго по плану, без вступления; каждую часть начинай с новой строки заглавными, ровно так:\n" +
+		"СВОДКА\nОЦЕНКА\nСВЕРКА С ГОСТЯМИ\nУЗКИЕ МЕСТА\nРЕКОМЕНДАЦИИ\nПРОГНОЗ\n" +
+		"В СВОДКЕ — 2–3 предложения о хосте, в ОЦЕНКЕ — переподписку и память с числами, в СВЕРКЕ С ГОСТЯМИ — по каждой ВМ с расхождением, в УЗКИЕ МЕСТА — список проблем, в РЕКОМЕНДАЦИИ — нумерованный список (какую ВМ ужимать/расширять и на сколько), в ПРОГНОЗ — что будет при росте нагрузки. Пиши по-русски.\n\n")
+	meta := "Хост: " + host
+	if ver != "" {
+		meta += ", агент " + ver
+	}
+	b.WriteString(meta + "\n")
+	if hv.LogicalCPUs > 0 {
+		vcpu := 0
+		for _, vm := range hv.VMs {
+			if vm.State == "Running" {
+				vcpu += vm.VCPU
+			}
+		}
+		line := fmt.Sprintf("Процессоры: %d логических, работающим ВМ назначено %d vCPU", hv.LogicalCPUs, vcpu)
+		if vcpu > hv.LogicalCPUs*2 {
+			line += " (переподписка выше ×2)"
+		}
+		b.WriteString(line + "\n")
+	}
+	if hv.MemTotal > 0 {
+		assign, demand := uint64(0), uint64(0)
+		for _, vm := range hv.VMs {
+			if vm.State == "Running" {
+				assign += vm.MemAssign
+				demand += vm.MemDemand
+			}
+		}
+		b.WriteString(fmt.Sprintf("Память: назначено %.0f ГБ, требуется (demand) %.0f ГБ из %.0f ГБ хоста\n",
+			float64(assign)/(1<<30), float64(demand)/(1<<30), float64(hv.MemTotal)/(1<<30)))
+	}
+	n := len(hv.VMs)
+	if n > 12 {
+		n = 12
+	}
+	if n > 0 {
+		b.WriteString("Виртуальные машины (состояние · ЦП % · vCPU · память ГБ):\n")
+		for _, vm := range hv.VMs[:n] {
+			line := fmt.Sprintf(" - %s: %s · %.0f%% · %d · %.0f", vm.Name, vm.State, vm.CPU, vm.VCPU, float64(vm.MemAssign)/(1<<30))
+			if vm.MemStatus != "" && vm.MemStatus != "OK" {
+				line += " (память: " + vm.MemStatus + ")"
+			}
+			b.WriteString(trimRunes(line, 160) + "\n")
+		}
+	}
+	if len(alerts) > 0 {
+		m := len(alerts)
+		if m > 4 {
+			m = 4
+		}
+		b.WriteString("Активные тревоги узла: ")
+		for i, al := range alerts[:m] {
+			if i > 0 {
+				b.WriteString("; ")
+			}
+			b.WriteString(trimRunes(al, 120))
+		}
+		b.WriteString("\n")
+	}
+	aiGuestsSection(&b, pairs)
+	return trimRunes(b.String(), 4000)
+}
+
+// apiAgentAIHV: POST agents/{id}/ai-hv — полная картина Hyper-V в Google ИИ.
+func (a *App) apiAgentAIHV(w http.ResponseWriter, r *http.Request, agentID string) {
+	if r.Method != http.MethodPost {
+		writeErr(w, 405, "нужен POST")
+		return
+	}
+	var in struct {
+		Force bool `json:"force"`
+	}
+	_ = readJSON(r, &in)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rec := a.agents[agentID]
+	if rec == nil {
+		writeErr(w, 404, "агент не найден")
+		return
+	}
+	var hv *report.HyperV
+	ver := ""
+	if rec.Report != nil {
+		hv, ver = rec.Report.HyperV, rec.Report.AgentVersion
+	}
+	if hv == nil || len(hv.VMs) == 0 {
+		writeErr(w, 400, "данных Hyper-V пока нет — агент ещё не прислал список ВМ")
+		return
+	}
+	var alerts []string
+	for _, al := range a.alerts {
+		if al.Active && al.AgentID == rec.ID && !al.Approved && !strings.HasPrefix(al.Key, "call:") {
+			alerts = append(alerts, al.Title)
+		}
+	}
+	prompt := aiHVPrompt(rec.Hostname, ver, hv, alerts, a.vmGuestPairs(rec, time.Now()))
+	a.queueAI(w, "hv:"+rec.ID, prompt, in.Force)
+}
+
+// queueAI — общая постановка отчёта в канал (замена живой задачи на ref,
+// «Пересобрать» стирает прошлый ответ).
+func (a *App) queueAI(w http.ResponseWriter, ref, prompt string, force bool) {
 	for i, q := range a.ai {
 		if q.Ref == ref {
 			a.ai = append(a.ai[:i], a.ai[i+1:]...)
 			break
 		}
 	}
-	// «Пересобрать»: прошлый отчёт убираем, иначе кнопка откроет старый
-	if in.Force && a.data.AIMap != nil {
+	if force && a.data.AIMap != nil {
 		delete(a.data.AIMap, ref)
 		a.requestSave()
 	}

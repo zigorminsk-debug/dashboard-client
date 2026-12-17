@@ -261,6 +261,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	rec.CPUHistory = appendCap(rec.CPUHistory, r.CPU, 120)
 	rec.MemHistory = appendCap(rec.MemHistory, r.MemPct, 120)
 	a.recordAgentHistoryLocked(rec, now)
+	a.recordVMHistoryLocked(rec, now) // серии ВМ (HV/ESXi, 1.0.183)
 	a.recordNetLocked(rec, r, now)
 	if len(r.CommandResults) > 0 {
 		a.storeResultsLocked(rec, r.CommandResults)

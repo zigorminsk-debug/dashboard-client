@@ -99,7 +99,7 @@ const esxiProps = `<?xml version="1.0" encoding="UTF-8"?>
  <propSet><name>config.template</name><val>false</val></propSet><propSet><name>runtime.powerState</name><val>poweredOn</val></propSet>
  <propSet><name>runtime.host</name><val type="HostSystem">ha-host</val></propSet>
  <propSet><name>config.hardware</name><val xsi:type="VirtualHardware"><numCPU>4</numCPU><memoryMB>8192</memoryMB></val></propSet>
- <propSet><name>summary.quickStats</name><val xsi:type="VirtualMachineQuickStats"><overallCpuUsage>2400</overallCpuUsage></val></propSet>
+ <propSet><name>summary.quickStats</name><val xsi:type="VirtualMachineQuickStats"><overallCpuUsage>2400</overallCpuUsage><balloonedMemory>512</balloonedMemory><swappedMemory>128</swappedMemory></val></propSet>
  <propSet><name>runtime.consolidationNeeded</name><val xsi:type="xsd:boolean">true</val></propSet>
  <propSet><name>snapshot</name><val xsi:type="VirtualMachineSnapshotInfo"><rootSnapshotList><name>before-update</name><createTime>2026-10-01T10:00:00Z</createTime><childSnapshotList><name>post-update</name><createTime>2026-11-01T10:00:00Z</createTime></childSnapshotList></rootSnapshotList></val></propSet></returnval>
 <returnval><obj type="VirtualMachine">2</obj>
@@ -201,6 +201,10 @@ func TestESXi(t *testing.T) {
 	}
 	if len(vm1.Snaps) != 2 || vm1.Snaps[0].Name != "before-update" || vm1.Snaps[1].Name != "post-update" {
 		t.Fatalf("snaps: %+v", vm1.Snaps)
+	}
+	// давление памяти хоста (1.0.183)
+	if vm1.BalloonMB != 512 || vm1.SwapMB != 128 {
+		t.Fatalf("balloon/swap: %+v", vm1)
 	}
 	if len(hw.Controllers) != 1 || hw.Controllers[0].Battery != "Battery on Controller 0" || hw.Controllers[0].BatteryStatus != "warning" {
 		t.Fatalf("controller with its battery: %+v", hw.Controllers)

@@ -25,8 +25,8 @@ func TestAIEsxiPrompt(t *testing.T) {
 		},
 		Datastores: []report.HWDatastore{{Name: "ds1", Capacity: 1 << 40, Free: 1 << 37}},
 	}
-	p := aiEsxiPrompt(hw, "1.0.179", []string{"хранилище ds1 переполнено"})
-	for _, want := range []string{"СВОДКА", "ОЦЕНКА", "УЗКИЕ МЕСТА", "РЕКОМЕНДАЦИИ", "ПРОГНОЗ",
+	p := aiEsxiPrompt(hw, "1.0.179", []string{"хранилище ds1 переполнено"}, nil)
+	for _, want := range []string{"СВОДКА", "ОЦЕНКА", "СВЕРКА С ГОСТЯМИ", "УЗКИЕ МЕСТА", "РЕКОМЕНДАЦИИ", "ПРОГНОЗ",
 		"esx01", "16 ядер/32 потоков", "35.2 ГГц", "18.3 ГГц", "18 vCPU", "переподписка 0.56",
 		" - db01: 8 · 9000 · 16384", "консолидация снимков (зависшие снимки): app01", "свободно 12%", "хранилище ds1 переполнено"} {
 		if !strings.Contains(p, want) {
@@ -40,7 +40,7 @@ func TestAIEsxiPrompt(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		long.VMs = append(long.VMs, report.HWVM{Name: strings.Repeat("в", 60), Power: "poweredOn", VCPU: 2})
 	}
-	if got := aiEsxiPrompt(long, "", nil); len([]rune(got)) > 4000 {
+	if got := aiEsxiPrompt(long, "", nil, nil); len([]rune(got)) > 4000 {
 		t.Fatalf("предел 4000 знаков: %d", len([]rune(got)))
 	}
 }

@@ -3450,7 +3450,7 @@ views.agent = {
       if ($('#ag-watch')) $('#ag-watch').onclick = () => watchModal(a, d, () => this.refresh());
       bindDiskRules(a, () => this.refresh());
       if ($('#hw-resetpin')) $('#hw-resetpin').onclick = async () => { if (await confirmBox('Забыть сертификат устройства? При следующем опросе будет запомнен тот, что предъявит устройство. Делайте это, только если сертификат обновляли или устройство меняли.')) act(() => api('POST', 'agents/' + a.id + '/hw-resetpin'), 'Сертификат сброшен').then(() => this.refresh()); };
-      if ($('#ai-esxi')) $('#ai-esxi').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['esxi:' + a.id]; if (ans) aiEsxiModal(a, ans); else aiEsxiAsk(a.id, false); };
+      if ($('#ai-esxi')) $('#ai-esxi').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['esxi:' + a.id]; if (ans) aiEsxiModal(a, ans); else aiVMAsk(a.id, 'esxi', false); };
       return;
     }
     const ex = agentExtras(a, r, d.backupVerdicts);
@@ -3511,6 +3511,7 @@ views.agent = {
     bindAgentCommands(a);
     if ($('#ag-ask')) $('#ag-ask').onclick = () => helpAskModal(a.id, a.hostname); // 1.0.73: доступ по запросу
     bindHV(a, () => this.refresh());
+    if ($('#ai-hv')) $('#ai-hv').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['hv:' + a.id]; if (ans) aiVMModal(a, 'hv', ans); else aiVMAsk(a.id, 'hv', false); };
     const wm = () => watchModal(a, d, () => this.refresh());
     if ($('#ag-watch')) $('#ag-watch').onclick = wm;
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
@@ -4523,19 +4524,113 @@ function hwHTML(h) {
     ${z.error ? `<div class="pre small" style="color:var(--err)">${esc(z.error)}</div>` : ''}
     ${z.agentId ? `<a class="btn sm" href="#/agent/${esc(z.agentId)}" data-ui="close" style="margin-top:6px">Контроллеры, массивы, диски →</a>` : ''}`;
 }
+// Журнал нагрузки ВМ и «Сверка с гостями» (vmjournal.go, 1.0.183): графики
+// из /api/history по префиксу хоста, пары «хост vs гость» — из vm-journal.
+// Один блок для страниц ESXi (hwAgentPage) и Hyper-V (карточка ВМ).
+const vmJournal = { id: null, days: 7, vm: '', data: null, pairs: null };
+function vmJournalCard(id, kind) {
+  if (vmJournal.id !== id) { vmJournal.id = id; vmJournal.data = null; vmJournal.pairs = null; vmJournal.vm = ''; vmJournal.loadingFor = null; vmJournal.pLoadingFor = null; }
+  if (!vmJournal.data && vmJournal.loadingFor !== id) vmJournalFetch(id, kind);
+  if (!vmJournal.pairs && vmJournal.pLoadingFor !== id) {
+    vmJournal.pLoadingFor = id;
+    api('GET', 'agents/' + id + '/vm-journal').then(d => { if (vmJournal.id === id) vmJournal.pairs = d; }).catch(() => {}).finally(() => {
+      if (vmJournal.id !== id) return; // ушли на другой хост — ответ не наш
+      vmJournal.pLoadingFor = null;
+      const el = $('#vm-pairs'); if (el) el.innerHTML = vmPairsBody();
+    });
+  }
+  return `<div class="card"><h2>📈 Журнал нагрузки ВМ</h2><div id="vm-journal" data-kind="${kind}">${vmJournalBody(id, kind)}</div>
+    <h3 style="margin-top:14px">⚖ Сверка с гостями (Windows внутри ВМ)</h3>
+    <div class="small muted" style="margin-bottom:6px">Бывает: на хосте процессор, память и диски ВМ в норме, а Windows внутри тормозит. Здесь показания хоста сравниваются с показаниями агента внутри ВМ; balloon/swap — ESXi отбирает память у ВМ; «агент молчит» — гостевая ОС могла зависнуть.</div><div id="vm-pairs">${vmPairsBody()}</div></div>`;
+}
+function vmJournalFetch(id, kind) {
+  vmJournal.loadingFor = id;
+  const prefix = kind === 'hw' ? 'hw:' + id + ':vm:' : 'hv:' + id + ':vm:';
+  api('GET', `history?prefix=${encodeURIComponent(prefix)}&days=${vmJournal.days}`).then(d => { if (vmJournal.id === id) vmJournal.data = d; }).catch(() => { if (vmJournal.id === id) vmJournal.data = { series: {} }; }).finally(() => {
+    if (vmJournal.id !== id) return; // ушли на другой хост — ответ не наш
+    vmJournal.loadingFor = null;
+    const el = $('#vm-journal'); if (el) el.innerHTML = vmJournalBody(id, kind);
+  });
+}
+// делегирование: выбор ВМ и периода внутри карточки журнала (SPA — вешается один раз)
+document.addEventListener('change', e => {
+  if (e.target.id !== 'vm-j-vm') return;
+  vmJournal.vm = e.target.value;
+  const el = $('#vm-journal');
+  if (el) el.innerHTML = vmJournalBody(vmJournal.id, el.dataset.kind || 'hw');
+});
+document.addEventListener('click', e => {
+  const c = e.target.closest('#vm-j-period .chip');
+  if (!c) return;
+  vmJournal.days = +c.dataset.days;
+  vmJournal.data = null;
+  const el = $('#vm-journal');
+  if (el) { el.innerHTML = '<div class="muted small">Загрузка…</div>'; vmJournalFetch(vmJournal.id, el.dataset.kind || 'hw'); }
+});
+function vmJournalBody(id, kind) {
+  const d = vmJournal.data;
+  if (!d) return '<div class="muted small">Загрузка…</div>';
+  const s = d.series || {}, all = Object.keys(s);
+  const vms = [...new Set(all.map(x => x.slice((kind === 'hw' ? 'hw:' + id + ':vm:' : 'hv:' + id + ':vm:').length).replace(/:(cpu|mem|balloon|swap)$/, '')))].sort((a, b) => a.localeCompare(b, 'ru'));
+  if (!vms.length) return '<div class="muted small">Данных ещё нет — журнал наполняется с каждым опросом (агенты 1.0.183+).</div>';
+  if (!vmJournal.vm || !vms.includes(vmJournal.vm)) vmJournal.vm = vms[0];
+  const k = (kind === 'hw' ? 'hw:' + id + ':vm:' : 'hv:' + id + ':vm:') + vmJournal.vm;
+  const sel = `<select id="vm-j-vm" style="max-width:240px">${vms.map(v => `<option ${v === vmJournal.vm ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select> <span id="vm-j-period">${periodChips(vmJournal.days)}</span>`;
+  const g = key => toPts(s[k + ':' + key] || []);
+  const pk = toPts(s[k + ':cpu'] || [], 'max');
+  let charts = `<h3>ЦП, %</h3>${tsChart([{ name: 'ЦП (сред.)', pts: g('cpu') }, { name: 'ЦП (пик)', pts: pk, color: 'rgba(46,232,165,.35)' }], { max: 100, unit: '%', from: d.from, to: d.to, legend: true })}`;
+  if (kind === 'hw' && (s[k + ':balloon'] || s[k + ':swap'])) charts += `<h3>Давление памяти ESXi, МБ</h3>${tsChart([{ name: 'Balloon', pts: g('balloon'), color: 'var(--warn)' }, { name: 'Swap хоста', pts: g('swap'), color: 'var(--err)' }], { unit: ' МБ', from: d.from, to: d.to, legend: true })}`;
+  if (kind === 'hv' && s[k + ':mem']) charts += `<h3>Назначено ОЗУ, ГБ</h3>${tsChart([{ name: 'ОЗУ', pts: g('mem') }], { unit: ' ГБ', from: d.from, to: d.to })}`;
+  return `<div class="row" style="margin-bottom:8px">${sel}</div>${charts}`;
+}
+function vmPairsBody() {
+  const d = vmJournal.pairs;
+  if (!d) return '<div class="muted small">Загрузка…</div>';
+  const rows = (d.pairs || []).map(p => {
+    const v = guestVerdictsJS(p);
+    const warn = v.some(x => /молчит|balloon|swap|мало vCPU|давление|свободно/.test(x));
+    return `<tr><td><b>${esc(p.name)}</b>${p.agentId ? ` <a class="badge info" href="#/agent/${esc(p.agentId)}" title="Страница агента внутри ВМ">агент</a>` : ''}</td>
+      <td class="small">${p.hostCpu != null ? pct(p.hostCpu) : '—'}</td><td class="small">${p.guestCpu != null ? pct(p.guestCpu) : '—'}</td><td class="small">${p.guestMem != null ? pct(p.guestMem) : '—'}</td>
+      <td class="small">${v.length ? `<span class="${warn ? 'badge err' : 'badge'}" title="${esc(v.join('\n'))}">${esc(v[0].slice(0, 46))}${v[0].length > 46 ? '…' : ''}${v.length > 1 ? ` +${v.length - 1}` : ''}</span>` : '<span class="muted">—</span>'}</td></tr>`;
+  }).join('');
+  return `${(d.pairs || []).length ? `<table><tr><th>ВМ</th><th>ЦП хоста</th><th>ЦП внутри</th><th>ОЗУ внутри</th><th>Расхождения</th></tr>${rows}</table>` : '<div class="muted small">Нет работающих ВМ или данных.</div>'}`;
+}
+function guestVerdictsJS(p) {
+  const out = [];
+  if (p.silentMin > 0) out.push(`агент молчит ${p.silentMin} мин — Windows внутри могла зависнуть`);
+  if (p.balloonMB > 0) out.push(`balloon ${p.balloonMB} МБ — хост отбирает память ВМ`);
+  if (p.swapMB > 0) out.push(`swap ${p.swapMB} МБ — выгрузка в файл хоста`);
+  if (p.hostCpu > 0 && p.hostCpu < 50 && p.guestCpu > 80) out.push(`хост спокоен (${Math.round(p.hostCpu)}%), а внутри ВМ ЦП ${Math.round(p.guestCpu)}% — мало vCPU или переподписка`);
+  if (p.memStatus && p.memStatus !== 'OK') out.push('давление динамической памяти: ' + p.memStatus);
+  if (p.guestDisk > 0 && p.guestDisk < 10) out.push(`внутри ВМ свободно ${Math.round(p.guestDisk)}% диска`);
+  return out;
+}
 // aiEsxiAsk / aiEsxiModal — «🧠 Анализ ESXi (ИИ)» (aiesxi.go): отправка
 // полной картины хоста в Google через канал расширения и открытие готового
 // отчёта модальным окном («Пересобрать» — force, старый ответ стирается).
-function aiEsxiAsk(id, force) {
-  api('POST', 'agents/' + id + '/ai-esxi', force ? { force: true } : {})
+// aiVMAsk обобщает на Hyper-V (ai-hv, ref «hv:<id>»).
+function aiVMState(ref) {
+  const ai = S.st?.ai, ans = ai?.answers && ai.answers[ref], st = ai?.states && ai.states[ref];
+  if (ans) return '<span class="small muted">💡 отчёт готов — нажмите кнопку</span>';
+  if (st === 'ready') return '<span class="small muted">⏳ в очереди — расширение NetMonitor ИИ откроет Chrome</span>';
+  if (st === 'sent') return '<span class="small muted">⏳ ждём ответ Google (вкладку не закрывайте)</span>';
+  if (st === 'failed') return '<span class="small" style="color:var(--err)">❌ ответ не пришёл — нажмите кнопку ещё раз</span>';
+  return '';
+}
+function aiVMAsk(id, kind, force) {
+  const ep = kind === 'hv' ? 'ai-hv' : 'ai-esxi';
+  api('POST', 'agents/' + id + '/' + ep, force ? { force: true } : {})
     .then(() => toast(force ? 'Хост отправлен на пересбор — отчёт появится в этой кнопке' : 'Полная картина хоста отправлена в Google ИИ (режим ИИ) — отчёт появится в этой кнопке'))
     .catch(e => toast(e.message, 'err'));
 }
-function aiEsxiModal(a, ans) {
-  modal(`<h2>🧠 Анализ ESXi — ${esc(a.hostname || a.id)}</h2><div style="margin-top:10px;white-space:pre-wrap">${esc(ans)}</div>
-    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="ai-esxi-re">Пересобрать</button><button class="btn" data-ui="close">Закрыть</button></div>`);
-  $('#ai-esxi-re').onclick = () => aiEsxiAsk(a.id, true);
+function aiVMModal(a, kind, ans) {
+  const title = kind === 'hv' ? '🧠 Анализ Hyper-V' : '🧠 Анализ ESXi';
+  modal(`<h2>${title} — ${esc(a.hostname || a.id)}</h2><div style="margin-top:10px;white-space:pre-wrap">${esc(ans)}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="ai-vm-re">Пересобрать</button><button class="btn" data-ui="close">Закрыть</button></div>`);
+  $('#ai-vm-re').onclick = () => aiVMAsk(a.id, kind, true);
 }
+const aiEsxiAsk = (id, force) => aiVMAsk(id, 'esxi', force);
+function aiEsxiModal(a, ans) { aiVMModal(a, 'esxi', ans); }
 // the page of a hardware record (Source "hardware", hardware.go)
 function hwAgentPage(d, cl, sm) {
   const a = d.agent, r = a.report || {}, x = r.hardware || {}, s = S.st?.settings || {};
@@ -4569,7 +4664,7 @@ function hwAgentPage(d, cl, sm) {
     if (st === 'sent') return '<span class="small muted">⏳ ждём ответ Google (вкладку не закрывайте)</span>';
     if (st === 'failed') return '<span class="small" style="color:var(--err)">❌ ответ не пришёл — нажмите кнопку ещё раз</span>';
     return ''; })();
-  const aiCard = x.source !== 'esxi' || (!x.cpuCores && !vms.length) ? '' : `<div class="row" style="margin-top:10px"><button class="btn sm" id="ai-esxi" title="Отправить полную картину хоста (процессоры, vCPU, хранилища, снимки) в Google ИИ: оценка распределения, узкие места, рекомендации по реконфигурации">${aiAns ? '🧠 Отчёт ИИ готов' : '🧠 Анализ ESXi (ИИ)'}</button>${aiStText ? `<span style="margin-left:8px">${aiStText}</span>` : ''}</div>`;
+  const aiCard = x.source !== 'esxi' || (!x.cpuCores && !vms.length) ? '' : `<div class="row" style="margin-top:10px"><button class="btn sm" id="ai-esxi" title="Отправить полную картину хоста (процессоры, vCPU, хранилища, снимки, сверка с гостями) в Google ИИ: оценка распределения, узкие места, рекомендации по реконфигурации">${aiAns ? '🧠 Отчёт ИИ готов' : '🧠 Анализ ESXi (ИИ)'}</button>${aiStText ? `<span style="margin-left:8px">${aiStText}</span>` : ''}</div>`;
   return `
     <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
       ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : ''}
@@ -4596,6 +4691,7 @@ function hwAgentPage(d, cl, sm) {
           <div class="small muted" style="margin-top:8px">Узел и логин настраиваются в карточке клиента (узел «${esc(a.hostname.replace(/ \(.*\)$/, ''))}», галочка «Оборудование и RAID»). Чтобы убрать сервер из списка, снимите эту галочку.</div></div>
         <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details${sensBad.length ? '' : ' open'}><summary class="small muted">в норме: ${sensOk.length}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
         ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>vCPU</th><th>Занято CPU</th><th>RAM</th><th>Снимки</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент NetMonitor">агент</span>` : `<b>${esc(v.name)}</b>`}${v.consolidate ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится. Snapshots → Consolidate disks">⚠ консолидация</span>' : ''}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small">${v.vcpu || '—'}</td><td class="small">${v.cpuMhz ? ghz(v.cpuMhz) : '—'}</td><td class="small">${v.memMB ? (v.memMB / 1024).toFixed(1) + ' ГБ' : '—'}</td><td class="small">${ss.length ? `<span class="${od > 7 ? 'badge warn' : ''}" title="${esc(ss.map(s => s.name + ' — ' + new Date(s.created).toLocaleDateString('ru-RU')).join('\n'))}">${ss.length} · старейший ${od} дн.</span>` : '<span class="muted">—</span>'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table>${x.cpuCores ? `<div class="small muted" style="margin-top:6px">vCPU и «Занято CPU» — назначенные процессоры и потребление по данным ESXi (агенты 1.0.178+). Сумма vCPU работающих ВМ выше ×2 физических потоков — «большая переподписка». Снимки поимённо — подсказка при наведении; «⚠ консолидация» — зависшие снимки, выполните Consolidate disks.</div>` : ''}</div>` : ''}
+        ${x.source === 'esxi' ? vmJournalCard(a.id, 'hw') : ''}
       </div>
       <div>
         <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
@@ -5749,7 +5845,9 @@ function hvCard(a, r) {
       ${hv.vmPath ? `<div>Папки</div><div class="small mono">ВМ: ${esc(hv.vmPath)}${hv.vhdPath ? '<br>диски: ' + esc(hv.vhdPath) : ''}</div>` : ''}
     </div>` : ''}
     ${vms.length ? `<div class="tw"><table class="hv"><tr><th>Состояние</th><th>ВМ</th><th>Работает</th><th>ЦП</th><th>Память</th><th>Диски (занято / макс.)</th><th>IP</th><th>Отклик</th><th>Репликация</th><th>Контр. точки</th></tr>${rows}</table></div>` : '<div class="muted">Виртуальных машин нет.</div>'}
-    <p class="small muted">Тревоги: работавшая ВМ выключилась или приостановилась, нет доступа к файлам ВМ, гостевая ОС не отвечает, ошибка репликации, контрольная точка старше ${(S.st?.settings?.hvSnapDays || 0) > 0 ? S.st.settings.hvSnapDays : 7} дн., не найден файл диска. Сведения о ВМ обновляются примерно раз в 5 минут.</p></div>`;
+    <p class="small muted">Тревоги: работавшая ВМ выключилась или приостановилась, нет доступа к файлам ВМ, гостевая ОС не отвечает, ошибка репликации, контрольная точка старше ${(S.st?.settings?.hvSnapDays || 0) > 0 ? S.st.settings.hvSnapDays : 7} дн., не найден файл диска. Сведения о ВМ обновляются примерно раз в 5 минут.</p>
+    <div class="row" style="margin-top:6px"><button class="btn sm" id="ai-hv" title="Отправить полную картину хоста (vCPU, память, ВМ, сверка с гостями) в Google ИИ: оценка распределения и рекомендации по оптимальной настройке">${(S.st?.ai?.answers || {})['hv:' + a.id] ? '🧠 Отчёт ИИ готов' : '🧠 Анализ Hyper-V (ИИ)'}</button><span id="ai-hv-st" style="margin-left:8px">${aiVMState('hv:' + a.id)}</span></div></div>
+    ${vmJournalCard(a.id, 'hv')}`;
 }
 function hvDetail(vm, hosts) {
   const kv = (k, v) => v ? `<div>${k}</div><div>${v}</div>` : '';
