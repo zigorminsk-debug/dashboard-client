@@ -2,10 +2,12 @@ package agent
 
 import (
 	"encoding/base64"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
 	"testing"
+	"unicode/utf8"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
@@ -115,8 +117,8 @@ func TestPsdiagDecode(t *testing.T) {
 }
 
 // TestAvDiagAssemble — строки разбора Defender («dd.MM HH:mm · …») проходят
-// как есть, скрипт сворачивается в «Расположение скрипта» (путь из 4104) либо
-// в начало самого свежего текста — тревога отвечает «удалена» и «где».
+// как есть, «Расположение скрипта» собирается из путей 4104, а тексты 4104
+// идут в ответ все (с меткой времени, до avdiagTextMax знаков каждый).
 func TestAvDiagAssemble(t *testing.T) {
 	in := "13.12 14:05 · Trojan:PowerShell/X · процесс: powershell.exe · ресурс: amsi:\\Device\\x · статус: в карантине · вылечена: да · выполнялась: нет\n" +
 		"Command begin\nC:\\Temp\\evil.ps1 Invoke-Expression"
@@ -128,7 +130,32 @@ func TestAvDiagAssemble(t *testing.T) {
 		t.Fatalf("скрипт из 4104 не собран: %q", got)
 	}
 	got2 := avdiagAssemble("13.12 14:05 · Trojan:X · процесс: p · статус: удалена · вылечена: да · выполнялась: нет\nпросто текст\nвторая строка")
-	if !strings.Contains(got2, "Текст скрипта (4104): просто текст") {
-		t.Fatalf("без пути должен быть текст: %q", got2)
+	if !strings.Contains(got2, "Текст скрипта (4104): просто текст") || !strings.Contains(got2, "Текст скрипта (4104): вторая строка") {
+		t.Fatalf("оба текста 4104 должны попасть в ответ: %q", got2)
+	}
+	// метка времени 4104 («dd.MM HH:mm | …») — это текст, а не строка разбора
+	// (разделитель « | » не совпадает с avdiagDetRe, который ждёт « · »)
+	got3 := avdiagAssemble("17.12 14:02 | $since = (Get-Date).AddHours(-48)")
+	if !strings.Contains(got3, "Текст скрипта (4104): 17.12 14:02 | $since") {
+		t.Fatalf("метка времени 4104 потеряна: %q", got3)
+	}
+	// каждый текст обрезается на avdiagTextMax (2000 знаков + «…»)
+	got4 := avdiagAssemble("17.12 14:02 | " + strings.Repeat("ж", 2500))
+	last := got4[strings.LastIndex(got4, "\n")+1:]
+	if n := utf8.RuneCountInString(strings.TrimPrefix(last, "Текст скрипта (4104): ")); n != avdiagTextMax+1 {
+		t.Fatalf("лимит одного текста: %d знаков", n)
+	}
+	// все тексты идут в ответ, суммарный бюджет обрезает хвост маркером
+	var many []string
+	for i := 0; i < 8; i++ {
+		many = append(many, fmt.Sprintf("T%d-%s", i, strings.Repeat("x", 1900)))
+	}
+	got5 := avdiagAssemble(strings.Join(many, "\n"))
+	if !strings.Contains(got5, "Текст скрипта (4104): T0-") || strings.Contains(got5, "T7-") ||
+		!strings.Contains(got5, "тексты 4104 обрезаны") {
+		t.Fatalf("бюджет текстов: T0=%v T7=%v маркер=%v",
+			strings.Contains(got5, "Текст скрипта (4104): T0-"),
+			strings.Contains(got5, "T7-"),
+			strings.Contains(got5, "тексты 4104 обрезаны"))
 	}
 }
