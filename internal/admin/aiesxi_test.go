@@ -40,7 +40,7 @@ func TestAIEsxiPrompt(t *testing.T) {
 	for i := 0; i < 200; i++ {
 		long.VMs = append(long.VMs, report.HWVM{Name: strings.Repeat("в", 60), Power: "poweredOn", VCPU: 2})
 	}
-	if got := aiEsxiPrompt(long, "", nil); len([]rune(got)) > 4000 {
+	if got := aiEsxiPrompt(long, "", nil, nil); len([]rune(got)) > 4000 {
 		t.Fatalf("предел 4000 знаков: %d", len([]rune(got)))
 	}
 }
