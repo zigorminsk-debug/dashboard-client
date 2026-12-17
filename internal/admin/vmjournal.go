@@ -83,7 +83,7 @@ func (a *App) recordVMHistoryLocked(rec *AgentRec, now time.Time) {
 // vmStats — среднее и максимум серии за последние дни (для ИИ и бейджей).
 func (a *App) vmStats(key string, now time.Time, days int) (avg, max float64) {
 	pts := a.history.QueryRes(key, now.AddDate(0, 0, -days), now.Add(time.Hour), 0)
-	n := 0
+	n := int32(0)
 	for _, p := range pts {
 		if p.N <= 0 {
 			continue
@@ -130,7 +130,7 @@ func (a *App) vmGuestPairs(rec *AgentRec, now time.Time) []vmPair {
 		out = append(out, *p)
 		return &out[len(out)-1]
 	}
-	guest := func(p *vmPair, name string) {
+	guest := func(p *vmPair, name, power string) {
 		aid := agents[name]
 		if aid == "" {
 			aid = names[stringsLower(name)]
@@ -174,7 +174,7 @@ func (a *App) vmGuestPairs(rec *AgentRec, now time.Time) []vmPair {
 				host = float64(vm.CPUUsageMHz) * 100 / float64(reserve)
 			}
 			p := pair(vm.Name, vm.Power, host, vm.BalloonMB, vm.SwapMB, "")
-			guest(p, vm.Name)
+			guest(p, vm.Name, vm.Power)
 		}
 	}
 	if r.HyperV != nil {
@@ -183,7 +183,7 @@ func (a *App) vmGuestPairs(rec *AgentRec, now time.Time) []vmPair {
 				continue
 			}
 			p := pair(vm.Name, vm.State, vm.CPU, 0, 0, vm.MemStatus)
-			guest(p, vm.Name)
+			guest(p, vm.Name, vm.State)
 		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
@@ -232,7 +232,7 @@ func (a *App) apiVMJournal(w http.ResponseWriter, r *http.Request, agentID strin
 func guestVerdicts(p vmPair) []string {
 	var out []string
 	if p.SilentMin > 0 {
-		out = append(out, "агент молчит "+pluralMinutes(int(p.SilentMin))+" — Windows внутри могла зависнуть")
+		out = append(out, "агент молчит "+strconv.Itoa(int(p.SilentMin))+" мин — Windows внутри могла зависнуть")
 	}
 	if p.BalloonMB > 0 {
 		out = append(out, "balloon "+strconv.Itoa(p.BalloonMB)+" МБ — хост отбирает память ВМ")

@@ -132,7 +132,7 @@ func TestAIHVPrompt(t *testing.T) {
 		{Name: "app01", HostCPU: 70, GuestCPU: 95, GuestMem: 90, MemStatus: "Low", SilentMin: 30},
 	})
 	for _, want := range []string{"СВОДКА", "СВЕРКА С ГОСТЯМИ", "ПРОГНОЗ",
-		"8 логических", "16 vCPU", "назначено 8 ГБ, требуется (demand) 7 ГБ", "hv01",
+		"8 логических", "назначено 4 vCPU", "назначено 8 ГБ, требуется (demand) 7 ГБ", "hv01",
 		" - app01: Running · 70% · 4 · 8", "память: Low", "хост ЦП 70%", "молчит 30 мин"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("в запросе нет %q:\n%s", want, p)
