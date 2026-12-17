@@ -574,6 +574,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAgentCommand(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "ai-report" && m == "POST":
 		a.apiAgentAIReport(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "ai-esxi" && m == "POST":
+		a.apiAgentAIEsxi(w, r, seg[1])
 	case seg[0] == "backups":
 		a.apiBackups(w, r, strings.Join(seg[1:], "/"))
 	case seg[0] == "deadlines":
