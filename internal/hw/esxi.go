@@ -164,7 +164,7 @@ func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 	}
 	spec := `<RetrieveProperties xmlns="urn:vim25">` + pcol.xml("_this") + `<specSet>` +
 		props("HostSystem", "name", "summary.hardware", "summary.config.product.fullName", "summary.overallStatus", "runtime.healthSystemRuntime", "summary.quickStats") +
-		props("VirtualMachine", "name", "config.uuid", "config.template", "runtime.powerState", "runtime.host", "snapshot", "config.hardware", "summary.quickStats") +
+		props("VirtualMachine", "name", "config.uuid", "config.template", "runtime.powerState", "runtime.host", "snapshot", "config.hardware", "summary.quickStats", "runtime.consolidationNeeded") +
 		props("Datastore", "summary.name", "summary.type", "summary.capacity", "summary.freeSpace", "summary.accessible") +
 		`<objectSet>` + view.xml("obj") + `<skip>true</skip><selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet>` +
 		`</specSet></RetrieveProperties>`
@@ -264,6 +264,8 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		template                bool
 		snap                    time.Time
 		vcpu, memMB, cpuMhz     int
+		cons                    bool
+		snaps                   []report.HWSnap
 	}
 	var vms []vmObj
 	seenDS := map[string]bool{}
@@ -315,6 +317,15 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 			}
 			if qs := vals["summary.quickStats"]; qs != nil {
 				v.cpuMhz = esxiInt(qs.path("overallCpuUsage"))
+			}
+			v.cons = txt("runtime.consolidationNeeded") == "true"
+			// снимки поимённо (1.0.179): дерево rootSnapshotList →
+			// childSnapshotList (элемент несёт name/createTime и вложенный
+			// childSnapshotList); findAll("createTime") выше — время старейшего.
+			if s := vals["snapshot"]; s != nil {
+				for _, rl := range s.kids("rootSnapshotList") {
+					walkEsxiSnaps(rl, 0, &v.snaps)
+				}
 			}
 			if s := vals["snapshot"]; s != nil {
 				for _, ct := range s.findAll("createTime") {
@@ -382,11 +393,28 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		if v.template {
 			continue
 		}
-		x := report.HWVM{Name: v.name, UUID: v.uuid, Power: v.power, Snapshot: v.snap, VCPU: v.vcpu, CPUUsageMHz: v.cpuMhz, MemMB: v.memMB}
+		x := report.HWVM{Name: v.name, UUID: v.uuid, Power: v.power, Snapshot: v.snap, VCPU: v.vcpu, CPUUsageMHz: v.cpuMhz, MemMB: v.memMB,
+			Consolidate: v.cons, Snaps: v.snaps}
 		if h := hosts[v.host]; h != nil && multi {
 			x.Host = h.name
 		}
 		hw.VMs = append(hw.VMs, x)
+	}
+}
+
+// walkEsxiSnaps: дерево снимков vim25 в плоский список (1.0.179). Элемент
+// несёт name/createTime, вложенные — в childSnapshotList (каждый элемент —
+// запись со своими полями). Глубина и размер ограничены: для «зависших»
+// снимков достаточно первых 10.
+func walkEsxiSnaps(n *xnode, depth int, out *[]report.HWSnap) {
+	if n == nil || depth > 5 || len(*out) >= 10 {
+		return
+	}
+	if t, err := time.Parse(time.RFC3339Nano, n.path("createTime")); err == nil && !t.IsZero() {
+		*out = append(*out, report.HWSnap{Name: strings.TrimSpace(n.path("name")), Created: t.UTC()})
+	}
+	for _, c := range n.kids("childSnapshotList") {
+		walkEsxiSnaps(c, depth+1, out)
 	}
 }
 

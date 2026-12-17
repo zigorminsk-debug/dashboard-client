@@ -124,6 +124,18 @@ type HWVM struct {
 	VCPU        int `json:"vcpu,omitempty"`
 	CPUUsageMHz int `json:"cpuMhz,omitempty"`
 	MemMB       int `json:"memMB,omitempty"`
+	// Снимки (1.0.179): Consolidate — ESXi просит консолидацию (удаление
+	// снимка не слилось в основной диск — «зависшие» снимки: диск ВМ
+	// тормозит, при нехватке места ВМ остановится), Snaps — снимки поимённо
+	// (до 10, от корневых к вложенным).
+	Consolidate bool     `json:"consolidate,omitempty"`
+	Snaps       []HWSnap `json:"snaps,omitempty"`
+}
+
+// HWSnap is a snapshot of an ESXi VM by name (1.0.179).
+type HWSnap struct {
+	Name    string    `json:"name"`
+	Created time.Time `json:"created"`
 }
 
 // HWProbe asks the agent to poll the hardware of a device in the local

@@ -3423,6 +3423,7 @@ views.agent = {
       if ($('#ag-watch')) $('#ag-watch').onclick = () => watchModal(a, d, () => this.refresh());
       bindDiskRules(a, () => this.refresh());
       if ($('#hw-resetpin')) $('#hw-resetpin').onclick = async () => { if (await confirmBox('Забыть сертификат устройства? При следующем опросе будет запомнен тот, что предъявит устройство. Делайте это, только если сертификат обновляли или устройство меняли.')) act(() => api('POST', 'agents/' + a.id + '/hw-resetpin'), 'Сертификат сброшен').then(() => this.refresh()); };
+      if ($('#ai-esxi')) $('#ai-esxi').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['esxi:' + a.id]; if (ans) aiEsxiModal(a, ans); else aiEsxiAsk(a.id, false); };
       return;
     }
     const ex = agentExtras(a, r, d.backupVerdicts);
@@ -3832,7 +3833,7 @@ const SETTINGS = [
     ['sqlBackupDays', 'MS SQL: полная резервная копия не старше, дней (0 — не проверять)', 'number'],
     ['diskForecastDays', 'Предупреждать, если по прогнозу диск заполнится раньше чем через N дней (0 — выкл.)', 'number'],
     ['ispLossPct', 'Интернет у клиента: предупреждать, если за 15 минут не прошло больше N% соединений (агенты 1.0.9+; 0 — 10%, 100 — не проверять)', 'number'],
-    ['hvSnapDays', 'Hyper-V: предупреждать о контрольной точке ВМ старше N дней (агенты 1.0.13+; 0 — 7 дней, 1000 — не проверять)', 'number'],
+    ['hvSnapDays', 'Снимки ВМ (Hyper-V и ESXi): предупреждать о снимке/контрольной точке старше N дней (0 — 7 дней, 1000 — не проверять; «требуется консолидация» ESXi — всегда)', 'number'],
     ['swBanned', 'Запрещённые программы на компьютерах всех клиентов (части названий через запятую, например: AnyDesk, TeamViewer, RustDesk; агенты 1.0.48+). Исключения и свои запреты — в редактировании клиента → «📦 Программы»', 'text'],
     ['wuDays', 'Обновления Windows: предупреждать, если обновления ждут установки, а последняя установка была больше N дней назад (агенты 1.0.48+; 0 — 45 дней, 1000 — не проверять)', 'number'],
   ], 'Правила копий для отдельного клиента (папки, срок) — в редактировании клиента → «Резервные копии»; кнопка 🔕 у тревоги добавляет копию в список «Не отслеживать». Всё отключённое — на странице «Исключения».'],
@@ -4495,6 +4496,19 @@ function hwHTML(h) {
     ${z.error ? `<div class="pre small" style="color:var(--err)">${esc(z.error)}</div>` : ''}
     ${z.agentId ? `<a class="btn sm" href="#/agent/${esc(z.agentId)}" data-ui="close" style="margin-top:6px">Контроллеры, массивы, диски →</a>` : ''}`;
 }
+// aiEsxiAsk / aiEsxiModal — «🧠 Анализ ESXi (ИИ)» (aiesxi.go): отправка
+// полной картины хоста в Google через канал расширения и открытие готового
+// отчёта модальным окном («Пересобрать» — force, старый ответ стирается).
+function aiEsxiAsk(id, force) {
+  api('POST', 'agents/' + id + '/ai-esxi', force ? { force: true } : {})
+    .then(() => toast(force ? 'Хост отправлен на пересбор — отчёт появится в этой кнопке' : 'Полная картина хоста отправлена в Google ИИ (режим ИИ) — отчёт появится в этой кнопке'))
+    .catch(e => toast(e.message, 'err'));
+}
+function aiEsxiModal(a, ans) {
+  modal(`<h2>🧠 Анализ ESXi — ${esc(a.hostname || a.id)}</h2><div style="margin-top:10px;white-space:pre-wrap">${esc(ans)}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="ai-esxi-re">Пересобрать</button><button class="btn" data-ui="close">Закрыть</button></div>`);
+  $('#ai-esxi-re').onclick = () => aiEsxiAsk(a.id, true);
+}
 // the page of a hardware record (Source "hardware", hardware.go)
 function hwAgentPage(d, cl, sm) {
   const a = d.agent, r = a.report || {}, x = r.hardware || {}, s = S.st?.settings || {};
@@ -4517,6 +4531,18 @@ function hwAgentPage(d, cl, sm) {
     ${x.cpuUsageMhz ? `<div>Занято сейчас</div><div><b>${ghz(x.cpuUsageMhz)}</b>${x.cpuReserveMhz ? ' — ' + Math.round(x.cpuUsageMhz * 100 / x.cpuReserveMhz) + '% запаса' : ''}</div>` : ''}
     ${vms.length ? `<div>Выдано на ВМ</div><div><b>${vcpuAll} vCPU</b> на ${vms.length} ВМ, у работающих — ${vcpuUp} vCPU${x.cpuThreads ? `, ×${(vcpuAll / x.cpuThreads).toFixed(2)} на поток` : ''}${x.cpuThreads && vcpuUp > x.cpuThreads * 2 ? ' <span class="badge warn" title="Работающим ВМ назначено vCPU больше, чем ×2 физических потоков — при пиковых нагрузках возможны задержки">большая переподписка</span>' : ''}</div>` : ''}
   </div>`;
+  // «🧠 Анализ ESXi (ИИ)» (1.0.179): полная картина хоста уходит в Google
+  // через канал расширения (ai-esxi, aipanel.go), ответ — по ref esxi:<id>;
+  // готовый открывается кнопкой, «Пересобрать» шлёт заново (force).
+  const aiRef = 'esxi:' + a.id;
+  const aiAns = S.st?.ai?.answers && S.st.ai.answers[aiRef];
+  const aiStText = (() => { const st = S.st?.ai?.states && S.st.ai.states[aiRef];
+    if (aiAns) return '<span class="small muted">💡 отчёт готов — нажмите кнопку</span>';
+    if (st === 'ready') return '<span class="small muted">⏳ в очереди — расширение NetMonitor ИИ откроет Chrome</span>';
+    if (st === 'sent') return '<span class="small muted">⏳ ждём ответ Google (вкладку не закрывайте)</span>';
+    if (st === 'failed') return '<span class="small" style="color:var(--err)">❌ ответ не пришёл — нажмите кнопку ещё раз</span>';
+    return ''; })();
+  const aiCard = x.source !== 'esxi' || (!x.cpuCores && !vms.length) ? '' : `<div class="row" style="margin-top:10px"><button class="btn sm" id="ai-esxi" title="Отправить полную картину хоста (процессоры, vCPU, хранилища, снимки) в Google ИИ: оценка распределения, узкие места, рекомендации по реконфигурации">${aiAns ? '🧠 Отчёт ИИ готов' : '🧠 Анализ ESXi (ИИ)'}</button>${aiStText ? `<span style="margin-left:8px">${aiStText}</span>` : ''}</div>`;
   return `
     <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
       ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : ''}
@@ -4537,11 +4563,12 @@ function hwAgentPage(d, cl, sm) {
         <div class="card"><h2>Сервер</h2><div class="kv">${kv('Источник', HW_KINDS[x.source])}${kv('Система', x.product)}${kv('Имя хоста', x.host)}${kv('Производитель', x.vendor)}${kv('Модель', x.model)}${kv('Серийный №', x.serial)}${kv('Общее состояние', x.overall ? HWT[x.overall] : '')}
           ${kv('Адрес', a.remoteAddr)}${kv('Опрос', a.via ? 'агентом NetMonitor «' + a.via + '»' : 'с этого компьютера')}${kv('Сертификат', a.hwPin ? a.hwPin.slice(0, 24) + '…' : '')}</div>
           ${cpuCard}
+          ${aiCard}
           ${(x.licenses || []).length ? `<div class="small" style="margin-top:8px"><b>Лицензии:</b> ${(x.licenses || []).map(l => `<span class="badge ${l.eval ? 'warn' : 'ok'}" title="${esc(l.key || '')}">${esc(l.name || 'ключ')}${l.eval && l.expires && !isZeroT(l.expires) ? ' · до ' + new Date(l.expires).toLocaleDateString('ru-RU') : ''}</span>`).join(' ')}</div>` : ''}
           ${a.hwPin && !/сертификат/.test(a.pollErr || '') ? '<button class="btn sm" id="hw-resetpin" style="margin-top:8px" title="Если сертификат устройства обновили или устройство заменили">Сбросить сертификат</button>' : ''}
           <div class="small muted" style="margin-top:8px">Узел и логин настраиваются в карточке клиента (узел «${esc(a.hostname.replace(/ \(.*\)$/, ''))}», галочка «Оборудование и RAID»). Чтобы убрать сервер из списка, снимите эту галочку.</div></div>
         <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details${sensBad.length ? '' : ' open'}><summary class="small muted">в норме: ${sensOk.length}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
-        ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>vCPU</th><th>Занято CPU</th><th>RAM</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент NetMonitor">агент</span>` : `<b>${esc(v.name)}</b>`}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small">${v.vcpu || '—'}</td><td class="small">${v.cpuMhz ? ghz(v.cpuMhz) : '—'}</td><td class="small">${v.memMB ? (v.memMB / 1024).toFixed(1) + ' ГБ' : '—'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table>${x.cpuCores ? `<div class="small muted" style="margin-top:6px">vCPU и «Занято CPU» — назначенные процессоры и потребление по данным ESXi (агенты 1.0.178+). Сумма vCPU работающих ВМ выше ×2 физических потоков — «большая переподписка».</div>` : ''}</div>` : ''}
+        ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>vCPU</th><th>Занято CPU</th><th>RAM</th><th>Снимки</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент NetMonitor">агент</span>` : `<b>${esc(v.name)}</b>`}${v.consolidate ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится. Snapshots → Consolidate disks">⚠ консолидация</span>' : ''}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small">${v.vcpu || '—'}</td><td class="small">${v.cpuMhz ? ghz(v.cpuMhz) : '—'}</td><td class="small">${v.memMB ? (v.memMB / 1024).toFixed(1) + ' ГБ' : '—'}</td><td class="small">${ss.length ? `<span class="${od > 7 ? 'badge warn' : ''}" title="${esc(ss.map(s => s.name + ' — ' + new Date(s.created).toLocaleDateString('ru-RU')).join('\n'))}">${ss.length} · старейший ${od} дн.</span>` : '<span class="muted">—</span>'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table>${x.cpuCores ? `<div class="small muted" style="margin-top:6px">vCPU и «Занято CPU» — назначенные процессоры и потребление по данным ESXi (агенты 1.0.178+). Сумма vCPU работающих ВМ выше ×2 физических потоков — «большая переподписка». Снимки поимённо — подсказка при наведении; «⚠ консолидация» — зависшие снимки, выполните Consolidate disks.</div>` : ''}</div>` : ''}
       </div>
       <div>
         <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>

@@ -397,10 +397,18 @@ func analyzeHardwareLocked(r *report.Report, s Settings, raise func(kind, sev, t
 		}
 	}
 	for _, vm := range x.VMs {
-		if !vm.Snapshot.IsZero() && time.Since(vm.Snapshot) > 7*24*time.Hour {
+		// зависшие снимки (1.0.179): ESXi сам просит консолидацию — удаление
+		// снимка не слилось в основной диск (место кончилось, сбой, репликация)
+		if vm.Consolidate {
+			raise("consolidate:"+vm.Name, "warning", "ВМ "+vm.Name+": требуется консолидация снимков",
+				fmt.Sprintf("Удаление снимка ВМ %s не слилось в основной диск (зависшие снимки): диск ВМ работает через цепочку .vmdk и тормозит, при нехватке места ВМ остановится. Веб-клиент ESXi → ВМ → Snapshots → «Consolidate disks»%s. Если консолидация снова падает — выключите ВМ и повторите.",
+					vm.Name, where))
+		}
+		// порог — общая настройка снимков (hvSnapDays, 1.0.179): была зашита 7 дней
+		if sd := hvSnapDays(s); sd < 1000 && !vm.Snapshot.IsZero() && time.Since(vm.Snapshot) > time.Duration(sd)*24*time.Hour {
 			days := int(time.Since(vm.Snapshot).Hours() / 24)
 			raise("snapshot:"+vm.Name, "warning", "старый снимок ВМ "+vm.Name,
-				fmt.Sprintf("Снимку (snapshot) виртуальной машины %s уже %s (создан %s). Снимки растут и заполняют хранилище, замедляют диск ВМ — удалите или объедините их (Consolidate).",
+				fmt.Sprintf("Снимку (snapshot) виртуальной машины %s уже %s (создан %s). Снимки растут и заполняют хранилище, замедляют диск ВМ — удалите или объедините их (Consolidate); порог — Настройки → «Hyper-V и ESXi: снимки старше N дней».",
 					vm.Name, pluralDays(days), vm.Snapshot.Local().Format("02.01.2006")))
 		}
 	}

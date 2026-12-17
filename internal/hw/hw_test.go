@@ -77,7 +77,8 @@ const esxiProps = `<?xml version="1.0" encoding="UTF-8"?>
  <propSet><name>runtime.host</name><val type="HostSystem">ha-host</val></propSet>
  <propSet><name>config.hardware</name><val xsi:type="VirtualHardware"><numCPU>4</numCPU><memoryMB>8192</memoryMB></val></propSet>
  <propSet><name>summary.quickStats</name><val xsi:type="VirtualMachineQuickStats"><overallCpuUsage>2400</overallCpuUsage></val></propSet>
- <propSet><name>snapshot</name><val xsi:type="VirtualMachineSnapshotInfo"><rootSnapshotList><createTime>2026-10-01T10:00:00Z</createTime><childSnapshotList><createTime>2026-11-01T10:00:00Z</createTime></childSnapshotList></rootSnapshotList></val></propSet></returnval>
+ <propSet><name>runtime.consolidationNeeded</name><val xsi:type="xsd:boolean">true</val></propSet>
+ <propSet><name>snapshot</name><val xsi:type="VirtualMachineSnapshotInfo"><rootSnapshotList><name>before-update</name><createTime>2026-10-01T10:00:00Z</createTime><childSnapshotList><name>post-update</name><createTime>2026-11-01T10:00:00Z</createTime></childSnapshotList></rootSnapshotList></val></propSet></returnval>
 <returnval><obj type="VirtualMachine">2</obj>
  <propSet><name>name</name><val>template-2019</val></propSet><propSet><name>config.template</name><val>true</val></propSet></returnval>
 </RetrievePropertiesResponse></soapenv:Body></soapenv:Envelope>`
@@ -170,6 +171,13 @@ func TestESXi(t *testing.T) {
 	vm1 := byName(t, hw.VMs, func(v report.HWVM) string { return v.Name }, "SRV-DC01")
 	if vm1.VCPU != 4 || vm1.CPUUsageMHz != 2400 || vm1.MemMB != 8192 {
 		t.Fatalf("vm cpu: %+v", vm1)
+	}
+	// снимки поимённо и «требуется консолидация» (1.0.179)
+	if !vm1.Consolidate {
+		t.Fatalf("consolidate: %+v", vm1)
+	}
+	if len(vm1.Snaps) != 2 || vm1.Snaps[0].Name != "before-update" || vm1.Snaps[1].Name != "post-update" {
+		t.Fatalf("snaps: %+v", vm1.Snaps)
 	}
 	if len(hw.Controllers) != 1 || hw.Controllers[0].Battery != "Battery on Controller 0" || hw.Controllers[0].BatteryStatus != "warning" {
 		t.Fatalf("controller with its battery: %+v", hw.Controllers)
