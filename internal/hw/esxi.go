@@ -264,6 +264,7 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		template                bool
 		snap                    time.Time
 		vcpu, memMB, cpuMhz     int
+		balloon, swap           int
 		cons                    bool
 		snaps                   []report.HWSnap
 	}
@@ -324,6 +325,8 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 			}
 			if qs := vals["summary.quickStats"]; qs != nil {
 				v.cpuMhz = esxiInt(qs.path("overallCpuUsage"))
+				v.balloon = esxiInt(qs.path("balloonedMemory"))
+				v.swap = esxiInt(qs.path("swappedMemory"))
 			}
 			v.cons = txt("runtime.consolidationNeeded") == "true"
 			// снимки поимённо (1.0.179): дерево rootSnapshotList →
@@ -414,7 +417,7 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 			continue
 		}
 		x := report.HWVM{Name: v.name, UUID: v.uuid, Power: v.power, Snapshot: v.snap, VCPU: v.vcpu, CPUUsageMHz: v.cpuMhz, MemMB: v.memMB,
-			Consolidate: v.cons, Snaps: v.snaps}
+			Consolidate: v.cons, Snaps: v.snaps, BalloonMB: v.balloon, SwapMB: v.swap}
 		if h := hosts[v.host]; h != nil && multi {
 			x.Host = h.name
 		}

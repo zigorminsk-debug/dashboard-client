@@ -130,6 +130,12 @@ type HWVM struct {
 	// (до 10, от корневых к вложенным).
 	Consolidate bool     `json:"consolidate,omitempty"`
 	Snaps       []HWSnap `json:"snaps,omitempty"`
+	// Давление памяти хоста на ВМ (1.0.183): balloon и swap — МБ, которые
+	// ESXi отобрал у ВМ (ballooning) или выгрузил в файл подкачки хоста:
+	// внутри Windows память «в норме», а хост уже душит ВМ — главный
+	// признак «Windows тормозит, ресурсы вроде назначены».
+	BalloonMB int `json:"balloonMB,omitempty"`
+	SwapMB    int `json:"swapMB,omitempty"`
 }
 
 // HWSnap is a snapshot of an ESXi VM by name (1.0.179).
