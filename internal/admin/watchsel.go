@@ -144,6 +144,8 @@ type SvcChoice struct {
 	Name    string `json:"name"`
 	Display string `json:"display,omitempty"`
 	State   string `json:"state,omitempty"`
+	// Desc: описание службы (Win32_Service) — подсказка при наведении (1.0.174)
+	Desc    string `json:"desc,omitempty"`
 	Crashes int    `json:"crashes,omitempty"` // «неожиданно завершилась» in the last 24 h
 	App     bool   `json:"app,omitempty"`     // a business service (1C, SQL ...)
 	Global  bool   `json:"global,omitempty"`  // ignored for everybody (settings)
@@ -153,7 +155,8 @@ type SvcChoice struct {
 
 // svcChoicesLocked lists the server's services: auto-start ones (agent
 // 1.0.18+), stopped, business services, services from crash events and the
-// unchecked ones — the most noisy first.
+// unchecked ones — in a fixed alphabetical order (the noisy-first order of
+// earlier versions reshuffled the list on every state change).
 func (a *App) svcChoicesLocked(rec *AgentRec, s Settings) []SvcChoice {
 	var out []*SvcChoice
 	byKey := map[string]*SvcChoice{}
@@ -189,10 +192,14 @@ func (a *App) svcChoicesLocked(rec *AgentRec, s Settings) []SvcChoice {
 		r = &report.Report{}
 	}
 	for _, sv := range r.AutoSvcs {
-		add(sv.Name, sv.Display, sv.State)
+		if c := add(sv.Name, sv.Display, sv.State); c != nil && c.Desc == "" {
+			c.Desc = sv.Desc
+		}
 	}
 	for _, sv := range r.StoppedSvcs {
-		add(sv.Name, sv.Display, sv.State)
+		if c := add(sv.Name, sv.Display, sv.State); c != nil && c.Desc == "" {
+			c.Desc = sv.Desc
+		}
 	}
 	for _, ap := range r.Apps {
 		if ap.Kind == "1c-rphost" || ap.State == "NotFound" {
@@ -233,19 +240,12 @@ func (a *App) svcChoicesLocked(rec *AgentRec, s Settings) []SvcChoice {
 		c.Off = off[strings.ToLower(c.Name)]
 		res = append(res, *c)
 	}
-	stopped := func(c SvcChoice) bool { return c.State != "" && !strings.EqualFold(c.State, "Running") }
+	// Порядок фиксированный — по алфавиту (просьба 1.0.174: раньше сортировка
+	// «сначала падавшие и остановленные» перетасовывала строки при каждом
+	// изменении состояния — список невозможно было анализировать). Падения и
+	// остановки видны по значкам, а не по позиции.
 	sort.SliceStable(res, func(i, j int) bool {
-		x, y := res[i], res[j]
-		if x.Crashes != y.Crashes {
-			return x.Crashes > y.Crashes
-		}
-		if stopped(x) != stopped(y) {
-			return stopped(x)
-		}
-		if x.App != y.App {
-			return x.App
-		}
-		return strings.ToLower(firstNonEmpty(x.Display, x.Name)) < strings.ToLower(firstNonEmpty(y.Display, y.Name))
+		return strings.ToLower(firstNonEmpty(res[i].Display, res[i].Name)) < strings.ToLower(firstNonEmpty(res[j].Display, res[j].Name))
 	})
 	return res
 }

@@ -75,9 +75,15 @@ func TestWatchSelection(t *testing.T) {
 		t.Fatalf("without a choice everything is watched:\n%s", before)
 	}
 	ch := a.svcChoicesLocked(rec, a.data.Settings)
-	if len(ch) != 3 || ch[0].Name != "rt_client" || ch[0].Crashes != 2 {
+	// фиксированный алфавитный порядок (просьба 1.0.174): падавшая служба
+	// не подпрыгивает наверх; слияние событий падения — по display-имени
+	if len(ch) != 3 || ch[0].Name != "rt_client" || ch[1].Name != "Spooler" || ch[2].Name != "W32Time" {
 		a.mu.Unlock()
-		t.Fatalf("the crashing service first, crash events merged by display name: %+v", ch)
+		t.Fatalf("alphabetical order: %+v", ch)
+	}
+	if ch[0].Crashes != 2 {
+		a.mu.Unlock()
+		t.Fatalf("crash events merged by display name: %+v", ch[0])
 	}
 	if s := a.summarizeAgent(rec, a.data.Settings); !s.ChecksTodo {
 		a.mu.Unlock()
@@ -139,5 +145,39 @@ func TestClientWatchDefaults(t *testing.T) {
 	a.applyChecksLocked(rec, nil, nil)
 	if off := a.checksOffLocked(rec); len(off) != 0 {
 		t.Fatalf("own choice: %v", off)
+	}
+}
+
+// Фиксированный порядок списка «Что мониторить» (просьба 1.0.174): строки
+// идут по алфавиту — раньше падавшая/остановленная служба перепрыгивала
+// наверх, и список менял порядок при каждом изменении состояния. Состояние
+// видно по значкам, описание службы (Win32_Service) доходит до подсказки.
+func TestSvcChoicesAlphabetical(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	rep := &report.Report{Hostname: "SRV1", AgentVersion: "1.0.18",
+		AutoSvcs: []report.Service{
+			{Name: "Zulu", Display: "Zulu Service", State: "Running", Desc: "Служба Zulu, делает Z"},
+			{Name: "Beta", Display: "Beta Agent", State: "Stopped"},
+		},
+		Events: []report.Event{
+			{Time: now.Add(-time.Minute), Log: "System", Source: "Service Control Manager", ID: 7034, Level: 2,
+				Message: `Служба "Zulu Service" неожиданно завершилась. Это произошло 5 раз.`},
+		},
+	}
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV1", FirstSeen: now, Report: rep}
+	a.mu.Lock()
+	a.agents["ag1"] = rec
+	ch := a.svcChoicesLocked(rec, a.data.Settings)
+	a.mu.Unlock()
+	// раньше падавшая Zulu была бы первой; теперь — строго по алфавиту
+	if len(ch) != 2 || ch[0].Name != "Beta" || ch[1].Name != "Zulu" {
+		t.Fatalf("alphabetical: %+v", ch)
+	}
+	if ch[1].Crashes == 0 {
+		t.Fatalf("crashes still counted: %+v", ch[1])
+	}
+	if ch[1].Desc != "Служба Zulu, делает Z" {
+		t.Fatalf("desc not passed through: %+v", ch[1])
 	}
 }

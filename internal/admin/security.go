@@ -902,7 +902,16 @@ func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
 		id, allowed := report.ScriptAllowHit(s.ScriptAllow, sc.Path, sc.Hash)
 		v.Scripts = append(v.Scripts, ScriptView{ScriptSeen: *sc, Allowed: allowed, AllowID: id})
 	}
-	sort.Slice(v.Scripts, func(i, j int) bool { return v.Scripts[i].Last.After(v.Scripts[j].Last) })
+	// Порядок фиксированный (просьба 1.0.174): раньше сортировка по
+	// последнему запуску перетасовывала строки при каждом запуске скрипта —
+	// список невозможно было анализировать. Новые (без исключения) сверху,
+	// внутри каждой группы — по алфавиту.
+	sort.SliceStable(v.Scripts, func(i, j int) bool {
+		if v.Scripts[i].Allowed != v.Scripts[j].Allowed {
+			return !v.Scripts[i].Allowed
+		}
+		return strings.ToLower(v.Scripts[i].Path) < strings.ToLower(v.Scripts[j].Path)
+	})
 	if len(v.Scripts) > 30 {
 		v.Scripts = v.Scripts[:30]
 	}

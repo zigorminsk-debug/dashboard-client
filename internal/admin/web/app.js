@@ -5590,7 +5590,11 @@ function watchModal(a, d, done) {
       sv.global ? '<span class="badge" title="Список «Игнорируемые службы» в Настройках — действует для всех клиентов">игнорируется везде</span>' : '',
       sv.client ? '<span class="badge" title="Карточка клиента → «Не следить за службами»">игнорируется у клиента</span>' : '',
     ].join(' ');
-    return `<label class="chk wm-svc" data-q="${esc((sv.display + ' ' + sv.name).toLowerCase())}"><input type="checkbox" data-svc="${esc(sv.name)}" ${!sv.off && !fixed ? 'checked' : ''} ${fixed ? 'disabled' : ''}>
+    // Описание службы (Win32_Service, агент 1.0.174+) — подсказка при
+    // наведении: для чего служба нужна. Старые агенты не присылают —
+    // атрибута title нет.
+    const hint = sv.desc ? ` title="${esc(sv.desc)}"` : '';
+    return `<label class="chk wm-svc"${hint} data-q="${esc((sv.display + ' ' + sv.name).toLowerCase())}"><input type="checkbox" data-svc="${esc(sv.name)}" ${!sv.off && !fixed ? 'checked' : ''} ${fixed ? 'disabled' : ''}>
       <span><b>${esc(sv.display || sv.name)}</b> ${sv.display && sv.display !== sv.name ? `<span class="mono small muted">${esc(sv.name)}</span>` : ''} ${badges}</span></label>`;
   };
   modal(`<h2>Что мониторить на «${esc(a.hostname)}»</h2>
@@ -5605,7 +5609,7 @@ function watchModal(a, d, done) {
     <div class="wm-cats">${cats.map(c => `<label class="chk"><input type="checkbox" data-cat="${c.id}" ${off.has(c.id) ? '' : 'checked'}><span><b>${esc(c.title)}</b><div class="small muted">${esc(c.hint)}</div></span></label>`).join('')}</div>
     <h3 style="display:flex;gap:8px;align-items:center;flex-wrap:wrap">Службы <span class="muted small">(${svcs.length})</span><span class="grow"></span>
       <input id="wm-q" placeholder="Поиск службы…" style="max-width:220px"><button class="btn sm" id="wm-all">Отметить все</button><button class="btn sm" id="wm-none">Снять все</button></h3>
-    <p class="small muted" style="margin-top:0">Отмеченные службы контролируются: тревога, если служба с автозапуском остановлена или неожиданно завершилась. Наверху — службы, которые падали за последние сутки, и остановленные.${(a.report || {}).autoServices ? '' : ' Полный список служб с автозапуском присылает агент 1.0.18 и новее — сейчас видны только остановленные, важные и падавшие службы.'}</p>
+    <p class="small muted" style="margin-top:0">Отмеченные службы контролируются: тревога, если служба с автозапуском остановлена или неожиданно завершилась. Список в алфавитном порядке — позиции не меняются; падавшие и остановленные помечены значками, при наведении — описание службы. ${(a.report || {}).autoServices ? '' : 'Полный список служб с автозапуском присылает агент 1.0.18 и новее — сейчас видны только остановленные, важные и падавшие службы.'}</p>
     <div class="wm-list" id="wm-list">${svcs.map(svcRow).join('') || '<div class="muted">Список служб появится после полного отчёта агента.</div>'}</div>
     ${others ? `<label class="chk" style="margin-top:10px"><input type="checkbox" id="wm-same"> Применить и к другим серверам клиента «${esc(cl.name)}» (${others}): те же группы проверок; снятые службы добавятся к их списку</label>` : ''}
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn" id="wm-cancel">Отмена</button><button class="btn primary solid" id="wm-save">Сохранить</button></div>`);

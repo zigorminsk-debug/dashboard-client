@@ -62,6 +62,10 @@ type Service struct {
 	Name    string `json:"name"`
 	Display string `json:"display"`
 	State   string `json:"state"`
+	// Desc (1.0.174): описание службы из Win32_Service — «для чего нужна»,
+	// подсказка при наведении в меню «Что мониторить». Старые агенты не
+	// присылают — подсказка просто не показывается.
+	Desc string `json:"desc,omitempty"`
 }
 
 // Process is a top resource consumer.

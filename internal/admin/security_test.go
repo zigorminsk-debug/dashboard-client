@@ -354,3 +354,44 @@ func TestSecAvCorrelation(t *testing.T) {
 		t.Fatalf("c1 не видит второй клиент: %q", m)
 	}
 }
+
+// Порядок списка «Скрипты» фиксированный (просьба 1.0.174): раньше
+// сортировка по последнему запуску перетасовывала строки при каждом запуске
+// скрипта — список невозможно было анализировать. Новые без исключения —
+// сверху по алфавиту, разрешённые — ниже по алфавиту.
+func TestSecViewScriptsOrder(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	mk := func(path string, last time.Time) *ScriptSeen {
+		return &ScriptSeen{Path: path, Last: last, Count: 1}
+	}
+	a.mu.Lock()
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV1", FirstSeen: now, Sec: &SecState{
+		Last: &report.SecReport{At: now},
+		Scripts: map[string]*ScriptSeen{
+			"z": mk(`C:\z\run.cmd`, now.Add(-time.Hour)),   // новый, недавний
+			"a": mk(`C:\a\run.cmd`, now.Add(-30*time.Minute)), // новый, самый свежий
+			"m": mk(`C:\m\run.cmd`, now.Add(-2*time.Hour)),  // разрешён
+		},
+	}}
+	a.agents["ag1"] = rec
+	a.data.Settings.ScriptAllow = []report.ScriptAllow{{ID: "1", Path: `C:\m\run.cmd`}}
+	v := a.secViewLocked(rec, a.data.Settings, now)
+	a.mu.Unlock()
+	var paths []string
+	for _, s := range v.Scripts {
+		paths = append(paths, s.Path)
+	}
+	want := []string{`C:\a\run.cmd`, `C:\z\run.cmd`, `C:\m\run.cmd`}
+	if len(paths) != len(want) {
+		t.Fatalf("scripts: %v", paths)
+	}
+	for i := range want {
+		if paths[i] != want[i] {
+			t.Fatalf("order: got %v, want %v", paths, want)
+		}
+	}
+	if !v.Scripts[2].Allowed || v.Scripts[0].Allowed {
+		t.Fatalf("allowed flags: %+v", v.Scripts)
+	}
+}
