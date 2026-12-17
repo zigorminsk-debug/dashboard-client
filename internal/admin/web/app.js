@@ -1568,7 +1568,7 @@ views.client = {
     ].filter(Boolean);
     const missing = [!hasContacts && 'контакты', !info && 'сведения'].filter(Boolean);
     setView(`
-      <div class="toolbar"><a href="#/" class="btn sm">←</a><h1 id="cl-title"></h1><span class="grow"></span>
+      <div class="toolbar"><a href="#/" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><a href="#/" class="btn sm" title="Домой: Обзор — карточки всех клиентов">⌂</a><h1 id="cl-title"></h1><span class="grow"></span>
         <button class="btn" id="cl-check">⟳ Проверить</button>
         <button class="btn" id="cl-msg" title="Показать окно с текстом на всех компьютерах клиента, где есть агент">💬 Сообщение</button>
         <button class="btn" id="cl-report" title="Ежемесячный отчёт для клиента (печать / PDF)">📄 Отчёт</button>
@@ -3135,6 +3135,33 @@ function goTo(href) {
   if (m && S.view === 'client' && views.client.id === m[1] && views.client.d) { views.client.focus(m[2]); return; }
   if (location.hash === href) route(); else location.hash = href;
 }
+// Навигация «←» (1.0.184): стек страниц SPA. «←» возвращает на ту страницу,
+// с которой пришли; жёсткая ссылка из href — запасной путь, когда истории
+// ещё нет (первый экран после запуска). «⌂» рядом — «домой»: карточка
+// клиента (с любого сервера) или Обзор (с карточки клиента). Браузерную
+// кнопку «назад» и жесты не трогаем — стек понимает и их.
+const navHist = { stack: [location.hash || '#/'] };
+window.addEventListener('hashchange', () => {
+  const h = location.hash || '#/', st = navHist.stack;
+  if (st.length >= 2 && st[st.length - 2] === h) { st.pop(); return; } // назад (браузер или наша кнопка)
+  if (st[st.length - 1] !== h) { st.push(h); if (st.length > 60) st.shift(); } // вперёд
+});
+function navBack(fallback) {
+  const st = navHist.stack;
+  if (st.length && st[st.length - 1] !== (location.hash || '#/')) st[st.length - 1] = location.hash || '#/'; // replaceState-переходы (окно узла) до стека не доходит
+  if (st.length >= 2) {
+    st.pop(); // текущая страница
+    if (st[st.length - 1] !== location.hash) { location.hash = st[st.length - 1]; return; }
+  }
+  if (location.hash !== (fallback || '#/')) location.hash = fallback || '#/';
+}
+// клики по всем кнопкам «←» (SPA — делегирование, вешается один раз)
+document.addEventListener('click', e => {
+  const b = e.target.closest('[data-back]');
+  if (!b) return;
+  e.preventDefault();
+  navBack(b.getAttribute('href') || '#/');
+});
 function eventsTable(ev) {
   if (!ev.length) return '<div class="muted">Событий нет</div>';
   const rows = ev.map(e => `<tr><td class="small">${fmtTime(e.time, true)}</td><td><span class="sev ${e.severity}">${SEV[e.severity] || e.severity}</span></td>
@@ -3161,7 +3188,7 @@ views.edit = {
     const f = (k, label, ph = '', type = 'text') => `<label class="f"><span>${label}</span><input data-k="${k}" type="${type}" value="${esc(c[k] ?? '')}" placeholder="${esc(ph)}"></label>`;
     const ta = (k, label, ph = '') => `<label class="f"><span>${label}</span><textarea data-k="${k}" placeholder="${esc(ph)}">${esc(c[k] ?? '')}</textarea></label>`;
     setView(`
-      <div class="toolbar"><a href="${id ? '#/client/' + id : '#/'}" class="btn sm">←</a><h1>${id ? 'Редактирование: ' + esc(c.name) : 'Новый клиент'}</h1><span class="grow"></span>
+      <div class="toolbar"><a href="${id ? '#/client/' + id : '#/'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><h1>${id ? 'Редактирование: ' + esc(c.name) : 'Новый клиент'}</h1><span class="grow"></span>
         <a class="btn" href="${id ? '#/client/' + id : '#/'}">Отмена</a><button class="btn primary" id="save">💾 Сохранить</button></div>
       <div class="card section"><h2>Клиент</h2>
         <div class="grid3">${f('name', 'Название *', 'ООО «Ромашка», офис на Ленина')}${f('legalName', 'Юридическое лицо')}
@@ -3457,7 +3484,7 @@ views.agent = {
     const ck = !a.source && cl ? await clientKey(cl.id) : '';
     if (g !== S.gen) return;
     setView(`
-      <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${agDot(sm)} ${esc(a.hostname)}</h1>${agOffBadge(sm)}
+      <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><a href="${cl ? '#/client/' + cl.id : '#/'}" class="btn sm" title="${cl ? 'Домой: карточка клиента «' + esc(cl.name) + '»' : 'Домой: Обзор'}">⌂</a><h1>${agDot(sm)} ${esc(a.hostname)}</h1>${agOffBadge(sm)}
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
         ${a.source === 'zabbix' ? `<span class="badge info" title="Данные получены от Zabbix-агента сервера${a.via ? ' (опрашивает агент ' + esc(a.via) + ')' : ''}">Zabbix</span>` : ''}
         <span class="grow"></span><span class="muted small">Отчёт: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
@@ -4666,7 +4693,7 @@ function hwAgentPage(d, cl, sm) {
     return ''; })();
   const aiCard = x.source !== 'esxi' || (!x.cpuCores && !vms.length) ? '' : `<div class="row" style="margin-top:10px"><button class="btn sm" id="ai-esxi" title="Отправить полную картину хоста (процессоры, vCPU, хранилища, снимки, сверка с гостями) в Google ИИ: оценка распределения, узкие места, рекомендации по реконфигурации">${aiAns ? '🧠 Отчёт ИИ готов' : '🧠 Анализ ESXi (ИИ)'}</button>${aiStText ? `<span style="margin-left:8px">${aiStText}</span>` : ''}</div>`;
   return `
-    <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm">←</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
+    <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><a href="${cl ? '#/client/' + cl.id : '#/'}" class="btn sm" title="${cl ? 'Домой: карточка клиента «' + esc(cl.name) + '»' : 'Домой: Обзор'}">⌂</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
       ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : ''}
       <span class="badge info" title="${esc(HW_KINDS[x.source] || '')}">Оборудование · ${esc(HW_SHORT[x.source] || x.source || '')}</span>
       <span class="grow"></span><span class="muted small">Данные: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
@@ -6316,7 +6343,13 @@ function backupRulesEditor(list) {
 function route() {
   // unsaved changes of the settings or of a client (1.0.43): ask before leaving
   if (S.dirty && location.hash !== S.curHash) {
-    if (!confirm('Есть несохранённые изменения. Уйти без сохранения?')) { history.replaceState(null, '', S.curHash || '#/'); return; }
+    if (!confirm('Есть несохранённые изменения. Уйти без сохранения?')) {
+      history.replaceState(null, '', S.curHash || '#/');
+      // отменённый переход убираем из стека (или возвращаем, если это был «назад»)
+      const st = navHist.stack, cur = S.curHash || '#/';
+      if (st.length >= 2 && st[st.length - 1] !== cur && st[st.length - 2] === cur) st.pop(); else if (st[st.length - 1] !== cur) st.push(cur);
+      return;
+    }
     setDirty(false);
   }
   S.curHash = location.hash;
