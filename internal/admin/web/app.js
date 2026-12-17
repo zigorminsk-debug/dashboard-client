@@ -5011,7 +5011,7 @@ function osLifeKv(o) {
 }
 // ---------------------------------------------------------------- agent extras
 const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', 'spooler-clean': 'Очистка очереди печати', 'rustdesk-install': 'Установить RustDesk', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
-  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-off': 'Выключение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-off': 'Выключение защиты', 'amsi-on': 'Включение AMSI', 'amsi-off': 'Выключение AMSI', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'rustdesk-uninstall': 'Удаление RustDesk', 'threat-heal': 'Лечение угрозы', 'ps-as': 'PowerShell от имени администратора' };
+  'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', 'sw-uninstall': 'Удаление программы', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-off': 'Выключение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-off': 'Выключение защиты', 'amsi-on': 'Включение AMSI', 'amsi-off': 'Выключение AMSI', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'rustdesk-uninstall': 'Удаление RustDesk', 'threat-heal': 'Лечение угрозы', 'ps-as': 'PowerShell от имени администратора' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;
 // msgModal: the on-screen message for the users of one agent (💬 on the agent
@@ -5428,6 +5428,8 @@ async function agentCommand(agent, action, arg) {
     if (!ok) return;
   } else if (action === 'update-agent') {
     if (!(await confirmBox(`Обновить агент на сервере ${host}? Агент скачает новую версию с GitHub (нужен доступ сервера к github.com), заменит себя и перезапустит службу — перерыв в мониторинге около минуты.`, 'Обновить'))) return;
+  } else if (action === 'sw-uninstall') {
+    if (!(await confirmBox(`Удалить программу «${arg}» с компьютера ${host}? Агент найдёт её в реестре Windows и запустит удаление (для MSI — тихую деинсталляцию). После запуска отменить нельзя — при необходимости переустанавливайте.`, 'Удалить'))) return;
   } else if (action !== 'refresh' && !(await confirmBox(`${title} на сервере ${host}?`, 'Выполнить'))) return;
   const r = await act(() => api('POST', `agents/${agent.id}/command`, { action, arg }));
   toast(`Команда поставлена в очередь — агент выполнит её при следующем отчёте (до ${r.waitSec} с)`, 'ok');

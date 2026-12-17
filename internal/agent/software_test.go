@@ -2,6 +2,7 @@ package agent
 
 import (
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -88,5 +89,24 @@ func TestSWMonitorAttachAck(t *testing.T) {
 	m2 := newSWMonitorAt(dir, func() time.Time { return now })
 	if m2.inv == nil || m2.inv.Count != 3 {
 		t.Fatal("software.json not loaded")
+	}
+}
+
+// sw-uninstall (1.0.175): имя проверяется до вызова ОС, в скрипт оно
+// попадает только в одиночной строке PowerShell — кавычки удвоены, из строки
+// программа не выходит. Случайное корректное имя в тесте не подаётся:
+// на Windows CI это реально запустило бы удаление.
+func TestSwUninstall(t *testing.T) {
+	for _, bad := range []string{"", "   ", strings.Repeat("x", 201), "a\r\nb", "x\x00y"} {
+		if _, err := swUninstall(bad); err == nil {
+			t.Fatalf("%q: ошибки нет", bad)
+		}
+	}
+	s := swUninstallScript(`x'; pause; '`)
+	if !strings.Contains(s, `$name = 'x''; pause; ''`) {
+		t.Fatalf("имя не экранировано: %s", s)
+	}
+	if !strings.Contains(s, "msiexec /x") || !strings.Contains(s, "QuietUninstallString") {
+		t.Fatal("в скрипте нет путей удаления")
 	}
 }

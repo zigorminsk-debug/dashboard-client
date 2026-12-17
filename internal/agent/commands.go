@@ -335,6 +335,8 @@ func execute(c report.Command, col *Collector) (string, error) {
 			return "", fmt.Errorf("опись программ недоступна")
 		}
 		return swMon.requestScan(), nil
+	case "sw-uninstall": // деинсталляция установленной программы (1.0.175)
+		return swUninstall(c.Arg)
 	case "wpi-list": // ГЛАВНЫЙ: скан папки с установщиками (WPI, 1.0.172)
 		return wpiListCmd(c.Arg)
 	case "sw-install": // ПК: скачать у главного агента и установить (1.0.172)

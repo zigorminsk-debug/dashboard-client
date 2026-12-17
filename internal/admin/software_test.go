@@ -158,3 +158,60 @@ func TestSWLists(t *testing.T) {
 		t.Fatal("swRunning")
 	}
 }
+
+// sw-uninstall (1.0.175): команда ставится только новым агентам и только на
+// имя машинальной программы из описи этого компьютера.
+func TestSWUninstallQueue(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+	a.mu.Unlock()
+	if _, err := a.handleReport("k1", "10.0.0.5", swReport(swInv(swItems, nil, nil))); err != nil {
+		t.Fatal(err)
+	}
+	id := firstAgentID(a)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	rec := a.agents[id]
+	rec.Report.AgentVersion = "1.0.174"
+	if _, err := a.queueCommandLocked(id, "sw-uninstall", "AnyDesk"); err == nil || !strings.Contains(err.Error(), "1.0.175") {
+		t.Fatalf("старый агент: %v", err)
+	}
+	rec.Report.AgentVersion = "1.0.175"
+	if cl, err := a.queueCommandLocked(id, "sw-uninstall", "AnyDesk"); err != nil || cl.Action != "sw-uninstall" {
+		t.Fatalf("валидная команда: %v", err)
+	}
+	if _, err := a.queueCommandLocked(id, "sw-uninstall", "TeamViewer 15"); err == nil || !strings.Contains(err.Error(), "пользователя") {
+		t.Fatalf("программа одного пользователя: %v", err)
+	}
+	if _, err := a.queueCommandLocked(id, "sw-uninstall", "Notepad++"); err == nil {
+		t.Fatal("нет ошибки для программы вне описи")
+	}
+	for _, bad := range []string{"", strings.Repeat("x", 201), "Any\rDesk"} {
+		if _, err := a.queueCommandLocked(id, "sw-uninstall", bad); err == nil {
+			t.Fatalf("недопустимый аргумент %q прошёл", bad)
+		}
+	}
+	// автоматика (rules.go) программы не удаляет — только вручную из панели
+	if _, ok := ruleCommands["sw-uninstall"]; ok {
+		t.Fatal("sw-uninstall не должен быть в ruleCommands")
+	}
+}
+
+// Роль «view» на рабочем месте не удаляет программы.
+func TestSWUninstallViewRole(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа"}}
+	a.agents = map[string]*AgentRec{
+		"a1": {ID: "a1", Hostname: "SRV", ClientID: "c1", LastSeen: time.Now(),
+			Report: &report.Report{Hostname: "SRV", CommandsEnabled: true, AgentVersion: "1.0.175",
+				Software: swInv(swItems, nil, nil)}},
+	}
+	w := httptest.NewRecorder()
+	r := httptest.NewRequest("POST", "/api/agents/a1/command", strings.NewReader(`{"action":"sw-uninstall","arg":"AnyDesk"}`))
+	r.Header.Set("X-NM-Role", "view")
+	a.apiAgentCommand(w, r, "a1")
+	if w.Code != 403 {
+		t.Fatalf("view role: %d %s", w.Code, w.Body.String())
+	}
+}

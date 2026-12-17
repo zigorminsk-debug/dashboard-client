@@ -2,7 +2,10 @@
 
 package agent
 
-import "time"
+import (
+	"strings"
+	"time"
+)
 
 // psSWScan: compatible with PowerShell 2.0. Programs and Features of the
 // machine (64- and 32-bit) and of the loaded user profiles (logged-on users);
@@ -50,4 +53,14 @@ O 'END' @{ok=1}
 func swScanOS() (string, error) {
 	out, err := runPowerShell(psSWScan, 10*time.Minute)
 	return string(out), err
+}
+
+// swUninstallOS: the command «sw-uninstall» (1.0.175) — the uninstall entry of
+// the exact DisplayName in the machine hives (64- and 32-bit), the quiet
+// uninstaller when Windows offers one (QuietUninstallString, msiexec /x /qn),
+// then a re-check that the entry is gone. Up to 10 minutes: installers of
+// big products are slow.
+func swUninstallOS(name string) (string, error) {
+	out, err := runPowerShell(swUninstallScript(name), 10*time.Minute)
+	return strings.TrimSpace(string(out)), err
 }
