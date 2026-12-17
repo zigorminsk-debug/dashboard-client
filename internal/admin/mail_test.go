@@ -243,13 +243,14 @@ func TestLogonsReportAndSearch(t *testing.T) {
 			Report: &report.Report{Hostname: "SRV", OS: "Microsoft Windows Server 2022 Standard"}},
 	}
 	// the report brings the same events again — no duplicates in the record
+	// (3 entries: buh, adm and the reboot; the report's buh merges into buh)
 	a.mu.Lock()
 	r := &report.Report{Hostname: "SRV", Logons: []report.LogonEvent{mk(30, "ALFA\\buh")}}
 	rec := a.agents["a1"]
 	a.mergeLogonsLocked(rec, r, now)
 	n := len(rec.Logons)
 	a.mu.Unlock()
-	if n != 2 {
+	if n != 3 {
 		t.Errorf("after the report: %d logons", n)
 	}
 	// the report's own copy is cleared: the history is kept once
