@@ -3478,6 +3478,7 @@ views.agent = {
       bindDiskRules(a, () => this.refresh());
       if ($('#hw-resetpin')) $('#hw-resetpin').onclick = async () => { if (await confirmBox('Забыть сертификат устройства? При следующем опросе будет запомнен тот, что предъявит устройство. Делайте это, только если сертификат обновляли или устройство меняли.')) act(() => api('POST', 'agents/' + a.id + '/hw-resetpin'), 'Сертификат сброшен').then(() => this.refresh()); };
       if ($('#ai-esxi')) $('#ai-esxi').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['esxi:' + a.id]; if (ans) aiEsxiModal(a, ans); else aiVMAsk(a.id, 'esxi', false); };
+      if ($('#ai-vmj')) $('#ai-vmj').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['vmj:' + a.id]; if (ans) aiVMModal(a, 'vmj', ans); else aiVMJournalAsk(a.id, false); };
       return;
     }
     const ex = agentExtras(a, r, d.backupVerdicts);
@@ -3539,6 +3540,7 @@ views.agent = {
     if ($('#ag-ask')) $('#ag-ask').onclick = () => helpAskModal(a.id, a.hostname); // 1.0.73: доступ по запросу
     bindHV(a, () => this.refresh());
     if ($('#ai-hv')) $('#ai-hv').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['hv:' + a.id]; if (ans) aiVMModal(a, 'hv', ans); else aiVMAsk(a.id, 'hv', false); };
+    if ($('#ai-vmj')) $('#ai-vmj').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['vmj:' + a.id]; if (ans) aiVMModal(a, 'vmj', ans); else aiVMJournalAsk(a.id, false); };
     const wm = () => watchModal(a, d, () => this.refresh());
     if ($('#ag-watch')) $('#ag-watch').onclick = wm;
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
@@ -4567,6 +4569,7 @@ function vmJournalCard(id, kind) {
     });
   }
   return `<div class="card"><h2>📈 Журнал нагрузки ВМ</h2><div id="vm-journal" data-kind="${kind}">${vmJournalBody(id, kind)}</div>
+    <div class="row" style="margin-top:8px"><button class="btn sm" id="ai-vmj" title="Отправить журнал за выбранный период (чипсы выше: 24 ч / неделя / месяц / год; средние и пики по ВМ, balloon/swap, сверка с гостями) в Google ИИ: узкие места и рекомендации по оптимальной настройке">${S.st?.ai?.answers && S.st.ai.answers['vmj:' + id] ? '🧠 Отчёт ИИ готов' : '🧠 Анализ журнала (ИИ)'}</button><span style="margin-left:8px">${aiVMState('vmj:' + id)}</span></div>
     <h3 style="margin-top:14px">⚖ Сверка с гостями (Windows внутри ВМ)</h3>
     <div class="small muted" style="margin-bottom:6px">Бывает: на хосте процессор, память и диски ВМ в норме, а Windows внутри тормозит. Здесь показания хоста сравниваются с показаниями агента внутри ВМ; balloon/swap — ESXi отбирает память у ВМ; «агент молчит» — гостевая ОС могла зависнуть.</div><div id="vm-pairs">${vmPairsBody()}</div></div>`;
 }
@@ -4651,13 +4654,20 @@ function aiVMAsk(id, kind, force) {
     .catch(e => toast(e.message, 'err'));
 }
 function aiVMModal(a, kind, ans) {
-  const title = kind === 'hv' ? '🧠 Анализ Hyper-V' : '🧠 Анализ ESXi';
+  const title = kind === 'hv' ? '🧠 Анализ Hyper-V' : kind === 'vmj' ? '🧠 Анализ журнала' : '🧠 Анализ ESXi';
   modal(`<h2>${title} — ${esc(a.hostname || a.id)}</h2><div style="margin-top:10px;white-space:pre-wrap">${esc(ans)}</div>
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="ai-vm-re">Пересобрать</button><button class="btn" data-ui="close">Закрыть</button></div>`);
-  $('#ai-vm-re').onclick = () => aiVMAsk(a.id, kind, true);
+  $('#ai-vm-re').onclick = () => { if (kind === 'vmj') aiVMJournalAsk(a.id, true); else aiVMAsk(a.id, kind, true); };
 }
 const aiEsxiAsk = (id, force) => aiVMAsk(id, 'esxi', force);
 function aiEsxiModal(a, ans) { aiVMModal(a, 'esxi', ans); }
+// «🧠 Анализ журнала (ИИ)» — журнал за выбранный период (чипсы карточки)
+// и выбранная ВМ уходит в Google (ref «vmj:<id>», vmjournal.go).
+function aiVMJournalAsk(id, force) {
+  api('POST', 'agents/' + id + '/ai-journal', { days: vmJournal.days, vm: vmJournal.vm || '', force: !!force })
+    .then(() => toast('Журнал за выбранный период отправлен в Google ИИ (режим ИИ) — отчёт появится в этой кнопке'))
+    .catch(e => toast(e.message, 'err'));
+}
 // the page of a hardware record (Source "hardware", hardware.go)
 function hwAgentPage(d, cl, sm) {
   const a = d.agent, r = a.report || {}, x = r.hardware || {}, s = S.st?.settings || {};

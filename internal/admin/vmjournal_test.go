@@ -139,3 +139,93 @@ func TestAIHVPrompt(t *testing.T) {
 		}
 	}
 }
+
+func TestAIJournalPrompt(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.agents = map[string]*AgentRec{
+		"a1": {ID: "a1", Hostname: "esx01", Source: "hardware", LastSeen: now, Report: &report.Report{
+			AgentVersion: "1.0.183",
+			Hardware:     &report.Hardware{Source: "esxi", CPUCores: 16, CPUReserveMhz: 35200,
+				VMs: []report.HWVM{{Name: "db01", Power: "poweredOn"}, {Name: "idle", Power: "poweredOn"}}}},
+		},
+	}
+	// журнал: две точки ЦП (40 и 80 → ср 60, пик 80) + balloon 512
+	a.history.Add("hw:a1:vm:db01:cpu", now.Add(-time.Hour), 40)
+	a.history.Add("hw:a1:vm:db01:cpu", now.Add(-time.Minute), 80)
+	a.history.Add("hw:a1:vm:db01:balloon", now.Add(-time.Minute), 512)
+	a.mu.RLock()
+	p := a.aiJournalPrompt(a.agents["a1"], 7, "", now)
+	a.mu.RUnlock()
+	for _, want := range []string{"СВОДКА", "СВЕРКА С ГОСТЯМИ", "УЗКИЕ МЕСТА", "ПРОГНОЗ",
+		"за 7 дн.", "esx01", "Журнал за период", " - db01: ЦП ср 60% (пик 80%)", "balloon ср 512 МБ (пик 512)"} {
+		if !strings.Contains(p, want) {
+			t.Fatalf("в запросе нет %q:\n%s", want, p)
+		}
+	}
+	if strings.Contains(p, " - idle") {
+		t.Fatalf("ВМ без данных попала в запрос:\n%s", p)
+	}
+	// сутки и одна ВМ
+	a.mu.RLock()
+	p = a.aiJournalPrompt(a.agents["a1"], 1, "db01", now)
+	a.mu.RUnlock()
+	if !strings.Contains(p, "за сутки") || !strings.Contains(p, "db01") {
+		t.Fatalf("сутки/db01:\n%s", p)
+	}
+	// пустой журнал → пустой промпт (endpoint вернёт 400)
+	w := httptest.NewRecorder()
+	a.apiAgentAIJournal(w, httptest.NewRequest("POST", "/api/agents/a2/ai-journal", nil), "a2")
+	if w.Code != 404 {
+		t.Fatalf("нет агента: %d", w.Code)
+	}
+	a.mu.RLock()
+	empty := a.aiJournalPrompt(&AgentRec{ID: "x", Source: "hardware", Report: &report.Report{
+		Hardware: &report.Hardware{Source: "esxi", VMs: []report.HWVM{{Name: "nothing", Power: "poweredOn"}}}}}, 7, "", now)
+	a.mu.RUnlock()
+	if empty != "" {
+		t.Fatalf("пустой журнал дал промпт:\n%s", empty)
+	}
+}
+
+func TestAgentAIJournalAPI(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	a.agents = map[string]*AgentRec{
+		"a1": {ID: "a1", Hostname: "esx01", Source: "hardware", LastSeen: now, Report: &report.Report{
+			Hardware: &report.Hardware{Source: "esxi", CPUReserveMhz: 35200, VMs: []report.HWVM{{Name: "db01", Power: "poweredOn"}}}},
+		},
+	}
+	a.history.Add("hw:a1:vm:db01:cpu", now.Add(-time.Minute), 50)
+	w := httptest.NewRecorder()
+	a.apiAgentAIJournal(w, httptest.NewRequest("POST", "/api/agents/a1/ai-journal", strings.NewReader(`{"days":1,"vm":"db01"}`)), "a1")
+	if w.Code != 200 {
+		t.Fatalf("POST: %d %s", w.Code, w.Body.String())
+	}
+	var out struct {
+		OK  bool   `json:"ok"`
+		Ref string `json:"ref"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &out); err != nil {
+		t.Fatal(err)
+	}
+	if !out.OK || out.Ref != "vmj:a1" {
+		t.Fatalf("ответ: %+v", out)
+	}
+	if len(a.ai) != 1 || a.ai[0].Ref != "vmj:a1" || !strings.Contains(a.ai[0].Text, "за сутки") || !strings.Contains(a.ai[0].Text, "db01") {
+		t.Fatalf("очередь: %+v", a.ai)
+	}
+	// пустой журнал — 400
+	a.history.Delete("hw:a1:vm:")
+	w = httptest.NewRecorder()
+	a.apiAgentAIJournal(w, httptest.NewRequest("POST", "/api/agents/a1/ai-journal", strings.NewReader(`{}`)), "a1")
+	if w.Code != 400 {
+		t.Fatalf("пустой журнал: %d %s", w.Code, w.Body.String())
+	}
+	// не POST — отказ
+	w = httptest.NewRecorder()
+	a.apiAgentAIJournal(w, httptest.NewRequest("GET", "/api/agents/a1/ai-journal", nil), "a1")
+	if w.Code != 405 {
+		t.Fatalf("GET: %d", w.Code)
+	}
+}
