@@ -25,8 +25,17 @@ type Hardware struct {
 	Sensors     []HWSensor     `json:"sensors,omitempty"`
 	Datastores  []HWDatastore  `json:"datastores,omitempty"`
 	VMs         []HWVM         `json:"vms,omitempty"`
-	// Licenses: лицензии и пробный режим ESXi (vSphere LicenseManager,
-	// 1.0.50): пробный режим с датой окончания уходит в «Сроки».
+	// Процессоры и их распределение на ВМ (ESXi, 1.0.178): физический запас
+	// (сокеты/ядра/потоки, такт) и потребление хоста сейчас (summary.quickStats);
+	// по ВМ — назначенные vCPU (config.hardware) и их потребление. Поля
+	// omitempty: источники без этого (Redfish, SSH) шлют отчёт как раньше.
+	CPUModel     string `json:"cpuModel,omitempty"`
+	CPUSockets   int    `json:"cpuSockets,omitempty"`
+	CPUCores     int    `json:"cpuCores,omitempty"`
+	CPUThreads   int    `json:"cpuThreads,omitempty"`
+	CPUMhz       int    `json:"cpuMhz,omitempty"`       // такт одного ядра, МГц
+	CPUReserveMhz int   `json:"cpuReserveMhz,omitempty"` // запас: Σ (ядра × такт)
+	CPUUsageMHz  int    `json:"cpuUsageMhz,omitempty"`  // потребление хоста сейчас, МГц
 	Licenses []HWLicense `json:"licenses,omitempty"`
 	// Notes explain missing data («ESXi does not report the RAID: no CIM
 	// provider of the vendor …»).
@@ -109,6 +118,12 @@ type HWVM struct {
 	Snapshot time.Time `json:"snapshot,omitempty"`
 	// Snapshot: the time of the oldest snapshot (old snapshots grow and fill
 	// the datastore).
+	// Распределение процессоров (ESXi, 1.0.178): сколько vCPU назначено ВМ
+	// (config.hardware.numCPU), сколько она потребляет сейчас
+	// (summary.quickStats.overallCpuUsage, МГц) и назначено ОЗУ (МБ).
+	VCPU        int `json:"vcpu,omitempty"`
+	CPUUsageMHz int `json:"cpuMhz,omitempty"`
+	MemMB       int `json:"memMB,omitempty"`
 }
 
 // HWProbe asks the agent to poll the hardware of a device in the local

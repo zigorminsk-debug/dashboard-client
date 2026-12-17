@@ -163,8 +163,8 @@ func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 		return s + `</propSet>`
 	}
 	spec := `<RetrieveProperties xmlns="urn:vim25">` + pcol.xml("_this") + `<specSet>` +
-		props("HostSystem", "name", "summary.hardware", "summary.config.product.fullName", "summary.overallStatus", "runtime.healthSystemRuntime") +
-		props("VirtualMachine", "name", "config.uuid", "config.template", "runtime.powerState", "runtime.host", "snapshot") +
+		props("HostSystem", "name", "summary.hardware", "summary.config.product.fullName", "summary.overallStatus", "runtime.healthSystemRuntime", "summary.quickStats") +
+		props("VirtualMachine", "name", "config.uuid", "config.template", "runtime.powerState", "runtime.host", "snapshot", "config.hardware", "summary.quickStats") +
 		props("Datastore", "summary.name", "summary.type", "summary.capacity", "summary.freeSpace", "summary.accessible") +
 		`<objectSet>` + view.xml("obj") + `<skip>true</skip><selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet>` +
 		`</specSet></RetrieveProperties>`
@@ -241,6 +241,18 @@ func pinErr(pc *pinClient, t Target) error {
 type esxiHost struct {
 	name, product, overall, vendor, model, serial string
 	health                                        *xnode
+	// Процессоры (1.0.178): физический запас — summary.hardware, потребление
+	// сейчас — summary.quickStats.overallCpuUsage (МГц).
+	cpuModel               string
+	cpuSockets, cpuCores   int
+	cpuThreads, cpuMhz     int
+	cpuUsage               int
+}
+
+// esxiInt: число из строки узла (пусто или не число — 0).
+func esxiInt(s string) int {
+	n, _ := strconv.Atoi(strings.TrimSpace(s))
+	return n
 }
 
 // parseESXiObjects turns RetrieveProperties results into Hardware.
@@ -251,6 +263,7 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		name, uuid, power, host string
 		template                bool
 		snap                    time.Time
+		vcpu, memMB, cpuMhz     int
 	}
 	var vms []vmObj
 	seenDS := map[string]bool{}
@@ -272,6 +285,12 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 				health: vals["runtime.healthSystemRuntime"]}
 			if sh := vals["summary.hardware"]; sh != nil {
 				h.vendor, h.model = sh.path("vendor"), sh.path("model")
+				// процессоры: физический запас (1.0.178)
+				h.cpuModel = sh.path("cpuModel")
+				h.cpuSockets = esxiInt(sh.path("numCpuPkgs"))
+				h.cpuCores = esxiInt(sh.path("numCpuCores"))
+				h.cpuThreads = esxiInt(sh.path("numCpuThreads"))
+				h.cpuMhz = esxiInt(sh.path("cpuMhz"))
 				for _, oi := range sh.kids("otherIdentifyingInfo") {
 					switch oi.path("identifierType", "key") {
 					case "SerialNumberTag", "ServiceTag", "EnclosureSerialNumberTag":
@@ -286,6 +305,14 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		case "VirtualMachine":
 			v := vmObj{name: txt("name"), uuid: strings.ToLower(txt("config.uuid")), power: txt("runtime.powerState"),
 				template: txt("config.template") == "true", host: refOf(vals["runtime.host"]).val}
+			// распределение процессоров и ОЗУ (1.0.178)
+			if ch := vals["config.hardware"]; ch != nil {
+				v.vcpu = esxiInt(ch.path("numCPU"))
+				v.memMB = esxiInt(ch.path("memoryMB"))
+			}
+			if qs := vals["summary.quickStats"]; qs != nil {
+				v.cpuMhz = esxiInt(qs.path("overallCpuUsage"))
+			}
 			if s := vals["snapshot"]; s != nil {
 				for _, ct := range s.findAll("createTime") {
 					if tm, err := time.Parse(time.RFC3339Nano, strings.TrimSpace(ct.Text)); err == nil && (v.snap.IsZero() || tm.Before(v.snap)) {
@@ -334,11 +361,25 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 	if apiType == "VirtualCenter" && len(hostOrder) == 0 {
 		hw.Notes = append(hw.Notes, "vCenter не вернул ни одного хоста — проверьте права учётной записи (роль «Read-only» на уровне vCenter с распространением на дочерние объекты).")
 	}
+	// Процессоры (1.0.178): суммарный запас — Σ (ядра × такт), потребление и
+	// выданные vCPU считаются по ВМ ниже. У vCenter с несколькими хостами
+	// поля — суммы по хостам, такт и модель не показываются (у хостов разные).
+	for _, id := range hostOrder {
+		h := hosts[id]
+		hw.CPUSockets += h.cpuSockets
+		hw.CPUCores += h.cpuCores
+		hw.CPUThreads += h.cpuThreads
+		hw.CPUReserveMhz += h.cpuCores * h.cpuMhz
+		hw.CPUUsageMHz += h.cpuUsage
+		if len(hostOrder) == 1 {
+			hw.CPUModel, hw.CPUMhz = h.cpuModel, h.cpuMhz
+		}
+	}
 	for _, v := range vms {
 		if v.template {
 			continue
 		}
-		x := report.HWVM{Name: v.name, UUID: v.uuid, Power: v.power, Snapshot: v.snap}
+		x := report.HWVM{Name: v.name, UUID: v.uuid, Power: v.power, Snapshot: v.snap, VCPU: v.vcpu, CPUUsageMHz: v.cpuMhz, MemMB: v.memMB}
 		if h := hosts[v.host]; h != nil && multi {
 			x.Host = h.name
 		}

@@ -275,6 +275,24 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 			if r.PollErr != "" {
 				rh.Problems = append(rh.Problems, "последний опрос не удался: "+trimRunes(r.PollErr, 120))
 			}
+			// процессоры ESXi (1.0.178): запас и выдача — в графу «Модель»
+			if x.CPUCores > 0 {
+				cpu := strconv.Itoa(x.CPUCores) + " ядер"
+				if x.CPUThreads > x.CPUCores {
+					cpu += "/" + strconv.Itoa(x.CPUThreads) + " потоков"
+				}
+				if x.CPUReserveMhz > 0 {
+					cpu += fmt.Sprintf(", запас %.1f ГГц", float64(x.CPUReserveMhz)/1000)
+				}
+				var vcpu int
+				for _, v := range x.VMs {
+					vcpu += v.VCPU
+				}
+				if vcpu > 0 {
+					cpu += fmt.Sprintf(", выдано %d vCPU на %d ВМ", vcpu, len(x.VMs))
+				}
+				rh.Model = strings.TrimSpace(strings.TrimSpace(rh.Model) + " · " + cpu)
+			}
 			rc.Hardware = append(rc.Hardware, rh)
 		}
 		rc.Agents = append(rc.Agents, r.Hostname)
