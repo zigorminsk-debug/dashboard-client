@@ -52,7 +52,9 @@ func TestESXiDuplicateHost(t *testing.T) {
 		t.Fatal(err)
 	}
 	hw := &report.Hardware{}
-	parseESXiObjects(hw, doc.kids("returnval"), "VirtualCenter")
+	// как в collectESXi: из ответа берут kid("RetrievePropertiesResponse")
+	// (#root — обёртка parseXML), у него — returnval
+	parseESXiObjects(hw, doc.kid("RetrievePropertiesResponse").kids("returnval"), "VirtualCenter")
 	if len(hw.Notes) != 1 {
 		t.Fatalf("заметок: %d, надо 1 (дубль хоста задваивал): %v", len(hw.Notes), hw.Notes)
 	}
