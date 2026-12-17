@@ -105,11 +105,14 @@ Write-Output ('NLA включён (UserAuthentication=' + $v + '). Открыт�
 	return strings.TrimSpace(string(out)), err
 }
 
-// avOn включает защиту Microsoft Defender в реальном времени; если служба
+// avOnPS включает защиту Microsoft Defender в реальном времени; если служба
 // остановлена — запускает её. Может отказать, когда защитой управляет
 // политика или включена защита от подделки — это видно в выводе (1.0.51).
-func avOn() (string, error) {
-	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+// Проверка после включения (1.0.174): Set-MpPreference может пройти, а
+// реальное время остаться выключенным (политика, Tamper Protection, другой
+// антивирус) — тогда команда завершается с ошибкой, а не зелёным
+// «выполнено»: панель раньше писала ОК, а защита оставалась выключенной.
+var avOnPS = `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
 try { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop } catch {
   Write-Output ('Не удалось изменить настройки Defender: ' + $_.Exception.Message)
   Write-Output 'Возможно, защитой управляет политика или другой антивирус, либо включена защита от подделки (Tamper Protection).'
@@ -117,26 +120,40 @@ try { Set-MpPreference -DisableRealtimeMonitoring $false -ErrorAction Stop } cat
 }
 $s = Get-Service WinDefend -ErrorAction SilentlyContinue
 if ($s -and $s.Status -ne 'Running') { try { Start-Service WinDefend -ErrorAction Stop } catch {} }
+Start-Sleep -Seconds 2
 $st = Get-MpComputerStatus
-Write-Output ('Служба: ' + (Get-Service WinDefend).Status + '; защита в реальном времени: ' + $(if ($st.RealTimeProtectionEnabled) {'включена'} else {'ВЫКЛЮЧЕНА — проверьте политику и защиту от подделки'}))`
-	out, err := runPowerShell(script, 3*time.Minute)
+Write-Output ('Служба: ' + (Get-Service WinDefend).Status + '; защита в реальном времени: ' + $(if ($st.RealTimeProtectionEnabled) {'включена'} else {'ВЫКЛЮЧЕНА — проверьте политику и защиту от подделки'}))
+if (-not $st.RealTimeProtectionEnabled) {
+  Write-Output 'Защита НЕ включилась: реальное время осталось выключенным — политика, защита от подделки или другой антивирус. Включите вручную на сервере.'
+  exit 1
+}`
+
+func avOn() (string, error) {
+	out, err := runPowerShell(avOnPS, 3*time.Minute)
 	return strings.TrimSpace(string(out)), err
 }
 
-// avOff выключает защиту в реальном времени (1.0.163 — кнопка «Защита
+// avOffPS выключает защиту в реальном времени (1.0.163 — кнопка «Защита
 // включена — выключить»). Может отказать: политика, защита от подделки или
 // другой антивирус — причина в выводе. Тревога «отключение защиты» на эту
 // команду из панели сервером подавляется (threats.go, ownCmdThreats).
-func avOff() (string, error) {
-	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+// Проверка после выключения (1.0.174) — как в avOnPS: если реальное время
+// осталось включенным, команда завершается с ошибкой, а не «выполнено».
+var avOffPS = `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
 try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catch {
   Write-Output ('Не удалось изменить настройки Defender: ' + $_.Exception.Message)
   Write-Output 'Возможно, защитой управляет политика, включена защита от подделки (Tamper Protection) или установлен другой антивирус.'
   exit 1
 }
 $st = Get-MpComputerStatus
-Write-Output ('Защита в реальном времени выключена (служба WinDefend: ' + (Get-Service WinDefend).Status + '). Состояние: ' + $(if ($st.RealTimeProtectionEnabled) { 'ещё включена — проверьте политику' } else { 'выключена' }) + '. Включить снова — кнопкой «Защита выключена — включить» в NetMonitor.')`
-	out, err := runPowerShell(script, 3*time.Minute)
+Write-Output ('Защита в реальном времени выключена (служба WinDefend: ' + (Get-Service WinDefend).Status + '). Состояние: ' + $(if ($st.RealTimeProtectionEnabled) { 'ещё включена — проверьте политику' } else { 'выключена' }) + '. Включить снова — кнопкой «Защита выключена — включить» в NetMonitor.')
+if ($st.RealTimeProtectionEnabled) {
+  Write-Output 'Защита осталась ВКЛЮЧЁННОЙ: политика или защита от подделки не дают выключить.'
+  exit 1
+}`
+
+func avOff() (string, error) {
+	out, err := runPowerShell(avOffPS, 3*time.Minute)
 	return strings.TrimSpace(string(out)), err
 }
 
@@ -150,15 +167,23 @@ Write-Output ('Базы обновлены: ' + $st.AntivirusSignatureLastUpdate
 	return strings.TrimSpace(string(out)), err
 }
 
-// avScan запускает быструю проверку Microsoft Defender в фоне (MpCmdRun) —
-// синхронный скан задержал бы отчёт агента (1.0.51).
-func avScan() (string, error) {
-	script := `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+// avScanPS запускает быструю проверку Microsoft Defender в фоне (MpCmdRun) —
+// синхронный скан задержал бы отчёт агента (1.0.51). Проверка (1.0.174):
+// если MpCmdRun завершился сразу с ненулевым кодом (защита выключена или
+// запрещена политикой), команда сообщает ошибку — раньше писала «запущена»,
+// а скана не было.
+var avScanPS = `$ErrorActionPreference='Stop'; try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
 $mp = Join-Path $env:ProgramFiles 'Windows Defender\MpCmdRun.exe'
 if (-not (Test-Path $mp)) { throw 'не найден MpCmdRun.exe' }
 $p = Start-Process -FilePath $mp -ArgumentList '-Scan','-ScanType','1' -WindowStyle Hidden -PassThru
+$done = $p.WaitForExit(8000)
+if ($done -and $p.ExitCode -ne 0) {
+  throw ('MpCmdRun завершился сразу с кодом ' + $p.ExitCode + ' — проверка не запустилась (защита выключена или запрещена политикой)')
+}
 Write-Output ('Быстрая проверка запущена в фоне (процесс ' + $p.Id + '), обычно занимает несколько минут. Обнаружения — в журнале Windows и при следующем отчёте.')`
-	out, err := runPowerShell(script, time.Minute)
+
+func avScan() (string, error) {
+	out, err := runPowerShell(avScanPS, time.Minute)
 	return strings.TrimSpace(string(out)), err
 }
 
