@@ -18,6 +18,10 @@ function swCard(a, r, d) {
   if (a.source || !inv) return '';
   const items = inv.items || [], bans = d.swBanned || [], act = d.activation || [];
   const btn = r.commandsEnabled && swEdit() ? `<button class="btn sm" data-cmd="sw-scan" title="Агент сразу составит опись программ и проверит активацию (до минуты)">⟳ Опись сейчас</button>` : '';
+  // «🗑 Удалить» (деинсталляция, 1.0.175): только агент, знающий команду
+  // sw-uninstall; строки «для одного пользователя» — без кнопки (агент ищет
+  // запись в машинных hive, для чужого профиля удаление из службы не работает)
+  const canUn = !!r.commandsEnabled && swEdit() && typeof verLess === 'function' && !verLess(r.agentVersion || '', '1.0.175');
   return `<div class="card" id="sw-card"><div class="row"><h2 class="grow" style="margin:0">📦 Программы <span class="muted small">${items.length}</span></h2>${btn}</div>
     <div class="kv" style="margin-top:8px">
       ${act.length ? `<div>Активация</div><div>${swActBadges(act)}${act.filter(x => x.state !== 'ok').map(x => `<div class="small muted">${esc(x.detail)}</div>`).join('')}</div>` : inv.actError ? `<div>Активация</div><div class="small muted">не удалось узнать: ${esc(inv.actError)}</div>` : ''}
@@ -25,9 +29,9 @@ function swCard(a, r, d) {
       <div>Опись</div><div>${fmtTime(inv.checkedAt)}${inv.error ? `<div class="small errc">${esc(inv.error)}</div>` : ''}</div></div>
     ${items.length ? `<details style="margin-top:6px" id="sw-det"><summary class="small">Список программ (${items.length})</summary>
       <input id="sw-f" placeholder="Фильтр: название, издатель…" style="margin:6px 0;width:100%">
-      <table id="sw-tbl"><tr><th>Программа</th><th>Версия</th><th>Издатель</th><th>Установлена</th></tr>
+      <table id="sw-tbl"><tr><th>Программа</th><th>Версия</th><th>Издатель</th><th>Установлена</th>${canUn ? '<th></th>' : ''}</tr>
       ${items.map(i => `<tr data-q="${esc((i.name + ' ' + (i.publisher || '')).toLowerCase())}"><td class="small">${esc(i.name)}${i.user ? ` <span class="badge" title="Установлена только для этого пользователя">${esc(i.user)}</span>` : ''}</td>
-        <td class="small mono">${esc(i.version || '')}</td><td class="small">${esc(i.publisher || '')}</td><td class="small" data-sort="${esc(i.installed || '')}">${swDate(i.installed)}</td></tr>`).join('')}</table></details>` : ''}
+        <td class="small mono">${esc(i.version || '')}</td><td class="small">${esc(i.publisher || '')}</td><td class="small" data-sort="${esc(i.installed || '')}">${swDate(i.installed)}</td>${canUn ? `<td>${i.user ? '' : `<button class="btn sm" data-cmd="sw-uninstall" data-arg="${esc(i.name)}" title="Удалить программу с компьютера: агент найдёт её в реестре Windows и запустит удаление (для MSI — тихую деинсталляцию). Нужен агент 1.0.175+. Результат — в «Последних командах»">🗑</button>`}</td>` : ''}</tr>`).join('')}</table></details>` : ''}
     <p class="small muted" style="margin:6px 0 0">Опись — раз в 6 часов. Поиск по всем компьютерам: <a href="#/software">Инвентаризация → 📦 Программы</a>. Запрещённые программы задаются в настройках (для всех клиентов) и в редактировании клиента.</p></div>`;
 }
 document.addEventListener('input', e => {

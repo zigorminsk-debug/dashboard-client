@@ -11,6 +11,7 @@ package agent
 
 import (
 	"encoding/json"
+	"fmt"
 	"log"
 	"os"
 	"path/filepath"
@@ -253,4 +254,93 @@ func trimRunesAgent(s string, n int) string {
 		return string(r[:n])
 	}
 	return s
+}
+
+// swUninstall: команда «sw-uninstall» (1.0.175) — удаление установленной
+// программы по точному имени из описи. Панель присылает DisplayName уже
+// сверенный со списком этого компьютера; здесь последняя проверка, дальше ОС
+// (software_windows.go): запись Uninstall в реестре и её удаление.
+func swUninstall(name string) (string, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return "", fmt.Errorf("пустое название программы")
+	}
+	if len([]rune(name)) > 200 { // опись режет по 200 знаков, не байтам
+		return "", fmt.Errorf("название длиннее 200 знаков")
+	}
+	if strings.ContainsAny(name, "\r\n\x00") {
+		return "", fmt.Errorf("недопустимые символы в названии")
+	}
+	return swUninstallOS(name)
+}
+
+// swUninstallScript: скрипт деинсталляции. Имя уходит в одиночную строку
+// PowerShell (psQuote удваивает кавычки, проверка выше запрещает переводы
+// строк) — в командную строку оно не попадает; что выполняется, решает только
+// реестр (QuietUninstallString / UninstallString / msiexec). Совместим с
+// PowerShell 2.0, как и опись (psSWScan).
+func swUninstallScript(name string) string {
+	return `$ErrorActionPreference='SilentlyContinue'
+try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
+$name = ` + psQuote(name) + `
+$roots = @('HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall')
+$entry = $null
+$entryKey = ''
+foreach ($r in $roots) {
+  if (-not (Test-Path -LiteralPath $r)) { continue }
+  foreach ($k in @(Get-ChildItem -LiteralPath $r -ErrorAction SilentlyContinue)) {
+    $v = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+    if ($v -and $v.DisplayName -and $v.DisplayName -eq $name) { $entry = $v; $entryKey = $k.PSChildName; break }
+  }
+  if ($entry) { break }
+}
+if (-not $entry) {
+  Write-Output ('Не найдено в списке машины: ' + $name + '. Если программа установлена только для одного пользователя — удалите её вручную на компьютере.')
+  exit 1
+}
+$ver = [string]$entry.DisplayVersion
+$us = [string]$entry.UninstallString
+$cmd = ''
+$how = ''
+if ($entry.QuietUninstallString) {
+  $cmd = [string]$entry.QuietUninstallString
+  $how = 'тихое удаление'
+} elseif ($us -match '(?i)msiexec' -and $entryKey -match '^\{[0-9A-Fa-f-]{36}\}$') {
+  $cmd = 'msiexec /x ' + $entryKey + ' /qn /norestart'
+  $how = 'тихое удаление MSI'
+} elseif ($us -match '(?i)msiexec(\.exe)?\s+/[iIxX]\s*(\{[0-9A-Fa-f-]{36}\})') {
+  $cmd = 'msiexec /x ' + $Matches[2] + ' /qn /norestart'
+  $how = 'тихое удаление MSI'
+} elseif ($us) {
+  $cmd = $us
+  $how = 'установщик запущен не в тихом режиме'
+} else {
+  Write-Output ('У записи «' + $name + '» нет строки удаления (UninstallString) — снимите программу вручную.')
+  exit 1
+}
+$env:NM_UNINST = $cmd
+$err = ''
+$p = $null
+try { $p = Start-Process -FilePath 'cmd.exe' -ArgumentList '/c','%NM_UNINST%' -Wait -PassThru -ErrorAction Stop } catch { $err = $_.Exception.Message }
+if (-not $p) {
+  Write-Output ('Не удалось запустить установщик: ' + $err)
+  exit 1
+}
+$code = $p.ExitCode
+$left = $false
+foreach ($r in $roots) {
+  if (-not (Test-Path -LiteralPath $r)) { continue }
+  foreach ($k in @(Get-ChildItem -LiteralPath $r -ErrorAction SilentlyContinue)) {
+    $v = Get-ItemProperty -LiteralPath $k.PSPath -ErrorAction SilentlyContinue
+    if ($v -and $v.DisplayName -and $v.DisplayName -eq $name) { $left = $true }
+  }
+}
+if ($left) {
+  Write-Output ('Установщик отработал (код ' + $code + '), но запись осталась: ' + $name + ' ' + $ver + ' — возможно, нужна перезагрузка или установщик не подтвердил удаление.')
+  exit 1
+}
+$msg = 'Удалено: ' + $name + ' ' + $ver + ' (код установщика ' + $code + ', ' + $how + ')'
+if ($code -eq 3010) { $msg += '; установщик просит перезагрузить компьютер' }
+Write-Output $msg
+`
 }

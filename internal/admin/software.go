@@ -20,6 +20,7 @@ import (
 	"sort"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
@@ -304,6 +305,39 @@ func swCheckArg(rec *AgentRec, arg string) error {
 		return fmt.Errorf("агент ещё не присылал опись программ (нужен агент 1.0.48+, первая опись — через 4 минуты после запуска службы)")
 	}
 	return nil
+}
+
+// swCheckUninstallArg validates «sw-uninstall» (1.0.175): the name must be a
+// machine-wide program of this computer's own inventory — the exact DisplayName
+// the panel shows in the list, so the command never carries arbitrary strings
+// to the uninstaller on the computer.
+func swCheckUninstallArg(rec *AgentRec, arg string) error {
+	if arg == "" {
+		return fmt.Errorf("укажите название программы")
+	}
+	if utf8.RuneCountInString(arg) > 200 {
+		return fmt.Errorf("название длиннее 200 знаков")
+	}
+	if strings.ContainsAny(arg, "\r\n\x00") {
+		return fmt.Errorf("недопустимые символы в названии")
+	}
+	if rec.Report == nil || rec.Report.Software == nil {
+		return fmt.Errorf("агент ещё не присылал опись программ (нужен агент 1.0.48+, первая опись — через 4 минуты после запуска службы)")
+	}
+	forUser := false
+	for _, it := range rec.Report.Software.Items {
+		if it.Name != arg {
+			continue
+		}
+		if it.User == "" {
+			return nil
+		}
+		forUser = true
+	}
+	if forUser {
+		return fmt.Errorf("«%s» установлена только для одного пользователя — автоматически с панели не удаляется, снимите её вручную на компьютере", arg)
+	}
+	return fmt.Errorf("программы «%s» нет в описи этого компьютера — нажмите «⟳ Опись сейчас» и повторите", arg)
 }
 
 // keepSoftware: the list NetMonitor already has travels only as its Sum —

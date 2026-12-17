@@ -338,6 +338,7 @@ var allowedCommands = map[string]string{
 	"wu-install":       "Установка обновлений Windows",
 	"wu-cancel":        "Отмена установки обновлений Windows",
 	"sw-scan":          "Опись установленных программ",
+	"sw-uninstall":    "Удаление установленной программы",
 	"script-get":       "Чтение скрипта задания (анализ ИИ)",
 	"psdiag":           "Поиск скрипта в журнале PowerShell (4104)",
 	"avdiag":           "Разбор угрозы Defender (статус, процесс, скрипт)",
@@ -423,6 +424,13 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 			return nil, nil, err
 		}
 	}
+	if action == "sw-uninstall" {
+		// имя — только из описи этого компьютера (кнопка в списке программ):
+		// панель не шлёт в установщик произвольные строки
+		if err := swCheckUninstallArg(rec, arg); err != nil {
+			return nil, nil, err
+		}
+	}
 	if action == "msg" {
 		timeout, text, err := parseMsgArg(arg)
 		if err != nil {
@@ -464,6 +472,10 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 		// список и установка — только с новыми агентами: старый не знает
 		// ни команд, ни папки, ни проверки sha256 (WPI, 1.0.172)
 		return nil, nil, fmt.Errorf("нужен агент %s и новее (на этом компьютере %s) — обновите агента", minWPI, rec.Report.AgentVersion)
+	}
+	if action == "sw-uninstall" && rec.Report != nil && !agentCanSWUninstall(rec.Report.AgentVersion) {
+		// деинсталляция появилась в 1.0.175: старый агент команду не знает
+		return nil, nil, fmt.Errorf("нужен агент %s и новее (на этом компьютере %s) — обновите агента", minSWUninstall, rec.Report.AgentVersion)
 	}
 	cmd := &PendingCommand{Command: report.Command{ID: newID(), Action: action, Arg: arg, Password: pwd, Cred: cred}, AgentID: agentID, Created: time.Now()}
 	a.commands = append(a.commands, cmd)
@@ -575,6 +587,14 @@ func agentCanWPI(ver string) bool {
 	return ver != "" && !updater.Newer(minWPI, ver)
 }
 
+// minSWUninstall — первый агент с командой «sw-uninstall» (деинсталляция
+// установленной программы по имени из описи, 1.0.175).
+const minSWUninstall = "1.0.175"
+
+func agentCanSWUninstall(ver string) bool {
+	return ver != "" && !updater.Newer(minSWUninstall, ver)
+}
+
 // agentLatestLocked: the newest agent version to tell the agents about
 // (Reply.AgentLatest): this NetMonitor's version or a newer published release
 // found by the update check (every 30 minutes, update.go).
@@ -658,10 +678,11 @@ func (a *App) apiAgentCommand(w http.ResponseWriter, r *http.Request, id string)
 		return
 	}
 	if (req.Action == "msg" || req.Action == "ps-as" ||
-		req.Action == "sw-install" || req.Action == "wpi-list") && r.Header.Get("X-NM-Role") == "view" {
+		req.Action == "sw-install" || req.Action == "wpi-list" ||
+		req.Action == "sw-uninstall") && r.Header.Get("X-NM-Role") == "view" {
 		// a workstation with the «view» role shows nothing to users, does
 		// not run scripts under entered credentials and does not install
-		// programs (WPI, 1.0.172)
+		// or remove programs (WPI, 1.0.172; деинсталляция, 1.0.175)
 		writeErr(w, 403, "недостаточно прав")
 		return
 	}
