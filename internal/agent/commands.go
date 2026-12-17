@@ -175,7 +175,8 @@ func psdiagSummarize(s string) string {
 // avdiag: разбор свежих угроз Defender (за 48 ч) — где именно угроза и
 // вылечена ли она: Get-MpThreatDetection/Get-MpThreat дают процесс, ресурс,
 // статус лечения и, главное, выполнялась ли угроза (DidThreatExecute); плюс
-// тексты скриптов PowerShell 4104 — что вообще выполнялось (как psdiag).
+// тексты скриптов PowerShell 4104 — что вообще выполнялось (как psdiag, но
+// все 8 последних с меткой времени и до 2000 знаков каждый — avdiagAssemble).
 // Каждая строка уходит в base64 от UTF-8 (см. psdiag); результат собирает
 // avdiagAssemble и дописывает в тревогу сервер (admin, avDiagDoneLocked).
 func avdiag() (string, error) {
@@ -207,16 +208,30 @@ foreach ($d in $det) {
   $line = $when + ' · ' + $name + ' · процесс: ' + $d.ProcessName + ' · ресурс: ' + (@($d.Resources) -join '; ') + ' · статус: ' + $st + ' · вылечена: ' + $heal + ' · выполнялась: ' + $ex
   [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($line))
 }
-Get-WinEvent -LogName 'Microsoft-Windows-PowerShell/Operational' -FilterXPath '*[System[(EventID=4104)]]' -MaxEvents 30 -ErrorAction SilentlyContinue | ForEach-Object { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes([string]$_.Message)) } | Select-Object -First 8
+Get-WinEvent -LogName 'Microsoft-Windows-PowerShell/Operational' -FilterXPath '*[System[(EventID=4104)]]' -MaxEvents 30 -ErrorAction SilentlyContinue | ForEach-Object { [Convert]::ToBase64String([Text.Encoding]::UTF8.GetBytes($_.TimeCreated.ToString('dd.MM HH:mm') + ' | ' + [string]$_.Message)) } | Select-Object -First 8
 `
 
 // avdiagDetRe: строка разбора Defender из avdiagPS («dd.MM HH:mm · …»);
 // всё остальное в декодированном выводе — тексты 4104.
 var avdiagDetRe = regexp.MustCompile(`^\d{2}\.\d{2} \d{2}:\d{2} · `)
 
+// avdiagTextMax — предел одного текста 4104 в ответе avdiag (было 300),
+// avdiagTextsMax — суммарный бюджет блока текстов. Все 8 последних текстов
+// идут целиком в журнал команд (страница агента, «Последние команды» — там
+// вывод не режется); в тревогу блок «🔍 Разбор угрозы» дополнительно режет
+// avDiagDoneLocked (admin/alerts.go).
+const (
+	avdiagTextMax  = 2000
+	avdiagTextsMax = 12000
+)
+
 // avdiagAssemble: из декодированного вывода avdiag — строки разбора Defender
-// и скрипт: уникальные пути из текстов 4104 (как psdiag), иначе начало
-// самого свежего текста (300 символов).
+// как есть, «Расположение скрипта» (пути из 4104, как psdiag) и все тексты
+// 4104 («Текст скрипта (4104): …», до avdiagTextMax знаков каждый) — по метке
+// времени «dd.MM HH:mm | …» видно, какой скрипт выполнялся в момент детекта.
+// Многострочные сообщения журнала расплющиваются построчно: у продолжений
+// своей метки нет. Метка 4104 отделяется « | », чтобы не совпасть с
+// avdiagDetRe (строки разбора содержат « · »).
 func avdiagAssemble(s string) string {
 	var dets, texts []string
 	for _, ln := range strings.Split(s, "\n") {
@@ -235,12 +250,18 @@ func avdiagAssemble(s string) string {
 		b.WriteString(d)
 		b.WriteByte('\n')
 	}
-	if sum := psdiagSummarize(strings.Join(texts, "\n")); sum != "" {
-		if psdiagPathRe.MatchString(sum) {
-			b.WriteString("Расположение скрипта: " + strings.ReplaceAll(strings.TrimSpace(sum), "\n", "; ") + "\n")
-		} else {
-			b.WriteString("Текст скрипта (4104): " + sum + "\n")
+	if sum := psdiagSummarize(strings.Join(texts, "\n")); sum != "" && psdiagPathRe.MatchString(sum) {
+		b.WriteString("Расположение скрипта: " + strings.ReplaceAll(strings.TrimSpace(sum), "\n", "; ") + "\n")
+	}
+	budget := avdiagTextsMax
+	for _, t := range texts {
+		if budget <= 0 {
+			b.WriteString("… (тексты 4104 обрезаны, полные — в журнале команд)\n")
+			break
 		}
+		lt := trimRunesA(t, avdiagTextMax)
+		budget -= utf8.RuneCountInString(lt)
+		b.WriteString("Текст скрипта (4104): " + lt + "\n")
 	}
 	return strings.TrimSpace(b.String())
 }
