@@ -1211,6 +1211,10 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 			agents = append(agents, a.summarizeAgent(r, a.data.Settings))
 		}
 	}
+	// карта a.agents отдаёт записи в случайном порядке — без сортировки
+	// таблица «Серверы с агентом» на странице клиента прыгала при каждом
+	// обновлении (stateLocked сортирует, а здесь сортировки не было)
+	sort.Slice(agents, func(i, j int) bool { return agents[i].Hostname < agents[j].Hostname })
 	a.groupAgentsLocked(agents)
 	var events []LogEvent
 	for i := len(a.events) - 1; i >= 0 && len(events) < 200; i-- {

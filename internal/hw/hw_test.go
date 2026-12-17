@@ -40,6 +40,27 @@ func byName[T any](t *testing.T, l []T, name func(T) string, sub string) T {
 
 // ---------------------------------------------------------------- ESXi
 
+// vCenter иногда возвращает один хост дважды (папка + кластер в обходе
+// контейнера): заметка CIM и суммы не должны задваиваться (1.0.181).
+func TestESXiDuplicateHost(t *testing.T) {
+	const host = `<returnval><obj type="HostSystem">ha-host</obj>` +
+		`<propSet><name>name</name><val>esx01.local</val></propSet>` +
+		`<propSet><name>summary.overallStatus</name><val>green</val></propSet>` +
+		`<propSet><name>runtime.healthSystemRuntime</name><val><systemHealthInfo></systemHealthInfo></val></propSet></returnval>`
+	doc, err := parseXML(strings.NewReader(`<RetrievePropertiesResponse xmlns="urn:vim25">` + host + host + `</RetrievePropertiesResponse>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw := &report.Hardware{}
+	parseESXiObjects(hw, doc.kids("returnval"), "VirtualCenter")
+	if len(hw.Notes) != 1 {
+		t.Fatalf("заметок: %d, надо 1 (дубль хоста задваивал): %v", len(hw.Notes), hw.Notes)
+	}
+	if hw.Host != "esx01.local" {
+		t.Fatalf("хост: %q (дубль делал «2 хостов»)", hw.Host)
+	}
+}
+
 const esxiProps = `<?xml version="1.0" encoding="UTF-8"?>
 <soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>
 <RetrievePropertiesResponse xmlns="urn:vim25">

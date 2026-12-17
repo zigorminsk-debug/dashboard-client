@@ -2728,9 +2728,26 @@ function logonsCard(r, sm) {
     <table><tr><th>Вход</th><th>Пользователь</th><th>Как</th></tr><tbody id="lg-tbody">${rows.slice(0, 300).map(x => `<tr${hit(x) ? '' : ' style="display:none"'} data-hay="${esc([x.user, x.kind, x.ip, x.text || ''].join(' ').toLowerCase())}"><td class="small" data-sort="${-new Date(x.t)}">${fmtTime(x.t)}<div class="muted">${ago(x.t)}</div></td><td><b>${esc(x.user || '—')}</b></td><td>${kind(x)}${x.text ? `<div class="small muted">${esc(x.text)}</div>` : ''}</td></tr>`).join('')}</tbody></table>${rows.length > 300 ? '<div class="small muted">Показаны последние 300 записей (из ' + rows.length + ').</div>' : ''}`;
   return `<div class="card"><h2>👥 История входов и перезагрузок</h2>${body}<div class="small muted" style="margin-top:6px">Журнал Security Windows: вход за компьютером (консоль) и по RDP; выключения и перезагрузки — журнал System (1074 — с инициатором, 6008 — внезапное; агенты 1.0.177+). Поиск — по последним 500 записям, которые хранит NetMonitor (90 дней). Рабочие компьютеры в выходные обычно выключены — пропусков в истории это не создаёт: агент передаёт пропущенное при выходе на связь.</div></div>`;
 }
+// Сортировка таблиц агентов (кнопки-заголовки): состояние одно на все
+// таблицы, живёт в localStorage — переживает перезагрузку панели.
+// По умолчанию — по имени: список больше не «прыгает», даже если данные
+// пришли в случайном порядке (главный критерий устойчивости — имя строк).
+const agSort = (() => { try { return JSON.parse(localStorage.getItem('agSort')) || { k: 'name', d: 1 }; } catch (e) { return { k: 'name', d: 1 }; } })();
+const agSortVal = (a, k) => ({
+  name: (a.hostname || '').toLowerCase(),
+  os: (a.os || '').toLowerCase(),
+  cpu: a.cpu ?? -1, mem: a.mem ?? -1, disk: a.diskMinPct ?? -1,
+  up: a.uptime ?? -1,
+  seen: a.lastSeen ? +new Date(a.lastSeen) : 0,
+  ver: (a.version || '').toLowerCase(),
+}[k] ?? '');
 function agentTable(agents, withClient, foldKey) {
   const ids = new Set(agents.map(a => a.id)), kids = {};
   agents.forEach(a => { if (a.parent && a.parent !== a.id && ids.has(a.parent)) (kids[a.parent] = kids[a.parent] || []).push(a); });
+  // стабильный порядок: активный столбец, при равенстве — по имени
+  const tie = (a, b) => String(a.hostname || '').toLowerCase().localeCompare(String(b.hostname || '').toLowerCase(), 'ru');
+  const srt = (a, b) => { const x = agSortVal(a, agSort.k), y = agSortVal(b, agSort.k); return (x < y ? -1 : x > y ? 1 : 0) * agSort.d || tie(a, b); };
+  Object.keys(kids).forEach(k => kids[k].sort(tie));
   const bad = a => (!a.online && !a.pc) || a.problems > 0 || (a.hwState && HWB[a.hwState] && HWB[a.hwState] !== 'ok');
   const row = (a, kind) => {
     const ks = kids[a.id] || [], open = AG_OPEN.has(a.id), nBad = ks.filter(bad).length;
@@ -2750,14 +2767,24 @@ function agentTable(agents, withClient, foldKey) {
       <td class="small" data-sort="${a.lastSeen ? -new Date(a.lastSeen) : ''}">${ago(a.lastSeen)}</td>
       <td>${withClient && !a.source ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`;
   };
-  const top = agents.filter(a => !(a.parent && a.parent !== a.id && ids.has(a.parent)));
-  return `<table${foldKey ? ` data-fold-key="${esc(foldKey)}"` : ''}><tr><th title="Состояние">●</th><th>Сервер</th>${withClient ? '<th>Клиент</th>' : ''}<th>ОС</th><th>ЦП</th><th>ОЗУ</th><th>Мин. свободно</th><th>Аптайм</th><th>Версия</th><th>Связь</th><th></th></tr>
+  const top = agents.filter(a => !(a.parent && a.parent !== a.id && ids.has(a.parent))).slice().sort(srt);
+  const th = (sk, t, ti) => `<th${ti ? ` title="${esc(ti)}"` : ''}${sk ? ` data-sk="${sk}" class="ag-srt clickable"` : ''}>${t}${agSort.k === sk ? (agSort.d > 0 ? ' ▴' : ' ▾') : ''}</th>`;
+  return `<table${foldKey ? ` data-fold-key="${esc(foldKey)}"` : ''}><tr><th title="Состояние">●</th>${th('name', 'Сервер')}${withClient ? '<th>Клиент</th>' : ''}${th('os', 'ОС')}${th('cpu', 'ЦП')}${th('mem', 'ОЗУ')}${th('disk', 'Мин. свободно')}${th('up', 'Аптайм')}${th('ver', 'Версия')}${th('seen', 'Связь')}<th></th></tr>
     ${top.map(a => kids[a.id] ? row(a, 'main') + kids[a.id].map(k => row(k, 'kid')).join('') : row(a, '')).join('')}</table>`;
 }
 function clientSelect(a) {
   return `<select data-assign="${a.id}" style="min-width:150px"><option value="">— не назначен —</option>${(S.st?.clients || []).map(c => `<option value="${c.id}" ${c.id === a.clientId ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>`;
 }
 function bindAgentRows(root) {
+  // заголовки-кнопки сортировки: клик меняет столбец/направление и
+  // перерисовывает текущий экран (списки перезобираются из тех же данных)
+  $$(root + ' .ag-srt').forEach(el => el.onclick = e => {
+    e.preventDefault(); e.stopPropagation();
+    const k = el.dataset.sk;
+    if (agSort.k === k) agSort.d = -agSort.d; else { agSort.k = k; agSort.d = 1; }
+    localStorage.setItem('agSort', JSON.stringify(agSort));
+    if (S.view && views[S.view] && views[S.view].refresh) views[S.view].refresh();
+  });
   $$(root + ' [data-agent]').forEach(tr => tr.onclick = e => {
     if (e.target.closest('select,button,a')) return;
     const id = tr.dataset.kids;

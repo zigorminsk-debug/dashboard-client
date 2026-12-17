@@ -268,6 +268,7 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		snaps                   []report.HWSnap
 	}
 	var vms []vmObj
+	seenHost := map[string]bool{}
 	seenDS := map[string]bool{}
 	for _, o := range objs {
 		ref := refOf(o.kid("obj"))
@@ -306,7 +307,13 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 				h.cpuUsage = esxiInt(qs.path("overallCpuUsage"))
 			}
 			hosts[ref.val] = h
-			hostOrder = append(hostOrder, ref.val)
+			// vCenter иногда возвращает один хост дважды (папка + кластер в
+			// обходе контейнера) — без этой проверки заметки и суммы CPU
+			// задваивались
+			if !seenHost[ref.val] {
+				seenHost[ref.val] = true
+				hostOrder = append(hostOrder, ref.val)
+			}
 		case "VirtualMachine":
 			v := vmObj{name: txt("name"), uuid: strings.ToLower(txt("config.uuid")), power: txt("runtime.powerState"),
 				template: txt("config.template") == "true", host: refOf(vals["runtime.host"]).val}
@@ -374,6 +381,19 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 	}
 	if apiType == "VirtualCenter" && len(hostOrder) == 0 {
 		hw.Notes = append(hw.Notes, "vCenter не вернул ни одного хоста — проверьте права учётной записи (роль «Read-only» на уровне vCenter с распространением на дочерние объекты).")
+	}
+	// одинаковые заметки (например, CIM-провайдер у двух хостов с тем же
+	// текстом) показываются один раз — дубли только шумели в карточке
+	if len(hw.Notes) > 1 {
+		seenNote := map[string]bool{}
+		var uniq []string
+		for _, n := range hw.Notes {
+			if !seenNote[n] {
+				seenNote[n] = true
+				uniq = append(uniq, n)
+			}
+		}
+		hw.Notes = uniq
 	}
 	// Процессоры (1.0.178): суммарный запас — Σ (ядра × такт), потребление и
 	// выданные vCPU считаются по ВМ ниже. У vCenter с несколькими хостами
