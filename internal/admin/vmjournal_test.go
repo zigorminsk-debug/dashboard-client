@@ -84,7 +84,7 @@ func TestVMGuestPairs(t *testing.T) {
 	}
 	// без данных гостя — пара есть, вердиктов нет
 	a.mu.RLock()
-	q2 := a.vmGuestPairs(&AgentRec{ID: "x", Report: &report.Report{Hardware: &report.Hardware{Source: "esxi", CPUReserveMhz: 100,
+	q2 := a.vmGuestPairs(&AgentRec{ID: "x", Source: "hardware", Report: &report.Report{Hardware: &report.Hardware{Source: "esxi", CPUReserveMhz: 100,
 		VMs: []report.HWVM{{Name: "noguest", Power: "poweredOn"}}}}}, now)
 	a.mu.RUnlock()
 	if len(q2) != 1 || q2[0].AgentID != "" || len(guestVerdicts(q2[0])) != 0 {
