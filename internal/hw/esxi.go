@@ -300,6 +300,9 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 					}
 				}
 			}
+			if qs := vals["summary.quickStats"]; qs != nil {
+				h.cpuUsage = esxiInt(qs.path("overallCpuUsage"))
+			}
 			hosts[ref.val] = h
 			hostOrder = append(hostOrder, ref.val)
 		case "VirtualMachine":
