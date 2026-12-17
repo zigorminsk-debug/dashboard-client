@@ -93,11 +93,26 @@ type reportClient struct {
 	HasUptime bool
 	Critical  int
 	Warnings  int
+
+	// Входы и перезагрузки серверов за месяц (1.0.177): журнал Security
+	// агентов клиента (входы консоль/RDP) и System (1074/6008).
+	Logins      []reportLogon
+	LoginsTotal int
 }
 
 // reportWork is one row of «Выполненные работы» in the monthly report.
 type reportWork struct {
 	Date, Title, Source, Hours string
+}
+
+// reportLogon is one row of «Входы и перезагрузки» in the monthly report
+// (1.0.177): logons (Security 4624) and power events (System 1074/6008) of
+// the client's agents for the month.
+type reportLogon struct {
+	T         time.Time
+	At, Host  string
+	What, Who string
+	Note      string
 }
 
 // reportRecurring is one row of «Регламент» in the monthly report: the rule,
@@ -263,6 +278,35 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 			rc.Hardware = append(rc.Hardware, rh)
 		}
 		rc.Agents = append(rc.Agents, r.Hostname)
+		// «Входы и перезагрузки» (1.0.177): записи агента за месяц отчёта.
+		for _, e := range r.Logons {
+			if e.T.Before(from) || !e.T.Before(end) {
+				continue
+			}
+			var what string
+			switch e.Kind {
+			case "console":
+				what = "👤 вход за компьютером"
+			case "rdp":
+				what = "🖥 вход по RDP"
+			case "reboot":
+				what = "🔄 перезагрузка"
+			case "off":
+				what = "⏻ выключение"
+			case "emergency":
+				what = "⚡ аварийное выключение"
+			default:
+				what = e.Kind
+			}
+			note := e.Text
+			if e.Kind == "rdp" && e.IP != "" {
+				if note != "" {
+					note += " · "
+				}
+				note += "с " + e.IP
+			}
+			rc.Logins = append(rc.Logins, reportLogon{T: e.T, At: e.T.Local().Format("02.01 15:04"), Host: r.Hostname, What: what, Who: e.User, Note: note})
+		}
 		fc := map[string]DiskForecast{}
 		for _, f := range r.Forecasts {
 			fc[f.Mount] = f
@@ -303,6 +347,12 @@ func (a *App) buildClientReportLocked(c *Client, from, to time.Time) reportClien
 			}
 			rc.Databases = append(rc.Databases, rd)
 		}
+	}
+	// новейшие сверху; в отчёте не более 60 строк, всего — LoginsTotal.
+	sort.Slice(rc.Logins, func(i, j int) bool { return rc.Logins[i].T.After(rc.Logins[j].T) })
+	rc.LoginsTotal = len(rc.Logins)
+	if len(rc.Logins) > 60 {
+		rc.Logins = rc.Logins[:60]
 	}
 	rc.Devices = a.reportDevicesLocked(c, from, end)
 	a.reportWorksAndRecurringLocked(c, from, end, &rc, now)
@@ -473,6 +523,11 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 {{if .Databases}}<h3>Базы данных</h3>
 <table><tr><th>Сервер</th><th>База</th><th class="n">Размер</th><th class="n">Рост за период</th><th>Полная копия</th></tr>
 {{range .Databases}}<tr><td>{{.Agent}}</td><td>{{.Name}}</td><td class="n">{{gb .SizeMB}}</td><td class="n">{{if .GrowthMB}}{{gb .GrowthMB}}{{else}}—{{end}}</td><td>{{.LastFull}}</td></tr>{{end}}</table>{{end}}
+{{if .Logins}}<h3>Входы и перезагрузки</h3>
+<table><tr><th>Время</th><th>Узел</th><th>Событие</th><th>Кто</th><th>Детали</th></tr>
+{{range .Logins}}<tr><td>{{.At}}</td><td>{{.Host}}</td><td>{{.What}}</td><td>{{if .Who}}{{.Who}}{{else}}—{{end}}</td><td class="muted">{{.Note}}</td></tr>{{end}}</table>
+{{if gt .LoginsTotal 60}}<p class="small muted">Всего записей за месяц: {{.LoginsTotal}} — показаны последние 60.</p>{{end}}
+{{end}}
 {{if .Works}}<h3>Выполненные работы{{if .WorkHours}} — всего {{.WorkHours}}{{end}}</h3>
 <table><tr><th style="width:90px">Дата</th><th>Что сделано</th><th style="width:110px">Источник</th><th style="width:70px">Часы</th></tr>
 {{range .Works}}<tr><td>{{.Date}}</td><td>{{.Title}}</td><td>{{.Source}}</td><td class="n">{{.Hours}}</td></tr>{{end}}</table>

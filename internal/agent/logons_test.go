@@ -44,6 +44,53 @@ func TestParseLogonsOutput(t *testing.T) {
 	}
 }
 
+// Power events (1.0.177): System 1074/6008 come with the same LOGON tag —
+// the kind is in the type field, the user is the initiator («система» for
+// SYSTEM and machine accounts), text — process/reason or the journal text.
+func TestParseLogonsPower(t *testing.T) {
+	out := strings.Join([]string{
+		"LOGON\tt=2026-12-17T14:02:00Z\ttype=reboot\tuser=ALFA\\igor\ttext=процесс: svchost.exe · причина: Operating System: Recovery",
+		"LOGON\tt=2026-12-17T14:05:00Z\ttype=off\tuser=NT AUTHORITY\\SYSTEM\ttext=процесс: shutdown.exe",
+		"LOGON\tt=2026-12-17T14:10:00Z\ttype=emergency\tuser=\ttext=Система перезагрузилась, завершив работу с ошибкой",
+		"LOGON\tt=2026-12-17T14:15:00Z\ttype=reboot\tuser=SRV-1$\ttext=",
+		"END\tok=1",
+	}, "\n")
+	evs := parseLogonsOutput(out)
+	if len(evs) != 4 {
+		t.Fatalf("parseLogonsOutput: %+v", evs)
+	}
+	if evs[0].Kind != "reboot" || evs[0].User != "ALFA\\igor" || evs[0].Text == "" || evs[0].IP != "" {
+		t.Errorf("reboot: %+v", evs[0])
+	}
+	if evs[1].User != "система" || evs[1].Kind != "off" {
+		t.Errorf("NT AUTHORITY\\SYSTEM: %+v", evs[1])
+	}
+	if evs[2].Kind != "emergency" || evs[2].User != "" || evs[2].Text == "" {
+		t.Errorf("emergency: %+v", evs[2])
+	}
+	if evs[3].User != "система" {
+		t.Errorf("машинная учётка: %+v", evs[3])
+	}
+	// a repeated delivery is merged by the key
+	if again := parseLogonsOutput(out); len(again) != 4 {
+		t.Errorf("again: %d", len(again))
+	}
+}
+
+// before() — «кто был залогинен, когда остановили службы»: power events
+// (reboot/off/emergency) are not users and are skipped.
+func TestLogonsBeforeSkipsPower(t *testing.T) {
+	now := time.Now()
+	mk := func(minAgo int, kind, user string) report.LogonEvent {
+		tm := now.Add(-time.Duration(minAgo) * time.Minute)
+		return report.LogonEvent{Key: logonsKey(tm, user, kind, ""), T: tm.UTC(), User: user, Kind: kind}
+	}
+	m := LogonMonitor{ring: []report.LogonEvent{mk(60, "reboot", "система"), mk(90, "console", "buh"), mk(120, "emergency", "")}}
+	if e, ok := m.before(now); !ok || e.User != "buh" || e.Kind != "console" {
+		t.Fatalf("before: %+v ok=%v", e, ok)
+	}
+}
+
 func TestMergeLogons(t *testing.T) {
 	now := time.Date(2026, 12, 4, 12, 0, 0, 0, time.Local)
 	mk := func(minAgo int, user string) report.LogonEvent {

@@ -1,9 +1,10 @@
 package admin
 
 // История входов (1.0.48, пункт 4 плана): приём данных агентов
-// (report.LogonEvent — журнал Security 4624, консоль и RDP), слияние по
-// ключу без дублей и подача в интерфейс: карточка «👥 История входов» на
-// странице агента и поиск Ctrl+K по пользователям из истории
+// (report.LogonEvent — журнал Security 4624, консоль и RDP; с 1.0.177 также
+// выключения и перезагрузки сервера — журнал System 1074/6008), слияние по
+// ключу без дублей и подача в интерфейс: карточка «История входов и
+// перезагрузок» на странице агента и поиск Ctrl+K по пользователям из истории
 // (agentSummary.LogonUsers, summarizeAgent). Логика слияния — как на агенте
 // (internal/agent/logons.go), но своя: пакет admin не зависит от agent.
 
@@ -31,7 +32,8 @@ func (a *App) mergeLogonsLocked(rec *AgentRec, r *report.Report, now time.Time) 
 }
 
 // logonUsers returns the distinct users of the last two weeks (newest first,
-// max 12) — for the Ctrl+K search.
+// max 12) — for the Ctrl+K search. Power events (reboot/off/emergency) are
+// not users — skipped.
 func logonUsers(list []report.LogonEvent, now time.Time) []string {
 	since := now.AddDate(0, 0, -14)
 	seen := map[string]bool{}
@@ -40,6 +42,9 @@ func logonUsers(list []report.LogonEvent, now time.Time) []string {
 		e := list[i]
 		if e.T.Before(since) {
 			break // sorted by time: the older ones are over
+		}
+		if e.Kind != "console" && e.Kind != "rdp" {
+			continue
 		}
 		u := strings.ToLower(e.User)
 		if u == "" || seen[u] {
