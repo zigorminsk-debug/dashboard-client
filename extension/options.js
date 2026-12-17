@@ -23,6 +23,7 @@ $('save').onclick = async () => {
     await chrome.storage.local.set({ panel: u.origin, token: t });
     $('st').textContent = 'Сохранено: ' + u.origin;
     showStatus();
+    chrome.runtime.sendMessage({ nmRefresh: true }).catch(() => {}); // значок на панели инструментов
   } catch (e) {
     $('st').textContent = 'Ошибка: ' + e.message;
   }
@@ -64,6 +65,8 @@ $('check').onclick = async () => {
   }
   const remember = async v => {
     try { await chrome.storage.local.set({ lastPoll: v }); showStatus(); } catch (e) { /* best effort */ }
+    // состояние канала изменилось — пересчитать значок расширения
+    chrome.runtime.sendMessage({ nmRefresh: true }).catch(() => {});
   };
   try {
     const r = await fetch(o.panel + '/api/ai/ping?t=' + encodeURIComponent(o.token));
