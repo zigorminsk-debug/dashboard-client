@@ -51,6 +51,12 @@ func (a *App) startGUI() error {
 	addr := fmt.Sprintf("127.0.0.1:%d", s.GUIPort)
 	if a.opt.GUIAddr != "" {
 		addr = a.opt.GUIAddr
+	} else if s.GUINetwork {
+		// доступ с других компьютеров (LAN/VPN, 1.0.187): ссылка из трея
+		// рассчитана на адрес сети, а без этой настройки панель слушала
+		// только 127.0.0.1 — расширение с другой машины получало
+		// «Failed to fetch», значок не показывал очередь
+		addr = fmt.Sprintf("0.0.0.0:%d", s.GUIPort)
 	}
 	var ln net.Listener
 	var err error
@@ -110,16 +116,23 @@ func (a *App) guiHandler() http.Handler {
 		w.Header().Set("X-Frame-Options", "SAMEORIGIN")
 		securityHeaders(w, "'self'")
 		if !a.opt.Dev {
-			// DNS-rebinding protection
-			h := r.Host
-			if hh, _, err := net.SplitHostPort(h); err == nil {
-				h = hh
-			}
-			if h != "127.0.0.1" && h != "localhost" {
-				http.Error(w, "forbidden host", http.StatusForbidden)
-				return
-			}
 			tok := a.Settings().GUIToken
+			// Токен в query авторизует запрос с любого Host — это доступ к
+			// панели с других машин (LAN/VPN, 1.0.187): ссылка из трея и
+			// расширение NetMonitor ИИ. Без токена работает только
+			// 127.0.0.1/localhost — защита от DNS-rebinding остаётся:
+			// чужая страница не знает токен, её запросы проходят проверку Host.
+			tokOK := r.URL.Query().Get("t") != "" && keyEq(r.URL.Query().Get("t"), tok)
+			if !tokOK {
+				h := r.Host
+				if hh, _, err := net.SplitHostPort(h); err == nil {
+					h = hh
+				}
+				if h != "127.0.0.1" && h != "localhost" {
+					http.Error(w, "forbidden host", http.StatusForbidden)
+					return
+				}
+			}
 			// AI-канал (aipanel.go): расширение Chrome шлёт токен в query —
 			// cookie SameSite=Strict браузер не приложит к chrome-extension://,
 			// а redirect ломал бы fetch. OPTIONS (CORS-preflight) пускаем без
@@ -128,13 +141,13 @@ func (a *App) guiHandler() http.Handler {
 			switch {
 			case aiExt && r.Method == http.MethodOptions:
 				// без авторизации
-			case aiExt && r.URL.Query().Get("t") != "" && keyEq(r.URL.Query().Get("t"), tok):
+			case aiExt && tokOK:
 				if r.Method != "GET" && r.Header.Get("X-NetMonitor") != "1" {
 					http.Error(w, "csrf", http.StatusForbidden)
 					return
 				}
 			default:
-				if t := r.URL.Query().Get("t"); t != "" && keyEq(t, tok) {
+				if tokOK {
 					http.SetCookie(w, &http.Cookie{Name: "nm_token", Value: tok, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: time.Now().AddDate(5, 0, 0)})
 					http.Redirect(w, r, "/", http.StatusFound)
 					return
@@ -1840,7 +1853,8 @@ func (a *App) apiImport(w http.ResponseWriter, r *http.Request) {
 }
 
 func (a *App) apiFirewall(w http.ResponseWriter) {
-	if err := openFirewall(a.Settings().AgentPort); err != nil {
+	s := a.Settings()
+	if err := openFirewall(s.AgentPort, s.GUINetwork, s.GUIPort); err != nil {
 		writeErr(w, 500, err.Error())
 		return
 	}
@@ -1857,19 +1871,26 @@ func (a *App) apiFirewall(w http.ResponseWriter) {
 // 26.x.x.x is an «unidentified», i.e. public network) left unticked gets a
 // BLOCK rule for the program, which beats any allow rule — ping works, but
 // agents get a timeout on the port.
-func openFirewall(port int) error {
+func openFirewall(agentPort int, guiNet bool, guiPort int) error {
 	exe, _ := os.Executable()
-	return winapi.ShellExecute("runas", "cmd.exe", firewallArgs(port, exe), "", 0)
+	return winapi.ShellExecute("runas", "cmd.exe", firewallArgs(agentPort, guiNet, guiPort, exe), "", 0)
 }
 
-func firewallArgs(port int, exe string) string {
+func firewallArgs(agentPort int, guiNet bool, guiPort int, exe string) string {
 	cmds := []string{}
 	if exe != "" {
 		cmds = append(cmds, fmt.Sprintf(`netsh advfirewall firewall delete rule name=all dir=in program="%s"`, exe))
 	}
 	cmds = append(cmds,
 		`netsh advfirewall firewall delete rule name="NetMonitor Agents"`,
-		fmt.Sprintf(`netsh advfirewall firewall add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=%d profile=any`, port))
+		fmt.Sprintf(`netsh advfirewall firewall add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=%d profile=any`, agentPort))
+	// правило для панели (1.0.187): без него «Панель доступна с других
+	// компьютеров» работает до первого скана портов — GUI-порт закрыт
+	if guiNet && guiPort > 0 && guiPort != agentPort {
+		cmds = append(cmds,
+			`netsh advfirewall firewall delete rule name="NetMonitor GUI"`,
+			fmt.Sprintf(`netsh advfirewall firewall add rule name="NetMonitor GUI" dir=in action=allow protocol=TCP localport=%d profile=any`, guiPort))
+	}
 	return "/c " + strings.Join(cmds, " & ")
 }
 

@@ -1372,7 +1372,7 @@ func (a *App) apiLocalFailover(w http.ResponseWriter, r *http.Request, sub strin
 		if port <= 0 {
 			port = 8766
 		}
-		if err := openFirewall(port); err != nil {
+		if err := openFirewall(port, false, 0); err != nil {
 			writeErr(w, 500, err.Error())
 			return
 		}

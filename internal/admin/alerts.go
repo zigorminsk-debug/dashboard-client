@@ -664,16 +664,22 @@ func (a *App) setupTray() {
 			// токен ?t=… — ровно то, что ждёт options.js расширения. Раньше
 			// копировался guiURL (127.0.0.1 при 0.0.0.0:порт) — он работал только
 			// на самой машине панели, и на клиентах расширение не подключалось.
-			link := a.aiExtURL()
-			if err := winapi.SetClipboardText(link); err != nil {
-				if a.tray != nil {
-					a.tray.Notify("Не удалось скопировать ссылку", err.Error(), winapi.NotifyError)
-				}
-				return
-			}
+		link := a.aiExtURL()
+		if err := winapi.SetClipboardText(link); err != nil {
 			if a.tray != nil {
-				a.tray.Notify("Ссылка для расширения скопирована — вставьте её в настройках расширения", link, winapi.NotifyInfo)
+				a.tray.Notify("Не удалось скопировать ссылку", err.Error(), winapi.NotifyError)
 			}
+			return
+		}
+		if a.tray != nil {
+			// ссылка рассчитана на доступ по сети (1.0.187): пока панель
+			// слушает только 127.0.0.1, она с других машин не откроется
+			title, kind := "Ссылка для расширения скопирована — вставьте её в настройках расширения", winapi.NotifyInfo
+			if !a.Settings().GUINetwork {
+				title, kind = "Ссылка скопирована, но панель слушает только 127.0.0.1 — включите «Панель доступна с других компьютеров» в Настройках → «Программа» и перезапустите NetMonitor", winapi.NotifyWarning
+			}
+			a.tray.Notify(title, link, kind)
+		}
 		case menuExit:
 			a.Quit()
 		}

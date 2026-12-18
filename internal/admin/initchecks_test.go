@@ -114,7 +114,7 @@ func TestInstallerNoAnsiConcat(t *testing.T) {
 // The firewall rule is for the port only (works for any exe name) and the
 // program's own inbound rules (Windows' «block on public networks») go first.
 func TestFirewallArgs(t *testing.T) {
-	s := firewallArgs(8766, `C:\Users\adm\Downloads\NetMonitor-1.0.18.exe`)
+	s := firewallArgs(8766, false, 0, `C:\Users\adm\Downloads\NetMonitor-1.0.18.exe`)
 	del := strings.Index(s, `delete rule name=all dir=in program="C:\Users\adm\Downloads\NetMonitor-1.0.18.exe"`)
 	add := strings.Index(s, `add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=8766 profile=any`)
 	if del < 0 || add < 0 || del > add || !strings.HasPrefix(s, "/c ") {
@@ -123,7 +123,19 @@ func TestFirewallArgs(t *testing.T) {
 	if strings.Contains(s[add:], "program=") {
 		t.Fatalf("the allow rule must not be tied to the exe: %s", s)
 	}
-	if s := firewallArgs(8766, ""); strings.Contains(s, "name=all") {
+	if s := firewallArgs(8766, false, 0, ""); strings.Contains(s, "name=all") {
 		t.Fatalf("without the exe path nothing is deleted by program: %s", s)
+	}
+	// «Панель доступна с других компьютеров» (1.0.187): вместе с портом
+	// агентов открывается и порт панели (правило «NetMonitor GUI»)
+	s = firewallArgs(8766, true, 8765, "")
+	if !strings.Contains(s, `add rule name="NetMonitor GUI" dir=in action=allow protocol=TCP localport=8765 profile=any`) {
+		t.Fatalf("no GUI rule: %s", s)
+	}
+	if strings.Contains(s, `add rule name="NetMonitor GUI" dir=in action=allow protocol=TCP localport=8766`) {
+		t.Fatalf("GUI rule must not duplicate the agent port: %s", s)
+	}
+	if s := firewallArgs(8766, false, 8765, ""); strings.Contains(s, "NetMonitor GUI") {
+		t.Fatalf("GUI rule without guiNetwork: %s", s)
 	}
 }
