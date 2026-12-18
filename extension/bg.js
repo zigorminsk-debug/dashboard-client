@@ -77,7 +77,9 @@ async function poll() {
     if (!req || !req.id) return;
     const vt = req.kind === 'vt';
     await chrome.storage.local.set({
-      active: { id: req.id, kind: req.kind, ts: Date.now(), name: req.name || '', content: req.content || '' },
+      // tries: 0 — счётчик автоповторов при отказе Google (content.js, 1.1.7);
+      // каждая новая выдача задачи начинает его заново
+      active: { id: req.id, kind: req.kind, ts: Date.now(), tries: 0, name: req.name || '', content: req.content || '' },
       lastTask: { ts: Date.now(), kind: req.kind, name: req.name || '' },
     });
     // vt — страница загрузки VirusTotal; иначе — Google в режиме ИИ

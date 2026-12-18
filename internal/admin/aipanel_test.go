@@ -6,6 +6,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 // TestAIPanel — канал расширения Chrome (aipanel.go): очередь текста ошибок,
@@ -260,5 +261,98 @@ func TestAIExtSeen(t *testing.T) {
 	ai = a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})
 	if v, _ := ai["extSeen"].(int64); v < seen {
 		t.Fatalf("после pending extSeen = %v < %v", v, seen)
+	}
+}
+
+// TestAITaskTTLAndClear — просрочка и очистка очереди (1.0.188). Пока
+// расширение не опрашивало панель, очередь копила нажатия неделями; после
+// починки канала панель открывала Google по всему хвосту. Задача старше
+// aiTaskTTL не выдаётся (failed), «🧹 Очистить очередь» сбрасывает живые
+// задачи без перезапуска панели.
+func TestAITaskTTLAndClear(t *testing.T) {
+	a := newTestApp(t)
+	ask := func(ref string) {
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"error","ref":"`+ref+`","text":"ошибка"}`))
+		r.Header.Set("X-NetMonitor", "1")
+		a.apiAIAsk(w, r)
+		if w.Code != 200 {
+			t.Fatalf("ask %s: %d %s", ref, w.Code, w.Body.String())
+		}
+	}
+	ask("al-old")
+	ask("al-fresh")
+	// старую задачу делаем просроченной
+	a.mu.Lock()
+	for _, q := range a.ai {
+		if q.Ref == "al-old" {
+			q.Created = time.Now().Add(-2 * aiTaskTTL)
+		}
+	}
+	a.mu.Unlock()
+
+	// pending отдаёт только свежую: просрочка помечена failed и не выдаётся
+	w := httptest.NewRecorder()
+	a.apiAIPending(w, httptest.NewRequest("GET", "/api/ai/pending", nil))
+	var pend struct {
+		ID  string `json:"id"`
+		Ref string `json:"ref"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &pend); err != nil || pend.ID == "" {
+		t.Fatalf("pending: %v (%s)", err, w.Body.String())
+	}
+	st := a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})["states"].(map[string]string)
+	if st["al-old"] != "failed" {
+		t.Fatalf("al-old = %q, ждали failed", st["al-old"])
+	}
+	if st["al-fresh"] != "sent" {
+		t.Fatalf("al-fresh = %q, ждали sent", st["al-fresh"])
+	}
+
+	// sent-задача, по которой ответ не пришёл, тоже стареет: после TTL она
+	// не возвращается в очередь (раньше ходила по кругу каждые 3 минуты)
+	a.mu.Lock()
+	for _, q := range a.ai {
+		if q.ID == pend.ID {
+			q.Created = time.Now().Add(-2 * aiTaskTTL)
+		}
+	}
+	a.mu.Unlock()
+	w = httptest.NewRecorder()
+	a.apiAIPending(w, httptest.NewRequest("GET", "/api/ai/pending", nil))
+	if got := strings.TrimSpace(w.Body.String()); got != "{}" {
+		t.Fatalf("просроченная sent не должна выдаваться: %s", got)
+	}
+
+	// очистка: живых задач нет (обе failed) — cleared=0; новые — сбрасываются
+	w = httptest.NewRecorder()
+	cr := httptest.NewRequest("POST", "/api/ai/clear", nil)
+	cr.Header.Set("X-NetMonitor", "1")
+	a.apiAIClear(w, cr)
+	var cl struct {
+		Cleared int `json:"cleared"`
+	}
+	if err := json.Unmarshal(w.Body.Bytes(), &cl); err != nil || cl.Cleared != 0 {
+		t.Fatalf("clear 1: %v (%s)", err, w.Body.String())
+	}
+	ask("al-x")
+	ask("al-y")
+	w = httptest.NewRecorder()
+	cr = httptest.NewRequest("POST", "/api/ai/clear", nil)
+	cr.Header.Set("X-NetMonitor", "1")
+	a.apiAIClear(w, cr)
+	if err := json.Unmarshal(w.Body.Bytes(), &cl); err != nil || cl.Cleared != 2 {
+		t.Fatalf("clear 2: %v (%s)", err, w.Body.String())
+	}
+	w = httptest.NewRecorder()
+	a.apiAIPending(w, httptest.NewRequest("GET", "/api/ai/pending", nil))
+	if got := strings.TrimSpace(w.Body.String()); got != "{}" {
+		t.Fatalf("после очистки pending пуст: %s", got)
+	}
+	// без X-NetMonitor — csrf
+	w = httptest.NewRecorder()
+	a.apiAIClear(w, httptest.NewRequest("POST", "/api/ai/clear", nil))
+	if w.Code != 403 {
+		t.Fatalf("clear без заголовка: %d", w.Code)
 	}
 }

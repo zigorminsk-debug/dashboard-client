@@ -115,6 +115,18 @@ document.addEventListener('click', e => {
   }
   const c = e.target.closest('[data-copy]');
   if (c) { e.stopPropagation(); e.preventDefault(); copy(c.getAttribute('data-copy')); }
+  // «🧹 Очистить очередь (N)» у «Расширение на связи» (1.0.188): кнопка
+  // рендерится в разных блоках ИИ — делегирование работает на любой странице
+  const qb = e.target.closest && e.target.closest('[data-ai-clear]');
+  if (qb) {
+    e.preventDefault();
+    if (typeof canEditServer === 'function' && !canEditServer()) { toast('Нет прав менять настройки сервера', 'err'); return; }
+    qb.disabled = true;
+    api('POST', 'ai/clear', {}).then(r => {
+      toast('Очищено задач: ' + (r.cleared || 0), 'ok');
+      route();
+    }).catch(err => { qb.disabled = false; toast('Не удалось очистить очередь: ' + ((err && err.message) || err), 'err'); });
+  }
 });
 // «Сохранить» в блоке «Установка агента» (1.0.96): блок рендерится и на Главной
 // (#guide), и в карточке клиента. Раньше кнопка привязывалась только при
@@ -418,7 +430,10 @@ function airExtHTML(live) {
   const seen = S.st?.ai?.extSeen || 0;
   const age = seen ? (Date.now() - seen) / 1000 : Infinity;
   if (age >= 90) return `<div class="small" style="color:var(--warn);margin-top:4px">⚠ Расширение NetMonitor ИИ не опрашивает панель${seen ? ' — последний раз ' + dur(age) + ' назад' : ' (ещё не опрашивало)'}: откройте его в Chrome, значок расширения → Настройки, проверьте ссылку панели и токен (кнопка «Проверить связь»).</div>`;
-  return `<div class="small muted" style="margin-top:4px">⏳ Расширение на связи (${dur(age)} назад) — ждём ответ Google…</div>`;
+  // очередь (1.0.188): сколько задач ждёт Google; по кнопке хвост можно
+  // сбросить, не перезапуская панель
+  const q = S.st?.ai?.queued || 0;
+  return `<div class="small muted" style="margin-top:4px">⏳ Расширение на связи (${dur(age)} назад) — ждём ответ Google…${q ? ` <button class="btn sm" data-ai-clear="1">🧹 Очистить очередь (${q})</button>` : ''}</div>`;
 }
 // airStatusHTML — постоянная строка состояния под кнопкой «Разбор заражения»:
 // ответа ещё нет / расширение молчит / прошлый разбор упал — видно всегда,
