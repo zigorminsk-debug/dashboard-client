@@ -27,7 +27,14 @@
   const budget = act.kind === 'report' ? 180000 : 90000;
   const stableFor = act.kind === 'report' ? 6000 : 2500;
   let lastTxt = '', lastChange = Date.now();
+  // Google в режиме ИИ иногда отказывается отвечать на длинный технический
+  // запрос: «Не удается дать ответ на этот поисковый запрос» — а при
+  // повторном открытии того же текста отвечает (1.1.7). Отказ — не результат:
+  // в отчёт он попасть не должен, вместо него — автоповтор.
+  const REFUSAL_RE = /Не уд(?:ает|ё)тся дать ответ на этот (?:поиск|запрос)/i;
+  let refusal = false;
   function grab() {
+    refusal = false;
     // VwiC3b — классический AI Overview; data-md — блоки AI Mode/Gemini.
     // Берём самый длинный блок: ответ обычно самый крупный на странице.
     for (const sel of ['div.VwiC3b', 'main [data-md]', '#rcnt [data-md]']) {
@@ -36,28 +43,53 @@
         const t = (el.innerText || '').trim();
         if (t.length > best.length) best = t;
       }
-      if (best.length > 80) return best.slice(0, 12000);
+      if (best.length > 80) {
+        if (REFUSAL_RE.test(best)) { refusal = true; return ''; }
+        return best.slice(0, 12000);
+      }
     }
+    // блок отказа бывает короче 80 знаков и вне селекторов ответа — ищем
+    // фразу по всей странице, чтобы не пропустить
+    if (document.body && REFUSAL_RE.test(document.body.innerText || '')) refusal = true;
     return '';
   }
 
-  const timer = setInterval(async () => {
+  let timer;
+  async function finish(ok, text) {
+    clearInterval(timer);
+    await chrome.storage.local.remove('active');
+    for (let i = 0; i < 3; i++) {
+      try {
+        const r = await chrome.runtime.sendMessage({ nmResult: true, id: act.id, answer: text, ok });
+        if (r && r.ok) return;
+      } catch (e) { /* сервис-воркер просыпается — повторяем */ }
+      await new Promise(res => setTimeout(res, 1500));
+    }
+  }
+
+  timer = setInterval(async () => {
     const text = grab();
     const now = Date.now();
     if (text !== lastTxt) { lastTxt = text; lastChange = now; }
+    if (refusal) {
+      // автоповтор (1.1.7): перезагружаем вкладку с тем же запросом — то, что
+      // человек делает руками; не более 2 попыток (tries пишет bg.js = 0,
+      // здесь наращиваем), после — честный «ответ не пришёл»
+      clearInterval(timer);
+      const tries = (act.tries || 0) + 1;
+      if (tries <= 2) {
+        await chrome.storage.local.set({ active: Object.assign({}, act, { tries }) });
+        setTimeout(() => location.reload(), 800);
+        return;
+      }
+      await finish(false, '');
+      return;
+    }
     const timeout = now - started > budget;
     if (!timeout) {
       if (!text) return;
       if (now - lastChange < stableFor) return; // ответ ещё дописывается — ждём
     }
-    clearInterval(timer);
-    await chrome.storage.local.remove('active');
-    for (let i = 0; i < 3; i++) {
-      try {
-        const r = await chrome.runtime.sendMessage({ nmResult: true, id: act.id, answer: text, ok: !!text });
-        if (r && r.ok) return;
-      } catch (e) { /* сервис-воркер просыпается — повторяем */ }
-      await new Promise(res => setTimeout(res, 1500));
-    }
+    await finish(!!text, text);
   }, 1500);
 })();

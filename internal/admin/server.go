@@ -238,6 +238,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAIPing(w, r)
 	case p == "ai/result" && m == "POST":
 		a.apiAIResult(w, r)
+	case p == "ai/clear" && m == "POST":
+		a.apiAIClear(w, r)
 	case p == "clients" && m == "POST":
 		a.apiSaveClient(w, r)
 	case seg[0] == "local":

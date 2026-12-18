@@ -62,6 +62,34 @@ showStatus();
 // Проверка связи: ping отвечает, не выдавая задачу из очереди (в отличие
 // от pending). На старой панели — 404, это тоже ответ. Результат — рядом с
 // кнопкой (#chk), а удачный ping обновляет «Состояние канала».
+// версия расширения (1.1.7): видно, какие файлы установлены — значок/повторы
+// появляются только после обновления файлов и перезагрузки (chrome://extensions → ⟳)
+$('ver').textContent = 'Расширение: v' + chrome.runtime.getManifest().version;
+
+// очистка очереди панели (1.1.7): накопленный хвост задач (пока расширение
+// было отключено) открывал Google сам — кнопка сбрасывает без перезапуска
+$('clearq').onclick = async () => {
+  const o = await chrome.storage.local.get(['panel', 'token']);
+  if (!o.panel || !o.token) {
+    $('chk').textContent = 'Сначала сохраните ссылку панели';
+    return;
+  }
+  try {
+    const r = await fetch(o.panel + '/api/ai/clear?t=' + encodeURIComponent(o.token), {
+      method: 'POST', headers: { 'X-NetMonitor': '1' },
+    });
+    if (!r.ok) {
+      $('chk').textContent = 'Панель ответила HTTP ' + r.status + ' (нужна панель 1.0.188+)';
+      return;
+    }
+    const j = await r.json();
+    $('chk').textContent = 'Очищено задач: ' + (j.cleared || 0);
+    chrome.runtime.sendMessage({ nmRefresh: true }).catch(() => {}); // значок сразу пересчитать
+  } catch (e) {
+    $('chk').textContent = 'Панель недоступна: ' + ((e && e.message) || e);
+  }
+};
+
 $('check').onclick = async () => {
   const o = await chrome.storage.local.get(['panel', 'token']);
   if (!o.panel || !o.token) {

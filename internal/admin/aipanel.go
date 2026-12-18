@@ -37,6 +37,14 @@ type AIReq struct {
 
 const aiQueueMax = 50
 
+// aiTaskTTL — сколько живёт неотправленная задача (1.0.188). Пока расширение
+// не могло подключиться (панель слушала 127.0.0.1), очередь копила нажатия
+// неделями; после починки канала панель «стреляла» всем накопленным хвостом —
+// вкладки Google открывались сами каждые пару минут, хотя ничего не
+// отправляли. Просроченные задачи (старше часа) не выдаются — помечаются
+// failed при первом же опросе очереди.
+const aiTaskTTL = time.Hour
+
 // aiCORS: расширение живёт на chrome-extension:// — отражаем Origin его
 // запросов; OPTIONS (CORS-preflight) отвечаем сами и без тела.
 func aiCORS(w http.ResponseWriter, r *http.Request) bool {
@@ -197,6 +205,14 @@ func (a *App) apiAIPending(w http.ResponseWriter, r *http.Request) {
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	now := time.Now()
+	// просрочка (1.0.188): задача старше aiTaskTTL, которую расширение так и
+	// не забрало (или ответ на неё не вернулся), не выдаётся — иначе хвост
+	// старых нажатий открывает Google сам
+	for _, q := range a.ai {
+		if aiTaskAlive(q) && now.Sub(q.Created) > aiTaskTTL {
+			q.State = "failed"
+		}
+	}
 	// расширение живо — панель покажет «на связи» и объяснит, где цепочка
 	// оборвалась, если ответ так и не придёт (диагностика 1.0.171)
 	a.aiExtSeen = now
@@ -222,6 +238,35 @@ func (a *App) apiAIPending(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, map[string]string{})
+}
+
+// aiTaskAlive: задача, которую ещё можно выдать/отменить.
+func aiTaskAlive(q *AIReq) bool {
+	return q.State == "ready" || q.State == "wait-script" || q.State == "sent"
+}
+
+// apiAIClear: POST — очистить очередь: все живые задачи помечаются failed,
+// Google больше не откроется по накопленному хвосту. Работает и из панели
+// (cookie), и из настроек расширения (?t=, X-NetMonitor).
+func (a *App) apiAIClear(w http.ResponseWriter, r *http.Request) {
+	if aiCORS(w, r) {
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
+	if !aiPOSTOK(r) {
+		writeErr(w, 403, "csrf")
+		return
+	}
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	n := 0
+	for _, q := range a.ai {
+		if aiTaskAlive(q) {
+			q.State = "failed"
+			n++
+		}
+	}
+	writeJSON(w, map[string]interface{}{"ok": true, "cleared": n})
 }
 
 // apiAIResult: POST {id, answer, ok} — рекомендации из Chrome. Ответ
