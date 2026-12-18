@@ -232,7 +232,9 @@ func (a *App) apiAIPending(w http.ResponseWriter, r *http.Request) {
 		}
 		prompt := q.Text
 		if q.Kind == "script" {
-			prompt = "Проанализируй скрипт задания планировщика Windows: найди вредоносную логику, ошибки и опасные вызовы, дай рекомендации по устранению.\n\n" + q.Text
+			// 1.0.191: та же переформулировка «без команд боту» (Google ИИ-режим
+			// отклонял «Проанализируй… найди…» чаще, чем вопрос-форму)
+			prompt = "Проверьте скрипт задания планировщика Windows: нет ли в нём вредоносной логики, ошибок и опасных вызовов, и что стоит исправить. Скрипт:\n\n" + q.Text
 		}
 		writeJSON(w, map[string]string{"id": q.ID, "kind": q.Kind, "prompt": prompt})
 		return
