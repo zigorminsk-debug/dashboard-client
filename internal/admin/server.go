@@ -663,6 +663,21 @@ type hostView struct {
 	Status *HostStatus `json:"status"`
 }
 
+// vmRow — строка ВМ гипервизора для страницы «VM» (1.0.190): компактный
+// срез последнего отчёта — имена, питание, потребление, давление памяти.
+type vmRow struct {
+	Name        string  `json:"n"`
+	Power       string  `json:"p,omitempty"` // on | susp | off
+	CPU         float64 `json:"c,omitempty"` // % (ESXi — от запаса хоста, Hyper-V — от vCPU ВМ)
+	MemGB       float64 `json:"m,omitempty"` // назначено ОЗУ, ГБ
+	BalloonMB   int     `json:"bal,omitempty"`
+	SwapMB      int     `json:"sw,omitempty"`
+	Snaps       int     `json:"sn,omitempty"`
+	Consolidate bool    `json:"cons,omitempty"`
+	MemStatus   string  `json:"ms,omitempty"` // давление динамической памяти Hyper-V
+	GuestOS     string  `json:"g,omitempty"`  // гостевая ОС (Hyper-V, из KVP)
+}
+
 type agentSummary struct {
 	ID         string    `json:"id"`
 	Hostname   string    `json:"hostname"`
@@ -740,6 +755,12 @@ type agentSummary struct {
 	// hardware record, 1.0.186) — the agent lists show hypervisors first.
 	HV   bool `json:"hv,omitempty"`
 	Esxi bool `json:"esxi,omitempty"`
+	// VMList: строки ВМ этого гипервизора для страницы «VM» (1.0.190) —
+	// чтобы вкладка не запрашивала каждого агента отдельно.
+	VMList []vmRow `json:"vmList,omitempty"`
+	// PollErr: последняя ошибка опроса оборудования (hardware.go) — на
+	// странице «VM» и в диагностике журнала видно, почему данные не идут.
+	PollErr string `json:"pollErr,omitempty"`
 	// Users: who is logged on to the computer now (agents 1.0.47+): the
 	// active sessions first, a disconnected one marked « (отключён)»
 	Users []string `json:"users,omitempty"`
@@ -852,6 +873,54 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
 		v.VMs, v.VMsUp = vmSummary(rep.HyperV)
 		v.HV = rep.HyperV != nil
+		v.PollErr = r.PollErr
+		// строки ВМ для страницы «VM» (1.0.190): Hyper-V — из отчёта агента,
+		// ESXi — из опроса оборудования (ЦП — % запаса хоста, как в журнале)
+		if rep.HyperV != nil {
+			for _, vm := range rep.HyperV.VMs {
+				if vm.Name == "" {
+					continue
+				}
+				p := "off"
+				switch vm.State {
+				case "Running":
+					p = "on"
+				case "Paused", "Suspended":
+					p = "susp"
+				}
+				v.VMList = append(v.VMList, vmRow{Name: vm.Name, Power: p, CPU: vm.CPU,
+					MemGB: float64(vm.MemAssign) / (1 << 30), MemStatus: vm.MemStatus, GuestOS: vm.GuestOS})
+				if len(v.VMList) >= 100 {
+					break
+				}
+			}
+		} else if r.isHW() && rep.Hardware != nil && rep.Hardware.Source == "esxi" {
+			reserve := rep.Hardware.CPUReserveMhz
+			for _, vm := range rep.Hardware.VMs {
+				if vm.Name == "" {
+					continue
+				}
+				p := "off"
+				switch vm.Power {
+				case "poweredOn":
+					p = "on"
+				case "suspended":
+					p = "susp"
+				}
+				row := vmRow{Name: vm.Name, Power: p, Snaps: len(vm.Snaps), Consolidate: vm.Consolidate}
+				if vm.CPUUsageMHz > 0 && reserve > 0 {
+					row.CPU = float64(vm.CPUUsageMHz) * 100 / float64(reserve)
+				}
+				if vm.MemMB > 0 {
+					row.MemGB = float64(vm.MemMB) / 1024
+				}
+				row.BalloonMB, row.SwapMB = vm.BalloonMB, vm.SwapMB
+				v.VMList = append(v.VMList, row)
+				if len(v.VMList) >= 100 {
+					break
+				}
+			}
+		}
 		v.Partial = rep.Partial && v.Online // offline: the alert explains (only `check` arrived)
 		v.Dup = !r.DupAt.IsZero() && time.Since(r.DupAt) < time.Hour
 		if r.ClientID != "" && r.Source == "" {

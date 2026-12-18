@@ -229,3 +229,23 @@ func TestAgentAIJournalAPI(t *testing.T) {
 		t.Fatalf("GET: %d", w.Code)
 	}
 }
+
+// vmJournalEmptyReason (1.0.190): «журнал пуст» обязан объяснять причину —
+// опрос не проходит, агент старее 1.0.183, ВМ нет, иначе админ ищет вручную.
+func TestVMJournalEmptyReason(t *testing.T) {
+	rec := &AgentRec{ID: "hw1", Hostname: "esx1", Source: "hardware", PollErr: "изменился сертификат устройства",
+		Report: &report.Report{Hardware: &report.Hardware{Source: "esxi", VMs: []report.HWVM{{Name: "vm1"}}}}}
+	if s := vmJournalEmptyReason(rec, 7); !strings.Contains(s, "опрос гипервизора не проходит") || !strings.Contains(s, "ВМ есть (1)") {
+		t.Fatalf("reason с ошибкой опроса: %s", s)
+	}
+	rec.PollErr = ""
+	rec.Report.Hardware.VMs = nil
+	rec.Report.AgentVersion = "1.0.180"
+	if s := vmJournalEmptyReason(rec, 1); !strings.Contains(s, "старее 1.0.183") || !strings.Contains(s, "нет виртуальных машин") {
+		t.Fatalf("reason со старым агентом: %s", s)
+	}
+	rec.Report.AgentVersion = "1.0.190"
+	if s := vmJournalEmptyReason(rec, 1); strings.Contains(s, "старее") || strings.Contains(s, "не проходит") {
+		t.Fatalf("reason со свежим агентом: %s", s)
+	}
+}

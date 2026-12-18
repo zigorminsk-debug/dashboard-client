@@ -36,4 +36,21 @@ func TestAgentSummaryHypervisorFlags(t *testing.T) {
 	if v := a.summarizeAgent(a.agents["pc"], s); v.Esxi || v.HV {
 		t.Fatalf("pc: %+v", v)
 	}
+	// vmList (1.0.190): строки ВМ для страницы «VM» — ESXi с % запаса хоста
+	// и питанием, Hyper-V с состоянием; у не-гипервизоров списка нет
+	if v := a.summarizeAgent(a.agents["esx"], s); len(v.VMList) != 1 || v.VMList[0].Name != "vm1" || v.VMList[0].Power != "on" {
+		t.Fatalf("esx vmList: %+v", v.VMList)
+	}
+	if v := a.summarizeAgent(a.agents["hv"], s); len(v.VMList) != 1 || v.VMList[0].Name != "app01" || v.VMList[0].Power != "on" {
+		t.Fatalf("hv vmList: %+v", v.VMList)
+	}
+	if v := a.summarizeAgent(a.agents["pc"], s); len(v.VMList) != 0 {
+		t.Fatalf("pc vmList: %+v", v.VMList)
+	}
+	// PollErr пробрасывается в сводку: страница «VM» и диагностика журнала
+	// объясняют, почему данные не идут
+	a.agents["esx"].PollErr = "изменился сертификат устройства"
+	if v := a.summarizeAgent(a.agents["esx"], s); v.PollErr != "изменился сертификат устройства" {
+		t.Fatalf("pollErr: %q", v.PollErr)
+	}
 }

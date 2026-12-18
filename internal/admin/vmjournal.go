@@ -364,10 +364,38 @@ func (a *App) apiAgentAIJournal(w http.ResponseWriter, r *http.Request, agentID 
 	}
 	prompt := a.aiJournalPrompt(rec, in.Days, in.VM, time.Now())
 	if prompt == "" {
-		writeErr(w, 400, "журнал ещё пуст — за выбранный период ничего не записано")
+		writeErr(w, 400, vmJournalEmptyReason(rec, in.Days))
 		return
 	}
 	a.queueAI(w, "vmj:"+rec.ID, prompt, in.Force)
+}
+
+// vmJournalEmptyReason — почему журнал нагрузки ВМ пуст (1.0.190): раньше
+// кнопка «🧠 Анализ журнала» отвечала просто «за период ничего не записано»,
+// и причину приходилось искать вручную. Самые частые: опрос гипервизора не
+// проходит (сменился сертификат/пароль, сеть — PollErr), агент-опылитель
+// старше 1.0.183 (потребление ВМ ещё не собирается), в отчёте нет ВМ.
+func vmJournalEmptyReason(rec *AgentRec, days int) string {
+	r := rec.Report
+	var parts []string
+	if rec.PollErr != "" {
+		parts = append(parts, "опрос гипервизора не проходит: "+rec.PollErr)
+	}
+	if r != nil && versionLess(r.AgentVersion, "1.0.183") {
+		parts = append(parts, "агент-опылитель "+r.AgentVersion+" старее 1.0.183 — обновите его, потребление ВМ ещё не собирается")
+	}
+	n := 0
+	if r != nil && r.Hardware != nil {
+		n = len(r.Hardware.VMs)
+	} else if r != nil && r.HyperV != nil {
+		n = len(r.HyperV.VMs)
+	}
+	if n == 0 {
+		parts = append(parts, "в последнем отчёте нет виртуальных машин")
+	} else {
+		parts = append(parts, fmt.Sprintf("ВМ есть (%d), но за %s потребление не записано — всё это время не было успешных опросов", n, pluralDays(days)))
+	}
+	return "журнал пуст: " + strings.Join(parts, "; ")
 }
 
 // guestVerdicts — бейджи расхождений для строки ВМ (UI и ИИ одинаково).

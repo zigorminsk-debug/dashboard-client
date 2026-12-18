@@ -641,6 +641,14 @@ function renderShell() {
   }
   const nd = $('#nav-deadlines'); if (nd) nd.textContent = st.deadlines || '';
   $('#nav-agents').textContent = ag.length ? ag.filter(a => a.online).length + '/' + ag.length : '';
+  // «VM» — сколько всего ВМ на гипервизорах (ESXi + Hyper-V, 1.0.190)
+  const nv = $('#nav-vm');
+  if (nv) {
+    const hv = ag.filter(a => a.hv || a.esxi);
+    const nvm = hv.reduce((s, a) => s + (a.vmList ? a.vmList.length : (a.vms || 0)), 0);
+    nv.textContent = hv.length ? nvm : '';
+    nv.title = hv.length ? `Гипервизоров: ${hv.length}, виртуальных машин: ${nvm}` : '';
+  }
   $('#nav-update').textContent = st.update?.available ? 'new' : '';
   // VPN adapters of this computer and VPNs required by hosts
   const ads = (st.vpn?.adapters || []).filter(a => a.kind);
@@ -3729,6 +3737,66 @@ function agentGroups(ag) {
   out.sort((x, y) => (x.cid === '' ? 1 : 0) - (y.cid === '' ? 1 : 0) || x.name.localeCompare(y.name, 'ru'));
   return out;
 }
+// «VM» (1.0.190): все гипервизоры ESXi и Hyper-V по клиентам — как в
+// «Агентах» гипервизоры первыми, но здесь сразу видны их виртуальные машины
+// (vmList из agentSummary): питание, ЦП, память, давление ESXi, снимки.
+// Быстрый доступ к журналу («📈 Журнал» — страница хоста) и анализу ИИ.
+views.vm = {
+  mount() {
+    setView(`<div class="toolbar"><h1>Гипервизоры и виртуальные машины</h1><span class="grow"></span><span class="small muted">ESXi и Hyper-V по клиентам · данные последних отчётов</span></div><div id="vm-list"></div>`);
+    this.refresh();
+  },
+  refresh() {
+    if (document.activeElement && document.activeElement.tagName === 'SELECT') return;
+    const el = $('#vm-list');
+    if (!el) return;
+    const ag = (S.st?.agents || []).filter(a => a.hv || (a.source === 'hardware' && a.esxi));
+    if (!ag.length) {
+      el.innerHTML = '<div class="muted">Гипервизоров нет: добавьте узел vCenter/ESXi (карточка клиента → «Оборудование и RAID») или сервер с ролью Hyper-V (агент 1.0.13+). После первого опроса виртуальные машины появятся здесь.</div>';
+      return;
+    }
+    const clients = S.st?.clients || [];
+    const clName = id => (clients.find(c => c.id === id) || {}).name || '— без клиента —';
+    // версия агента-опылителя: у Hyper-V — сам агент, у ESXi-записи —
+    // родительский агент, который опрашивает гипервизор (summary.parent)
+    const byId = Object.fromEntries((S.st?.agents || []).map(x => [x.id, x]));
+    const pollerVer = a => a.version || (a.parent && byId[a.parent] ? byId[a.parent].version : '') || '';
+    const tie = (a, b) => String(a.hostname || '').toLowerCase().localeCompare(String(b.hostname || '').toLowerCase(), 'ru');
+    // клиенты по имени, внутри клиента — гипервизоры по имени (стабильно)
+    const byClient = {};
+    ag.forEach(a => (byClient[a.clientId || ''] = byClient[a.clientId || ''] || []).push(a));
+    const order = Object.keys(byClient).sort((x, y) => clName(x).localeCompare(clName(y), 'ru'));
+    el.innerHTML = order.map(cid => {
+      const hosts = byClient[cid].slice().sort((a, b) => tie(a, b));
+      const cards = hosts.map(a => {
+        const kind = a.esxi ? 'ESXi' : 'Hyper-V';
+        const vms = a.vmList || [];
+        const on = vms.filter(v => v.p === 'on').length;
+        const fresh = a.online ? '<span class="badge ok">на связи</span>' : `<span class="badge err">нет связи ${ago(a.lastSeen)}</span>`;
+        const poll = a.pollErr ? `<div class="small" style="color:var(--err)">⚠ Опрос: ${esc(a.pollErr)}</div>` : '';
+        const pver = pollerVer(a);
+        const rows = vms.length ? `<div class="tw"><table><tr><th>ВМ</th><th>Питание</th><th>ЦП</th><th>Память</th><th>${a.esxi ? 'Balloon / Swap' : 'Дин. память'}</th><th>Снимки</th></tr>${vms.map(v => {
+          const pw = v.p === 'on' ? '<span class="badge ok">включена</span>' : v.p === 'susp' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>';
+          const cpu = v.c ? `<div class="metric"><b>${Math.round(v.c)}%</b>${bar(v.c, 75, 90)}</div>` : '<span class="muted">—</span>';
+          const mem = v.m ? v.m.toFixed(1) + ' ГБ' : '—';
+          const press = a.esxi ? (v.bal || v.sw ? `${v.bal || 0} / ${v.sw || 0} МБ${v.bal || v.sw ? ' <span class="badge warn" title="ESXi отбирает память у ВМ (ballooning) или выгружает на диск хоста — ВМ работает медленнее">давление</span>' : ''}` : '<span class="muted">—</span>') : (v.ms && v.ms !== 'OK' ? `<span class="badge warn">${esc(v.ms)}</span>` : v.ms ? '<span class="badge ok">OK</span>' : '<span class="muted">—</span>');
+          const sn = v.sn ? `<span class="${v.sn > 0 ? 'badge warn' : ''}" title="Снимки ВМ растут и тормозят диск; старше 7 дней — проверить">${v.sn}</span>` : '';
+          const cons = v.cons ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится">⚠ консолидация</span>' : '';
+          return `<tr${v.p !== 'on' ? ' style="opacity:.6"' : ''}><td><b>${esc(v.n)}</b>${v.g ? `<div class="small muted">${esc(v.g)}</div>` : ''}</td><td>${pw}</td><td>${cpu}</td><td class="small">${mem}</td><td class="small">${press}</td><td class="small">${sn}${cons}</td></tr>`;
+        }).join('')}</table></div>` : `<div class="muted small">В списке нет виртуальных машин${a.pollErr ? ' — опрос не проходит' : ' (опрос ещё не выполнялся или ВМ не заведены)'}.</div>`;
+        return `<div class="card"><div class="row"><h2 style="margin:0"><a href="#/agent/${a.id}" title="Открыть страницу гипервизора: RAID, датчики, журнал, ИИ">${esc(a.hostname)}</a></h2><span class="badge info">${kind}</span>${fresh}${vms.length ? `<span class="badge ${on < vms.length ? 'warn' : 'info'}" title="Включено из всех зарегистрированных ВМ">ВМ ${on}/${vms.length}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}</div>
+          ${poll}${rows}
+          <div class="row" style="margin-top:8px"><a class="btn sm" href="#/agent/${a.id}">📈 Журнал и сверка с гостями →</a><button class="btn sm" data-vmj-ai="${a.id}" title="Отправить журнал за 7 дней в Google ИИ: узкие места, сверка с гостями, рекомендации">🧠 Анализ журнала (ИИ)</button>${pver && verLess(pver, '1.0.183') ? `<span class="small" style="color:var(--warn)">агент-опылитель ${esc(pver)} старее 1.0.183 — журнал ВМ не наполняется</span>` : ''}</div></div>`;
+      }).join('');
+      return `<h2 style="margin:18px 0 8px">${esc(clName(cid))}</h2>${cards}`;
+    }).join('');
+    $$('#vm-list [data-vmj-ai]').forEach(b => b.onclick = () => {
+      api('POST', 'agents/' + b.dataset.vmjAi + '/ai-journal', { days: 7 })
+        .then(() => toast('Журнал за 7 дней отправлен в Google ИИ — отчёт появится на странице гипервизора'))
+        .catch(e => toast(e.message, 'err'));
+    });
+  },
+};
 views.agents = {
   mount() {
     setView(`<div class="toolbar"><h1>Агенты на серверах клиентов</h1><span class="grow"></span><span id="ag-old" class="small muted"></span><button class="btn sm" id="ag-upd" title="Поставить команду «Обновить агент» всем устаревшим агентам">⬆ Обновить все агенты</button></div><div id="live"></div><div id="guide"></div>`);
@@ -4580,8 +4648,9 @@ function hwHTML(h) {
 // из /api/history по префиксу хоста, пары «хост vs гость» — из vm-journal.
 // Один блок для страниц ESXi (hwAgentPage) и Hyper-V (карточка ВМ).
 const vmJournal = { id: null, days: 7, vm: '', data: null, pairs: null };
-function vmJournalCard(id, kind) {
+function vmJournalCard(id, kind, diag) {
   if (vmJournal.id !== id) { vmJournal.id = id; vmJournal.data = null; vmJournal.pairs = null; vmJournal.vm = ''; vmJournal.loadingFor = null; vmJournal.pLoadingFor = null; }
+  vmJournal.diag = diag || {};
   if (!vmJournal.data && vmJournal.loadingFor !== id) vmJournalFetch(id, kind);
   if (!vmJournal.pairs && vmJournal.pLoadingFor !== id) {
     vmJournal.pLoadingFor = id;
@@ -4620,12 +4689,25 @@ document.addEventListener('click', e => {
   const el = $('#vm-journal');
   if (el) { el.innerHTML = '<div class="muted small">Загрузка…</div>'; vmJournalFetch(vmJournal.id, el.dataset.kind || 'hw'); }
 });
+// vmJournalEmptyMsg — почему в журнале пусто (1.0.190): раньше была одна
+// фраза «Данных ещё нет», и приходилось гадать. Причины известны панели:
+// ошибка опроса гипервизора, старый агент-опылитель, отсутствие ВМ в отчёте.
+function vmJournalEmptyMsg(diag) {
+  diag = diag || {};
+  const li = [];
+  if (diag.pollErr) li.push(`опрос гипервизора не проходит: ${diag.pollErr}`);
+  if (diag.hvErr) li.push(`Hyper-V сообщает об ошибке: ${diag.hvErr}`);
+  if (diag.ver && verLess(diag.ver, '1.0.183')) li.push(`агент-опылитель ${diag.ver} старее 1.0.183 — обновите его (потребление ВМ ещё не собирается)`);
+  if (diag.vmCount === 0) li.push('в последнем отчёте нет виртуальных машин');
+  if (!li.length) return '<div class="muted small">Данных ещё нет — журнал наполняется с каждым опросом (агенты 1.0.183+). Первая запись появится после ближайшего успешного опроса.</div>';
+  return `<div class="small" style="color:var(--warn)">Журнал пуст: ${li.map(x => esc(x)).join('; ')}.</div>`;
+}
 function vmJournalBody(id, kind) {
   const d = vmJournal.data;
   if (!d) return '<div class="muted small">Загрузка…</div>';
   const s = d.series || {}, all = Object.keys(s);
   const vms = [...new Set(all.map(x => x.slice((kind === 'hw' ? 'hw:' + id + ':vm:' : 'hv:' + id + ':vm:').length).replace(/:(cpu|mem|balloon|swap)$/, '')))].sort((a, b) => a.localeCompare(b, 'ru'));
-  if (!vms.length) return '<div class="muted small">Данных ещё нет — журнал наполняется с каждым опросом (агенты 1.0.183+).</div>';
+  if (!vms.length) return vmJournalEmptyMsg(vmJournal.diag);
   if (!vmJournal.vm || !vms.includes(vmJournal.vm)) vmJournal.vm = vms[0];
   const k = (kind === 'hw' ? 'hw:' + id + ':vm:' : 'hv:' + id + ':vm:') + vmJournal.vm;
   const sel = `<select id="vm-j-vm" style="max-width:240px">${vms.map(v => `<option ${v === vmJournal.vm ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select> <span id="vm-j-period">${periodChips(vmJournal.days)}</span>`;
@@ -4751,7 +4833,7 @@ function hwAgentPage(d, cl, sm) {
           <div class="small muted" style="margin-top:8px">Узел и логин настраиваются в карточке клиента (узел «${esc(a.hostname.replace(/ \(.*\)$/, ''))}», галочка «Оборудование и RAID»). Чтобы убрать сервер из списка, снимите эту галочку.</div></div>
         <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details${sensBad.length ? '' : ' open'}><summary class="small muted">в норме: ${sensOk.length}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
         ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>vCPU</th><th>Занято CPU</th><th>RAM</th><th>Снимки</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент NetMonitor">агент</span>` : `<b>${esc(v.name)}</b>`}${v.consolidate ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится. Snapshots → Consolidate disks">⚠ консолидация</span>' : ''}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small">${v.vcpu || '—'}</td><td class="small">${v.cpuMhz ? ghz(v.cpuMhz) : '—'}</td><td class="small">${v.memMB ? (v.memMB / 1024).toFixed(1) + ' ГБ' : '—'}</td><td class="small">${ss.length ? `<span class="${od > 7 ? 'badge warn' : ''}" title="${esc(ss.map(s => s.name + ' — ' + new Date(s.created).toLocaleDateString('ru-RU')).join('\n'))}">${ss.length} · старейший ${od} дн.</span>` : '<span class="muted">—</span>'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table>${x.cpuCores ? `<div class="small muted" style="margin-top:6px">vCPU и «Занято CPU» — назначенные процессоры и потребление по данным ESXi (агенты 1.0.178+). Сумма vCPU работающих ВМ выше ×2 физических потоков — «большая переподписка». Снимки поимённо — подсказка при наведении; «⚠ консолидация» — зависшие снимки, выполните Consolidate disks.</div>` : ''}</div>` : ''}
-        ${x.source === 'esxi' ? vmJournalCard(a.id, 'hw') : ''}
+        ${x.source === 'esxi' ? vmJournalCard(a.id, 'hw', { pollErr: a.pollErr, ver: (a.report || {}).agentVersion, vmCount: vms.length }) : ''}
       </div>
       <div>
         <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
@@ -5907,7 +5989,7 @@ function hvCard(a, r) {
     ${vms.length ? `<div class="tw"><table class="hv"><tr><th>Состояние</th><th>ВМ</th><th>Работает</th><th>ЦП</th><th>Память</th><th>Диски (занято / макс.)</th><th>IP</th><th>Отклик</th><th>Репликация</th><th>Контр. точки</th></tr>${rows}</table></div>` : '<div class="muted">Виртуальных машин нет.</div>'}
     <p class="small muted">Тревоги: работавшая ВМ выключилась или приостановилась, нет доступа к файлам ВМ, гостевая ОС не отвечает, ошибка репликации, контрольная точка старше ${(S.st?.settings?.hvSnapDays || 0) > 0 ? S.st.settings.hvSnapDays : 7} дн., не найден файл диска. Сведения о ВМ обновляются примерно раз в 5 минут.</p>
     <div class="row" style="margin-top:6px"><button class="btn sm" id="ai-hv" title="Отправить полную картину хоста (vCPU, память, ВМ, сверка с гостями) в Google ИИ: оценка распределения и рекомендации по оптимальной настройке">${(S.st?.ai?.answers || {})['hv:' + a.id] ? '🧠 Отчёт ИИ готов' : '🧠 Анализ Hyper-V (ИИ)'}</button><span id="ai-hv-st" style="margin-left:8px">${aiVMState('hv:' + a.id)}</span></div></div>
-    ${vmJournalCard(a.id, 'hv')}`;
+    ${vmJournalCard(a.id, 'hv', { ver: (a.report || {}).agentVersion, vmCount: (hv.vms || []).length, hvErr: hv.error })}`;
 }
 function hvDetail(vm, hosts) {
   const kv = (k, v) => v ? `<div>${k}</div><div>${v}</div>` : '';
@@ -6402,7 +6484,7 @@ function route() {
   else if (views[name]) { v = name; arg = id; }
   S.view = v;
   S.gen++;
-  $('#view').classList.toggle('wide', v === 'dash' || v === 'agents' || v === 'agent');
+  $('#view').classList.toggle('wide', v === 'dash' || v === 'agents' || v === 'agent' || v === 'vm');
   const navKey = { client: 'dash', edit: 'dash', agent: 'agents', software: 'inventory', uac: 'security', uacr: 'security' }[v] || v;
   closeModal();
   $$('#nav a').forEach(a => a.classList.toggle('active', a.dataset.r === navKey));
