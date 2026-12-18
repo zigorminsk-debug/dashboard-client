@@ -18,6 +18,13 @@ import (
 // Settings are global program settings.
 type Settings struct {
 	GUIPort         int    `json:"guiPort"`
+	// GUINetwork: панель доступна с других компьютеров (LAN/VPN): GUI слушает
+	// 0.0.0.0:порт — ссылка «🔗 Ссылка для расширения NetMonitor ИИ» из трея
+	// и открытая по сети панель работают с других машин (1.0.187). Без этого
+	// панель слушала только 127.0.0.1 и расширение с другой машины получало
+	// «Failed to fetch». Вступает в силу после перезапуска NetMonitor; порт
+	// открывает кнопка «Открыть порт в брандмауэре» (правило «NetMonitor GUI»).
+	GUINetwork      bool   `json:"guiNetwork"`
 	GUIToken        string `json:"guiToken"`
 	OpenInAppWindow bool   `json:"openInAppWindow"`
 	AutoStart       bool   `json:"autoStart"`
