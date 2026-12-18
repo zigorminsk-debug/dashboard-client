@@ -398,13 +398,6 @@ func vmJournalEmptyReason(rec *AgentRec, days int) string {
 	return "журнал пуст: " + strings.Join(parts, "; ")
 }
 
-func pluralDays(d int) string {
-	if d == 1 {
-		return "сутки"
-	}
-	return strconv.Itoa(d) + " дн."
-}
-
 // guestVerdicts — бейджи расхождений для строки ВМ (UI и ИИ одинаково).
 // Хост спокоен, а внутри ВМ ЦП на пределе — переподписка/мало vCPU;
 // balloon/swap > 0 — хост уже душит ВМ по памяти; агент включённой ВМ
