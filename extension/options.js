@@ -52,7 +52,12 @@ async function showStatus() {
     let s;
     if (lr.ok && lr.answer) s = 'ответ принят панелью ✓';
     else if (lr.ok) s = 'вкладка закрыта без ответа Google';
-    else s = lr.err || ('HTTP ' + lr.status);
+    else if (lr.err) s = lr.err;
+    else if (lr.status) s = 'HTTP ' + lr.status;
+    // панель приняла доставку (HTTP 200), но текста ответа не было:
+    // Google отказался отвечать или не уложился в таймаут — раньше это
+    // печаталось как «HTTP undefined» (нет номера ошибки — нечему быть)
+    else s = 'доставлено панели, но ответа от Google нет (отказ или таймаут)';
     out.push('Последний ответ (' + fmtTs(lr.ts) + '): ' + s);
   }
   $('status').textContent = out.join(' · ');

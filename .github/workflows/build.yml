@@ -278,6 +278,13 @@ jobs:
       - name: Расширение Chrome (скрипты + инструкция)
         run: |
           test -f extension/manifest.json && test -f extension/README.md
+          # версия релиза прошивается в manifest расширения: в
+          # chrome://extensions и в настройках виден номер релиза, из
+          # которого файлы — «те ли файлы у меня» видно одним взглядом.
+          # В репозитории manifest хранит дев-версию (1.1.x), в релиз уходит
+          # 1.0.NNN той же сборки
+          python3 -c "import json,sys; p='extension/manifest.json'; m=json.load(open(p,encoding='utf-8')); m['version']=sys.argv[1]; json.dump(m,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2); open(p,'a',encoding='utf-8').write('\n')" "$VERSION"
+          python3 -c "import json; v=json.load(open('extension/manifest.json'))['version']; assert v.startswith('1.0.'), v; print('расширение:', v)"
           zip -r "dist/NetMonitorExtension-$VERSION.zip" extension
           unzip -l "dist/NetMonitorExtension-$VERSION.zip"
 

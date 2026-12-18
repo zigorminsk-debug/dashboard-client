@@ -105,6 +105,9 @@ jobs:
             echo "::notice title=Расширение пропущено::в релизе $VER нет папки extension (старая версия)"
             exit 0
           fi
+          # прошиваем версию релиза в manifest (как в build.yml): в
+          # chrome://extensions виден номер релиза, из которого файлы
+          python3 -c "import json,sys; p='extension/manifest.json'; m=json.load(open(p,encoding='utf-8')); m['version']=sys.argv[1]; json.dump(m,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2); open(p,'a',encoding='utf-8').write('\n')" "$VER"
           zip -qr "NetMonitorExtension-$VER.zip" extension
           gh release upload "$TAG" "NetMonitorExtension-$VER.zip"
           echo "::notice title=Расширение добавлено::NetMonitorExtension-$VER.zip прикреплён к релизу $VER"
