@@ -85,6 +85,7 @@ $('check').onclick = async () => {
     $('chk').textContent = 'Связь есть, задач в очереди: ' + (j.queued || 0);
   } catch (e) {
     await remember({ ts: Date.now(), ok: false, err: 'панель не отвечает' });
-    $('chk').textContent = 'Панель недоступна: ' + ((e && e.message) || e);
+    $('chk').textContent = 'Панель недоступна: ' + ((e && e.message) || e)
+      + ' — если только что обновили расширение, перезагрузите его (chrome://extensions → «NetMonitor ИИ» → ⟳) и проверьте, что адрес панели открывается в браузере с этого компьютера';
   }
 };
