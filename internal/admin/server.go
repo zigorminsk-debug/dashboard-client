@@ -721,6 +721,10 @@ type agentSummary struct {
 	Kind    string `json:"kind,omitempty"`
 	OffDays int    `json:"offDays,omitempty"`
 	Stale   bool   `json:"stale,omitempty"`
+	// HV / Esxi: this agent is a hypervisor host (Hyper-V role / the ESXi
+	// hardware record, 1.0.186) — the agent lists show hypervisors first.
+	HV   bool `json:"hv,omitempty"`
+	Esxi bool `json:"esxi,omitempty"`
 	// Users: who is logged on to the computer now (agents 1.0.47+): the
 	// active sessions first, a disconnected one marked « (отключён)»
 	Users []string `json:"users,omitempty"`
@@ -832,6 +836,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	if rep := r.Report; rep != nil {
 		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
 		v.VMs, v.VMsUp = vmSummary(rep.HyperV)
+		v.HV = rep.HyperV != nil
 		v.Partial = rep.Partial && v.Online // offline: the alert explains (only `check` arrived)
 		v.Dup = !r.DupAt.IsZero() && time.Since(r.DupAt) < time.Hour
 		if r.ClientID != "" && r.Source == "" {
@@ -858,6 +863,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 	}
 	if r.isHW() && r.Report != nil {
 		v.HWState, v.HWText = hwWorst(r.Report.Hardware), hwStateText(r.Report.Hardware)
+		v.Esxi = r.Report.Hardware != nil && r.Report.Hardware.Source == "esxi"
 	}
 	v.RunsOn = a.vmHostLocked(r)
 	if r.Source == "" {

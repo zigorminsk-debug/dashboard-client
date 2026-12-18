@@ -2746,8 +2746,15 @@ function agentTable(agents, withClient, foldKey) {
   agents.forEach(a => { if (a.parent && a.parent !== a.id && ids.has(a.parent)) (kids[a.parent] = kids[a.parent] || []).push(a); });
   // стабильный порядок: активный столбец, при равенстве — по имени
   const tie = (a, b) => String(a.hostname || '').toLowerCase().localeCompare(String(b.hostname || '').toLowerCase(), 'ru');
-  const srt = (a, b) => { const x = agSortVal(a, agSort.k), y = agSortVal(b, agSort.k); return (x < y ? -1 : x > y ? 1 : 0) * agSort.d || tie(a, b); };
-  Object.keys(kids).forEach(k => kids[k].sort(tie));
+  // порядок по умолчанию (1.0.186): первыми гипервизоры — ESXi и Hyper-V,
+  // затем главные агенты (за ними закреплены записи), остальные сервера,
+  // рабочие компьютеры последними; клик по заголовку столбца включает
+  // сортировку по этому столбцу, «Сервер» возвращает порядок по умолчанию
+  const rank = a => ((a.source === 'hardware' && a.esxi) || a.hv) ? 0 : kids[a.id] ? 1 : a.pc ? 3 : 2;
+  const srt = (a, b) => (agSort.k === 'name' ? rank(a) - rank(b) : 0)
+    || (() => { const x = agSortVal(a, agSort.k), y = agSortVal(b, agSort.k); return (x < y ? -1 : x > y ? 1 : 0) * agSort.d; })()
+    || tie(a, b);
+  Object.keys(kids).forEach(k => kids[k].sort((a, b) => rank(a) - rank(b) || tie(a, b)));
   const bad = a => (!a.online && !a.pc) || a.problems > 0 || (a.hwState && HWB[a.hwState] && HWB[a.hwState] !== 'ok');
   const row = (a, kind) => {
     const ks = kids[a.id] || [], open = AG_OPEN.has(a.id), nBad = ks.filter(bad).length;
