@@ -86,6 +86,22 @@ func TestSumsVersion(t *testing.T) {
 	if _, err := SumsVersion([]byte("<html>")); err == nil {
 		t.Fatal("not a checksum file")
 	}
+	// архивы агента для Linux (1.0.193+) несут версию так же, как exe;
+	// без этого подпись релиза с linux-файлами падала с «нет номера версии»
+	linux := testSums + "dd  ZentrixCSL-Agent-linux-amd64-1.0.24.tar.gz\n" +
+		"ee  ZentrixCSL-Agent-linux-arm64-1.0.24.tar.gz\n" +
+		"ff  NetMonitorAgent-linux-amd64-1.0.24.tar.gz\n"
+	if v, err := SumsVersion([]byte(linux)); err != nil || v != "1.0.24" {
+		t.Fatalf("linux archives: %q %v", v, err)
+	}
+	// архив другой версии — та же ошибка смешанных версий
+	if _, err := SumsVersion([]byte(linux + "gg  ZentrixCSL-Agent-linux-amd64-1.0.25.tar.gz\n")); err == nil {
+		t.Fatal("mixed linux versions")
+	}
+	// файл без номера версии вовсе — отказ
+	if _, err := SumsVersion([]byte("hh  ZentrixCSL-Agent-linux-amd64.tar.gz\n")); err == nil {
+		t.Fatal("no version accepted")
+	}
 }
 
 func b64(k ed25519.PublicKey) string { return PublicKeyString(k) }
