@@ -112,7 +112,7 @@ func TestPanelIntegrityDevSkipped(t *testing.T) {
 // агенту уходит подтверждение: задача Vinchin-правила с хостом содержит
 // пароль (нужно для опроса консоли), поле Kind распознаётся агентом
 func TestVinchinTaskFieldsSurvive(t *testing.T) {
-	c := &Client{ID: "c", Backups: []BackupRule{{Name: "V", Kind: "vinchin", Agent: "srv-vin", User: "admin", Pass: "pw2", MaxAgeHours: 26}}}
+	c := &Client{ID: "c", Backups: []BackupRule{{Name: "V", Kind: "vinchin", Agent: "srv-vin", Path: "https://localhost", User: "admin", Pass: "pw2", MaxAgeHours: 26}}}
 	tasks := backupTasksFor(c, "srv-vin")
 	if len(tasks) != 1 || tasks[0].Kind != "vinchin" || tasks[0].Pass != "pw2" || tasks[0].User != "admin" {
 		t.Fatalf("поля Vinchin потерялись: %+v", tasks)
