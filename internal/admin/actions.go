@@ -380,7 +380,7 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 		return nil, nil, fmt.Errorf("агент не найден")
 	}
 	if rec.isVirtual() {
-		return nil, nil, fmt.Errorf("данные этого сервера получены не от агента NetMonitor (Zabbix-агент или опрос оборудования) — удалённые команды доступны только с агентом NetMonitor")
+		return nil, nil, fmt.Errorf("данные этого сервера получены не от агента Zentrix CSL (Zabbix-агент или опрос оборудования) — удалённые команды доступны только с агентом Zentrix CSL")
 	}
 	title, ok := allowedCommands[action]
 	if !ok {
@@ -510,7 +510,7 @@ func (a *App) takeCommandsLocked(rec *AgentRec) []report.Command {
 		}
 		if c.AgentID == rec.ID {
 			out = append(out, c.Command)
-			c.Cred = nil // the login leaves NetMonitor with this reply only
+			c.Cred = nil // the login leaves Zentrix CSL with this reply only
 			a.commandStatusLocked(c.AgentID, c.ID, "sent", nil)
 			continue
 		}
@@ -596,7 +596,7 @@ func agentCanSWUninstall(ver string) bool {
 }
 
 // agentLatestLocked: the newest agent version to tell the agents about
-// (Reply.AgentLatest): this NetMonitor's version or a newer published release
+// (Reply.AgentLatest): this Zentrix CSL's version or a newer published release
 // found by the update check (every 30 minutes, update.go).
 func (a *App) agentLatestLocked() string {
 	v := ""
@@ -609,8 +609,8 @@ func (a *App) agentLatestLocked() string {
 	return v
 }
 
-// agentOutdated: the agent is older than this NetMonitor (agents and
-// NetMonitor are released together, so this is the version to update to).
+// agentOutdated: the agent is older than this Zentrix CSL (agents and
+// Zentrix CSL are released together, so this is the version to update to).
 func agentOutdated(ver string) bool {
 	return ver != "" && !updater.IsDev() && updater.Newer(version.Version, ver)
 }

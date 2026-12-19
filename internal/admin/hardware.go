@@ -19,7 +19,7 @@ import (
 // physical disks, sensors) is read from outside their operating system
 // (package hw): VMware ESXi over the vSphere API, the BMC over Redfish
 // (iDRAC, iLO, XCC, Supermicro) or SSH with storcli / perccli / ssacli /
-// mdadm. A Windows VM with NetMonitor Agent does not see the disks behind
+// mdadm. A Windows VM with Zentrix CSL Agent does not see the disks behind
 // the RAID controller of its host — the host is added as a node with the
 // «Оборудование и RAID» option and appears on the «Агенты» page as its own
 // server (a virtual agent, AgentRec.Source == "hardware"): controllers,
@@ -27,7 +27,7 @@ import (
 // «Здоровье дисков» (and «Место на дисках» for datastores and snapshots), so
 // they are switched off in «Что мониторить» like those of an agent.
 //
-// Who polls: this computer for direct / VPN hosts; the client's NetMonitor
+// Who polls: this computer for direct / VPN hosts; the client's Zentrix CSL
 // Agent for hosts of the local network (conn "agent", report.Probe.HW) —
 // the login and password are sent to the agent only over TLS.
 //
@@ -50,7 +50,7 @@ type HWInfo struct {
 
 func (r *AgentRec) isHW() bool { return r.Source == "hardware" }
 
-// isVirtual: the record is not a NetMonitor Agent (Zabbix agent data or the
+// isVirtual: the record is not a Zentrix CSL Agent (Zabbix agent data or the
 // hardware of a server): no commands, no updates, no network data.
 func (r *AgentRec) isVirtual() bool { return r.Source != "" }
 
@@ -532,7 +532,7 @@ func uuidForms(u string) []string {
 	return []string{f(h), f(s)}
 }
 
-// VMHost: the server a virtual machine with NetMonitor Agent runs on.
+// VMHost: the server a virtual machine with Zentrix CSL Agent runs on.
 type VMHost struct {
 	AgentID string `json:"agentId"` // virtual agent of the host
 	Name    string `json:"name"`
@@ -627,7 +627,7 @@ func (a *App) apiHWTest(w http.ResponseWriter, r *http.Request) {
 	cleanHost(&h)
 	h.HW = true
 	if h.Conn == "agent" {
-		writeErr(w, 400, "этот узел в локальной сети клиента: оборудование опрашивает агент NetMonitor клиента (версии 1.0.20 и новее, подключённый по TLS). Сохраните карточку — данные появятся в течение нескольких минут, ошибки — в описании узла")
+		writeErr(w, 400, "этот узел в локальной сети клиента: оборудование опрашивает агент Zentrix CSL клиента (версии 1.0.20 и новее, подключённый по TLS). Сохраните карточку — данные появятся в течение нескольких минут, ошибки — в описании узла")
 		return
 	}
 	if hwAddr(&h) == "" {

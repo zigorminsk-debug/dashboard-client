@@ -88,7 +88,7 @@ func totpCall(t *testing.T, a *App, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/api/security/totp", bytes.NewBufferString(body))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	return w
 }
@@ -120,7 +120,7 @@ func TestTotpGateFlow(t *testing.T) {
 	pause := func() *httptest.ResponseRecorder {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("POST", "/api/clients/c1/pause", bytes.NewBufferString(`{"minutes":60}`))
-		r.Header.Set("X-NetMonitor", "1")
+		r.Header.Set("X-ZentrixCSL", "1")
 		a.apiRouter(w, r)
 		return w
 	}

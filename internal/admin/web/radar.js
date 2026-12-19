@@ -25,13 +25,13 @@ const Radar = (() => {
     return { up: C.up, down: C.down, dep: C.down, work: C.work, warn: C.warn, unk: C.warn, off: C.off }[n.state] || C.off;
   }
   // build places the main servers (1.0.38): only the servers monitoring goes
-  // through are drawn — an agent that reports to NetMonitor itself (a main
+  // through are drawn — an agent that reports to Zentrix CSL itself (a main
   // agent with the agents of the LAN behind it, or a single agent). Everything
   // else is behind one of them: the agents reporting through a main agent,
   // hardware and Zabbix records it polls, the hosts of the client. The colour of
   // a server is the worst problem of itself and of everything behind it; the
   // tooltip lists the problems. A client without agents is one node of its own
-  // (its hosts are checked by NetMonitor directly). Positions stay stable
+  // (its hosts are checked by Zentrix CSL directly). Positions stay stable
   // between refreshes as long as the set of servers does not change.
   function build(state) {
     st = state;
@@ -773,7 +773,7 @@ const Radar = (() => {
       head = `<b>⛁ ${esc(n.name)}</b><div class="c">${esc(n.client)} · ${n.ag.relayPort > 0 ? 'главный агент' : 'сервер с агентом'}</div>
         <div class="m">${n.ag.online ? 'на связи' : n.ag.pc ? 'выключен, нет связи с ' + fmtTime(n.ag.lastSeen) : '<span style="color:' + C.down + '">нет связи с ' + fmtTime(n.ag.lastSeen) + '</span>'} · ЦП ${Math.round(n.ag.cpu || 0)}% · ОЗУ ${Math.round(n.ag.mem || 0)}%</div>`;
     } else {
-      head = `<b>🏢 ${esc(n.name)}</b><div class="c">клиент без агента — узлы проверяет NetMonitor</div>`;
+      head = `<b>🏢 ${esc(n.name)}</b><div class="c">клиент без агента — узлы проверяет Zentrix CSL</div>`;
     }
     if (parts.length) head += `<div class="m">за ним: ${parts.join(' · ')}</div>`;
     let body;
@@ -816,7 +816,7 @@ const Radar = (() => {
     el = document.createElement('div');
     el.id = 'radar';
     el.innerHTML = `<canvas></canvas>
-      <div class="rd-hud tl"><div class="rd-title"><img src="/favicon.png" alt="">РАДАР <span>NetMonitor</span></div><div class="rd-clock"></div><div class="rd-rev"></div><div class="rd-nets"></div></div>
+      <div class="rd-hud tl"><div class="rd-title"><img src="/favicon.png" alt="">РАДАР <span>Zentrix CSL</span></div><div class="rd-clock"></div><div class="rd-rev"></div><div class="rd-nets"></div></div>
       <div class="rd-hud tr">
         <div class="rd-row"><button data-speed="slow">Медленно</button><button data-speed="normal">Обычно</button><button data-speed="fast">Быстро</button></div>
         <div class="rd-row"><button data-t="poll" title="Луч запрашивает проверку узлов за каждым сервером, над которым проходит">📡 Опрос лучом</button><button data-t="labels">🏷 Подписи</button><button data-t="sound">🔈 Сонар</button><button data-t="sea" title="Подводный мир вокруг экрана сонара: коралловый риф, водолазы, затонувший пароход — щёлкните по нему, чтобы исследовать (клавиша W)">🐟 Подводный мир</button></div>

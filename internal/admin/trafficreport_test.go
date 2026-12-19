@@ -34,7 +34,7 @@ func TestTrafficChartReport(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/api/traffic/chart/report?client=c1&days=1", nil)
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	if w.Code != 200 {
 		t.Fatalf("report: %d %s", w.Code, w.Body.String())
@@ -57,7 +57,7 @@ func TestTrafficChartReport(t *testing.T) {
 	// без клиента — 400
 	w2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest("GET", "/api/traffic/chart/report", nil)
-	r2.Header.Set("X-NetMonitor", "1")
+	r2.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w2, r2)
 	if w2.Code != 400 {
 		t.Fatalf("без клиента: %d", w2.Code)

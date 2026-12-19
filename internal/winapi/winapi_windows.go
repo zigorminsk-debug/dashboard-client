@@ -1,7 +1,7 @@
 //go:build windows
 
 // Package winapi contains thin, dependency-free wrappers around the Win32 API
-// used by NetMonitor (tray icon, notifications, sound, ICMP, registry, DPAPI,
+// used by Zentrix CSL (tray icon, notifications, sound, ICMP, registry, DPAPI,
 // system metrics and Windows services). Only the standard library is used.
 package winapi
 

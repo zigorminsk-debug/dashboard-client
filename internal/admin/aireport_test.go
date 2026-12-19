@@ -109,7 +109,7 @@ func TestAgentAIReport(t *testing.T) {
 	// ответ из Chrome → по ref в state
 	w = httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/api/ai/result", bytes.NewBufferString(`{"id":"`+pend.ID+`","answer":"ВЫВОД\nАтака через IIS.","ok":true}`))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiAIResult(w, r)
 	if w.Code != 200 {
 		t.Fatalf("result: %d %s", w.Code, w.Body.String())

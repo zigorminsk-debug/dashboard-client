@@ -1,4 +1,4 @@
-// NetMonitor — administrator application: background monitoring of client
+// Zentrix CSL — administrator application: background monitoring of client
 // servers and routers with an HTML user interface.
 package main
 
@@ -23,7 +23,7 @@ func main() {
 	background := flag.Bool("background", false, "запуск в фоне без открытия окна (автозагрузка)")
 	dev := flag.Bool("dev", false, "режим разработки: интерфейс на 0.0.0.0 без токена")
 	addr := flag.String("listen", "", "адрес интерфейса, например 0.0.0.0:8765")
-	dataDir := flag.String("data", "", "папка с данными (по умолчанию %APPDATA%\\NetMonitor)")
+	dataDir := flag.String("data", "", "папка с данными (по умолчанию %APPDATA%\\Zentrix CSL)")
 	waitPrev := flag.Bool("wait-prev", false, "дождаться завершения предыдущего экземпляра (после обновления)")
 	showVersion := flag.Bool("version", false, "показать версию")
 	signKeygen := flag.String("sign-keygen", "", "создать ключ подписи обновлений в папке (флешке)")
@@ -32,7 +32,7 @@ func main() {
 	flag.Parse()
 
 	// release signing (docs/RELEASE-SIGNING.md); dragging SHA256SUMS.txt
-	// onto NetMonitor.exe signs it too
+	// onto ZentrixCSL.exe signs it too
 	if *signFile == "" && flag.NArg() == 1 && strings.EqualFold(filepath.Base(flag.Arg(0)), "SHA256SUMS.txt") {
 		*signFile = flag.Arg(0)
 	}
@@ -46,11 +46,11 @@ func main() {
 	}
 
 	if *showVersion {
-		fmt.Println("NetMonitor", version.Version, version.Commit)
+		fmt.Println("Zentrix CSL", version.Version, version.Commit)
 		return
 	}
 
-	const mutex = `Local\NetMonitorAdminApp`
+	const mutex = `Local\Zentrix CSLAdminApp`
 	single := winapi.SingleInstance(mutex)
 	if !single && *waitPrev {
 		for i := 0; i < 60 && !single; i++ {
@@ -68,14 +68,14 @@ func main() {
 
 	app, err := admin.New(admin.Options{DataDir: *dataDir, Background: *background, Dev: *dev, GUIAddr: *addr})
 	if err != nil {
-		winapi.MessageBox("NetMonitor", "Ошибка запуска: "+err.Error(), winapi.MbIconError)
+		winapi.MessageBox("Zentrix CSL", "Ошибка запуска: "+err.Error(), winapi.MbIconError)
 		os.Exit(1)
 	}
 	sig := make(chan os.Signal, 1)
 	signal.Notify(sig, os.Interrupt, syscall.SIGTERM)
 	go func() { <-sig; app.Quit() }()
 	if err := app.Run(); err != nil {
-		winapi.MessageBox("NetMonitor", "Ошибка: "+err.Error(), winapi.MbIconError)
+		winapi.MessageBox("Zentrix CSL", "Ошибка: "+err.Error(), winapi.MbIconError)
 		os.Exit(1)
 	}
 }
@@ -83,18 +83,18 @@ func main() {
 func runKeygen(dir string) {
 	pub, keyPath, err := updater.KeygenFiles(dir)
 	if err != nil {
-		winapi.MessageBox("NetMonitor — ключ подписи", "Ключ не создан: "+err.Error(), winapi.MbIconError)
+		winapi.MessageBox("Zentrix CSL — ключ подписи", "Ключ не создан: "+err.Error(), winapi.MbIconError)
 		os.Exit(1)
 	}
 	p, _ := updater.ParsePublicKey(pub)
-	winapi.MessageBox("NetMonitor — ключ подписи", "Ключ подписи обновлений создан.\n\n"+
+	winapi.MessageBox("Zentrix CSL — ключ подписи", "Ключ подписи обновлений создан.\n\n"+
 		"Закрытый ключ: "+keyPath+"\nНикому его не передавайте, храните вне компьютера и сделайте резервную копию: без него новые версии нельзя будет подписать.\n\n"+
 		"Открытый ключ (ключ "+updater.KeyID(p)+") — его можно публиковать, отправьте его разработчику. Он сохранён в netmonitor-sign.pub.txt, а из этого окна копируется по Ctrl+C:\n\n"+pub, winapi.MbIconInfo)
 	fmt.Println(pub)
 }
 
 func runSign(sums, key string) {
-	const title = "NetMonitor — подпись релиза"
+	const title = "Zentrix CSL — подпись релиза"
 	keyPath, err := updater.FindKeyFile(key, sums)
 	if err != nil {
 		winapi.MessageBox(title, err.Error(), winapi.MbIconError)
@@ -114,7 +114,7 @@ func runSign(sums, key string) {
 		sumsData, _ := os.ReadFile(sums)
 		sig, _ := os.ReadFile(sigPath)
 		if updater.VerifySums(updater.TrustedKeys, ver, sumsData, sig) != nil {
-			msg += "\n\nВНИМАНИЕ: этот ключ не входит в число доверенных ключей этой версии NetMonitor — установленные программы такую подпись не примут. Проверьте, тот ли файл ключа выбран."
+			msg += "\n\nВНИМАНИЕ: этот ключ не входит в число доверенных ключей этой версии Zentrix CSL — установленные программы такую подпись не примут. Проверьте, тот ли файл ключа выбран."
 			icon = winapi.MbIconWarning
 		}
 	}

@@ -29,7 +29,7 @@ func TestReputation(t *testing.T) {
 	// handler: известный адрес из кэша
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/api/reputation?ip=203.0.113.9", nil)
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"bad":true`) || !strings.Contains(w.Body.String(), "Botnet") {
 		t.Fatalf("handler: %d %s", w.Code, w.Body.String())
@@ -37,7 +37,7 @@ func TestReputation(t *testing.T) {
 	// локальный адрес — пусто и без сетевого запроса
 	w2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest("GET", "/api/reputation?ip=192.168.1.7", nil)
-	r2.Header.Set("X-NetMonitor", "1")
+	r2.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w2, r2)
 	if w2.Code != 200 || !strings.Contains(w2.Body.String(), `"local":true`) || calls != 1 {
 		t.Fatalf("local: %d %s calls=%d", w2.Code, w2.Body.String(), calls)
@@ -63,7 +63,7 @@ func TestClientEventsReport(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/api/clients/c1/events/report", nil)
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	if w.Code != 200 {
 		t.Fatalf("report: %d %s", w.Code, w.Body.String())
@@ -77,7 +77,7 @@ func TestClientEventsReport(t *testing.T) {
 	// неизвестный клиент — 404
 	w2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest("GET", "/api/clients/nope/events/report", nil)
-	r2.Header.Set("X-NetMonitor", "1")
+	r2.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w2, r2)
 	if w2.Code != 404 {
 		t.Fatalf("неизвестный клиент: %d", w2.Code)

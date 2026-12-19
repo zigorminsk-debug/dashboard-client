@@ -75,7 +75,7 @@ func TestSecFiltersAndLog(t *testing.T) {
 		t.Fatalf("filters lost by the settings page: %d", len(a.data.Settings.SecFilters))
 	}
 
-	// an old agent: NetMonitor applies the filters itself
+	// an old agent: Zentrix CSL applies the filters itself
 	t1 := now.Add(time.Minute)
 	reply = send(&report.SecReport{At: t1, Shadows: -1,
 		Attacks: []report.SecFail{{IP: "192.168.1.50", Count: 60, Types: []int{10}, Users: []string{"a", "b", "c"}, Last: t1}},

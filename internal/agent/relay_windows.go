@@ -8,7 +8,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
-const relayRule = "NetMonitor Agent - главный агент"
+const relayRule = "Zentrix CSL Agent - главный агент"
 
 // openRelayFirewall allows the relay port in Windows Firewall for the local
 // subnet only and the domain / private profiles (never «Общедоступная сеть»).

@@ -76,7 +76,7 @@ func totpNewSecret() (string, error) {
 // totpURI: ссылка для автодобавления (otpauth://) — показываем как запасной
 // вариант рядом с ключом.
 func totpURI(secret string) string {
-	return "otpauth://totp/NetMonitor?secret=" + secret + "&issuer=NetMonitor&digits=6&period=30"
+	return "otpauth://totp/Zentrix CSL?secret=" + secret + "&issuer=Zentrix CSL&digits=6&period=30"
 }
 
 // totpPath: опасные функции — под код Google Authenticator (запросы не GET;

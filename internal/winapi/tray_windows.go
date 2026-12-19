@@ -168,7 +168,7 @@ func NewTray(tip string, ico []byte) *Tray {
 func (t *Tray) loop() {
 	runtime.LockOSThread()
 	hinst, _, _ := procGetModuleHandleW.Call(0)
-	className := u16("NetMonitorTrayWindow")
+	className := u16("Zentrix CSLTrayWindow")
 	wc := wndClassEx{
 		LpfnWndProc:   syscall.NewCallback(trayWndProc),
 		HInstance:     hinst,
@@ -176,7 +176,7 @@ func (t *Tray) loop() {
 	}
 	wc.CbSize = uint32(unsafe.Sizeof(wc))
 	procRegisterClassExW.Call(uintptr(unsafe.Pointer(&wc)))
-	hwnd, _, _ := procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(u16("NetMonitor"))),
+	hwnd, _, _ := procCreateWindowExW.Call(0, uintptr(unsafe.Pointer(className)), uintptr(unsafe.Pointer(u16("Zentrix CSL"))),
 		0, 0, 0, 0, 0, 0, 0, hinst, 0)
 	tm, _, _ := procRegisterWindowMessageW.Call(uintptr(unsafe.Pointer(u16("TaskbarCreated"))))
 	t.mu.Lock()

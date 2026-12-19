@@ -77,14 +77,16 @@ func TestBlacklistMikrotik(t *testing.T) {
 	// the script
 	scr := mikrotikScript(in, "Альфа", 30, time.Now())
 	for _, want := range []string{
+		`/ip firewall address-list remove [find list=BL comment~"^Zentrix CSL"]`,
+		`/ip firewall address-list remove [find list=netmonitor-bruteforce comment~"^Zentrix CSL"]`,
 		`/ip firewall address-list remove [find list=BL comment~"^NetMonitor"]`,
-		`/ip firewall address-list remove [find list=netmonitor-bruteforce comment~"^NetMonitor"]`,
-		`/ip firewall raw set [find comment="NetMonitor: drop bruteforce"] src-address-list=BL`,
-		`:do { /ip firewall address-list add list=BL address=185.10.10.10 timeout=30d comment="NetMonitor `,
+		`/ip firewall raw set [find comment="Zentrix CSL: drop bruteforce"] src-address-list=BL`,
+		`/ip firewall raw set [find comment="NetMonitor: drop bruteforce"] comment="Zentrix CSL: drop bruteforce" src-address-list=BL`,
+		`:do { /ip firewall address-list add list=BL address=185.10.10.10 timeout=30d comment="Zentrix CSL `,
 		`/ipv6 firewall address-list add list=BL address=2001:db8:1::5 `,
-		`chain=prerouting src-address-list=BL action=drop comment="NetMonitor: drop bruteforce" place-before=[:pick [/ip firewall raw find] 0]`,
-		// the comment: only NetMonitor and the date the address was entered (its first attack)
-		`address=185.10.10.10 timeout=30d comment="NetMonitor ` + now.Add(-40*time.Minute).Format("2006-01-02") + `" } on-error={}`,
+		`chain=prerouting src-address-list=BL action=drop comment="Zentrix CSL: drop bruteforce" place-before=[:pick [/ip firewall raw find] 0]`,
+		// the comment: only Zentrix CSL and the date the address was entered (its first attack)
+		`address=185.10.10.10 timeout=30d comment="Zentrix CSL ` + now.Add(-40*time.Minute).Format("2006-01-02") + `" } on-error={}`,
 		"scope: Alfa", `:do { /ipv6 firewall address-list remove`,
 	} {
 		if !strings.Contains(scr, want) {

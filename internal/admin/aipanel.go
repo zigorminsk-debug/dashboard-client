@@ -53,12 +53,12 @@ func aiCORS(w http.ResponseWriter, r *http.Request) bool {
 		w.Header().Set("Vary", "Origin")
 	}
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "X-NetMonitor, Content-Type")
+	w.Header().Set("Access-Control-Allow-Headers", "X-ZentrixCSL, Content-Type")
 	return r.Method == http.MethodOptions
 }
 
 func aiPOSTOK(r *http.Request) bool {
-	return r.Method == http.MethodPost && r.Header.Get("X-NetMonitor") == "1"
+	return r.Method == http.MethodPost && r.Header.Get("X-ZentrixCSL") == "1"
 }
 
 // apiAIAsk: POST {kind:"error", text, ref} или {kind:"script"|"vt", agentId, path}.
@@ -176,7 +176,7 @@ func lanIPv4s() []string {
 	return out
 }
 
-// aiExtURL — ссылка для настроек расширения NetMonitor ИИ: адрес, доступный
+// aiExtURL — ссылка для настроек расширения Zentrix CSL ИИ: адрес, доступный
 // с других компьютеров (см. aiExtAddr), + токен ?t=…. guiURL построен от
 // адреса прослушивания (127.0.0.1 при 0.0.0.0:порт) — он работает только на
 // самой машине панели, а расширение часто настраивают с другого компьютера:
@@ -249,7 +249,7 @@ func aiTaskAlive(q *AIReq) bool {
 
 // apiAIClear: POST — очистить очередь: все живые задачи помечаются failed,
 // Google больше не откроется по накопленному хвосту. Работает и из панели
-// (cookie), и из настроек расширения (?t=, X-NetMonitor).
+// (cookie), и из настроек расширения (?t=, X-ZentrixCSL).
 func (a *App) apiAIClear(w http.ResponseWriter, r *http.Request) {
 	if aiCORS(w, r) {
 		w.WriteHeader(http.StatusNoContent)

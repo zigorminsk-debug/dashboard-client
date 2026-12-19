@@ -285,7 +285,7 @@ func TestProberHW(t *testing.T) {
 	if r := p.Results(); r[0].HW == nil || r[0].HW.Host != "192.168.1.10" {
 		t.Fatalf("hw: %+v", r)
 	}
-	// NetMonitor learned the pin from our result: no new poll, data kept
+	// Zentrix CSL learned the pin from our result: no new poll, data kept
 	def2 := def
 	h2 := *def.HW
 	h2.Pin = "pin1"
@@ -312,7 +312,7 @@ func TestProberHW(t *testing.T) {
 		t.Fatalf("error: %+v", r)
 	}
 	// no password (the channel is not pinned, agent.go dropped it): the
-	// device is not polled, the reason goes to NetMonitor
+	// device is not polled, the reason goes to Zentrix CSL
 	p.Set([]report.Probe{{ID: "e", Address: "192.168.1.10", Interval: 60, HW: &report.HWProbe{Kind: "esxi", Address: "192.168.1.10", Every: 300}}})
 	p.Tick(time.Now(), sem)
 	wait(func(it *probeItem) bool { return !it.hwBusy && it.hwErr != "" && !it.busy })

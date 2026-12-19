@@ -15,15 +15,15 @@ import (
 
 // Logins of the local console of the main agents (1.0.45, the owner's
 // request: «вход по логину и паролю, логины и пароли управляются с
-// NetMonitor… создавать, удалять, менять пароль — всё только через
-// NetMonitor»). Безопасность → «Вход в локальную консоль главных агентов».
+// Zentrix CSL… создавать, удалять, менять пароль — всё только через
+// Zentrix CSL»). Безопасность → «Вход в локальную консоль главных агентов».
 //
 //   - one list for all main agents; an account may be limited to some
 //     clients (Clients empty — all);
 //   - the login is required in addition to the administrator rights of
 //     Windows (the console asks for them as before); a main agent without
 //     accounts opens the console without a login;
-//   - NetMonitor keeps only the PBKDF2 hash of a password (internal/pwhash):
+//   - Zentrix CSL keeps only the PBKDF2 hash of a password (internal/pwhash):
 //     the password is hashed when it is set and is not stored or shown again;
 //   - a main agent receives login + hash with the reply to its report when
 //     the revision it reports differs (report.Reply.ConsoleAuth), only when

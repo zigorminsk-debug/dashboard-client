@@ -42,7 +42,7 @@ type LogonMonitor struct {
 	path    string
 	since   time.Time           // the journal is read from this moment
 	ring    []report.LogonEvent // everything kept (the history)
-	unsent  []report.LogonEvent // not yet accepted by NetMonitor
+	unsent  []report.LogonEvent // not yet accepted by Zentrix CSL
 	now     func() time.Time
 	collect func(since time.Time) ([]report.LogonEvent, error) // nil: not Windows
 }

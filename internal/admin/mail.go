@@ -1,6 +1,6 @@
 package admin
 
-// Почта (1.0.48): NetMonitor умеет отправлять отчёты по SMTP — сначала
+// Почта (1.0.48): Zentrix CSL умеет отправлять отчёты по SMTP — сначала
 // «Инвентаризация» (inventory_report.go), кнопка на печатном отчёте и
 // «Отправить по почте» в «Инвентаризации». Настройки — Настройки →
 // «Почта (SMTP)»: MailHost, MailPort (465 — TLS сразу, 587 — STARTTLS,
@@ -82,7 +82,7 @@ func mailMessage(from string, to []string, subject, html string, files map[strin
 	b.WriteString("Subject: " + mime.QEncoding.Encode("utf-8", subject) + "\r\n")
 	b.WriteString("Date: " + time.Now().Format(time.RFC1123Z) + "\r\n")
 	b.WriteString("MIME-Version: 1.0\r\n")
-	b.WriteString("X-Mailer: NetMonitor\r\n")
+	b.WriteString("X-Mailer: Zentrix CSL\r\n")
 	b.WriteString("Content-Type: multipart/mixed; boundary=\"nm-" + host + "\"\r\n\r\n")
 
 	// the HTML body
@@ -216,8 +216,8 @@ func (a *App) apiMailTest(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "не заданы получатели: укажите адрес или Настройки → «Почта (SMTP)» → «Получатели по умолчанию»")
 		return
 	}
-	html := `<!doctype html><meta charset="utf-8"><body style="font:14px/1.5 'Segoe UI',Arial,sans-serif"><p>Это проверочное письмо NetMonitor — почта настроена правильно.</p><p style="color:#6b7a8c;font-size:12px">Дальше сюда можно отправлять отчёты «Инвентаризация» (кнопка «Отправить по почте» на печатном отчёте).</p></body>`
-	if err := a.sendMail(to, "NetMonitor: проверка почты", html, nil); err != nil {
+	html := `<!doctype html><meta charset="utf-8"><body style="font:14px/1.5 'Segoe UI',Arial,sans-serif"><p>Это проверочное письмо Zentrix CSL — почта настроена правильно.</p><p style="color:#6b7a8c;font-size:12px">Дальше сюда можно отправлять отчёты «Инвентаризация» (кнопка «Отправить по почте» на печатном отчёте).</p></body>`
+	if err := a.sendMail(to, "Zentrix CSL: проверка почты", html, nil); err != nil {
 		writeErr(w, 400, err.Error())
 		return
 	}

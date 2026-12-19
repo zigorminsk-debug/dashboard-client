@@ -29,7 +29,7 @@ func TestSyncShortcuts(t *testing.T) {
 		isAdmin:      func(sid string) (bool, bool) { return admins[sid], known[sid] },
 		common:       func() []string { return []string{common} },
 		commonFolder: func(kind string) string { return filepath.Join(pub, kind) },
-		exe:          func() (string, error) { return `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe`, nil },
+		exe:          func() (string, error) { return `C:\Program Files\Zentrix CSL Agent\NetMonitorAgent.exe`, nil },
 		create: func(lnk, target, args, desc string) error {
 			files[lnk] = target + " " + args
 			return nil
@@ -46,10 +46,10 @@ func TestSyncShortcuts(t *testing.T) {
 	// an ordinary agent: the Start menu of the administrator only, the common
 	// installer shortcut is gone, the assist shortcut appears for everyone
 	syncShortcuts(false)
-	if len(files) != 3 || files[lnk(admin, scMenu)] != `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe console` {
+	if len(files) != 3 || files[lnk(admin, scMenu)] != `C:\Program Files\Zentrix CSL Agent\NetMonitorAgent.exe console` {
 		t.Fatalf("plain agent: %v", files)
 	}
-	if files[assistDesk] != `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe assist` || files[assistMenu] != files[assistDesk] {
+	if files[assistDesk] != `C:\Program Files\Zentrix CSL Agent\NetMonitorAgent.exe assist` || files[assistMenu] != files[assistDesk] {
 		t.Fatalf("assist shortcuts: %v", files)
 	}
 	// the assist shortcut is created once: a deleted one is not put back
@@ -58,7 +58,7 @@ func TestSyncShortcuts(t *testing.T) {
 	if _, ok := files[assistMenu]; ok {
 		t.Fatal("a deleted assist shortcut was recreated")
 	}
-	files[assistMenu] = `C:\Program Files\NetMonitor Agent\NetMonitorAgent.exe assist`
+	files[assistMenu] = `C:\Program Files\Zentrix CSL Agent\NetMonitorAgent.exe assist`
 	// the main agent: also the desktop of the administrator
 	syncShortcuts(true)
 	if len(files) != 4 || !has(admin, scDesk) || has(user, scDesk) || has(user, scMenu) {

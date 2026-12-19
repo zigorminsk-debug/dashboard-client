@@ -50,7 +50,7 @@ type Event struct {
 // InitChecks is the choice made on the «Что мониторить» pages of the agent
 // installer: switched-off groups of checks (IDs of admin.checkCats) and
 // services not to watch. The server applies it once per At (the time of the
-// installation); later the choice is changed in NetMonitor.
+// installation); later the choice is changed in Zentrix CSL.
 type InitChecks struct {
 	At     int64    `json:"at"`
 	Off    []string `json:"off,omitempty"`
@@ -102,7 +102,7 @@ type AmsiStatus struct {
 // Report is the full snapshot sent by the agent.
 type Report struct {
 	AgentVersion string `json:"agentVersion"`
-	// Source is empty for NetMonitor Agent and "zabbix" for data polled from
+	// Source is empty for Zentrix CSL Agent and "zabbix" for data polled from
 	// a Zabbix agent (see package zabbix).
 	Source        string     `json:"source,omitempty"`
 	Hostname      string     `json:"hostname"`
@@ -189,7 +189,7 @@ type Report struct {
 	LanScanAt   time.Time     `json:"lanScanAt,omitempty"`
 	FailedSends int           `json:"failedSends,omitempty"`
 	LastSendErr string        `json:"lastSendError,omitempty"`
-	// Watch: this agent watches the NetMonitor server (see Reply.Watch);
+	// Watch: this agent watches the Zentrix CSL server (see Reply.Watch);
 	// WatchSent is the time of its last Telegram message about the server,
 	// WatchErr the error of the last attempt.
 	WatchCapable bool      `json:"watchCapable,omitempty"` // this agent version can be a watcher
@@ -221,7 +221,7 @@ type Report struct {
 	ExeSHA256 string `json:"exeSha256,omitempty"`
 	// Relay: this agent is the main agent of the client network (1.0.29,
 	// relay.go): it accepts the reports of the agents behind it on a LAN port
-	// and forwards them to NetMonitor.
+	// and forwards them to Zentrix CSL.
 	Relay *RelayState `json:"relay,omitempty"`
 	// Installs: remote installations of the agent run by this main agent.
 	Installs []InstallState `json:"installs,omitempty"`
@@ -231,7 +231,7 @@ type Report struct {
 	// InstallBatch: this agent accepts a list of computers in one
 	// «install-agent» command and queues them (1.0.40).
 	InstallBatch bool `json:"installBatch,omitempty"`
-	// SecLog: the local security log requested by NetMonitor (1.0.33).
+	// SecLog: the local security log requested by Zentrix CSL (1.0.33).
 	SecLog *SecLogData `json:"secLog,omitempty"`
 	// Certs: certificates with a private key from the Windows certificate
 	// stores of this computer (1.0.50) — the server shows their expiry in
@@ -248,23 +248,23 @@ type Report struct {
 	Sessions []UserSession `json:"sessions,omitempty"`
 	// Logons: the logon history of this computer (1.0.48, logons.go) —
 	// console (type 2) and RDP (type 10) events of the Security log, found
-	// since the last read and not yet accepted by NetMonitor.
+	// since the last read and not yet accepted by Zentrix CSL.
 	Logons []LogonEvent `json:"logons,omitempty"`
 	// Calls: заявки «позвать администратора» (1.0.49, internal/agent/
 	// assist.go) — the user pressed the common shortcut, typed a text
 	// (optionally with a screenshot from the launcher), not yet accepted
-	// by NetMonitor.
+	// by Zentrix CSL.
 	Calls []AssistCall `json:"calls,omitempty"`
 	// HelpTargetOK: the agent enforces the consented user/session for help.
 	HelpTargetOK bool `json:"helpTargetOk,omitempty"`
 	// SessionsOK: this agent reports Sessions (an empty list means nobody).
 	SessionsOK bool `json:"sessionsOk,omitempty"`
 	// WinUpdate: Windows Update — missing updates, the last installation and
-	// the night installation ordered from NetMonitor (1.0.48; nil — not
+	// the night installation ordered from Zentrix CSL (1.0.48; nil — not
 	// checked yet or an older agent).
 	WinUpdate *WinUpdate `json:"winUpdate,omitempty"`
 	// Software: the installed programs and the activation of Windows and
-	// Office (1.0.48; every 6 hours). Items travel only when NetMonitor does
+	// Office (1.0.48; every 6 hours). Items travel only when Zentrix CSL does
 	// not have this list yet (Reply.SoftwareSum differs from Sum).
 	Software *SoftwareInv `json:"software,omitempty"`
 
@@ -280,7 +280,7 @@ type Report struct {
 type SoftwareInv struct {
 	CheckedAt time.Time `json:"checkedAt"`
 	// Sum identifies the list (SoftwareSum); Full — Items carries the list
-	// (else NetMonitor keeps the list it got with the same Sum).
+	// (else Zentrix CSL keeps the list it got with the same Sum).
 	Sum        string       `json:"sum"`
 	Full       bool         `json:"full,omitempty"`
 	Count      int          `json:"count"`
@@ -349,7 +349,7 @@ type WUItem struct {
 	Reboot     bool    `json:"reboot,omitempty"`
 }
 
-// WUJob is the installation of updates ordered from NetMonitor.
+// WUJob is the installation of updates ordered from Zentrix CSL.
 type WUJob struct {
 	ID         string    `json:"id"`
 	At         time.Time `json:"at"`                // when to start
@@ -421,7 +421,7 @@ type SecReport struct {
 	Filtered int `json:"filtered,omitempty"`
 	// Behaviour of the server and signs of malware (1.0.33, agent/threat*.go):
 	// Activity — CPU / network / connections / file changes for the anomaly
-	// baselines of NetMonitor; Threats — what the agent's rules found.
+	// baselines of Zentrix CSL; Threats — what the agent's rules found.
 	Activity *Activity       `json:"activity,omitempty"`
 	Threats  []ThreatFinding `json:"threats,omitempty"`
 	// User activity control (1.0.129): repeated denials of access to files
@@ -667,7 +667,7 @@ type SecSettings struct {
 	IgnoreIPs    string `json:"ignoreIps,omitempty"`
 	// Filters: notifications that are not a threat (background noise). The
 	// agent still writes them to its local log, marked as hidden, but does
-	// not send them to NetMonitor — no alerts, no journal entries.
+	// not send them to Zentrix CSL — no alerts, no journal entries.
 	Filters []SecFilter `json:"filters,omitempty"`
 	// WatchPaths (1.0.168): control paths — files, scheduler tasks and
 	// registry entries whose presence on a server is an indicator of past
@@ -691,7 +691,7 @@ type SecFilter struct {
 	Kind  string `json:"kind"`
 	Match string `json:"match,omitempty"` // * = any text; without * — a part of a field; "" = every notification of the kind
 	Note  string `json:"note,omitempty"`  // why it is noise
-	// Scope (NetMonitor only): "all", "client:<id>" or "agent:<id>".
+	// Scope (Zentrix CSL only): "all", "client:<id>" or "agent:<id>".
 	Scope   string    `json:"scope,omitempty"`
 	By      string    `json:"by,omitempty"`
 	Created time.Time `json:"created,omitempty"`
@@ -780,7 +780,7 @@ func wildMatch(p, s string) bool {
 	return pi == len(p)
 }
 
-// SecLogRequest: NetMonitor asks the agent for its local security log
+// SecLogRequest: Zentrix CSL asks the agent for its local security log
 // (Reply.SecLog); the agent answers with Report.SecLog.
 type SecLogRequest struct {
 	ID     string `json:"id"`
@@ -864,15 +864,15 @@ type CandResult struct {
 	Err string    `json:"err,omitempty"`
 }
 
-// Watch makes an agent a watcher of the NetMonitor server: when its reports
-// cannot be delivered for AfterMin minutes (the computer with NetMonitor is
+// Watch makes an agent a watcher of the Zentrix CSL server: when its reports
+// cannot be delivered for AfterMin minutes (the computer with Zentrix CSL is
 // off, has no internet or the program hangs) the agent writes to Telegram
 // itself. Backup watchers (Role 1) wait 5 more minutes.
 type Watch struct {
 	Token    string   `json:"token"`
 	Chats    []string `json:"chats"`
 	AfterMin int      `json:"afterMin"`
-	Server   string   `json:"server"` // name of the NetMonitor computer
+	Server   string   `json:"server"` // name of the Zentrix CSL computer
 	Role     int      `json:"role"`
 }
 
@@ -1038,7 +1038,7 @@ type Command struct {
 	// отображается — в arg он попадает только на стороне агента.
 	Password string `json:"password,omitempty"`
 	// Cred: the administrator's login for «install-agent» (1.0.31). Typed in
-	// once, sent once in this reply over TLS and never stored by NetMonitor or
+	// once, sent once in this reply over TLS and never stored by Zentrix CSL or
 	// the agent (only in memory while the installation runs).
 	Cred *Credential `json:"cred,omitempty"`
 }
@@ -1145,7 +1145,7 @@ type Reply struct {
 	Security    *SecSettings `json:"security,omitempty"`
 	// SecLog: send the local security log with the next report (1.0.33).
 	SecLog *SecLogRequest `json:"secLog,omitempty"`
-	// AgentLatest: the newest released version NetMonitor knows (1.0.38).
+	// AgentLatest: the newest released version Zentrix CSL knows (1.0.38).
 	// An agent with auto-update on that is older checks for the update right
 	// away instead of waiting for its 6-hour timer. It is a hint only: the
 	// agent still takes the latest release itself (GitHub or its main agent)
@@ -1153,11 +1153,11 @@ type Reply struct {
 	AgentLatest string `json:"agentLatest,omitempty"`
 	// ConsoleAuth: the accounts of the local console of a main agent
 	// (1.0.45), sent when the revision the agent reports differs. They are
-	// managed in NetMonitor only; the agent gets login and password hash
+	// managed in Zentrix CSL only; the agent gets login and password hash
 	// (internal/pwhash), never a password, and only over the pinned TLS
 	// channel. An empty list removes the accounts.
 	ConsoleAuth *ConsoleAuth `json:"consoleAuth,omitempty"`
-	// SoftwareSum: the list of programs NetMonitor has for this agent
+	// SoftwareSum: the list of programs Zentrix CSL has for this agent
 	// (SoftwareInv.Sum; 1.0.48) — the agent sends the list when its own
 	// differs.
 	SoftwareSum string `json:"softwareSum,omitempty"`
@@ -1334,7 +1334,7 @@ type LogonEvent struct {
 
 // ConsoleEvent: an action made in the local console of a main agent
 // («NetMonitorAgent.exe console», 1.0.43) — sent with its reports and written
-// to the NetMonitor journal, so that changes made on site are visible.
+// to the Zentrix CSL journal, so that changes made on site are visible.
 type ConsoleEvent struct {
 	ID   string    `json:"id"`
 	At   time.Time `json:"at"`

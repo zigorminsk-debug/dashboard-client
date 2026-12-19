@@ -427,7 +427,7 @@ func wpiDownload(rawURL, fp, wantSum, dst string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "NetMonitor-Agent")
+	req.Header.Set("User-Agent", "ZentrixCSL-Agent")
 	resp, err := client.Do(req)
 	if err != nil {
 		return fmt.Errorf("не скачался файл: %v", err)

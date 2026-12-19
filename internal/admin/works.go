@@ -318,7 +318,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.num{text-a
 <input id="nm-mail-to" placeholder="адрес получателя (пусто — из настроек)" value="{{.MailTo}}"><span>Письмо: акт в теле письма.</span></div>{{end}}
 <div class="page">
 <div class="head"><div><h1>АКТ выполненных работ</h1><div style="text-align:center">за {{.MonthName}}{{if .Contract}}<div class="muted">к договору обслуживания {{.Contract}}</div>{{end}}</div></div>
-<div class="muted" style="text-align:right"><span class="logo">NetMonitor</span><br>сформирован {{.Generated}}</div></div>
+<div class="muted" style="text-align:right"><span class="logo">Zentrix CSL</span><br>сформирован {{.Generated}}</div></div>
 <div class="actdate"><span>г. ____________________</span><span>«___» ____________ 20___ г.</span></div>
 <div class="parties"><div><b>Исполнитель:</b> {{if .Org}}{{.Org}}{{else}}________________________{{end}}</div>
 <div style="text-align:right"><b>Заказчик:</b> {{if .Legal}}{{.Legal}}{{else}}{{.Client}}{{end}}</div></div>
@@ -330,7 +330,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.num{text-a
 {{if .Budget}}<p class="total">Бюджет по договору: <b>{{.Budget}} ч</b> в месяц. Выполнено {{.Hours}} ч{{if .Over}} — <b>включено {{.Included}} ч, сверх договора {{.Over}} ч</b> (сверх — по ставке или условиям договора){{else}} — в пределах бюджета{{end}}.</p>{{end}}
 <div class="signs"><div>Исполнитель<br><br>_________________ / ______________________<div class="muted small">подпись, Ф.И.О.</div></div>
 <div>Заказчик<br><br>_________________ / ______________________<div class="muted small">подпись, Ф.И.О.</div></div></div>
-<p class="note">Акт сформирован в NetMonitor по журналу работ за период. {{.Version}}</p>
+<p class="note">Акт сформирован в Zentrix CSL по журналу работ за период. {{.Version}}</p>
 </div><script src="/print.js"></script></body></html>`))
 
 // buildAct собирает данные акта (без a.mu — читает c напрямую под замком
@@ -349,7 +349,7 @@ func buildAct(c *Client, y int, m time.Month, s Settings, now time.Time) (*actDa
 		Legal:      strings.TrimSpace(c.LegalName),
 		Contract:   strings.TrimSpace(c.Contract),
 		Generated:  now.Format("02.01.2006 15:04"),
-		Version:    "NetMonitor " + version.Version,
+		Version:    "Zentrix CSL " + version.Version,
 		ClientID:   c.ID,
 		MonthName:  monthName,
 		Period:     fmt.Sprintf("%04d-%02d", y, int(m)),

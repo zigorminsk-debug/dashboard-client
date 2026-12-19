@@ -23,7 +23,7 @@ type rejectedReport struct {
 	logged  time.Time
 }
 
-const rejectCert = "агент (или рабочее место) отклонил сертификат этого NetMonitor: он установлен с отпечатком другого сервера — NetMonitor переустанавливали, перенесли или это резервный сервер"
+const rejectCert = "агент (или рабочее место) отклонил сертификат этого Zentrix CSL: он установлен с отпечатком другого сервера — Zentrix CSL переустанавливали, перенесли или это резервный сервер"
 
 func (a *App) noteRejectedLocked(ip, host, ver, reason string, now time.Time) {
 	if a.rejected == nil {

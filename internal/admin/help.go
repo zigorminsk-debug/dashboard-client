@@ -184,7 +184,7 @@ func (a *App) helpAskLocked(agentID, who string) (string, string) {
 		return "", "агент не найден"
 	}
 	if rec.Report == nil || !rec.Report.CommandsEnabled {
-		return "", "удалённое управление недоступно на этом сервере (нужен агент NetMonitor с TLS и разрешенные удалённые команды)"
+		return "", "удалённое управление недоступно на этом сервере (нужен агент Zentrix CSL с TLS и разрешенные удалённые команды)"
 	}
 	if !rec.Report.HelpTargetOK {
 		return "", "обновите агент: эта версия не умеет безопасно выбирать сеанс пользователя"

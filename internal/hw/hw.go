@@ -1,7 +1,7 @@
 // Package hw reads the hardware state of a physical server from outside its
 // operating system: RAID controllers, logical drives, physical disks and
 // sensors. A Windows VM does not see the disks behind the RAID controller of
-// its VMware host, so NetMonitor asks the host itself:
+// its VMware host, so Zentrix CSL asks the host itself:
 //
 //   - esxi    — VMware ESXi / vCenter, vSphere API (SOAP over HTTPS 443):
 //     HostSystem.runtime.healthSystemRuntime (the «Monitor → Hardware»

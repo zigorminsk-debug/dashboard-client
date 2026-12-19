@@ -5,7 +5,7 @@ import (
 	"time"
 )
 
-// ScriptAllow (1.0.128): an exception of the script control — NetMonitor
+// ScriptAllow (1.0.128): an exception of the script control — Zentrix CSL
 // alerts on every new script execution, except these. Path is matched
 // case-insensitively against the full script path: with «*» it is a glob
 // (C:\Scripts\*.ps1), without it the exact path. Hash, when set, must be the

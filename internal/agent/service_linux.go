@@ -18,7 +18,7 @@ func systemdRun(args ...string) error {
 func InstallServiceLinux(binPath string) error {
 	const unit = `/etc/systemd/system/netmonitor-agent.service`
 	body := `[Unit]
-Description=NetMonitor Agent — мониторинг сервера (Linux)
+Description=Zentrix CSL Agent — мониторинг сервера (Linux)
 After=network-online.target
 Wants=network-online.target
 

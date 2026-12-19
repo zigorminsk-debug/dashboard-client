@@ -14,7 +14,7 @@ import (
 )
 
 // Integrity of the agent executables (security audit A-13). Agents 1.0.25+
-// report the SHA-256 of their own file; NetMonitor compares it with
+// report the SHA-256 of their own file; Zentrix CSL compares it with
 // SHA256SUMS.txt of the official release of that version (signed for
 // 1.0.24+). A mismatch means the file on the client server was replaced or
 // modified — the alert «файл агента не совпадает с официальным релизом».
@@ -104,8 +104,11 @@ func (a *App) analyzeExeHash(r *report.Report, prefix string, keep map[string]bo
 		keep[prefix+"exehash"] = true
 		return
 	}
-	if name := official[h]; strings.HasPrefix(name, "NetMonitorAgent") && !strings.Contains(name, "Setup") {
-		return // matches NetMonitorAgent-<ver>.exe or the legacy build
+	// 1.0.193: бренд ZentrixCSL-Agent-…exe; прежние имена NetMonitorAgent-…exe
+	// остаются в релизе как копии-алиасы для установленных копий
+	if name := official[h]; (strings.HasPrefix(name, "ZentrixCSL-Agent") || strings.HasPrefix(name, "NetMonitorAgent")) &&
+		!strings.Contains(name, "Setup") {
+		return // файл агента совпадает с релизом (обычный или legacy)
 	}
 	raise("exehash", "critical", "файл агента не совпадает с официальным релизом",
 		"SHA-256 исполняемого файла агента "+ver+" ("+h[:16]+"…) отсутствует в подписанном SHA256SUMS.txt релиза v"+ver+

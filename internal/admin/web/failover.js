@@ -1,5 +1,5 @@
 'use strict';
-/* NetMonitor: standby server (failover). Loaded after remote.js.
+/* Zentrix CSL: standby server (failover). Loaded after remote.js.
    Server: Settings → «Резервный сервер» — the plan of candidates.
    Workstation: the state of replication / election, «Стать сервером».
    Everywhere: a banner while a standby server works. */
@@ -62,7 +62,7 @@ async function failoverBlock() {
       <td>${p.hostsTotal ? `${p.hostsOk} из ${p.hostsTotal}${p.hostsMs ? ' · ' + p.hostsMs.toFixed(0) + ' мс' : ''}` : '<span class="muted">нет данных</span>'}</td>
       <td>${p.score != null ? p.score.toFixed(0) : '—'}</td>
       <td>${foAgo(p.replicaAt)}</td>
-      <td>${p.rank ? `<span class="ok-t">● готово${p.rank === 1 ? ' — первый резерв' : ''}</span>` : `<span class="warn-t">${esc(p.why || '—')}</span>`}<div class="small muted">на связи ${foAgo(p.hello)}</div></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Рабочие места ещё не выходили на связь (нужен NetMonitor 1.0.8 или новее на рабочих местах)</td></tr>'}
+      <td>${p.rank ? `<span class="ok-t">● готово${p.rank === 1 ? ' — первый резерв' : ''}</span>` : `<span class="warn-t">${esc(p.why || '—')}</span>`}<div class="small muted">на связи ${foAgo(p.hello)}</div></td></tr>`).join('') || '<tr><td colspan="7" class="muted">Рабочие места ещё не выходили на связь (нужен Zentrix CSL 1.0.8 или новее на рабочих местах)</td></tr>'}
     </table>
     <p class="small muted">Оценка канала: 70% — доля агентов, которые достучались до рабочего места, 30% — доля узлов клиентов, доступных с него; при равенстве выбирается меньшая задержка. Каждое рабочее место должно принимать подключения на порт ${d.port} (на нём кнопка «Открыть порт в брандмауэре»).</p>
     ${f.last ? `<p class="small">Последний раз резервный сервер «${esc(f.last.standby)}» работал с ${esc(foT(f.last.from))} по ${esc(foT(f.last.to))}; передано инцидентов: ${f.last.incidents}, записей журнала: ${f.last.events}, отчётов агентов: ${f.last.agents}.</p>` : ''}`;

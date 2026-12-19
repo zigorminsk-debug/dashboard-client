@@ -16,7 +16,7 @@ import (
 )
 
 // Prober checks devices of the client's local network (printers, cameras,
-// switches ...) on behalf of NetMonitor. The list comes with every reply of
+// switches ...) on behalf of Zentrix CSL. The list comes with every reply of
 // the administrator; results go with the next report. A change of state
 // (device went down / came back / failure confirmed) wakes the main loop so
 // the administrator learns about it within seconds.
@@ -93,7 +93,7 @@ func (p *Prober) Set(list []report.Probe) {
 	}
 }
 
-// sameHW compares the hardware polls; a pin that NetMonitor learned from
+// sameHW compares the hardware polls; a pin that Zentrix CSL learned from
 // our own result (it.hw.Pin) is not a change.
 func sameHW(a, b *report.HWProbe, got *report.Hardware) bool {
 	if a == nil || b == nil {
@@ -225,7 +225,7 @@ func (p *Prober) finish(it *probeItem, def report.Probe, res report.ProbeResult)
 	if interval < 10*time.Second {
 		interval = 60 * time.Second
 	}
-	// confirm a failure quickly (like NetMonitor does for direct checks)
+	// confirm a failure quickly (like Zentrix CSL does for direct checks)
 	if !res.OK && res.Fails < 5 && interval > 10*time.Second {
 		interval = 10 * time.Second
 	}
@@ -239,7 +239,7 @@ func (p *Prober) finish(it *probeItem, def report.Probe, res report.ProbeResult)
 	}
 }
 
-// runProbe checks one device with the same code NetMonitor uses.
+// runProbe checks one device with the same code Zentrix CSL uses.
 func runProbe(ctx context.Context, d report.Probe) report.ProbeResult {
 	r := report.ProbeResult{ID: d.ID}
 	timeout := time.Duration(d.Timeout) * time.Millisecond
@@ -333,9 +333,9 @@ func pollSNMP(ctx context.Context, s report.SNMPProbe) (*report.UPS, *report.Pri
 	return devmon.Collect(ctx, s.Kind, s.Address, s.Community)
 }
 
-// ErrHWInsecure: the agent talks to NetMonitor without the pinned certificate,
+// ErrHWInsecure: the agent talks to Zentrix CSL without the pinned certificate,
 // so it did not take the device password (agent.go strips it).
-var ErrHWInsecure = errors.New("агент не принял пароль устройства: он подключён к NetMonitor без закреплённого сертификата сервера (нужны адрес https:// и отпечаток /FP). " +
+var ErrHWInsecure = errors.New("агент не принял пароль устройства: он подключён к Zentrix CSL без закреплённого сертификата сервера (нужны адрес https:// и отпечаток /FP). " +
 	"Перенастройте агент командой с вкладки «Агент мониторинга» («Изменить настройки уже установленного агента») или переустановите его")
 
 // pollHW polls the hardware of a device (RAID, disks, sensors).

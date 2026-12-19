@@ -63,7 +63,7 @@ func (a *App) apiTrafficChartReport(w http.ResponseWriter, r *http.Request) {
 	var b strings.Builder
 	fmt.Fprintf(&b, `<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>%s — NetMonitor</title><style>
+<title>%s — Zentrix CSL</title><style>
 body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:24px;background:#f5f6f8;color:#1c2430}
 h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:22px 0 6px}
 .sub{color:#5b6675;font-size:12px;margin-bottom:16px}
@@ -83,7 +83,7 @@ tr:last-child td{border-bottom:0}.muted{color:#5b6675}
 .foot{color:#8a94a1;font-size:11px;margin-top:24px}
 </style></head><body>
 <h1>%s</h1>
-<div class="sub">NetMonitor · период %s — %s · сформирован %s (местное время)</div>
+<div class="sub">Zentrix CSL · период %s — %s · сформирован %s (местное время)</div>
 `, x(title), x(title), from.Format("02.01 15:04"), now.Format("02.01 15:04"), now.Format("02.01.2006 15:04"))
 
 	fmt.Fprintf(&b, `<div class="sum"><div class="card"><b>%d</b><span>событий журнала</span></div>
@@ -136,7 +136,7 @@ tr:last-child td{border-bottom:0}.muted{color:#5b6675}
 		b.WriteString(`</tbody></table>`)
 	}
 
-	b.WriteString(`<div class="foot">NetMonitor · отчёт интерактивный: заголовки таблиц сортируются, поля поиска фильтруют строки, важность — выпадающим списком · события хранятся в журнале клиента</div>
+	b.WriteString(`<div class="foot">Zentrix CSL · отчёт интерактивный: заголовки таблиц сортируются, поля поиска фильтруют строки, важность — выпадающим списком · события хранятся в журнале клиента</div>
 <script>
 function flt(id){var q=document.getElementById('q-'+id);q=q?q.value.toLowerCase():'';var t=document.getElementById(id);if(!t)return;
 Array.prototype.forEach.call(t.tBodies[0].rows,function(r){r.style.display=(!q||r.textContent.toLowerCase().indexOf(q)>=0)&&(id!=='ev'||sevOK(r))?'':'none';});}

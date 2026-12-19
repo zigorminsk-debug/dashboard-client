@@ -213,7 +213,7 @@ func (a *App) svcChoicesLocked(rec *AgentRec, s Settings) []SvcChoice {
 		if !evIs(e, "System", []string{"service control manager"}, 7031, 7034) {
 			continue
 		}
-		if ownNMSvc(e) { // служба самого NetMonitor: рестарт при автообновлении — не «сбой»
+		if ownNMSvc(e) { // служба самого Zentrix CSL: рестарт при автообновлении — не «сбой»
 			continue
 		}
 		if n := svcNameFromMessage(e.Message); n != "" {

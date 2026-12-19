@@ -157,7 +157,7 @@ func (c *Collector) Collect(heavyEvery time.Duration, displayName string) *repor
 
 // CollectLight: CPU, memory, disks and addresses only — a few milliseconds
 // instead of up to several minutes of PowerShell (heavy part). Used for the
-// first report of a new agent so that it appears in NetMonitor at once.
+// first report of a new agent so that it appears in Zentrix CSL at once.
 func (c *Collector) CollectLight(displayName string) *report.Report {
 	return c.collect(0, displayName, true)
 }

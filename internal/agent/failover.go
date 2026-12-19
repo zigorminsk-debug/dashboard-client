@@ -149,7 +149,7 @@ func (c *candChecker) due(cfg *Config) {
 	if get == nil {
 		cl := cfg.httpClient()
 		cl.Timeout = candDialTimeout
-		get = func(ctx context.Context, url string) error { return pingNetMonitor(ctx, cl, url) }
+		get = func(ctx context.Context, url string) error { return pingZentrix CSL(ctx, cl, url) }
 	}
 	go func() {
 		res := checkCandidates(cands, get)
@@ -198,9 +198,9 @@ func checkCandidates(cands []report.Candidate, get func(ctx context.Context, url
 	return out
 }
 
-// pingNetMonitor checks that a NetMonitor workstation answers at the URL with
+// pingZentrix CSL checks that a Zentrix CSL workstation answers at the URL with
 // the pinned certificate of the server.
-func pingNetMonitor(ctx context.Context, cl *http.Client, base string) error {
+func pingZentrix CSL(ctx context.Context, cl *http.Client, base string) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", base+"/api/failover/ping", nil)
 	if err != nil {
 		return err
@@ -214,7 +214,7 @@ func pingNetMonitor(ctx context.Context, cl *http.Client, base string) error {
 		Service string `json:"service"`
 	}
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
-	if resp.StatusCode != 200 || json.Unmarshal(b, &p) != nil || p.Service != "NetMonitor" {
+	if resp.StatusCode != 200 || json.Unmarshal(b, &p) != nil || p.Service != "Zentrix CSL" {
 		return &httpErr{resp.StatusCode}
 	}
 	return nil
@@ -222,7 +222,7 @@ func pingNetMonitor(ctx context.Context, cl *http.Client, base string) error {
 
 type httpErr struct{ code int }
 
-func (e *httpErr) Error() string { return "не NetMonitor (HTTP " + http.StatusText(e.code) + ")" }
+func (e *httpErr) Error() string { return "не Zentrix CSL (HTTP " + http.StatusText(e.code) + ")" }
 
 func sameList(a, b []string) bool {
 	if len(a) != len(b) {

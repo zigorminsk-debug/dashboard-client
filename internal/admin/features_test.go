@@ -326,7 +326,7 @@ func TestBackupSealOpen(t *testing.T) {
 	}
 	// retention
 	for i := 0; i < 5; i++ {
-		writeTestFile(t, a.data.Settings.DataBackupDir+"/NetMonitor-2020-01-0"+string(rune('1'+i))+"_00-00.nmbak", "x")
+		writeTestFile(t, a.data.Settings.DataBackupDir+"/Zentrix CSL-2020-01-0"+string(rune('1'+i))+"_00-00.nmbak", "x")
 	}
 	pruneBackups(a.data.Settings.DataBackupDir, 3)
 	if n := len(listBackups(a.data.Settings.DataBackupDir)); n != 3 {

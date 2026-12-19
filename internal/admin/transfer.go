@@ -224,7 +224,7 @@ func openTransfer(b []byte, password string) (*transferPayload, bool, error) {
 		Data   json.RawMessage `json:"data"`
 	}
 	if err := json.Unmarshal(b, &probe); err != nil {
-		return nil, encrypted, errors.New("файл не похож на выгрузку NetMonitor: " + err.Error())
+		return nil, encrypted, errors.New("файл не похож на выгрузку Zentrix CSL: " + err.Error())
 	}
 	switch {
 	case probe.Format == transferFormat:
@@ -243,7 +243,7 @@ func openTransfer(b []byte, password string) (*transferPayload, bool, error) {
 	default: // export of older versions (data.json format)
 		var d dataFile
 		if err := json.Unmarshal(b, &d); err != nil || (len(d.Clients) == 0 && d.Settings.GUIPort == 0) {
-			return nil, encrypted, errors.New("в файле нет клиентов NetMonitor")
+			return nil, encrypted, errors.New("в файле нет клиентов Zentrix CSL")
 		}
 		s := d.Settings
 		return &transferPayload{Format: transferFormat, Clients: d.Clients, Settings: &s, AgentKey: s.AgentKey}, encrypted, nil
@@ -777,7 +777,7 @@ func parseHostsCSV(b []byte) ([]csvRow, error) {
 		return ""
 	}
 	if _, ok := col["клиент"]; !ok {
-		return nil, errors.New("нет столбца «Клиент» — используйте таблицу, выгруженную из NetMonitor")
+		return nil, errors.New("нет столбца «Клиент» — используйте таблицу, выгруженную из Zentrix CSL")
 	}
 	if _, ok := col["узел"]; !ok {
 		return nil, errors.New("нет столбца «Узел»")

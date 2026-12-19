@@ -146,7 +146,7 @@ func TestAutoInstallSkips(t *testing.T) {
 			t.Fatalf("%s: установка поставлена", tc.name)
 		}
 	}
-	// адрес самого сервера NetMonitor
+	// адрес самого сервера Zentrix CSL
 	a.mu.Lock()
 	var self string
 	for ip := range a.selfIPs() {
@@ -161,7 +161,7 @@ func TestAutoInstallSkips(t *testing.T) {
 		n := len(a.installs)
 		a.mu.Unlock()
 		if n != 0 {
-			t.Fatal("установка на сам сервер NetMonitor")
+			t.Fatal("установка на сам сервер Zentrix CSL")
 		}
 	}
 }

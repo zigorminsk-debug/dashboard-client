@@ -1,4 +1,4 @@
-// NetMonitor ИИ — VirusTotal (virustotal.com/gui/home/upload).
+// Zentrix CSL ИИ — VirusTotal (virustotal.com/gui/home/upload).
 // Панель прислала содержимое файла (агент, команда script-get): подсовываем
 // его в input[type=file] страницы загрузки, ждём переход на /gui/file/<hash>/
 // detection и возвращаем вердикт в панель (POST /api/ai/result).

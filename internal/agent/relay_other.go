@@ -11,4 +11,4 @@ var relayNetProfiles = func() []report.NetProfile { return nil }
 
 func closeRelayFirewall() {}
 
-const relayRule = "NetMonitor Agent - главный агент"
+const relayRule = "Zentrix CSL Agent - главный агент"

@@ -13,9 +13,9 @@ func TestAgentSetupURLVersioned(t *testing.T) {
 	defer func() { version.Version = old }()
 	base := "https://github.com/" + version.Repo + "/releases/"
 	cases := []struct{ ver, latest, url string }{
-		{"1.0.19", "1.0.20", base + "download/v1.0.19/NetMonitorAgent-Setup-1.0.19.exe"}, // the same version as NetMonitor
-		{"0.0.0-dev", "1.0.18", base + "download/v1.0.18/NetMonitorAgent-Setup-1.0.18.exe"},
-		{"1.0.18.57", "1.0.18", base + "download/v1.0.18/NetMonitorAgent-Setup-1.0.18.exe"}, // branch test build
+		{"1.0.19", "1.0.20", base + "download/v1.0.19/ZentrixCSL-Agent-Setup-1.0.19.exe"}, // the same version as Zentrix CSL
+		{"0.0.0-dev", "1.0.18", base + "download/v1.0.18/ZentrixCSL-Agent-Setup-1.0.18.exe"},
+		{"1.0.18.57", "1.0.18", base + "download/v1.0.18/ZentrixCSL-Agent-Setup-1.0.18.exe"}, // branch test build
 		{"0.0.0-dev", "", base + "latest"},
 	}
 	for _, c := range cases {

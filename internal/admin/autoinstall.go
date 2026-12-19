@@ -5,13 +5,13 @@ package admin
 // Пока включена (кнопка «Автоустановка агентов» на вкладке «Устройства»
 // клиента), каждое новое устройство — появившееся после первого
 // сканирования и не добавленное в мониторинг — автоматически получает
-// агента NetMonitor: команда «install-agent» уходит главному агенту
+// агента Zentrix CSL: команда «install-agent» уходит главному агенту
 // клиента тем же путём, что и ручная установка (install.go), с логином
 // и паролем из настроек. Пароль хранится в файле данных сервера (как
 // RustDeskPassword) и уходит главному агенту только по TLS.
 //
 // Кто пропускается («новый компьютер, а не сервер»):
-//   - сам сервер NetMonitor — его адреса (selfIPs) ставить агента не
+//   - сам сервер Zentrix CSL — его адреса (selfIPs) ставить агента не
 //     нужно;
 //   - узлы в мониторинге и компьютеры, где агент уже работает — их
 //     проверяет installTargetLocked;
@@ -19,7 +19,7 @@ package admin
 //   - устройства без открытого SMB (порт 445) — похоже, не Windows.
 //
 // Попытки держатся в памяти (App.autoTries): после перезапуска
-// NetMonitor установка начнётся заново — проверка «агент уже работает»
+// Zentrix CSL установка начнётся заново — проверка «агент уже работает»
 // не даст поставить второй. Между попытками на одном устройстве пауза
 // autoCooldown; после autoMaxFails неудач устройство остаётся в списке
 // «новых», но установки прекращаются (см. журнал) — ручная кнопка
@@ -54,7 +54,7 @@ type autoTry struct {
 func autoKey(clientID, devKey string) string { return clientID + "|" + devKey }
 
 // selfIPs: адреса этого компьютера — автоустановка на них не идёт
-// (серверу NetMonitor агент не нужен).
+// (серверу Zentrix CSL агент не нужен).
 func (a *App) selfIPs() map[string]bool {
 	out := map[string]bool{}
 	ifs, _ := net.Interfaces()
@@ -90,7 +90,7 @@ func (a *App) autoEligibleLocked(c *Client, d *LanDevice, monitored map[string]b
 	case !d.SMB:
 		return false // нет признака Windows — не ставим вслепую
 	case a.selfIPs()[d.IP]:
-		return false // серверу NetMonitor агент не нужен
+		return false // серверу Zentrix CSL агент не нужен
 	}
 	if err := a.installLoginErr(s.AutoInstallUser, s.AutoInstallPass); err != nil {
 		if a.autoWarned != err.Error() {

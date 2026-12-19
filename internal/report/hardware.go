@@ -108,7 +108,7 @@ type HWDatastore struct {
 }
 
 // HWVM is a virtual machine on the ESXi host. UUID is the BIOS UUID — the
-// same value the NetMonitor agent inside the VM reports as HardwareUUID, so
+// same value the Zentrix CSL agent inside the VM reports as HardwareUUID, so
 // the VM is linked to its agent.
 type HWVM struct {
 	Name     string    `json:"name"`

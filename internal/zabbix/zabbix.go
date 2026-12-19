@@ -1,8 +1,8 @@
 // Package zabbix polls a Zabbix agent (agent 1 or agent 2) in passive mode
-// and converts the answers into a NetMonitor report, so that servers which
+// and converts the answers into a Zentrix CSL report, so that servers which
 // already have a configured Zabbix agent are monitored without installing
-// NetMonitor Agent: CPU, memory, disks, uptime, Windows services (1C, SQL,
-// licences ... from the same catalog as NetMonitor Agent) and memory of the
+// Zentrix CSL Agent: CPU, memory, disks, uptime, Windows services (1C, SQL,
+// licences ... from the same catalog as Zentrix CSL Agent) and memory of the
 // 1C worker processes.
 //
 // Protocol (https://www.zabbix.com/documentation/current/en/manual/appendix/protocols/header_datalen):
@@ -116,7 +116,7 @@ const maxValue = 16 << 20
 // decode extracts the value from an answer.
 func decode(b []byte) (string, error) {
 	if len(b) == 0 {
-		return "", errors.New("Zabbix-агент закрыл соединение без ответа: добавьте IP-адрес NetMonitor в параметр Server= конфигурации агента " +
+		return "", errors.New("Zabbix-агент закрыл соединение без ответа: добавьте IP-адрес Zentrix CSL в параметр Server= конфигурации агента " +
 			"(zabbix_agentd.conf / zabbix_agent2.conf) и перезапустите агент; если включено шифрование PSK — разрешите и незашифрованные подключения (TLSAccept=unencrypted,psk)")
 	}
 	if !bytes.HasPrefix(b, []byte("ZBXD")) {

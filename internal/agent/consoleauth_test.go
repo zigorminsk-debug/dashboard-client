@@ -23,7 +23,7 @@ func authOf(users ...report.ConsoleAccount) *report.ConsoleAuth {
 	return &report.ConsoleAuth{Rev: report.ConsoleAuthRev(users), Users: users}
 }
 
-// The agent keeps the accounts NetMonitor sends — checked, with their
+// The agent keeps the accounts Zentrix CSL sends — checked, with their
 // revision — and removes them with an empty list.
 func TestApplyConsoleAuth(t *testing.T) {
 	t.Setenv("NM_AGENT_DIR", t.TempDir())
@@ -56,7 +56,7 @@ func TestApplyConsoleAuth(t *testing.T) {
 	if consoleAuthRev() != a.Rev {
 		t.Fatal("a rejected list changed the accounts")
 	}
-	// a damaged file: no revision — NetMonitor sends the list again
+	// a damaged file: no revision — Zentrix CSL sends the list again
 	os.WriteFile(consoleUsersPath(), []byte(`{"rev":"x","users":[{"login":"evil","hash":"x"}]}`), 0o600)
 	if consoleAuthRev() != "" {
 		t.Fatal("damaged file accepted")
@@ -70,7 +70,7 @@ func TestApplyConsoleAuth(t *testing.T) {
 	}
 }
 
-// With accounts from NetMonitor the console needs a login in addition to the
+// With accounts from Zentrix CSL the console needs a login in addition to the
 // administrator rights; without them it opens as before.
 func TestConsoleLogin(t *testing.T) {
 	c, _, do := stubConsole(t)
@@ -115,7 +115,7 @@ func TestConsoleLogin(t *testing.T) {
 	c.mu.Lock()
 	c.auth.lastUse = old
 	c.mu.Unlock()
-	if code, _, _ := do("GET", "/api/state", "", map[string]string{"Cookie": get["Cookie"], "X-NetMonitor-Poll": "1"}); code != 200 {
+	if code, _, _ := do("GET", "/api/state", "", map[string]string{"Cookie": get["Cookie"], "X-ZentrixCSL-Poll": "1"}); code != 200 {
 		t.Fatalf("poll: %d", code)
 	}
 	c.mu.Lock()
@@ -135,7 +135,7 @@ func TestConsoleLogin(t *testing.T) {
 		!strings.Contains(all, "ivanov (CORP\\admin): вход в консоль") || strings.Contains(all, "Пароль-123") || strings.Contains(all, "wrong") {
 		t.Fatalf("events:\n%s", all)
 	}
-	// the password changed in NetMonitor: the session ends
+	// the password changed in Zentrix CSL: the session ends
 	ivan2 := report.ConsoleAccount{Login: "ivanov", Hash: testHash("Новый-пароль-1")}
 	applyConsoleAuth(authOf(ivan2))
 	if code, _, _ := do("GET", "/api/state", "", get); code != 401 {
@@ -174,7 +174,7 @@ func TestConsoleLogin(t *testing.T) {
 	if code, _, _ := do("POST", "/api/login", `{"login":"ivanov","password":"Новый-пароль-1"}`, post); code != 200 {
 		t.Fatalf("after the pause: %d", code)
 	}
-	// the account deleted in NetMonitor (no accounts left): the console opens as before
+	// the account deleted in Zentrix CSL (no accounts left): the console opens as before
 	applyConsoleAuth(&report.ConsoleAuth{})
 	if code, body, _ := do("GET", "/api/state", "", get); code != 200 || strings.Contains(body, `"login"`) {
 		t.Fatalf("without accounts: %d", code)

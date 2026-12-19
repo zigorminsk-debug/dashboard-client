@@ -28,7 +28,7 @@ func TestAlertMute(t *testing.T) {
 	// mute через роутер (без auth — guiHandler в тесте не вызывается)
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/api/mute", bytes.NewBufferString(`{"id":"k1","title":"антивирус обнаружил угрозу","clientId":""}`))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	if w.Code != 200 || !strings.Contains(w.Body.String(), `"hidden":1`) {
 		t.Fatalf("mute: %d %s", w.Code, w.Body.String())

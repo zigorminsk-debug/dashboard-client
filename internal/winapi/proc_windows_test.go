@@ -17,8 +17,8 @@ func readWide(p *uint16, length int) string {
 }
 
 func TestLaunchInSessionAPI(t *testing.T) {
-	const exe = `C:\Program Files\NetMonitor\agent.exe`
-	const wantCmd = `"C:\Program Files\NetMonitor\agent.exe" help "session with spaces"`
+	const exe = `C:\Program Files\Zentrix CSL\agent.exe`
+	const wantCmd = `"C:\Program Files\Zentrix CSL\agent.exe" help "session with spaces"`
 	const desktop = `winsta0\default`
 	var closed []syscall.Handle
 	api := sessionLaunchAPI{

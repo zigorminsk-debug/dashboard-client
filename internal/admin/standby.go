@@ -92,7 +92,7 @@ type peerStatus struct {
 
 type foWorkstation struct {
 	a   *App
-	dir string // %APPDATA%\NetMonitor\standby
+	dir string // %APPDATA%\Zentrix CSL\standby
 
 	mu sync.Mutex
 	// from the main server
@@ -336,8 +336,8 @@ func (f *foWorkstation) doHello() {
 	defer f.mu.Unlock()
 	if err != nil {
 		f.helloErr = err.Error()
-		if strings.Contains(err.Error(), "не сервер NetMonitor") || strings.Contains(err.Error(), "404") {
-			f.helloErr = "сервер старой версии — обновите NetMonitor на сервере до 1.0.8 или новее"
+		if strings.Contains(err.Error(), "не сервер Zentrix CSL") || strings.Contains(err.Error(), "404") {
+			f.helloErr = "сервер старой версии — обновите Zentrix CSL на сервере до 1.0.8 или новее"
 		}
 		return
 	}
@@ -503,7 +503,7 @@ func (f *foWorkstation) handler() http.Handler {
 			sb := f.sb != nil
 			f.mu.Unlock()
 			host, _ := os.Hostname()
-			writeJSON(w, map[string]interface{}{"service": "NetMonitor", "version": version.Version, "standby": sb, "host": host})
+			writeJSON(w, map[string]interface{}{"service": "Zentrix CSL", "version": version.Version, "standby": sb, "host": host})
 			return
 		case "/api/failover/peer":
 			f.mu.Lock()
@@ -529,10 +529,10 @@ func (f *foWorkstation) handler() http.Handler {
 			return
 		}
 		if strings.HasPrefix(r.URL.Path, "/api/") {
-			writeErr(w, 503, "это рабочее место NetMonitor: сейчас оно не работает как сервер")
+			writeErr(w, 503, "это рабочее место Zentrix CSL: сейчас оно не работает как сервер")
 			return
 		}
-		remotePage(w, 503, "Это рабочее место NetMonitor", "Оно станет сервером, только если основной сервер перестанет отвечать.", false)
+		remotePage(w, 503, "Это рабочее место Zentrix CSL", "Оно станет сервером, только если основной сервер перестанет отвечать.", false)
 	})
 }
 
@@ -540,7 +540,7 @@ func (f *foWorkstation) peerStatus() peerStatus {
 	host, _ := os.Hostname()
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	ps := peerStatus{Service: "NetMonitor", Host: host, SeesServer: f.mainOK && time.Since(f.mainOKAt) < 30*time.Second}
+	ps := peerStatus{Service: "Zentrix CSL", Host: host, SeesServer: f.mainOK && time.Since(f.mainOKAt) < 30*time.Second}
 	if f.hello != nil {
 		ps.UserID, ps.Rank = f.hello.UserID, f.hello.Rank
 		for _, pe := range f.hello.Plan {
@@ -703,7 +703,7 @@ func (rc *remoteConn) peer(key string) (*peerStatus, error) {
 	defer resp.Body.Close()
 	var st peerStatus
 	b, _ := io.ReadAll(io.LimitReader(resp.Body, 64<<10))
-	if resp.StatusCode != 200 || json.Unmarshal(b, &st) != nil || st.Service != "NetMonitor" {
+	if resp.StatusCode != 200 || json.Unmarshal(b, &st) != nil || st.Service != "Zentrix CSL" {
 		return nil, fmt.Errorf("ответ HTTP %d", resp.StatusCode)
 	}
 	return &st, nil
@@ -720,7 +720,7 @@ func (rc *remoteConn) raw(ctx context.Context, method, path string, body []byte,
 		return nil, err
 	}
 	req.Header.Set("Authorization", "Bearer "+rc.info.token)
-	req.Header.Set("X-NetMonitor", "1")
+	req.Header.Set("X-ZentrixCSL", "1")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -855,7 +855,7 @@ func (f *foWorkstation) switchTo(c *remoteConn, pe PlanEntry) {
 	sound := a.soundAllowedLocked("")
 	a.mu.Unlock()
 	if a.tray != nil {
-		a.tray.Notify("Переключено на резервный сервер", "Основной сервер NetMonitor не отвечает. Данные — с резервного сервера «"+pe.Name+"»", winapi.NotifyWarning)
+		a.tray.Notify("Переключено на резервный сервер", "Основной сервер Zentrix CSL не отвечает. Данные — с резервного сервера «"+pe.Name+"»", winapi.NotifyWarning)
 	}
 	if sound {
 		winapi.PlayWav(soundWarning)
@@ -979,7 +979,7 @@ func (f *foWorkstation) becomeStandby(reason string) error {
 	sound := a.data.Settings.SoundEnabled && !a.soundOff
 	a.mu.Unlock()
 	if a.tray != nil {
-		a.tray.Notify("Этот компьютер стал резервным сервером", "Основной сервер NetMonitor не отвечает с "+down.Format("15:04")+". Мониторинг клиентов и приём агентов — здесь до его восстановления", winapi.NotifyError)
+		a.tray.Notify("Этот компьютер стал резервным сервером", "Основной сервер Zentrix CSL не отвечает с "+down.Format("15:04")+". Мониторинг клиентов и приём агентов — здесь до его восстановления", winapi.NotifyError)
 	}
 	if sound {
 		winapi.PlayWav(soundAlarm)
@@ -1084,7 +1084,7 @@ func (a *App) announceStandby() {
 	tg := a.data.Settings.TelegramEnabled
 	a.mu.Unlock()
 	if tg {
-		go a.sendTelegram(fmt.Sprintf("⚠ <b>Основной сервер NetMonitor недоступен</b> (с %s)\nРоль сервера взял ПК «%s» (%s) — резервный сервер. Мониторинг продолжается.",
+		go a.sendTelegram(fmt.Sprintf("⚠ <b>Основной сервер Zentrix CSL недоступен</b> (с %s)\nРоль сервера взял ПК «%s» (%s) — резервный сервер. Мониторинг продолжается.",
 			info.MainDown.Format("15:04"), html.EscapeString(info.Name), html.EscapeString(info.Host)), nil, false)
 	}
 }
@@ -1154,7 +1154,7 @@ func (f *foWorkstation) beginReturn(to *remoteConn, name string) {
 	sb.mu.Unlock()
 	f.setState(msg)
 	if f.a.tray != nil {
-		f.a.tray.Notify("Основной сервер NetMonitor восстановлен", msg, winapi.NotifyInfo)
+		f.a.tray.Notify("Основной сервер Zentrix CSL восстановлен", msg, winapi.NotifyInfo)
 	}
 }
 

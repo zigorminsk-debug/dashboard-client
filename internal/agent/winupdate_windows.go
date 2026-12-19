@@ -26,7 +26,7 @@ try {
 } catch {}
 try {
   $s = New-Object -ComObject Microsoft.Update.Session
-  $s.ClientApplicationID = 'NetMonitor'
+  $s.ClientApplicationID = 'Zentrix CSL'
   $q = $s.CreateUpdateSearcher()
   try {
     $n = $q.GetTotalHistoryCount()
@@ -54,7 +54,7 @@ try {
 const psWUInstall = psWUPrelude + `
 try {
   $s = New-Object -ComObject Microsoft.Update.Session
-  $s.ClientApplicationID = 'NetMonitor'
+  $s.ClientApplicationID = 'Zentrix CSL'
   $q = $s.CreateUpdateSearcher()
   $r = $q.Search("IsInstalled=0 and IsHidden=0 and Type='Software'")
   $c = New-Object -ComObject Microsoft.Update.UpdateColl

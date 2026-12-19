@@ -70,9 +70,9 @@ func TestSWMonitorAttachAck(t *testing.T) {
 	rep = &report.Report{}
 	m.attach(rep)
 	if rep.Software.Full || rep.Software.Items != nil || rep.Software.Count != 3 || len(rep.Software.Activation) != 2 {
-		t.Fatalf("NetMonitor has the list: %+v", rep.Software)
+		t.Fatalf("Zentrix CSL has the list: %+v", rep.Software)
 	}
-	// an older NetMonitor (no SoftwareSum) gets the list every time
+	// an older Zentrix CSL (no SoftwareSum) gets the list every time
 	m.ack("")
 	rep = &report.Report{}
 	m.attach(rep)

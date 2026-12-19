@@ -13,7 +13,7 @@ import (
 	"time"
 )
 
-const clientVersion = "SSH-2.0-NetMonitor"
+const clientVersion = "SSH-2.0-Zentrix CSL"
 
 // Strict key exchange markers (OpenSSH 9.6+, Terrapin countermeasure): the
 // client offers kexStrictC; when the server offers kexStrictS both reset the

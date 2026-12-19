@@ -12,7 +12,7 @@ const Board = (function () {
     el = document.createElement('div');
     el.id = 'board';
     el.className = 'hidden';
-    el.innerHTML = `<div class="bd-head"><span class="bd-title"><img src="/favicon.png" alt=""> NetMonitor · Табло</span>
+    el.innerHTML = `<div class="bd-head"><span class="bd-title"><img src="/favicon.png" alt=""> Zentrix CSL · Табло</span>
       <span class="bd-clock"></span><span class="bd-hint">Esc — закрыть · F — во весь экран</span></div>
       <div class="bd-grid"></div>`;
     document.body.appendChild(el);

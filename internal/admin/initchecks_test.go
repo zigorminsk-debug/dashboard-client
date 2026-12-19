@@ -12,7 +12,7 @@ import (
 )
 
 // «Что мониторить» chosen in the agent installer comes with the reports and
-// is applied once per installation (At); a later change in NetMonitor is not
+// is applied once per installation (At); a later change in Zentrix CSL is not
 // overwritten by the next reports of the same installation.
 func TestInstallerChecksApplied(t *testing.T) {
 	a := newTestApp(t)
@@ -46,7 +46,7 @@ func TestInstallerChecksApplied(t *testing.T) {
 	}
 	a.mu.RUnlock()
 
-	// the administrator changes the choice in NetMonitor; the agent keeps
+	// the administrator changes the choice in Zentrix CSL; the agent keeps
 	// sending the installer's choice — it must not come back
 	a.mu.Lock()
 	rec.ChecksOff, rec.SvcOff = nil, []string{"Spooler"}
@@ -55,7 +55,7 @@ func TestInstallerChecksApplied(t *testing.T) {
 	a.mu.RLock()
 	if len(rec.ChecksOff) != 0 || strings.Join(rec.SvcOff, ",") != "Spooler" {
 		a.mu.RUnlock()
-		t.Fatalf("the same installation must not overwrite the NetMonitor choice: %v %v", rec.ChecksOff, rec.SvcOff)
+		t.Fatalf("the same installation must not overwrite the Zentrix CSL choice: %v %v", rec.ChecksOff, rec.SvcOff)
 	}
 	a.mu.RUnlock()
 
@@ -114,9 +114,9 @@ func TestInstallerNoAnsiConcat(t *testing.T) {
 // The firewall rule is for the port only (works for any exe name) and the
 // program's own inbound rules (Windows' «block on public networks») go first.
 func TestFirewallArgs(t *testing.T) {
-	s := firewallArgs(8766, false, 0, `C:\Users\adm\Downloads\NetMonitor-1.0.18.exe`)
-	del := strings.Index(s, `delete rule name=all dir=in program="C:\Users\adm\Downloads\NetMonitor-1.0.18.exe"`)
-	add := strings.Index(s, `add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=8766 profile=any`)
+	s := firewallArgs(8766, false, 0, `C:\Users\adm\Downloads\ZentrixCSL-1.0.18.exe`)
+	del := strings.Index(s, `delete rule name=all dir=in program="C:\Users\adm\Downloads\ZentrixCSL-1.0.18.exe"`)
+	add := strings.Index(s, `add rule name="Zentrix CSL Agents" dir=in action=allow protocol=TCP localport=8766 profile=any`)
 	if del < 0 || add < 0 || del > add || !strings.HasPrefix(s, "/c ") {
 		t.Fatalf("netsh: %s", s)
 	}
@@ -127,15 +127,15 @@ func TestFirewallArgs(t *testing.T) {
 		t.Fatalf("without the exe path nothing is deleted by program: %s", s)
 	}
 	// «Панель доступна с других компьютеров» (1.0.187): вместе с портом
-	// агентов открывается и порт панели (правило «NetMonitor GUI»)
+	// агентов открывается и порт панели (правило «Zentrix CSL GUI»)
 	s = firewallArgs(8766, true, 8765, "")
-	if !strings.Contains(s, `add rule name="NetMonitor GUI" dir=in action=allow protocol=TCP localport=8765 profile=any`) {
+	if !strings.Contains(s, `add rule name="Zentrix CSL GUI" dir=in action=allow protocol=TCP localport=8765 profile=any`) {
 		t.Fatalf("no GUI rule: %s", s)
 	}
-	if strings.Contains(s, `add rule name="NetMonitor GUI" dir=in action=allow protocol=TCP localport=8766`) {
+	if strings.Contains(s, `add rule name="Zentrix CSL GUI" dir=in action=allow protocol=TCP localport=8766`) {
 		t.Fatalf("GUI rule must not duplicate the agent port: %s", s)
 	}
-	if s := firewallArgs(8766, false, 8765, ""); strings.Contains(s, "NetMonitor GUI") {
+	if s := firewallArgs(8766, false, 8765, ""); strings.Contains(s, "Zentrix CSL GUI") {
 		t.Fatalf("GUI rule without guiNetwork: %s", s)
 	}
 }

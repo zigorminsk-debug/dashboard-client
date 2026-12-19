@@ -12,8 +12,8 @@ import (
 
 // Offline signing on the administrator's computer (docs/RELEASE-SIGNING.md):
 //
-//	NetMonitor.exe -sign-keygen E:\          create the key on a USB drive
-//	NetMonitor.exe -sign SHA256SUMS.txt      sign (or drag the file onto NetMonitor.exe)
+//	ZentrixCSL.exe -sign-keygen E:\          create the key on a USB drive
+//	ZentrixCSL.exe -sign SHA256SUMS.txt      sign (or drag the file onto ZentrixCSL.exe)
 
 // KeyFileName is the default name of the private key file.
 const KeyFileName = "netmonitor-sign.key"
@@ -22,7 +22,7 @@ const KeyFileName = "netmonitor-sign.key"
 // netmonitor-sign.pub.txt (public). An existing key is never overwritten.
 func KeygenFiles(dir string) (pub, keyPath string, err error) {
 	if dir == "" {
-		return "", "", errors.New("укажите папку для ключа, например флешку: NetMonitor.exe -sign-keygen E:\\")
+		return "", "", errors.New("укажите папку для ключа, например флешку: ZentrixCSL.exe -sign-keygen E:\\")
 	}
 	if st, err := os.Stat(dir); err != nil || !st.IsDir() {
 		return "", "", fmt.Errorf("папка %s не найдена", dir)

@@ -28,7 +28,7 @@ import (
 //     files created by ordinary users to *.foreign-<time>;
 //  3. resets owner and permissions of everything inside.
 //
-// Findings go to the agent log and, for 7 days, to the reports: NetMonitor
+// Findings go to the agent log and, for 7 days, to the reports: Zentrix CSL
 // raises the alert «в папке агента были чужие файлы».
 
 // aclOps: the Windows calls (replaced in tests).

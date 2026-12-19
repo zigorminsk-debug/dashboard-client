@@ -111,7 +111,7 @@ func TestSecurityAlerts(t *testing.T) {
 			{Time: t1, Kind: "user-created", ID: 4720, User: "SRV\\hacker", By: "SRV\\admin"},
 			{Time: t1, Kind: "group-add", ID: 4732, User: "SRV\\hacker", Group: "BUILTIN\\Administrators", SID: "S-1-5-32-544", By: "SRV\\admin"},
 			{Time: t1, Kind: "log-cleared", ID: 1102, By: "SRV\\admin", Detail: "Security"},
-			{Time: t1, Kind: "canary", Detail: `D:\Share\!NetMonitor-canary.docx: файл переименован в «!NetMonitor-canary.docx.lockbit»`},
+			{Time: t1, Kind: "canary", Detail: `D:\Share\!Zentrix CSL-canary.docx: файл переименован в «!Zentrix CSL-canary.docx.lockbit»`},
 		},
 		Ransom: []report.SecRansom{{Folder: `D:\Share`, Notes: []string{`D:\Share\README_TO_DECRYPT.txt`}, EncFiles: 120, Samples: []string{`D:\Share\a.xlsx.lockbit`}}},
 	}

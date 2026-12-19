@@ -15,13 +15,13 @@ import (
 )
 
 const (
-	adminSetupAsset = "NetMonitor-Setup.exe"
-	adminExeAsset   = "NetMonitor.exe"
+	adminSetupAsset = "ZentrixCSL-Setup.exe"
+	adminExeAsset   = "ZentrixCSL.exe"
 )
 
 // releaseCheckEvery: how often GitHub is asked for a new release (1.0.38).
 // The agents learn the newest version from the replies to their reports
-// (Reply.AgentLatest) and update within minutes. NetMonitor itself installs
+// (Reply.AgentLatest) and update within minutes. Zentrix CSL itself installs
 // an update only every UpdateHours, as before.
 const releaseCheckEvery = 30 * time.Minute
 
@@ -76,7 +76,7 @@ func (a *App) CheckUpdate() {
 }
 
 // InstallUpdate downloads the new release and restarts the program.
-// When NetMonitor was installed with setup.exe, the new installer is run
+// When Zentrix CSL was installed with setup.exe, the new installer is run
 // silently (it keeps settings and restarts the program); a portable copy
 // replaces its own executable.
 func (a *App) InstallUpdate() {
@@ -113,7 +113,7 @@ func (a *App) InstallUpdate() {
 	dir := filepath.Dir(exe)
 	_, errUninst := os.Stat(filepath.Join(dir, "unins000.exe"))
 	installed := errUninst == nil
-	tmp := filepath.Join(os.TempDir(), "NetMonitor-update")
+	tmp := filepath.Join(os.TempDir(), "Zentrix CSL-update")
 	os.MkdirAll(tmp, 0700)
 
 	if installed && rel.Asset(adminSetupAsset) != nil {
@@ -134,7 +134,7 @@ func (a *App) InstallUpdate() {
 		a.Quit()
 		return
 	}
-	newExe := filepath.Join(dir, "NetMonitor.new.exe")
+	newExe := filepath.Join(dir, "ZentrixCSL.new.exe")
 	if err := updater.Download(ctx, rel, adminExeAsset, newExe); err != nil {
 		fail(err)
 		return
@@ -155,7 +155,7 @@ func (a *App) InstallUpdate() {
 }
 
 // agentSetupVersion: the release whose agent installer the install commands
-// use — this NetMonitor's version; for development and branch test builds
+// use — this Zentrix CSL's version; for development and branch test builds
 // (0.0.0-dev, 1.0.N.RUN — no such release) the latest release found by the
 // update check. Releases contain only files with the version in the name
 // (since 1.0.19 there are no copies without it).
@@ -167,15 +167,16 @@ func agentSetupVersion(latest string) string {
 }
 
 // agentSetupName is the agent installer file name, e.g.
-// NetMonitorAgent-Setup-1.0.19.exe.
+// ZentrixCSL-Agent-Setup-1.0.19.exe (до 1.0.193 — NetMonitorAgent-Setup-…;
+// релиз публикует файл и под прежним именем).
 func agentSetupName(latest string) string {
 	if v := agentSetupVersion(latest); v != "" {
-		return updater.VersionedName("NetMonitorAgent-Setup.exe", v)
+		return updater.VersionedName("ZentrixCSL-Agent-Setup.exe", v)
 	}
-	return "NetMonitorAgent-Setup.exe"
+	return "ZentrixCSL-Agent-Setup.exe"
 }
 
-// agentSetupURL: the agent installer of the same version as this NetMonitor
+// agentSetupURL: the agent installer of the same version as this Zentrix CSL
 // (a newer agent is installed by the agent's own auto-update). Without a
 // known version (a development build before the first update check) — the
 // releases page.

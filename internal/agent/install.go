@@ -21,8 +21,8 @@ import (
 )
 
 // Remote installation of the agent (1.0.31). The administrator picks a
-// computer of the client network in NetMonitor and types an administrator
-// login of that computer once. NetMonitor passes it to the main agent of the
+// computer of the client network in Zentrix CSL and types an administrator
+// login of that computer once. Zentrix CSL passes it to the main agent of the
 // network in one «install-agent» command over TLS (report.Command.Cred) and
 // forgets it. The main agent:
 //
@@ -37,7 +37,7 @@ import (
 //
 // The login lives only in memory of this goroutine: it is not written to the
 // config, the log or a command line (PowerShell reads it from stdin).
-// Progress goes to NetMonitor with every report (Report.Installs).
+// Progress goes to Zentrix CSL with every report (Report.Installs).
 //
 // Batch installation (1.0.40): one command may carry a list of computers
 // (InstallTask.Batch) with one login. The installer is taken once, the
@@ -58,7 +58,7 @@ type remoteOps interface {
 }
 
 const (
-	remoteSetupName = `NetMonitorAgent-Setup.exe`
+	remoteSetupName = `ZentrixCSL-Agent-Setup.exe`
 	remoteSetupPath = `C:\Windows\Temp\` + remoteSetupName // ADMIN$\Temp
 	remoteSvcName   = `NetMonitorAgentRemoteSetup`         // the temporary service of runSvc
 	installKeep     = 2 * time.Hour
@@ -385,8 +385,10 @@ func localIPFor(target string) string {
 	return ""
 }
 
-// latestSetup: NetMonitorAgent-Setup of the latest release, verified by the
-// release signature and checksum, cached in the agent folder.
+// latestSetup: ZentrixCSL-Agent-Setup of the latest release, verified by the
+// release signature and checksum, cached in the agent folder. Releases also
+// keep the old names (NetMonitorAgent-Setup-…) as copies for installed
+// copies before 1.0.193.
 func latestSetup(ctx context.Context) (string, error) {
 	rel, err := updater.Latest(ctx)
 	if err != nil {
@@ -394,15 +396,17 @@ func latestSetup(ctx context.Context) (string, error) {
 	}
 	dir := filepath.Join(Dir(), "install")
 	os.MkdirAll(dir, 0700)
-	dst := filepath.Join(dir, updater.VersionedName("NetMonitorAgent-Setup.exe", rel.Version()))
+	dst := filepath.Join(dir, updater.VersionedName("ZentrixCSL-Agent-Setup.exe", rel.Version()))
 	if _, err := os.Stat(dst); err == nil {
 		return dst, nil
 	}
-	old, _ := filepath.Glob(filepath.Join(dir, "NetMonitorAgent-Setup*.exe"))
-	for _, o := range old {
-		os.Remove(o)
+	for _, pat := range []string{"ZentrixCSL-Agent-Setup*.exe", "NetMonitorAgent-Setup*.exe"} {
+		old, _ := filepath.Glob(filepath.Join(dir, pat))
+		for _, o := range old {
+			os.Remove(o)
+		}
 	}
-	if err := updater.Download(ctx, rel, "NetMonitorAgent-Setup.exe", dst); err != nil {
+	if err := updater.Download(ctx, rel, "ZentrixCSL-Agent-Setup.exe", dst); err != nil {
 		return "", err
 	}
 	return dst, nil

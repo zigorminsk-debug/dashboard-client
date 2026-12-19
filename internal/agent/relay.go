@@ -34,18 +34,18 @@ import (
 )
 
 // The main agent (1.0.29). The administrator makes one agent of a client the
-// main one («Главный агент» on its page in NetMonitor). It then listens on a
+// main one («Главный агент» on its page in Zentrix CSL). It then listens on a
 // LAN port (DefaultRelayPort) with TLS and its own certificate, and the agents
-// of the other computers of the network report to it instead of NetMonitor:
+// of the other computers of the network report to it instead of Zentrix CSL:
 //
 //   - a report is accepted only with the key of this agent's client (the same
 //     key the main agent uses) and only from a local-network address; it is
-//     passed to NetMonitor unchanged, over the pinned TLS channel of the main
-//     agent, with the address of the sender (X-NetMonitor-Relay-Peer) and the
-//     identity of the main agent (X-NetMonitor-Relay). NetMonitor's answer
+//     passed to Zentrix CSL unchanged, over the pinned TLS channel of the main
+//     agent, with the address of the sender (X-ZentrixCSL-Relay-Peer) and the
+//     identity of the main agent (X-ZentrixCSL-Relay). Zentrix CSL's answer
 //     (settings, commands) goes back unchanged;
 //   - the agents behind it pin the certificate of the main agent (its
-//     fingerprint is shown in NetMonitor and passed with /FP at install), so
+//     fingerprint is shown in Zentrix CSL and passed with /FP at install), so
 //     their remote commands keep working (CommandsAllowed needs TLS);
 //   - updates: an agent without internet takes the release files through the
 //     main agent (RelayLatestPath, RelayAssetPath). Only the agent files of
@@ -53,13 +53,13 @@ import (
 //     release signature and every file by its checksum on the agent itself,
 //     so a main agent cannot slip in a file of its own.
 //
-// Only the main agent needs a connection to NetMonitor.
+// Only the main agent needs a connection to Zentrix CSL.
 
 // DefaultRelayPort is the LAN port of a main agent.
 const DefaultRelayPort = 8767
 
 const (
-	relayMaxBody    = 10 << 20 // a gzip report (NetMonitor's own limit)
+	relayMaxBody    = 10 << 20 // a gzip report (Zentrix CSL's own limit)
 	relayMaxReply   = 4 << 20
 	relayConcurrent = 8
 	relayDownloads  = 2
@@ -249,7 +249,7 @@ func (r *relay) serve(w http.ResponseWriter, req *http.Request) {
 	}
 	switch {
 	case req.URL.Path == "/api/v1/ping" || req.URL.Path == "/api/failover/ping":
-		writeRelayJSON(w, 200, map[string]interface{}{"service": "NetMonitor", "version": version.Version, "relay": true})
+		writeRelayJSON(w, 200, map[string]interface{}{"service": "Zentrix CSL", "version": version.Version, "relay": true})
 	case req.URL.Path == "/api/v1/report":
 		r.forward(w, req, ip.String())
 	case req.URL.Path == updater.RelayLatestPath && req.Method == "GET":
@@ -286,7 +286,7 @@ func (r *relay) current() *Config {
 	return r.cfg
 }
 
-// client: the pinned TLS client of this agent to NetMonitor (reused).
+// client: the pinned TLS client of this agent to Zentrix CSL (reused).
 func (r *relay) client(c *Config) *http.Client {
 	r.mu.Lock()
 	defer r.mu.Unlock()
@@ -370,7 +370,7 @@ func (r *relay) forward(w http.ResponseWriter, req *http.Request, ip string) {
 		w.Write(reply)
 		return
 	}
-	msg := "главный агент не смог передать отчёт в NetMonitor"
+	msg := "главный агент не смог передать отчёт в Zentrix CSL"
 	if lastErr != nil {
 		msg += ": " + lastErr.Error()
 	}
@@ -380,7 +380,7 @@ func (r *relay) forward(w http.ResponseWriter, req *http.Request, ip string) {
 
 func (r *relay) post(ctx context.Context, cl *http.Client, base string, in *http.Request, body []byte, ip string) (int, []byte, error) {
 	if base == "" {
-		return 0, nil, errors.New("адрес NetMonitor не настроен")
+		return 0, nil, errors.New("адрес Zentrix CSL не настроен")
 	}
 	req, err := http.NewRequestWithContext(ctx, "POST", base+"/api/v1/report", bytes.NewReader(body))
 	if err != nil {
@@ -396,8 +396,8 @@ func (r *relay) post(ctx context.Context, cl *http.Client, base string, in *http
 		ua = ua[:100]
 	}
 	req.Header.Set("User-Agent", ua)
-	req.Header.Set("X-NetMonitor-Relay", r.mid)
-	req.Header.Set("X-NetMonitor-Relay-Peer", ip)
+	req.Header.Set("X-ZentrixCSL-Relay", r.mid)
+	req.Header.Set("X-ZentrixCSL-Relay-Peer", ip)
 	resp, err := cl.Do(req)
 	if err != nil {
 		return 0, nil, err
@@ -446,7 +446,7 @@ func (r *relay) peerSeen(ip string, status int, reply []byte) {
 		Error string `json:"error"`
 	}
 	json.Unmarshal(reply, &e)
-	p.LastErr = fmt.Sprintf("NetMonitor ответил %d: %s", status, trimStr(e.Error, 200))
+	p.LastErr = fmt.Sprintf("Zentrix CSL ответил %d: %s", status, trimStr(e.Error, 200))
 }
 
 func (r *relay) peerFailed(ip, msg string) {
@@ -460,8 +460,18 @@ func (r *relay) peerFailed(ip, msg string) {
 // relayAsset: the release files passed to the agents behind a main agent.
 func relayAsset(name string) bool {
 	n := strings.ToLower(name)
-	return n == "sha256sums.txt" || n == strings.ToLower(updater.SigAsset) ||
-		strings.HasPrefix(n, "netmonitoragent") && strings.HasSuffix(n, ".exe")
+	if n == "sha256sums.txt" || n == strings.ToLower(updater.SigAsset) {
+		return true
+	}
+	// Windows-агенты и Linux-агенты обновляются через главного: exe-файлы
+	// агента и архивы …-linux-<arch>-<версия>.tar.gz; бренд ZentrixCSL-Agent
+	// (1.0.193) и прежние имена NetMonitorAgent-… (копии-алиасы релиза).
+	// Установщики панели (…-Setup-…) через релей не идут.
+	brand := strings.HasPrefix(n, "zentrixcsl-agent") && (strings.HasSuffix(n, ".exe") ||
+		strings.HasSuffix(n, ".tar.gz"))
+	old := strings.HasPrefix(n, "netmonitoragent") && (strings.HasSuffix(n, ".exe") ||
+		strings.HasSuffix(n, ".tar.gz"))
+	return brand || old
 }
 
 func (r *relay) release(ctx context.Context) (*updater.Release, error) {
@@ -591,7 +601,7 @@ func relayCert(dir string) (tls.Certificate, string, error) {
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
 	tpl := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "NetMonitor main agent"},
+		Subject:      pkix.Name{CommonName: "Zentrix CSL main agent"},
 		NotBefore:    time.Now().Add(-time.Hour),
 		NotAfter:     time.Now().AddDate(30, 0, 0),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

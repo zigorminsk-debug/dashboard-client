@@ -18,7 +18,7 @@ func TestSecFilterMatch(t *testing.T) {
 		{SecFilter{Kind: "brute", Match: ""}, "brute", []string{"1.2.3.4"}, false},
 		{SecFilter{Kind: "lockout", Match: ""}, "lockout", []string{"ivanov"}, true},
 		{SecFilter{Kind: "av", Match: "*eicar*"}, "av", []string{"Virus:DOS/EICAR_Test_File"}, true},
-		{SecFilter{Kind: "canary", Match: `d:\scan\*`}, "canary", []string{`D:\Scan\!NetMonitor-canary.docx`}, true},
+		{SecFilter{Kind: "canary", Match: `d:\scan\*`}, "canary", []string{`D:\Scan\!Zentrix CSL-canary.docx`}, true},
 	}
 	for i, c := range cases {
 		if got := c.f.Matches(c.kind, c.fields...); got != c.want {
@@ -39,8 +39,8 @@ func TestFilterSecReport(t *testing.T) {
 			{Kind: "group-add", User: "x", Group: "BUILTIN\\Administrators", SID: "S-1-5-32-544"}, // never hidden
 			{Kind: "group-add", User: "x", Group: "Domain Admins"},                                // old system, by name
 			{Kind: "group-add", User: "x", Group: "OFFICE\\SQLAdmins", SID: "S-1-5-21-1-2-3-1105"},
-			{Kind: "canary", Detail: `D:\Scan\!NetMonitor-canary.docx: файл изменён (scan)`},
-			{Kind: "canary", Detail: `D:\Share\!NetMonitor-canary.docx: файл изменён (scan)`}, // the state text is not matched
+			{Kind: "canary", Detail: `D:\Scan\!Zentrix CSL-canary.docx: файл изменён (scan)`},
+			{Kind: "canary", Detail: `D:\Share\!Zentrix CSL-canary.docx: файл изменён (scan)`}, // the state text is not matched
 		},
 	}
 	if n := FilterSecReport(r, f); n != 4 || r.Filtered != 4 {

@@ -9,7 +9,7 @@ package agent
 // снимок службе под одноразовым номером (nonce) и открывает страницу в
 // браузере. Пользователь пишет текст, заявка уходит в очередь (assist.json) и
 // покидает компьютер со следующим отчётом: служба будит цикл отчётов (Wake),
-// так что обычно это секунды. В NetMonitor заявка становится тревогой
+// так что обычно это секунды. В Zentrix CSL заявка становится тревогой
 // «предупреждение» с инцидентом (internal/admin/calls.go), уходит в Telegram;
 // если 15 минут никто не отреагировал — приходит напоминание.
 //
@@ -56,7 +56,7 @@ var assistHTML []byte
 const (
 	assistPortFrom   = 12787 // первый свободный из 12787…12796
 	assistPortTo     = 12796
-	assistPingBody   = "NetMonitor assist"
+	assistPingBody   = "Zentrix CSL assist"
 	assistTextMax    = 500       // знаков в тексте заявки
 	assistShotMax    = 600 << 10 // base64 снимка в заявке
 	assistShotJPEG   = 440 << 10 // JPEG до кодирования в base64
@@ -67,7 +67,7 @@ const (
 	assistQueueBytes = 1500 << 10 // суммарный объём снимков в очереди
 	assistCooldown   = 3 * time.Minute
 	assistDoneMax    = 32
-	assistHeader     = "X-NetMonitor-Assist"
+	assistHeader     = "X-ZentrixCSL-Assist"
 )
 
 var assistNonceRe = regexp.MustCompile(`^[0-9a-f]{8,64}$`)
@@ -96,7 +96,7 @@ type Assist struct {
 	port     int
 	pending  map[string]*assistPending // nonce → снимок, ждущий текста
 	done     map[string]time.Time      // nonce → заявка уже отправлена
-	queue    []report.AssistCall       // не принято NetMonitor
+	queue    []report.AssistCall       // не принято Zentrix CSL
 	lastCall time.Time
 	// lastCallSid: сеанс, из которого позвали последний раз (1.0.81). Воркер
 	// удалённого управления запускается в этом сеансе — у позвавшего.
@@ -534,7 +534,7 @@ func (a *Assist) sent() {
 	if len(a.queue) > 0 {
 		a.queue = nil
 		a.saveLocked()
-		log.Printf("Позвать администратора: заявки доставлены в NetMonitor")
+		log.Printf("Позвать администратора: заявки доставлены в Zentrix CSL")
 	}
 	a.mu.Unlock()
 }
@@ -608,8 +608,8 @@ func RunAssist(out io.Writer, alert func(title, text string)) error {
 	}
 	port, err := assistFindService()
 	if err != nil {
-		return fail(errors.New("Служба NetMonitor не отвечает на этом компьютере. " +
-			"Проверьте, что служба «NetMonitor Agent» запущена (services.msc), и попробуйте ещё раз. (" + err.Error() + ")"))
+		return fail(errors.New("Служба Zentrix CSL не отвечает на этом компьютере. " +
+			"Проверьте, что служба «Zentrix CSL Agent» запущена (services.msc), и попробуйте ещё раз. (" + err.Error() + ")"))
 	}
 	base := fmt.Sprintf("http://127.0.0.1:%d", port)
 	nonce := make([]byte, 8)
@@ -632,7 +632,7 @@ func RunAssist(out io.Writer, alert func(title, text string)) error {
 	}
 	st := newAssistStage(n, who, shot, w, h, winapi.ProcessIdToSessionId(uint32(os.Getpid())))
 	if err := assistPost(base+"/stage", st); err != nil {
-		return fail(errors.New("Служба NetMonitor не приняла заявку: " + err.Error()))
+		return fail(errors.New("Служба Zentrix CSL не приняла заявку: " + err.Error()))
 	}
 	url := base + "/?n=" + n
 	if err := openAssistURL(url); err != nil {

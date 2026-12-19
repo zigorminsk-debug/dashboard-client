@@ -17,7 +17,7 @@ import (
 //
 // Расследование аномального трафика: бэкап это или вирусы. Отдаёт схему
 // движения по последнему отчёту агента (report.Activity.NetTop): процессы,
-// адреса «ip:port ×n», классификация (внешний / локальный / пир NetMonitor),
+// адреса «ip:port ×n», классификация (внешний / локальный / пир Zentrix CSL),
 // история исходящего трафика. По этой схеме администратор нажимает
 // «✅ Это бэкапы» (фильтр SecFilter — больше не сигналить) или
 // «🤖 Google AI» (текст уходит в Chrome, рекомендации возвращаются сюда).
@@ -28,7 +28,7 @@ type trAddr struct {
 	Port int    `json:"port,omitempty"`
 	Hits int    `json:"hits"` // соединений на этот адрес
 	Ext  bool   `json:"ext"`  // внешний (не локальная сеть)
-	Peer string `json:"peer,omitempty"` // имя компьютера NetMonitor, если это пир
+	Peer string `json:"peer,omitempty"` // имя компьютера Zentrix CSL, если это пир
 	In   bool   `json:"in,omitempty"`   // входящий: этот адрес обращался к процессу (1.0.162)
 }
 
@@ -119,7 +119,7 @@ func (a *App) apiTraffic(w http.ResponseWriter, r *http.Request, seg []string) {
 }
 
 // trOutLocked: схема движения одного агента по последнему отчёту о
-// поведении (Sec.Last.Activity) — процессы, адреса, пиров NetMonitor,
+// поведении (Sec.Last.Activity) — процессы, адреса, пиров Zentrix CSL,
 // история исходящего трафика за 7 дней. Агент без данных (старше 1.0.33
 // либо отчёт ещё не приходил) — пустая схема с одной только идентичностью
 // и состоянием онлайн.
@@ -130,7 +130,7 @@ func (a *App) trOutLocked(rec *AgentRec) trOut {
 	if rec.Sec == nil || rec.Sec.Last == nil || rec.Sec.Last.Activity == nil {
 		return out
 	}
-	// адреса всех агентов, кроме этого, — чтобы узнать пиров NetMonitor
+	// адреса всех агентов, кроме этого, — чтобы узнать пиров Zentrix CSL
 	peers := map[string]string{}
 	for _, o := range a.agents {
 		if o.ID == rec.ID {

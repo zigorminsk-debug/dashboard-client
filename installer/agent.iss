@@ -1,6 +1,6 @@
-; NetMonitor Agent — установщик агента для серверов клиентов (Inno Setup 6)
+; Zentrix CSL Agent — установщик агента для серверов клиентов (Inno Setup 6)
 ; Тихая установка:
-;   NetMonitorAgent-Setup.exe /VERYSILENT /SERVER=https://26.1.2.3:8766 /KEY=ключ [/FP=отпечаток] [/COMMANDS=1]
+;   ZentrixCSL-Agent-Setup.exe /VERYSILENT /SERVER=https://26.1.2.3:8766 /KEY=ключ [/FP=отпечаток] [/COMMANDS=1]
 ;   /COMMANDS=1 разрешает удалённые команды администратора (перезапуск службы, очистка временных файлов,
 ;   перезагрузка), /COMMANDS=0 запрещает. Без параметра при обновлении сохраняется прежняя настройка.
 #ifndef AppVersion
@@ -24,9 +24,9 @@
 
 [Setup]
 AppId={{B3E9A6D2-7C41-4F0E-8A5B-91D2C3E4F506}
-AppName=NetMonitor Agent
+AppName=Zentrix CSL Agent
 AppVersion={#AppVersion}
-AppVerName=NetMonitor Agent {#AppVersion}
+AppVerName=Zentrix CSL Agent {#AppVersion}
 AppPublisher=CSL.BY
 AppPublisherURL=https://csl.by
 AppContact=info@csl.by
@@ -35,17 +35,17 @@ VersionInfoCompany=CSL.BY
 VersionInfoCopyright=(c) CSL.BY
 AppSupportURL=https://csl.by/contacts/
 VersionInfoVersion={#AppVersion}
-VersionInfoProductName=NetMonitor Agent
-VersionInfoDescription=NetMonitor Agent — отправка состояния сервера администратору
+VersionInfoProductName=Zentrix CSL Agent
+VersionInfoDescription=Zentrix CSL Agent — отправка состояния сервера администратору
 PrivilegesRequired=admin
-DefaultDirName={autopf}\NetMonitor Agent
+DefaultDirName={autopf}\Zentrix CSL Agent
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 OutputDir=..\dist
-OutputBaseFilename=NetMonitorAgent-Setup-{#AppVersion}
+OutputBaseFilename=ZentrixCSL-Agent-Setup-{#AppVersion}
 SetupIconFile=..\assets\agent.ico
 UninstallDisplayIcon={app}\NetMonitorAgent.exe
-UninstallDisplayName=NetMonitor Agent
+UninstallDisplayName=Zentrix CSL Agent
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -85,7 +85,7 @@ Name: "{commonappdata}\NetMonitorAgent"
 ; от C:\ProgramData, где обычные пользователи могут читать и создавать файлы (аудит A-12). Агент
 ; (команда install и каждый запуск службы) дополнительно сбрасывает владельца и права файлов внутри.
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NetMonitorAgent"" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F"; Flags: runhidden waituntilterminated; StatusMsg: "Защита папки данных агента..."
-Filename: "{app}\NetMonitorAgent.exe"; Parameters: "{code:InstallParams}"; Flags: runhidden waituntilterminated; StatusMsg: "Установка и запуск службы NetMonitor Agent..."
+Filename: "{app}\NetMonitorAgent.exe"; Parameters: "{code:InstallParams}"; Flags: runhidden waituntilterminated; StatusMsg: "Установка и запуск службы Zentrix CSL Agent..."
 ; RustDesk: тихая установка MSI, затем конфиг корпоративного сервера (WriteRustDeskCfg)
 #if FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
 Filename: "msiexec"; Parameters: "/i ""{tmp}\rustdesk.msi"" /qn /norestart"; Flags: runhidden waituntilterminated; Tasks: rustdesk; StatusMsg: "Установка RustDesk..."
@@ -98,8 +98,8 @@ Filename: "{app}\NetMonitorAgent.exe"; Parameters: "uninstall"; Flags: runhidden
 Type: filesandordirs; Name: "{commonappdata}\NetMonitorAgent"
 Type: files; Name: "{app}\NetMonitorAgent.exe.old"
 ; общий ярлык локальной консоли от установщика 1.0.43 (личные ярлыки администраторов убирает «NetMonitorAgent.exe uninstall»)
-Type: files; Name: "{commonprograms}\NetMonitor Agent — локальная консоль.lnk"
-Type: files; Name: "{commondesktop}\NetMonitor Agent — локальная консоль.lnk"
+Type: files; Name: "{commonprograms}\Zentrix CSL Agent — локальная консоль.lnk"
+Type: files; Name: "{commondesktop}\Zentrix CSL Agent — локальная консоль.lnk"
 
 [Code]
 var
@@ -107,7 +107,7 @@ var
   CmdPage: TInputOptionWizardPage;
   // «Что мониторить» (1.0.19): groups of checks and this server's services;
   // the unchecked ones go to «install --checks-off … --svc-off …», the agent
-  // sends them with its reports and NetMonitor applies them once
+  // sends them with its reports and Zentrix CSL applies them once
   // (internal/admin/watchsel.go). CheckID must match checkCats there.
   ChecksPage: TInputOptionWizardPage;
   SvcPage: TInputOptionWizardPage;
@@ -141,10 +141,10 @@ var
   I: Integer;
 begin
   ServerPage := CreateInputQueryPage(wpSelectDir,
-    'Подключение к NetMonitor',
+    'Подключение к Zentrix CSL',
     'Куда отправлять данные о состоянии этого сервера?',
     'Укажите адрес компьютера администратора (белый IP, DNS-имя или IP в VPN: Radmin, WireGuard, OpenVPN, Kerio, Ideco…) и ключ агента. ' +
-    'Их можно скопировать в NetMonitor: карточка клиента → вкладка «Агент мониторинга».' + #13#10 +
+    'Их можно скопировать в Zentrix CSL: карточка клиента → вкладка «Агент мониторинга».' + #13#10 +
     'При обновлении уже настроенного агента поля можно оставить пустыми.');
   ServerPage.Add('Адрес сервера (например https://26.10.20.30:8766):', False);
   ServerPage.Add('Ключ агента:', False);
@@ -155,7 +155,7 @@ begin
   CmdPage := CreateInputOptionPage(ServerPage.ID,
     'Удалённые команды',
     'Разрешить администратору выполнять действия на этом сервере?',
-    'Если разрешить, администратор из NetMonitor сможет перезапустить остановленную службу, очистить временные файлы ' +
+    'Если разрешить, администратор из Zentrix CSL сможет перезапустить остановленную службу, очистить временные файлы ' +
     'и перезагрузить сервер (каждое действие подтверждается). Команды принимаются только по защищённому каналу ' +
     'от сервера с проверенным сертификатом. Произвольные программы запускать нельзя.',
     False, False);
@@ -168,12 +168,12 @@ begin
   WasInstalled := ConfigExists;
   ChecksPage := CreateInputOptionPage(CmdPage.ID,
     'Что мониторить',
-    'О чём NetMonitor должен сообщать по этому серверу?',
-    'Снимите галочки с того, о чём не нужно сообщать. Данные всё равно собираются и видны в NetMonitor — отключаются только тревоги. ' +
-    'Выбор можно изменить потом в NetMonitor: страница сервера → «Что мониторить».',
+    'О чём Zentrix CSL должен сообщать по этому серверу?',
+    'Снимите галочки с того, о чём не нужно сообщать. Данные всё равно собираются и видны в Zentrix CSL — отключаются только тревоги. ' +
+    'Выбор можно изменить потом в Zentrix CSL: страница сервера → «Что мониторить».',
     False, False);
   if WasInstalled then
-    ChecksPage.SubCaptionLabel.Caption := 'Агент уже был установлен: если оставить все галочки, сохранится выбор, сделанный в NetMonitor. ' +
+    ChecksPage.SubCaptionLabel.Caption := 'Агент уже был установлен: если оставить все галочки, сохранится выбор, сделанный в Zentrix CSL. ' +
       'Снятые здесь галочки заменят его.';
   SetArrayLength(CheckID, 17);
   CheckID[0] := 'disks';    ChecksPage.Add('Место на дисках — мало места, прогноз заполнения');
@@ -183,7 +183,7 @@ begin
   CheckID[4] := 'apps';     ChecksPage.Add('1С и SQL — службы, базы, журналы, память rphost');
   CheckID[5] := 'events';   ChecksPage.Add('Журнал событий — BSOD, внезапные перезагрузки, ошибки дисков, сбои программ');
   CheckID[6] := 'backups';  ChecksPage.Add('Резервные копии — папки с копиями, Windows Server Backup, Veeam');
-  CheckID[7] := 'sqlbackup'; ChecksPage.Add('Свежесть копий SQL — полная резервная копия базы MS SQL не старше порога из NetMonitor (дней)');
+  CheckID[7] := 'sqlbackup'; ChecksPage.Add('Свежесть копий SQL — полная резервная копия базы MS SQL не старше порога из Zentrix CSL (дней)');
   CheckID[8] := 'av';       ChecksPage.Add('Антивирус — защита выключена');
   CheckID[9] := 'updates';  ChecksPage.Add('Обновления Windows — давно не устанавливались, Центр обновления не работает');
   CheckID[10] := 'software'; ChecksPage.Add('Программы и активация — запрещённые программы (AnyDesk, TeamViewer…), Windows или Office не активированы');
@@ -306,8 +306,8 @@ begin
     Result := Result + ' --key ' + Quote(ServerPage.Values[1]);
   if Trim(ServerPage.Values[2]) <> '' then
     Result := Result + ' --fp ' + Quote(ServerPage.Values[2]);
-  // «Что мониторить» chosen on the wizard pages (silent installs: in NetMonitor).
-  // An update with everything left ticked keeps the choice made in NetMonitor.
+  // «Что мониторить» chosen on the wizard pages (silent installs: in Zentrix CSL).
+  // An update with everything left ticked keeps the choice made in Zentrix CSL.
   if (not WizardSilent) and ((not WasInstalled) or (ChecksOffList <> '') or (SvcOffList <> '')) then
     Result := Result + ' --checks-off ' + Quote(ChecksOffList) + ' --svc-off ' + Quote(SvcOffList);
   // silent update without /COMMANDS keeps the previous setting
@@ -358,21 +358,21 @@ begin
     'Подробности: C:\ProgramData\NetMonitorAgent\agent.log, команда «NetMonitorAgent.exe status». ' +
     'Изменить адрес или ключ: «NetMonitorAgent.exe config --server АДРЕС --key КЛЮЧ» (в папке программы, от администратора).';
   case Code of
-    0: Result := 'Связь с NetMonitor есть: сервер принял первый отчёт.' + #13#10 +
-      'Агент уже виден в NetMonitor на странице «Агенты» (агент с общим ключом — как «не назначен», его можно привязать к клиенту). Полные данные (диски, службы, журналы) появятся через 1–3 минуты.';
-    2: Result := 'Не указаны адрес сервера NetMonitor или ключ агента.';
-    3: Result := 'Нет связи с NetMonitor (' + Srv + ').' + #13#10#13#10 +
+    0: Result := 'Связь с Zentrix CSL есть: сервер принял первый отчёт.' + #13#10 +
+      'Агент уже виден в Zentrix CSL на странице «Агенты» (агент с общим ключом — как «не назначен», его можно привязать к клиенту). Полные данные (диски, службы, журналы) появятся через 1–3 минуты.';
+    2: Result := 'Не указаны адрес сервера Zentrix CSL или ключ агента.';
+    3: Result := 'Нет связи с Zentrix CSL (' + Srv + ').' + #13#10#13#10 +
       'Частые причины:' + #13#10 +
-      '1) Этот сервер не видит указанный адрес. Если это IP в VPN (Radmin 26.x.x.x, WireGuard, Kerio, Ideco…), этот сервер должен быть подключён к той же VPN — иначе укажите другой адрес компьютера NetMonitor, доступный отсюда (в NetMonitor: «Агенты» → «Установка агента» → выбор адреса).' + #13#10 +
-      '2) Порт закрыт брандмауэром на компьютере NetMonitor (Настройки → «Открыть порт в брандмауэре Windows»).' + #13#10 +
-      '3) NetMonitor не запущен, или приём отчётов агентов выключен в его настройках.' + #13#10 +
-      'Ping проверяет только связь между компьютерами, а агенту нужен TCP-порт NetMonitor (по умолчанию 8766). Проверка с этого сервера в PowerShell: Test-NetConnection ' + Srv + ' -Port 8766 — должно быть TcpTestSucceeded: True.';
-    4: Result := 'Имя сервера NetMonitor не найдено (DNS): ' + Srv + '. Укажите IP-адрес.';
-    5: Result := 'Сертификат сервера NetMonitor не совпадает с указанным отпечатком. Если NetMonitor переустанавливали или перенесли, скопируйте новую команду установки из NetMonitor (карточка клиента → «Агент мониторинга») или не указывайте отпечаток.';
-    6: Result := 'NetMonitor отклонил ключ агента: он не совпадает ни с ключом клиента, ни с общим ключом. Скопируйте ключ в NetMonitor (карточка клиента → «Агент мониторинга»). Попытка видна в NetMonitor на странице «Агенты» → «Отклонённые подключения».';
-    7: Result := 'По адресу ' + Srv + ' отвечает не NetMonitor (неверный порт или протокол http/https). Порт приёма отчётов агентов — в настройках NetMonitor (по умолчанию 8766).';
+      '1) Этот сервер не видит указанный адрес. Если это IP в VPN (Radmin 26.x.x.x, WireGuard, Kerio, Ideco…), этот сервер должен быть подключён к той же VPN — иначе укажите другой адрес компьютера Zentrix CSL, доступный отсюда (в Zentrix CSL: «Агенты» → «Установка агента» → выбор адреса).' + #13#10 +
+      '2) Порт закрыт брандмауэром на компьютере Zentrix CSL (Настройки → «Открыть порт в брандмауэре Windows»).' + #13#10 +
+      '3) Zentrix CSL не запущен, или приём отчётов агентов выключен в его настройках.' + #13#10 +
+      'Ping проверяет только связь между компьютерами, а агенту нужен TCP-порт Zentrix CSL (по умолчанию 8766). Проверка с этого сервера в PowerShell: Test-NetConnection ' + Srv + ' -Port 8766 — должно быть TcpTestSucceeded: True.';
+    4: Result := 'Имя сервера Zentrix CSL не найдено (DNS): ' + Srv + '. Укажите IP-адрес.';
+    5: Result := 'Сертификат сервера Zentrix CSL не совпадает с указанным отпечатком. Если Zentrix CSL переустанавливали или перенесли, скопируйте новую команду установки из Zentrix CSL (карточка клиента → «Агент мониторинга») или не указывайте отпечаток.';
+    6: Result := 'Zentrix CSL отклонил ключ агента: он не совпадает ни с ключом клиента, ни с общим ключом. Скопируйте ключ в Zentrix CSL (карточка клиента → «Агент мониторинга»). Попытка видна в Zentrix CSL на странице «Агенты» → «Отклонённые подключения».';
+    7: Result := 'По адресу ' + Srv + ' отвечает не Zentrix CSL (неверный порт или протокол http/https). Порт приёма отчётов агентов — в настройках Zentrix CSL (по умолчанию 8766).';
   else
-    Result := 'Проверка связи с NetMonitor не прошла (код ' + IntToStr(Code) + ').';
+    Result := 'Проверка связи с Zentrix CSL не прошла (код ' + IntToStr(Code) + ').';
   end;
   if Code <> 0 then
   begin
@@ -391,7 +391,7 @@ end;
 // Заодно: файлы пересохраняются без UTF-8 BOM (его пишет обёртка CSL через
 // Set-Content -Encoding UTF8 — служба на таком конфиге падает, интерфейс
 // закрывается сразу после запуска) и убирается ярлык RustDesk с рабочего
-// стола — доступ через кнопку NetMonitor и заявку «Позвать администратора».
+// стола — доступ через кнопку Zentrix CSL и заявку «Позвать администратора».
 // Служба перезапускается, если что-то изменилось. [Run] с msiexec
 // отрабатывает до ssPostInstall — здесь установщик уже выполнен.
 procedure WriteRustDeskCfg;
@@ -483,7 +483,7 @@ end;
 
 // After installation (the [Run] entry has installed and started the service)
 // check the connection right away: before 1.0.17 a wrong address or a closed
-// port showed up only as «the agent does not appear in NetMonitor».
+// port showed up only as «the agent does not appear in Zentrix CSL».
 procedure CurStepChanged(CurStep: TSetupStep);
 var
   R: Integer;
@@ -496,7 +496,7 @@ begin
   end;
   if (CurStep = ssPostInstall) and (not WizardSilent) then
   begin
-    WizardForm.StatusLabel.Caption := 'Проверка связи с NetMonitor...';
+    WizardForm.StatusLabel.Caption := 'Проверка связи с Zentrix CSL...';
     DeleteFile(ExpandConstant('{commonappdata}\NetMonitorAgent\check.txt'));
     if Exec(ExpandConstant('{app}\NetMonitorAgent.exe'), CheckParams, '', SW_HIDE, ewWaitUntilTerminated, R) then
     begin

@@ -220,9 +220,9 @@ func (a *App) agentFixLocked(c *Client, h *Host, now time.Time, s Settings) (*Ag
 		}
 	}
 	if len(rej) > 0 {
-		return nil, "NetMonitor отклоняет отчёты агентов: " + strings.Join(rej, "; ") + ". Проверьте ключ на сервере: NetMonitorAgent.exe config --key КЛЮЧ (ключ — вкладка «Агент мониторинга» этого клиента)"
+		return nil, "Zentrix CSL отклоняет отчёты агентов: " + strings.Join(rej, "; ") + ". Проверьте ключ на сервере: NetMonitorAgent.exe config --key КЛЮЧ (ключ — вкладка «Агент мониторинга» этого клиента)"
 	}
-	return nil, "отчёты от агентов этого клиента не приходят. На сервере выполните NetMonitorAgent.exe status от имени администратора: строки «Сервер», «Ключ», «Связь» и «Ошибка» покажут причину (адрес NetMonitor, ключ, порт 8766, VPN)"
+	return nil, "отчёты от агентов этого клиента не приходят. На сервере выполните NetMonitorAgent.exe status от имени администратора: строки «Сервер», «Ключ», «Связь» и «Ошибка» покажут причину (адрес Zentrix CSL, ключ, порт 8766, VPN)"
 }
 
 // autoAssignLocked attaches an agent that belongs to no client (installed with

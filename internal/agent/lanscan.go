@@ -384,7 +384,7 @@ func (s *Scanner) Attach(r *report.Report) {
 	}
 }
 
-// Delivered marks the attached scan as received by NetMonitor.
+// Delivered marks the attached scan as received by Zentrix CSL.
 func (s *Scanner) Delivered(at time.Time) {
 	s.mu.Lock()
 	defer s.mu.Unlock()

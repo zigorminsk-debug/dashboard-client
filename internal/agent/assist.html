@@ -46,7 +46,7 @@ input[type="tel"] { width: 100%; background: var(--bg2); color: var(--text); bor
 <body>
 <div class="wrap">
   <h1>🔔 Позвать администратора</h1>
-  <p class="sub">Сообщение и снимок экрана уйдут в NetMonitor — администратор получит уведомление.</p>
+  <p class="sub">Сообщение и снимок экрана уйдут в Zentrix CSL — администратор получит уведомление.</p>
   <div class="card">
     <div id="form">
       <label class="f" for="text">Что случилось?</label>
@@ -103,7 +103,7 @@ input[type="tel"] { width: 100%; background: var(--bg2); color: var(--text); bor
   ph.addEventListener('input', function () {
     hint.textContent = ph.value.trim() ? (norm(ph.value) ? 'Отправится как: ' + norm(ph.value) : 'Введите номер: 9 цифр (29 123-45-67) или полностью, с «+»') : '';
   });
-  fetch('/info?n=' + encodeURIComponent(nonce), { headers: { 'X-NetMonitor-Assist': '1' } })
+  fetch('/info?n=' + encodeURIComponent(nonce), { headers: { 'X-ZentrixCSL-Assist': '1' } })
     .then(function (r) { return r.json(); })
     .then(function (d) {
       if (!d.shot) {
@@ -132,7 +132,7 @@ input[type="tel"] { width: 100%; background: var(--bg2); color: var(--text); bor
     b.disabled = true;
     fetch('/call', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json', 'X-NetMonitor-Assist': '1' },
+      headers: { 'Content-Type': 'application/json', 'X-ZentrixCSL-Assist': '1' },
       body: JSON.stringify({ nonce: nonce, text: text, phone: phone, attach: document.getElementById('shot').checked })
     }).then(function (r) {
       return r.json().then(function (d) { return { code: r.status, d: d }; });
@@ -150,7 +150,7 @@ input[type="tel"] { width: 100%; background: var(--bg2); color: var(--text); bor
   document.getElementById('abort').onclick = function () {
     var b = this;
     b.disabled = true;
-    fetch('/abort', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-NetMonitor-Assist': '1' }, body: '{}' })
+    fetch('/abort', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-ZentrixCSL-Assist': '1' }, body: '{}' })
       .then(function () {
         var e = document.getElementById('err');
         e.textContent = 'Удалённое управление отменено — администратор больше не видит ваш экран и не может управлять компьютером.';

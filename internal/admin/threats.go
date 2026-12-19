@@ -19,7 +19,7 @@ import (
 //   - anomalies: the agent sends its activity every 5 minutes (CPU of the
 //     processes, outgoing traffic and packets, distinct remote addresses,
 //     unanswered connection attempts, changed files in the shared folders);
-//     NetMonitor keeps it in the history and compares the last 15 minutes
+//     Zentrix CSL keeps it in the history and compares the last 15 minutes
 //     with what is usual for this server at this time of day (the 90th
 //     percentile of the hourly averages within ±1 hour over 14 days). The
 //     same is done for the traffic of router interfaces (SNMP), the CPU and

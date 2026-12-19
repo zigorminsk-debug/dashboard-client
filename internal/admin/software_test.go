@@ -76,7 +76,7 @@ func TestSoftwareBannedAndActivation(t *testing.T) {
 		t.Fatalf("rustdesk stopped: %+v", al)
 	}
 	// a report without the inventory (light) keeps it; an unknown sum is
-	// not taken — NetMonitor asks for the list (empty SoftwareSum)
+	// not taken — Zentrix CSL asks for the list (empty SoftwareSum)
 	reply, _ = a.handleReport("k1", "10.0.0.5", swReport(nil))
 	if reply.SoftwareSum == "" {
 		t.Fatal("inventory lost on a report without it")

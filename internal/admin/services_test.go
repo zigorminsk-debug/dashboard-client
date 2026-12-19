@@ -200,7 +200,7 @@ func TestRetitleSvcCrash(t *testing.T) {
 	}
 }
 
-// TestEventRulesOwnService (1.0.162) — 7031 службы самого NetMonitor после
+// TestEventRulesOwnService (1.0.162) — 7031 службы самого Zentrix CSL после
 // автообновления НЕ поднимает тревогу («мусорное уведомление» после каждого
 // обновления от всех клиентов); чужая служба по-прежнему сигналится.
 func TestEventRulesOwnService(t *testing.T) {
@@ -213,8 +213,8 @@ func TestEventRulesOwnService(t *testing.T) {
 	}
 	rec := &AgentRec{ID: "ag1", Hostname: "SRV-1", LastEventTime: now.Add(-24 * time.Hour),
 		Report: &report.Report{Hostname: "SRV-1", Events: []report.Event{
-			mk(5, "NetMonitor Agent"),
-			mk(4, "NetMonitor"),
+			mk(5, "Zentrix CSL Agent"),
+			mk(4, "Zentrix CSL"),
 			mk(3, "Spooler"),
 		}}}
 	a.mu.Lock()
@@ -244,7 +244,7 @@ func TestEventRulesOwnService(t *testing.T) {
 	// и «Важные события» (keyEvents) тоже без собственных служб
 	for _, ke := range keyEvents(rec.Report) {
 		if strings.Contains(strings.ToLower(ke.Title), "netmonitor") {
-			t.Errorf("keyEvents содержит службу NetMonitor: %q", ke.Title)
+			t.Errorf("keyEvents содержит службу Zentrix CSL: %q", ke.Title)
 		}
 	}
 }

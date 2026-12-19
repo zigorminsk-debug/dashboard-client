@@ -1,4 +1,4 @@
-﻿; NetMonitor — установщик программы администратора (Inno Setup 6)
+﻿; Zentrix CSL — установщик программы администратора (Inno Setup 6)
 ; Сборка: ISCC.exe /DAppVersion=1.0.1 installer\netmonitor.iss
 #ifndef AppVersion
   #define AppVersion "0.0.0"
@@ -6,9 +6,9 @@
 
 [Setup]
 AppId={{6F1C2B7E-5A4D-4E8B-9C3A-2D1E0F9B8A71}
-AppName=NetMonitor
+AppName=Zentrix CSL
 AppVersion={#AppVersion}
-AppVerName=NetMonitor {#AppVersion}
+AppVerName=Zentrix CSL {#AppVersion}
 AppPublisher=CSL.BY
 AppPublisherURL=https://csl.by
 AppContact=info@csl.by
@@ -18,19 +18,19 @@ VersionInfoCopyright=(c) CSL.BY
 AppSupportURL=https://csl.by/contacts/
 AppUpdatesURL=https://github.com/zigorminsk-debug/dashboard-client/releases
 VersionInfoVersion={#AppVersion}
-VersionInfoProductName=NetMonitor
-VersionInfoDescription=NetMonitor — мониторинг серверов и роутеров клиентов
+VersionInfoProductName=Zentrix CSL
+VersionInfoDescription=Zentrix CSL — мониторинг серверов и роутеров клиентов
 ; Установка для текущего пользователя (%LOCALAPPDATA%\Programs) — права
 ; администратора не нужны, и программа может обновлять себя сама.
 PrivilegesRequired=lowest
-DefaultDirName={autopf}\NetMonitor
+DefaultDirName={autopf}\Zentrix CSL
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 OutputDir=..\dist
-OutputBaseFilename=NetMonitor-Setup-{#AppVersion}
+OutputBaseFilename=ZentrixCSL-Setup-{#AppVersion}
 SetupIconFile=..\assets\netmonitor.ico
-UninstallDisplayIcon={app}\NetMonitor.exe
-UninstallDisplayName=NetMonitor
+UninstallDisplayIcon={app}\ZentrixCSL.exe
+UninstallDisplayName=Zentrix CSL
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -48,30 +48,36 @@ Name: "en"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "..\dist\NetMonitor.exe"; DestDir: "{app}"; Flags: ignoreversion
+Source: "..\dist\NetMonitor.exe"; DestDir: "{app}"; DestName: "ZentrixCSL.exe"; Flags: ignoreversion
+
+; прежний exe панели (копии до 1.0.193) при обновлении удаляется,
+; чтобы рядом не остался устаревший NetMonitor.exe
+[InstallDelete]
+Type: files; Name: "{app}\NetMonitor.exe"
 
 [Icons]
-Name: "{autoprograms}\NetMonitor"; Filename: "{app}\NetMonitor.exe"; Comment: "Мониторинг серверов и роутеров клиентов"
-Name: "{autodesktop}\NetMonitor"; Filename: "{app}\NetMonitor.exe"; Tasks: desktopicon
+Name: "{autoprograms}\Zentrix CSL"; Filename: "{app}\ZentrixCSL.exe"; Comment: "Мониторинг серверов и роутеров клиентов"
+Name: "{autodesktop}\Zentrix CSL"; Filename: "{app}\ZentrixCSL.exe"; Tasks: desktopicon
 
 [Registry]
 ; Автозапуск вместе с Windows (программа поддерживает его сама, см. Настройки)
-Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "NetMonitor"; ValueData: """{app}\NetMonitor.exe"" --background"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "Zentrix CSL"; ValueData: """{app}\ZentrixCSL.exe"" --background"; Flags: uninsdeletevalue
+Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: none; ValueName: "NetMonitor"; Flags: deletevalue uninsdeletevalue
 
 [Run]
-Filename: "{app}\NetMonitor.exe"; Description: "{cm:LaunchProgram,NetMonitor}"; Flags: nowait postinstall skipifsilent
+Filename: "{app}\ZentrixCSL.exe"; Description: "{cm:LaunchProgram,Zentrix CSL}"; Flags: nowait postinstall skipifsilent
 ; после тихого обновления — снова запустить в фоне
-Filename: "{app}\NetMonitor.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent
+Filename: "{app}\ZentrixCSL.exe"; Parameters: "--background"; Flags: nowait; Check: WizardSilent
 
 [UninstallRun]
-Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM NetMonitor.exe"; Flags: runhidden; RunOnceId: "KillNetMonitor"
+Filename: "{sys}\taskkill.exe"; Parameters: "/F /IM ZentrixCSL.exe"; Flags: runhidden; RunOnceId: "KillZentrix CSL"
 
 [Code]
 function PrepareToInstall(var NeedsRestart: Boolean): String;
 var
   R: Integer;
 begin
-  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM NetMonitor.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
+  Exec(ExpandConstant('{sys}\taskkill.exe'), '/F /IM ZentrixCSL.exe', '', SW_HIDE, ewWaitUntilTerminated, R);
   Sleep(800);
   Result := '';
 end;

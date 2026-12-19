@@ -18,7 +18,7 @@ func (fakeTimeout) Error() string   { return "dial tcp 26.1.2.3:8766: i/o timeou
 func (fakeTimeout) Timeout() bool   { return true }
 func (fakeTimeout) Temporary() bool { return true }
 
-// The reasons a new agent «does not appear in NetMonitor» are explained
+// The reasons a new agent «does not appear in Zentrix CSL» are explained
 // (1.0.17): closed port, wrong key, another certificate, http vs https.
 func TestExplainSendError(t *testing.T) {
 	rep := &report.Report{Hostname: "SRV-NEW", Partial: true}
@@ -34,7 +34,7 @@ func TestExplainSendError(t *testing.T) {
 		t.Fatalf("closed port: %d %s", code, hint)
 	}
 
-	// wrong key: 403 from NetMonitor
+	// wrong key: 403 from Zentrix CSL
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(403)
 		w.Write([]byte(`{"error":"неверный ключ агента"}`))

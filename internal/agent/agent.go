@@ -30,11 +30,14 @@ import (
 var ErrRestart = errors.New("restart required")
 
 // AssetName is the release file this binary updates itself from.
+// AssetName: имя файла агента в релизе (1.0.193 — бренд Zentrix CSL; прежние
+// имена NetMonitorAgent-*.exe остались в релизе как копии-алиасы, чтобы
+// установленные копии до 1.0.192 продолжали обновляться).
 func AssetName() string {
 	if version.Variant == "legacy" {
-		return "NetMonitorAgent-legacy.exe"
+		return "ZentrixCSL-Agent-legacy.exe"
 	}
-	return "NetMonitorAgent.exe"
+	return "ZentrixCSL-Agent.exe"
 }
 
 // NormalizeServer turns "1.2.3.4" or "host:8766" into a full URL.
@@ -91,7 +94,7 @@ func (c *Config) httpClient() *http.Client {
 // sameOriginRedirect refuses redirects to another scheme, host or port
 // (pentest A-27): Go keeps the Authorization header with the agent key on a
 // redirect to the same host name, so «https → http» would send the key in
-// clear text. NetMonitor itself never redirects agents.
+// clear text. Zentrix CSL itself never redirects agents.
 func sameOriginRedirect(req *http.Request, via []*http.Request) error {
 	if len(via) >= 5 {
 		return errors.New("слишком много перенаправлений")
@@ -119,7 +122,7 @@ func (c *Config) applyCommandsSet(reply *report.Reply) bool {
 		return false
 	}
 	if !strings.HasPrefix(NormalizeServer(c.Server), "https://") {
-		log.Printf("Сервер просит изменить «удалённые команды», но связь с NetMonitor без TLS — не применено")
+		log.Printf("Сервер просит изменить «удалённые команды», но связь с Zentrix CSL без TLS — не применено")
 		return false
 	}
 	c.AllowCommands = reply.AllowCommands
@@ -150,7 +153,7 @@ func (c *Config) SendTo(base string, r *report.Report) (*report.Reply, error) {
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Content-Encoding", "gzip")
 	req.Header.Set("Authorization", "Bearer "+c.Key)
-	req.Header.Set("User-Agent", "NetMonitorAgent/"+version.Version)
+	req.Header.Set("User-Agent", "ZentrixCSL-Agent/"+version.Version)
 	resp, err := c.httpClient().Do(req)
 	if err != nil {
 		return nil, err
@@ -183,7 +186,7 @@ func Run(stop <-chan struct{}) error {
 	}
 	go selfHash() // computed once, in the background
 	id := EnsureIdentity()
-	log.Printf("NetMonitor Agent %s запущен. Сервер: %s. Идентификатор: %s (UUID платы: %s)", version.Version, cfg.Server, id.MachineID[:12], orNone2(id.HardwareUUID))
+	log.Printf("Zentrix CSL Agent %s запущен. Сервер: %s. Идентификатор: %s (UUID платы: %s)", version.Version, cfg.Server, id.MachineID[:12], orNone2(id.HardwareUUID))
 	col := NewCollector(stop)
 	prober, scanner := NewProber(), NewScanner()
 	go prober.Loop(stop)
@@ -226,7 +229,7 @@ func Run(stop <-chan struct{}) error {
 	var hintAt time.Time // the last update check started by Reply.AgentLatest
 	failures := 0
 	var pending []report.CommandResult // command results not yet delivered
-	var secLogOut *report.SecLogData   // the local security log requested by NetMonitor, not yet delivered
+	var secLogOut *report.SecLogData   // the local security log requested by Zentrix CSL, not yet delivered
 	var pendingHelp *report.HelpReport // remote support session stream to send with this report (help.go)
 	link := LinkState{Version: version.Version, Started: time.Now()}
 	if prev := LoadLink(); prev != nil {
@@ -237,7 +240,7 @@ func Run(stop <-chan struct{}) error {
 	}
 	// A newly installed agent has never reached the server: its first reports
 	// are partial (no PowerShell, a few milliseconds) so that it appears in
-	// NetMonitor within seconds; the full report follows right after.
+	// Zentrix CSL within seconds; the full report follows right after.
 	fresh := link.EverOK.IsZero()
 	if fresh {
 		log.Printf("Первый запуск: быстрый отчёт без тяжёлых данных, затем полный")
@@ -308,7 +311,7 @@ func Run(stop <-chan struct{}) error {
 		rep.InstallBatch = true // accepts a list of computers in one command (install.go)
 		rep.Help = pendingHelp  // remote support session stream (help.go); cleared below
 		pendingHelp = nil
-		// logins of the local console from NetMonitor (consoleauth.go)
+		// logins of the local console from Zentrix CSL (consoleauth.go)
 		rep.ConsoleAuthOK, rep.ConsoleAuthRev = true, consoleAuthRev()
 		evs, evFiles := pendingConsoleEvents(time.Now())
 		rep.ConsoleEvents = evs
@@ -347,13 +350,13 @@ func Run(stop <-chan struct{}) error {
 			failures = 0
 			pending = nil
 			for _, f := range evFiles {
-				os.Remove(f) // the console events are in the NetMonitor journal now
+				os.Remove(f) // the console events are in the Zentrix CSL journal now
 			}
 			if rep.SecLog != nil && secLogOut == rep.SecLog {
 				secLogOut = nil
 			}
-			lg.sent() // the logon history is in NetMonitor
-			as.sent() // the «позвать администратора» заявки are in NetMonitor
+			lg.sent() // the logon history is in Zentrix CSL
+			as.sent() // the «позвать администратора» заявки are in Zentrix CSL
 			// remote support session (help.go): apply the server's reply
 			// (screen request, inputs, terminal, chat, end) and queue the
 			// stream for the next report.
@@ -363,7 +366,7 @@ func Run(stop <-chan struct{}) error {
 			}
 			if fresh {
 				fresh = false
-				log.Printf("Сервер NetMonitor принял первый отчёт (клиент: %s). Сбор полных данных…", orNone(reply.Client))
+				log.Printf("Сервер Zentrix CSL принял первый отчёт (клиент: %s). Сбор полных данных…", orNone(reply.Client))
 				quick = true // the full report right away
 			}
 			if restart {
@@ -381,7 +384,7 @@ func Run(stop <-chan struct{}) error {
 			}
 			if reply.SecLog != nil && (secLogOut == nil || secLogOut.ID != reply.SecLog.ID) {
 				secLogOut = sec.readLog(reply.SecLog)
-				log.Printf("Журнал безопасности: NetMonitor запросил записи за %d дн. — отправка %d", secLogOut.Days, len(secLogOut.Entries))
+				log.Printf("Журнал безопасности: Zentrix CSL запросил записи за %d дн. — отправка %d", secLogOut.Days, len(secLogOut.Entries))
 				quick = true
 			}
 			if reply.RelaySet && reply.RelayPort != cfg.RelayPort && reply.RelayPort >= 0 && reply.RelayPort < 65536 {
@@ -396,7 +399,7 @@ func Run(stop <-chan struct{}) error {
 				if err := cfg.Save(); err != nil {
 					log.Printf("Настройка «удалённые команды» не сохранена: %v", err)
 				} else {
-					log.Printf("Удалённые команды %s (настройка NetMonitor «Разрешать удалённые команды на агентах»)", map[bool]string{true: "разрешены", false: "запрещены"}[cfg.AllowCommands])
+					log.Printf("Удалённые команды %s (настройка Zentrix CSL «Разрешать удалённые команды на агентах»)", map[bool]string{true: "разрешены", false: "запрещены"}[cfg.AllowCommands])
 				}
 				quick = true // report CommandsEnabled right away
 			}
@@ -409,13 +412,13 @@ func Run(stop <-chan struct{}) error {
 				// accounts of the local console: only from the server authenticated by
 				// its pinned certificate — never over plain http
 				if !consoleAuthTrusted(cfg) {
-					log.Printf("Учётные записи локальной консоли не приняты: связь с NetMonitor без TLS с закреплённым сертификатом")
+					log.Printf("Учётные записи локальной консоли не приняты: связь с Zentrix CSL без TLS с закреплённым сертификатом")
 				} else if changed, err := applyConsoleAuth(reply.ConsoleAuth); err != nil {
 					log.Printf("Учётные записи локальной консоли не приняты: %v", err)
 				} else if changed && len(reply.ConsoleAuth.Users) == 0 {
-					log.Printf("Учётные записи локальной консоли удалены в NetMonitor: консоль открывается без входа (с правами администратора Windows)")
+					log.Printf("Учётные записи локальной консоли удалены в Zentrix CSL: консоль открывается без входа (с правами администратора Windows)")
 				} else if changed {
-					log.Printf("Учётные записи локальной консоли обновлены из NetMonitor (%d): %s", len(reply.ConsoleAuth.Users), consoleLogins(reply.ConsoleAuth))
+					log.Printf("Учётные записи локальной консоли обновлены из Zentrix CSL (%d): %s", len(reply.ConsoleAuth.Users), consoleLogins(reply.ConsoleAuth))
 				}
 			}
 			if reply.Client != "" {
@@ -424,7 +427,7 @@ func Run(stop <-chan struct{}) error {
 			SetMsgClient(client) // заголовок окна сообщения: «Сообщение администратора · <клиент>» (1.0.67)
 			if reply.ResetID {
 				id := ResetInstance()
-				log.Printf("Сервер NetMonitor получает отчёты от другого компьютера с таким же идентификатором (копия ВМ вместе с агентом). Создан новый идентификатор: %s", id.MachineID[:12])
+				log.Printf("Сервер Zentrix CSL получает отчёты от другого компьютера с таким же идентификатором (копия ВМ вместе с агентом). Создан новый идентификатор: %s", id.MachineID[:12])
 				quick = true
 			}
 			if reply.FailoverSet && fo.active == "" && !sameList(reply.Failover, cfg.Failover) {
@@ -440,7 +443,7 @@ func Run(stop <-chan struct{}) error {
 			// a newer release is out: check now instead of waiting for the
 			// 6-hour timer (the agent's own auto-update, not a remote command)
 			if cfg.AutoUpdate && runtime.GOOS == "windows" && !updater.IsDev() && updateHint(reply.AgentLatest, version.Version, &hintAt, time.Now()) {
-				log.Printf("NetMonitor сообщает о версии %s — проверка обновления", reply.AgentLatest)
+				log.Printf("Zentrix CSL сообщает о версии %s — проверка обновления", reply.AgentLatest)
 				nextUpdate = time.Now()
 			}
 			if reply.Interval >= 5 {
@@ -479,7 +482,7 @@ func Run(stop <-chan struct{}) error {
 				} else {
 					log.Printf("Команда администратора: %s %s", c.Action, c.Arg)
 					if c.Action == "update-agent" {
-						// "Обновить агент" from NetMonitor: check GitHub right now
+						// "Обновить агент" from Zentrix CSL: check GitHub right now
 						// (even with autoupdate off); restart after the result is sent
 						res = updateNow(c)
 						restart = restart || res.OK && strings.HasPrefix(res.Output, "Агент обновлён")
@@ -587,6 +590,21 @@ func selfUpdate() (string, bool, error) {
 	}
 	if !updater.Newer(rel.Version(), version.Version) {
 		return rel.Version(), false, nil
+	}
+	if runtime.GOOS == "linux" {
+		// 1.0.192: Linux-агент обновляется из архива релиза (tar.gz с
+		// бинарником своей архитектуры): checksum проверяет updater.Download,
+		// подмена файла — как на Windows (переименование работающего бинарника).
+		log.Printf("Найдена новая версия %s, загрузка %s…", rel.Version(), linuxAssetName(rel.Version()))
+		exe, err := os.Executable()
+		if err != nil {
+			return "", false, err
+		}
+		if err := applyLinuxUpdate(ctx, rel, exe); err != nil {
+			return "", false, err
+		}
+		log.Printf("Агент обновлён до версии %s, перезапуск", rel.Version())
+		return rel.Version(), true, nil
 	}
 	log.Printf("Найдена новая версия %s, загрузка %s…", rel.Version(), AssetName())
 	exe, err := os.Executable()
