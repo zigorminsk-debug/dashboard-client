@@ -113,7 +113,7 @@ type installer struct {
 	// localIP: the address of this computer the target reaches (localIPFor)
 	localIP func(target string) string
 	// linuxKeys: pinned SSH host keys of Linux targets (TOFU, 1.0.197,
-	// in memory only — see install_linux.go)
+	// in memory only — see install_ssh.go)
 	linuxMu   sync.Mutex
 	linuxKeys map[string]string
 }

@@ -657,7 +657,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		return
 	case len(seg) == 3 && seg[2] == "install-linux" && r.Method == "POST":
 		// «Установить агента» на Linux-сервер: по SSH, учётная запись
-		// (root или sudo) идёт главному агенту один раз (install_linux.go)
+		// (root или sudo) идёт главному агенту один раз (install_ssh.go)
 		v, err := a.startInstallLinuxLocked(c, d, req.Login, req.Password)
 		req.Password = ""
 		if err != nil {

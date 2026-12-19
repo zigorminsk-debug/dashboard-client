@@ -23,7 +23,7 @@ func TestInstallAgentScriptInSync(t *testing.T) {
 		t.Fatalf("installer/linux/install-agent.sh: %v", err)
 	}
 	if string(b) != installAgentScript {
-		t.Fatal("installer/linux/install-agent.sh и installAgentScript (install_linux_script.go) разошлись — перегенерируйте копию из файла")
+		t.Fatal("installer/linux/install-agent.sh и installAgentScript (install_script.go) разошлись — перегенерируйте копию из файла")
 	}
 	for _, want := range []string{"--asset-prefix", "{arch}", "sha256sum", "install.sh", "--no-install"} {
 		if !strings.Contains(installAgentScript, want) {

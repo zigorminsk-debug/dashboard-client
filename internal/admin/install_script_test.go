@@ -16,7 +16,7 @@ func TestInstallAgentScriptInSync(t *testing.T) {
 		t.Fatalf("installer/linux/install-agent.sh: %v", err)
 	}
 	if string(b) != installAgentScript {
-		t.Fatal("installer/linux/install-agent.sh и installAgentScript (install_linux_script.go) разошлись — перегенерируйте копию из файла")
+		t.Fatal("installer/linux/install-agent.sh и installAgentScript (install_script.go) разошлись — перегенерируйте копию из файла")
 	}
 	h := sha256.Sum256(b)
 	if got, want := linuxScriptSHA256(), hex.EncodeToString(h[:]); got != want {

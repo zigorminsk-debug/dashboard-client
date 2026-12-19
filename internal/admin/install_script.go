@@ -1,10 +1,16 @@
-package agent
+package admin
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+)
 
 // installAgentScript — копия installer/linux/install-agent.sh (генерируется
 // вручную из файла; тест TestInstallAgentScriptInSync не даёт им разойтись).
-// Главный агент выполняет этот скрипт на Linux-цели по SSH (install_linux.go),
-// а панель показывает его же в команде ручной установки (вкладка «Агент
-// мониторинга» → «Агент для Linux»).
+// Отдаётся панели только как SHA-256 (agentInfo.linuxScriptSha256, server.go):
+// команда «Агент для Linux» проверяет скачанный с GitHub релиза скрипт этой
+// суммой перед запуском. Сам скрипт выполняет на цели главный агент
+// (install_ssh.go) и команда ручной установки.
 
 const installAgentScript = `#!/bin/bash
 # install-agent.sh — установка Zentrix CSL Agent на Linux-сервер (systemd).
@@ -108,3 +114,9 @@ echo "Устанавливаю службу…"
 echo "Проверяю связь…"
 /usr/local/bin/NetMonitorAgent check || true
 `
+// linuxScriptSHA256: the SHA-256 of install-agent.sh of the release (the copy
+// above) for the generated install command.
+func linuxScriptSHA256() string {
+	h := sha256.Sum256([]byte(installAgentScript))
+	return hex.EncodeToString(h[:])
+}

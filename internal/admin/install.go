@@ -47,7 +47,7 @@ type installJob struct {
 	Target   string
 	User     string // shown in the progress; the password is never kept
 	Auto     bool   // запущено автоустановкой (autoinstall.go), а не кнопкой
-	Linux    bool   // по SSH на Linux (install_linux.go), а не через WMI
+	Linux    bool   // по SSH на Linux (install_ssh.go), а не через WMI
 	Created  time.Time
 }
 
