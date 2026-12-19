@@ -2107,10 +2107,10 @@ function lanHTML(v, c) {
       (d.hw ? ` <span class="badge ${hon.has(d.ip) ? 'info' : 'warn'}" title="${esc(d.hwProduct || '')}">${hon.has(d.ip) ? 'RAID ✓' : d.hw === 'esxi' ? (/vcenter/i.test(d.hwProduct) ? 'vCenter' : 'ESXi') : 'iDRAC / iLO'}</span>` : '') +
       (d.snmp ? ` <span class="badge ${isMon ? 'info' : 'warn'}" title="${esc(d.snmpProduct || '')} — отвечает по SNMP (community «public»)">${d.snmp === 'ups' ? '🔋 ИБП' : '🖨 Принтер'}</span>` : '');
     const ins = inst[d.ip], canInst = freeKeys.has(d.key);
-    return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td>${canInst ? `<input type="checkbox" data-lan-sel="${esc(d.key)}" ${sel.has(d.key) ? 'checked' : ''} title="Отметить для установки агента">` : ''}</td><td class="mono">${esc(d.ip)}${d.smb ? ' <span class="badge" title="Открыт общий доступ к файлам Windows (порт 445): обычно компьютер или сервер Windows, иногда сетевое хранилище">SMB</span>' : ''}</td><td>${esc(d.name || '')}${agIP.has(d.ip) ? ' <span class="badge ok" title="На этом компьютере работает агент Zentrix CSL">агент</span>' : ''}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}${ins ? instLine(ins) : ''}</td><td>${esc(d.vendor || '')}</td>
+    return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td>${canInst ? `<input type="checkbox" data-lan-sel="${esc(d.key)}" ${sel.has(d.key) ? 'checked' : ''} title="Отметить для установки агента">` : ''}</td><td class="mono">${esc(d.ip)}${d.smb ? ' <span class="badge" title="Открыт общий доступ к файлам Windows (порт 445): обычно компьютер или сервер Windows, иногда сетевое хранилище">SMB</span>' : ''}${d.ssh && !d.smb ? ' <span class="badge" title="Отвечает SSH (порт 22): обычно сервер Linux — агент ставится кнопкой «⬇ Агент» по SSH">SSH</span>' : ''}</td><td>${esc(d.name || '')}${agIP.has(d.ip) ? ' <span class="badge ok" title="На этом компьютере работает агент Zentrix CSL">агент</span>' : ''}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}${ins ? instLine(ins) : ''}</td><td>${esc(d.vendor || '')}</td>
       <td class="mono small">${esc(d.mac || '')}</td><td class="small">${d.ms ? Math.round(d.ms) + ' мс' : '<span class="muted" title="Не отвечает на ping, найдено по ARP">ARP</span>'}</td>
       <td class="small">${fmtTime(d.firstSeen)}</td><td class="small">${fmtTime(d.lastSeen)}</td><td>${st}</td>
-      <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''}${d.mac ? ` <button class="btn sm" data-lan-wol="${esc(d.key)}" title="Включить компьютер по сети (Wake-on-LAN): агент клиента отправит magic-пакет на MAC. Нужно, чтобы Wake-on-LAN был включён в BIOS/UEFI и в свойствах сетевой карты, а какой-нибудь агент этого клиента был на связи">⏻ WOL</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? 'Главный агент ' + v.installVia + ' установит на этот компьютер агента Zentrix CSL (нужен логин администратора компьютера)' : 'Установить агента Zentrix CSL на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
+      <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''}${d.mac ? ` <button class="btn sm" data-lan-wol="${esc(d.key)}" title="Включить компьютер по сети (Wake-on-LAN): агент клиента отправит magic-пакет на MAC. Нужно, чтобы Wake-on-LAN был включён в BIOS/UEFI и в свойствах сетевой карты, а какой-нибудь агент этого клиента был на связи">⏻ WOL</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? (d.ssh && !d.smb ? 'Главный агент ' + v.installVia + ' установит на этот сервер агента Zentrix CSL по SSH (нужен root или sudo)' : 'Главный агент ' + v.installVia + ' установит на этот компьютер агента Zentrix CSL (нужен логин администратора компьютера)') : 'Установить агента Zentrix CSL на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
   });
   return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
       <button class="btn sm ${v.autoInstall ? 'primary' : ''}" id="lan-auto" title="Автоматически ставить агента на каждый новый компьютер сети: включите, укажите логин и пароль администратора — и появившееся устройство (не сервер Zentrix CSL, не в мониторинге, с открытым SMB) получит агента само">⚙ Автоустановка агентов${v.autoInstall ? ' · вкл' : ''}</button>
@@ -2305,13 +2305,19 @@ function bindLan(c, v, reload) {
   };
   $$('[data-lan-inst]').forEach(b => b.onclick = () => {
     const d = dev(b.dataset.lanInst); if (!d) return;
+    const lin = d.ssh && !d.smb;
     if (!v.installVia) {
       modal(`<h2>⬇ Установка агента на ${esc(d.ip)}</h2><div class="alert warning"><div>⚠</div><div class="small">Сейчас установка невозможна: ${esc(v.installWhy || 'нет главного агента')}.</div></div>
         <p class="small muted">Агента устанавливает главный агент клиента изнутри сети — VPN и белый IP компьютеру не нужны. Или установите агента вручную командой с вкладки «Агент мониторинга».</p>
         <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">Понятно</button></div>`);
       return;
     }
-    modal(`<h2>⬇ Установить агента на ${esc(d.name || d.ip)}</h2>
+    modal(lin ? `<h2>⬇ Установить агента на ${esc(d.name || d.ip)} (по SSH)</h2>
+      <p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. На сервере отвечает SSH — главный агент <b>${esc(v.installVia)}</b> подключится к нему по SSH (порт 22), запишет скрипт установки и выполнит его: скрипт сам скачает архив агента у главного агента, сверит контрольную сумму и поставит службу systemd — интернет на сервере не нужен. Ключ SSH-хоста запоминается при первой установке (повторное подключение к подменённому серверу невозможно).</p>
+      <div class="grid2"><label class="f"><span>Логин (root или sudo)</span><input id="li-user" autocomplete="off" placeholder="root"></label>
+      <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
+      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в Zentrix CSL, ни на агенте, ни в журналах. На сервере должен быть разрешён вход по паролю (PasswordAuthentication yes в /etc/ssh/sshd_config) и установлен curl.</div>
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить</button></div>` : `<h2>⬇ Установить агента на ${esc(d.name || d.ip)}</h2>
       <p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. Главный агент <b>${esc(v.installVia)}</b> скопирует установщик агента (последний релиз, подпись проверяется) на компьютер через общий ресурс ADMIN$ и запустит его через WMI, а если WMI закрыт брандмауэром — через диспетчер служб. Новый агент будет передавать данные через главного агента — по локальной сети, без VPN.</p>
       <div class="grid2"><label class="f"><span>Администратор компьютера</span><input id="li-user" autocomplete="off" placeholder="ДОМЕН\\admin"></label>
       <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
@@ -2322,7 +2328,7 @@ function bindLan(c, v, reload) {
       if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
       $('#li-pass').value = '';
       closeModal();
-      act(() => api('POST', `lan/${c.id}/install`, body), 'Установка запущена — главный агент получит команду со следующим отчётом').then(reload, () => { });
+      act(() => api('POST', `lan/${c.id}/install${lin ? '-linux' : ''}`, body), lin ? 'SSH-установка запущена — главный агент получит команду со следующим отчётом' : 'Установка запущена — главный агент получит команду со следующим отчётом').then(reload, () => { });
     };
   });
   $$('[data-lan-known]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/known`, { key: b.dataset.lanKnown }), 'Отмечено как известное').then(reload));
@@ -2540,6 +2546,10 @@ function installCmds(key, srv) {
   const lbase = lver && /\.exe$/i.test(ai.downloadUrl || '') ? ai.downloadUrl.replace(/[^/]+$/, '') : '';
   const lhref = arch => lbase ? lbase + `ZentrixCSL-Agent-linux-${arch}-${lver}.tar.gz` : 'https://github.com/' + 'zigorminsk-debug/dashboard-client/releases';
   const linuxCmd = arch => `tar xzf ZentrixCSL-Agent-linux-${arch}-${lver}.tar.gz\nsudo ./install.sh --server ${srv} --key ${key}`;
+  // 1.0.197: одна команда — скрипт install-agent.sh из того же релиза, его
+  // целостность проверяется суммой, встроенной в команду (agentInfo)
+  const lscript = lbase && ai.linuxScriptSha256 ? lbase + 'install-agent.sh' : '';
+  const linuxOne = lscript ? `curl -fsSL -o /tmp/nm-install.sh ${lscript} && echo '${ai.linuxScriptSha256}  /tmp/nm-install.sh' | sha256sum -c - && sudo bash /tmp/nm-install.sh --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''} --file ZentrixCSL-Agent-linux-{arch}-${lver}.tar.gz && rm -f /tmp/nm-install.sh` : '';
   return `<h3>Вариант 1 — установщик (проще всего)</h3>
     <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a> и запустите на сервере клиента — адрес и ключ можно вставить в окне установки или запустить с параметрами (окно откроется уже заполненным):</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
@@ -2559,7 +2569,10 @@ function installCmds(key, srv) {
       <li>Агент появляется сразу как <b>«не назначен»</b>, если поставлен с общим ключом: выберите клиента в таблице агентов.</li>
     </ul>
     <h3>Агент для Linux (Rocky Linux 9.2 и другие, systemd)</h3>
-    <p class="small">Скачайте архив под архитектуру сервера, распакуйте и выполните от root (подробно — в справке, раздел «🐧 Агент на Linux-серверах»):</p>
+    ${linuxOne ? `<p class="small">Одна команда на сервере Linux (от root) — сама скачает скрипт установки и архив агента релиза, проверит их контрольные суммы и поставит службу systemd:</p>
+    <div class="code">${esc(linuxOne)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(linuxOne)}">Копировать</button>
+    <p class="small muted">Скрипт сам определит архитектуру (amd64/arm64). Первая сумма в команде — контрольная сумма самого скрипта: если она не совпала, команда остановится, ничего не установив.</p>` : ''}
+    <p class="small">Или вручную — скачайте архив под архитектуру сервера, распакуйте и выполните от root (подробно — в справке, раздел «🐧 Агент на Linux-серверах»):</p>
     <p class="small">amd64: <a href="${esc(lhref('amd64'))}" target="_blank">${esc(lbase ? 'ZentrixCSL-Agent-linux-amd64-' + lver + '.tar.gz' : 'страница релизов')}</a> · arm64: <a href="${esc(lhref('arm64'))}" target="_blank">${esc(lbase ? 'ZentrixCSL-Agent-linux-arm64-' + lver + '.tar.gz' : 'страница релизов')}</a></p>
     <div class="code">${esc(linuxCmd('amd64'))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(linuxCmd('amd64'))}">Копировать</button>
     <p class="small muted">Агент для Linux обновляется сам (архив своего релиза, подпись проверяется). Мониторинг заданий Vinchin на том же сервере — тип «Vinchin» в «💾 Резервных копиях» клиента, поле «Сервер» = имя этого агента.</p>`;

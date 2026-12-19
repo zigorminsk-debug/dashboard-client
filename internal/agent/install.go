@@ -112,10 +112,14 @@ type installer struct {
 	setup func(ctx context.Context) (string, error)
 	// localIP: the address of this computer the target reaches (localIPFor)
 	localIP func(target string) string
+	// linuxKeys: pinned SSH host keys of Linux targets (TOFU, 1.0.197,
+	// in memory only — see install_linux.go)
+	linuxMu   sync.Mutex
+	linuxKeys map[string]string
 }
 
 func newInstaller() *installer {
-	return &installer{jobs: map[string]*report.InstallState{}, ops: newRemoteOps(), setup: latestSetup, localIP: localIPFor}
+	return &installer{jobs: map[string]*report.InstallState{}, ops: newRemoteOps(), setup: latestSetup, localIP: localIPFor, linuxKeys: map[string]string{}}
 }
 
 // relayInfo: what the new agent needs to report through this main agent.

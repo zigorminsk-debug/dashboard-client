@@ -494,6 +494,14 @@ func Run(stop <-chan struct{}) error {
 							ri.port, ri.fp = st.Port, st.Fingerprint
 						}
 						res = inst.start(c, ri)
+					} else if c.Action == "install-agent-linux" {
+						// the same over SSH to a Linux server (install_linux.go):
+						// the login is used in memory only
+						ri := relayInfo{key: cfg.Key}
+						if st := rl.state(); st != nil && st.Listening {
+							ri.port, ri.fp = st.Port, st.Fingerprint
+						}
+						res = inst.startLinux(c, ri)
 					} else {
 						res = Execute(c, col)
 					}

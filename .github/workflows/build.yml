@@ -135,6 +135,11 @@ jobs:
       # Агент для Linux-серверов (1.0.192): Rocky Linux 9.2 и другие
       # x86_64/aarch64 — метрики ОС + мониторинг заданий Vinchin Backup
       # (API консоли). Внутри архива: бинарник, install.sh (systemd), README.
+      # install-agent.sh (1.0.197) идёт в релиз отдельным файлом: его
+      # скачивает команда «Агент для Linux» из панели (сумму скрипта панель
+      # берёт из своего бинарника — копия скрипта вшита и в панель, и в
+      # главного агента) и тот же скрипт выполняет главный агент на цели по
+      # SSH (install_linux.go).
       - name: Сборка агента для Linux
         shell: bash
         env:
@@ -151,6 +156,7 @@ jobs:
             tar czf dist/ZentrixCSL-Agent-linux-$A-$VERSION.tar.gz -C pkg/linux-$A NetMonitorAgent install.sh README.md
             cp dist/ZentrixCSL-Agent-linux-$A-$VERSION.tar.gz dist/NetMonitorAgent-linux-$A-$VERSION.tar.gz
           done
+          cp installer/linux/install-agent.sh dist/install-agent.sh
           ls -la dist/*.tar.gz
 
       - name: Установка Inno Setup
@@ -337,6 +343,7 @@ jobs:
             echo "- **ZentrixCSL-Agent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
             echo "- **ZentrixCSL-$VERSION.exe**, **ZentrixCSL-Agent-$VERSION.exe**, **ZentrixCSL-Agent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
             echo "- **ZentrixCSL-Agent-linux-amd64-$VERSION.tar.gz**, **ZentrixCSL-Agent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
+            echo "- **install-agent.sh** — скрипт установки агента на Linux одной командой (его скачивает команда из карточки клиента → «Агент для Linux»; сумму скрипта команда проверяет сама)"
             echo "- Файлы с прежними именами (NetMonitor…, NetMonitorAgent…) — те же программы для копий до 1.0.192: они обновятся автоматически"
             echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
           echo "- **ZentrixCSL-Extension-$VERSION.zip** — расширение для Chrome (режим ИИ) + инструкция: распакуйте, chrome://extensions → «Режим разработчика» → «Загрузить распакованное» (README.md внутри)"

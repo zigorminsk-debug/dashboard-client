@@ -44,6 +44,7 @@ type LanDevice struct {
 	HW        string    `json:"hw,omitempty"`        // "esxi" / "redfish": ESXi or iDRAC/iLO (hw.Discover)
 	HWProduct string    `json:"hwProduct,omitempty"` // "VMware ESXi 7.0.3 …", "Dell iDRAC (Redfish 1.11)"
 	SMB       bool      `json:"smb,omitempty"`       // Windows file sharing (TCP 445) answers: remote install possible
+	SSH       bool      `json:"ssh,omitempty"`       // an SSH server answers on TCP 22: a Linux install is possible
 	// SNMP: "ups" / "printer" answering SNMP «public» (devmon.Identify)
 	SNMP        string `json:"snmp,omitempty"`
 	SNMPProduct string `json:"snmpProduct,omitempty"` // "APC Smart-UPS 1500", "HP LaserJet MFP M428fdn"
@@ -647,6 +648,17 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 	case len(seg) == 3 && seg[2] == "install" && r.Method == "POST":
 		// «Установить агента»: the login goes to the main agent once (install.go)
 		v, err := a.startInstallLocked(c, d, req.Login, req.Password)
+		req.Password = ""
+		if err != nil {
+			writeErr(w, 400, err.Error())
+			return
+		}
+		writeJSON(w, v)
+		return
+	case len(seg) == 3 && seg[2] == "install-linux" && r.Method == "POST":
+		// «Установить агента» на Linux-сервер: по SSH, учётная запись
+		// (root или sudo) идёт главному агенту один раз (install_linux.go)
+		v, err := a.startInstallLinuxLocked(c, d, req.Login, req.Password)
 		req.Password = ""
 		if err != nil {
 			writeErr(w, 400, err.Error())
