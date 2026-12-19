@@ -103,7 +103,7 @@ func TestExplainLinuxInstall(t *testing.T) {
 		{sshc.AuthError, "отклонил логин или пароль"},
 		{fmt.Errorf("dial: %w", sshc.AuthError), "отклонил логин или пароль"},
 		{&sshc.HostKeyError{Want: "AAA", Got: "BBB"}, "ключ SSH-хоста BBB не совпал"},
-		{&sshc.ExitError{Status: 2}, "код 2"},
+		{&sshc.ExitError{Status: 2}, "команда завершилась с кодом 2"},
 		{context.DeadlineExceeded, "истекло время установки"},
 		{errors.New("dial tcp 10.0.0.5:22: connect: connection refused"), "не принял соединение"},
 		{errors.New("dial tcp: lookup srv: no such host"), "не удалось связаться"},
@@ -143,8 +143,9 @@ func TestLinuxOutErrAndLastLine(t *testing.T) {
 		t.Fatal("lastLine")
 	}
 	long := strings.Repeat("x", 400)
-	if len(lastLine([]byte(long))) > 301 {
-		t.Fatal("lastLine не обрезает")
+	// «…» — три байта: 300 строковых + многоточие
+	if n := len(lastLine([]byte(long))); n > 303 {
+		t.Fatalf("lastLine не обрезает: %d байт", n)
 	}
 	err := linuxOutErr(errors.New("команда завершилась с кодом 1"), []byte("Ошибка: нужен curl\n"))
 	if err.Error() != "команда завершилась с кодом 1: Ошибка: нужен curl" {
