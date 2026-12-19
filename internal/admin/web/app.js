@@ -3480,6 +3480,13 @@ views.edit = {
     this.collect();
     const c = this.c;
     c.contacts = c.contacts.filter(x => Object.values(x).some(v => v));
+    // правило Vinchin (1.0.192) содержит пароль консоли: он уходит только
+    // указанному серверу — без него правило не сохраняется
+    const badVin = (c.backups || []).find(b => b.kind === 'vinchin' && !String(b.agent || '').trim());
+    if (badVin) {
+      toast('Правило Vinchin «' + (badVin.name || 'без названия') + '»: заполните «Сервер (имя ПК)» — агент опрашивает консоль Vinchin с той же машины, пароль уходит только ему', 'err');
+      return;
+    }
     let r;
     try { r = await act(() => api('POST', 'clients', c), 'Сохранено'); } catch (e) { return; } // error shown in a toast
     if (!r) return;
@@ -6452,7 +6459,7 @@ function backupRulesEditor(list) {
     <label class="f" title="Тип источника: папка с копиями на сервере — агент смотрит свежесть последнего файла; Vinchin — агент на сервере Vinchin опрашивает API его консоли и проверяет каждый проект резервного копирования"><span>Тип</span><select data-b="kind">${isV ? '<option value="folder">Папка</option><option value="vinchin" selected>Vinchin</option>' : '<option value="folder" selected>Папка</option><option value="vinchin">Vinchin</option>'}</select></label>
     <label class="f"><span>Название</span><input data-b="name" value="${esc(b.name || '')}" placeholder="${isV ? 'Vinchin' : 'Бэкап 1С'}"></label>
     <label class="f"><span>Сервер (имя ПК, пусто — все)</span><input data-b="agent" value="${esc(b.agent || '')}" placeholder="SRV-1C"></label>
-    <label class="f"><span>${isV ? 'Адрес консоли Vinchin' : 'Папка или файл на сервере'}</span><input data-b="path" value="${esc(b.path || '')}" placeholder="${isV ? 'https://localhost' : 'D:\\\\Backup\\\\1C'}"></label>
+    <label class="f" title="Консоль Vinchin на той же машине — укажите https://localhost (по умолчанию); для удалённой консоли трафик идёт по TLS с самоподписанным сертификатом консоли — доверяйте только в изолированной сети"><span>Адрес консоли Vinchin</span><input data-b="path" value="${esc(b.path || '')}" placeholder="${isV ? 'https://localhost' : 'D:\\\\Backup\\\\1C'}"></label>
     ${isV ? `<label class="f"><span>Логин консоли</span><input data-b="user" value="${esc(b.user || '')}" placeholder="admin"></label>
     <label class="f"><span>Пароль консоли</span><input data-b="pass" type="password" value="${esc(b.pass || '')}"></label>
     <label class="f" title="Срок считается по последней успешной копии задания"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>`

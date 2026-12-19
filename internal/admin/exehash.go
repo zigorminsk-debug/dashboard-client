@@ -118,6 +118,12 @@ func (a *App) analyzeExeHash(r *report.Report, prefix string, keep map[string]bo
 
 // recheckExeHashes re-analyses the agents of a version once its sums arrive.
 func (a *App) recheckExeHashes(ver string) {
+	official, ok := a.exeHashes.lookup(ver, func() {})
+	if ok {
+		// суммы загружены: заодно сверяется файл самой программы
+		// («вирус на главном компьютере», selfhash.go)
+		a.checkPanelIntegrity(ver, official)
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	s := a.data.Settings
