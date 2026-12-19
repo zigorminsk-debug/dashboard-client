@@ -21,6 +21,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
 	"time"
 )
@@ -74,9 +75,15 @@ func totpNewSecret() (string, error) {
 }
 
 // totpURI: ссылка для автодобавления (otpauth://) — показываем как запасной
-// вариант рядом с ключом.
+// вариант рядом с ключом. Пробелы и спецсимволы кодируются: часть
+// аутентификаторов не распарсит «otpauth://totp/Zentrix CSL?…» как есть.
 func totpURI(secret string) string {
-	return "otpauth://totp/Zentrix CSL?secret=" + secret + "&issuer=Zentrix CSL&digits=6&period=30"
+	v := url.Values{}
+	v.Set("secret", secret)
+	v.Set("issuer", "Zentrix CSL")
+	v.Set("digits", "6")
+	v.Set("period", "30")
+	return "otpauth://totp/" + url.PathEscape("Zentrix CSL") + "?" + v.Encode()
 }
 
 // totpPath: опасные функции — под код Google Authenticator (запросы не GET;

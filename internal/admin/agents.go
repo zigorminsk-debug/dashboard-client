@@ -337,6 +337,12 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 func backupTasksFor(c *Client, host string) []report.BackupTask {
 	out := []report.BackupTask{}
 	for _, b := range c.Backups {
+		// правило Vinchin (1.0.192) содержит логин и пароль консоли: без
+		// указанного сервера оно не уходит никому — иначе пароль уехал бы
+		// всем агентам клиента (на страницу Vinchin добавляйте конкретный хост)
+		if strings.EqualFold(strings.TrimSpace(b.Kind), "vinchin") && strings.TrimSpace(b.Agent) == "" {
+			continue
+		}
 		if strings.TrimSpace(b.Path) == "" {
 			continue
 		}

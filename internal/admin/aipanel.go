@@ -53,12 +53,15 @@ func aiCORS(w http.ResponseWriter, r *http.Request) bool {
 		w.Header().Set("Vary", "Origin")
 	}
 	w.Header().Set("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-	w.Header().Set("Access-Control-Allow-Headers", "X-ZentrixCSL, Content-Type")
+	// 1.0.193: расширения до 1.0.192 шлют прежний заголовок X-NetMonitor —
+	// принимаются оба (регрессия канала ИИ после брендирования)
+	w.Header().Set("Access-Control-Allow-Headers", "X-ZentrixCSL, X-NetMonitor, Content-Type")
 	return r.Method == http.MethodOptions
 }
 
 func aiPOSTOK(r *http.Request) bool {
-	return r.Method == http.MethodPost && r.Header.Get("X-ZentrixCSL") == "1"
+	// 1.0.193: прежний заголовок X-NetMonitor (расширения до 1.0.192) принимается
+	return r.Method == http.MethodPost && (r.Header.Get("X-ZentrixCSL") == "1" || r.Header.Get("X-NetMonitor") == "1")
 }
 
 // apiAIAsk: POST {kind:"error", text, ref} или {kind:"script"|"vt", agentId, path}.

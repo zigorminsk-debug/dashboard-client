@@ -7,6 +7,7 @@ package agent
 import (
 	"os"
 	"os/exec"
+	"strconv"
 	"strings"
 )
 
@@ -24,7 +25,7 @@ Wants=network-online.target
 
 [Service]
 Type=simple
-ExecStart=` + binPath + ` run
+ExecStart=` + strconv.Quote(binPath) + ` run
 Restart=always
 RestartSec=15
 Nice=5

@@ -142,7 +142,8 @@ func (a *App) guiHandler() http.Handler {
 			case aiExt && r.Method == http.MethodOptions:
 				// без авторизации
 			case aiExt && tokOK:
-				if r.Method != "GET" && r.Header.Get("X-ZentrixCSL") != "1" {
+				if r.Method != "GET" && r.Header.Get("X-ZentrixCSL") != "1" && r.Header.Get("X-NetMonitor") != "1" {
+					// X-NetMonitor — прежний заголовок расширений до 1.0.192
 					http.Error(w, "csrf", http.StatusForbidden)
 					return
 				}
