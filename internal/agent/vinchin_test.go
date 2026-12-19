@@ -1,0 +1,170 @@
+package agent
+
+// Протокол консоли Vinchin (vinchin.go, 1.0.192): подпись, статусы,
+// разбор истории заданий в report.Backup.
+
+import (
+	"encoding/hex"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+func TestVinchinSign(t *testing.T) {
+	if err := vinchinSelfTest(); err != nil {
+		t.Fatalf("selftest: %v", err)
+	}
+	// подпись должна зависеть от содержимого (другой timestamp → другой sign)
+	p1 := vinchinSign(map[string]any{"a": "1", "timestamp": 1700000000000})
+	p2 := vinchinSign(map[string]any{"a": "1", "timestamp": 1700000000001})
+	if p1["sign"] == p2["sign"] {
+		t.Fatalf("подпись не зависит от timestamp")
+	}
+}
+
+func TestVinchinRSA(t *testing.T) {
+	enc := vinchinRSAEncrypt("secret")
+	if enc == "" {
+		t.Fatal("RSA-шифрование не удалось")
+	}
+	if strings.Contains(enc, "secret") {
+		t.Fatal("открытый текст в шифртексте")
+	}
+}
+
+func TestVinchinStatus(t *testing.T) {
+	cases := map[string]string{
+		"Success":                    "Success",
+		"Job finished successfully": "Success",
+		"运行完成":                       "Success",
+		"Failed":                     "Failed",
+		"Backup error":               "Failed",
+		"失败":                         "Failed",
+		"Stopped":                    "Warning",
+		"Cancelled by admin":         "Warning",
+		"внезапный статус":           "Failed", // неизвестное — не успех
+	}
+	for in, want := range cases {
+		if got := vinchinStatus(in); got != want {
+			t.Errorf("vinchinStatus(%q) = %q, надо %q", in, got, want)
+		}
+	}
+}
+
+func TestVinchinParseRun(t *testing.T) {
+	// restore/migrate/verify пропускаются
+	for _, typ := range []string{"restore", "recover", "verify", "migration", "mount", "instant"} {
+		if _, ok := vinchinParseRun(map[string]any{"job_name": "x", "job_type": typ, "job_status": "Success", "finish_time": "2026-12-18 10:00:00"}); ok {
+			t.Errorf("тип %q не должен попадать в источники", typ)
+		}
+	}
+	r, ok := vinchinParseRun(map[string]any{
+		"job_name": "DAILY VM", "job_type": "backup", "job_status": "Failed",
+		"start_time": "2026-12-18 03:00:00", "finish_time": "2026-12-18 03:22:10"})
+	if !ok {
+		t.Fatal("backup-задание не разобрано")
+	}
+	if r.Result != "Failed" || r.Job != "DAILY VM" || r.Status != "Failed" {
+		t.Fatalf("%+v", r)
+	}
+	if r.Finish.IsZero() {
+		t.Fatal("finish не распознан")
+	}
+}
+
+func TestVinchinJobRows(t *testing.T) {
+	rows := []map[string]any{
+		{"job_name": "WEEKLY", "job_type": "backup", "job_status": "Success", "finish_time": "2026-12-15 04:00:00"},
+		{"job_name": "DAILY", "job_type": "backup", "job_status": "Success", "finish_time": "2026-12-18 03:00:00"},
+		{"job_name": "DAILY", "job_type": "backup", "job_status": "Failed", "finish_time": "2026-12-18 03:40:00"},
+		{"job_name": "COPY-restore", "job_type": "restore", "job_status": "Success", "finish_time": "2026-12-18 05:00:00"},
+	}
+	out := vinchinJobRows(rows, "Vinchin", "https://localhost", 26)
+	if len(out) != 2 {
+		t.Fatalf("источников %d, надо 2 (restore пропущен): %+v", len(out), out)
+	}
+	var daily, weekly *report.Backup
+	for i := range out {
+		switch {
+		case strings.Contains(out[i].Name, "DAILY"):
+			daily = &out[i]
+		case strings.Contains(out[i].Name, "WEEKLY"):
+			weekly = &out[i]
+		}
+	}
+	if daily == nil || weekly == nil {
+		t.Fatalf("%+v", out)
+	}
+	// DAILY: последний запуск — Failed, последняя успешная — 03:00
+	if daily.Result != "Failed" || daily.Last.IsZero() || daily.LastRun.IsZero() {
+		t.Fatalf("daily: %+v", daily)
+	}
+	if daily.LastRun.Before(daily.Last) {
+		t.Fatalf("последний запуск раньше последней успешной: %+v", daily)
+	}
+	if weekly.Result != "Success" || weekly.Last.IsZero() || !weekly.LastRun.Equal(weekly.Last) {
+		t.Fatalf("weekly: %+v", weekly)
+	}
+	if weekly.MaxAgeH != 26 || weekly.Kind != "vinchin" || weekly.Path != "localhost" {
+		t.Fatalf("weekly поля: %+v", weekly)
+	}
+}
+
+func TestVinchinTaskRowsError(t *testing.T) {
+	// недоступная консоль → один источник с Error (вердикт «не проверить»)
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: "https://127.0.0.1:59999", User: "admin", Pass: "x", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || rows[0].Error == "" {
+		t.Fatalf("нет источника с ошибкой: %+v", rows)
+	}
+	if !strings.Contains(rows[0].Name, "Vinchin") || rows[0].Kind != "vinchin" {
+		t.Fatalf("%+v", rows[0])
+	}
+}
+
+func TestVinchinBackupsNoTasks(t *testing.T) {
+	// нет задач vinchin → пусто и без ошибок (задачи из других тестов не мешают:
+	// currentTasks читает tasks.json папки агента — в тестах её нет)
+	rows := vinchinBackups()
+	if len(rows) != 0 {
+		t.Fatalf("без задач должно быть пусто: %+v", rows)
+	}
+}
+
+func TestVinchinAESRoundTrip(t *testing.T) {
+	plain := []byte(`{"offset":0,"limit":100,"timestamp":1700000000000}`)
+	enc, err := vinchinAES(plain)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if hex.EncodeToString(enc) == hex.EncodeToString(plain) {
+		t.Fatal("шифртекст равен открытому тексту")
+	}
+	open, err := vinchinAESOpen(enc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(open) != string(plain) {
+		t.Fatalf("round-trip: %q", open)
+	}
+}
+
+// время из консоли: строка «2026-12-18 03:22:10» и unix-секунды
+func TestVinchinTime(t *testing.T) {
+	tm := vinchinTime("2026-12-18 03:22:10")
+	if tm.IsZero() || tm.Year() != 2026 {
+		t.Fatalf("%v", tm)
+	}
+	tm = vinchinTime(float64(1766136130))
+	if tm.Year() != 2025 && tm.Year() != 2026 {
+		t.Fatalf("unix: %v", tm)
+	}
+	if !vinchinTime("").IsZero() {
+		t.Fatal("пустая строка не ноль")
+	}
+	if time.Time.IsZero(vinchinTime("мусор")) {
+		t.Log("мусор → ноль (ok)")
+	}
+}

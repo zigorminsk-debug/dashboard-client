@@ -231,6 +231,9 @@ func scanBackups() ([]report.Backup, bool) {
 	var out []report.Backup
 	keep := map[string]bool{}
 	for _, t := range ts {
+		if isVinchinTask(t) { // задания Vinchin опрашивает vinchin.go
+			continue
+		}
 		k := t.Name + "|" + t.Path + "|" + t.Mask + "|" + strconv.Itoa(t.MaxAgeHours) + "|" + strconv.Itoa(t.MinMB)
 		keep[k] = true
 		scanMu.Lock()

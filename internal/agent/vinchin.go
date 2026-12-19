@@ -1,0 +1,585 @@
+package agent
+
+// Vinchin Backup & Recovery (1.0.192): агент, работающий на сервере Vinchin
+// (например, Rocky Linux 9.2), опрашивает API локальной консоли и отдаёт
+// статус заданий как источники резервных копий (report.Backup, kind
+// «vinchin») — панель проверяет свежесть и ошибки тем же кодом, что и папки
+// с копиями, Veeam и Windows Server Backup, включая тревоги и 🔕-исключения.
+//
+// Протокол консоли (по образцу открытого клиента GLPI backupinfo):
+//   - POST {base}/api/v1/login {username, password} → data.access_token;
+//     пароль сначала RSA-PKCS1v15 открытым ключом консоли (base64), при
+//     неудаче — открытым текстом (старые версии);
+//   - каждый запрос подписан: params + timestamp(ms) → сортировка ключей →
+//     JSON → AES-256-CBC статическим ключом консоли → hex → поле «sign»;
+//   - заголовки: x-api-version: 1.0-rev0, X-Requested-With, Authorization
+//     (токен), X-Csrf-Token (из заголовка ответа __token__);
+//   - код 910087 «CSRF-токен ещё не готов» — повтор с новым токеном;
+//   - POST /jobs/history {offset, limit} — история заданий: job_name,
+//     job_type, job_status (текст: «Success», «Failed», китайские…),
+//     start_time, finish_time.
+
+import (
+	"bytes"
+	"crypto/aes"
+	"crypto/cipher"
+	"crypto/rand"
+	"crypto/rsa"
+	"crypto/tls"
+	"crypto/x509"
+	"encoding/base64"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+)
+
+// ---- маршрутизация заданий ----
+
+func isVinchinTask(t report.BackupTask) bool {
+	return strings.EqualFold(strings.TrimSpace(t.Kind), "vinchin")
+}
+
+const vinchinEvery = 5 * time.Minute // чаще опрашивать консоль нет смысла
+
+var (
+	vinMu   sync.Mutex
+	vinRows []report.Backup
+	vinAt   time.Time
+	vinOK   bool // опрос выполнялся хотя бы раз
+)
+
+// vinchinBackups — строки резервных копий от API консоли Vinchin (кэш 5 мин).
+func vinchinBackups() []report.Backup {
+	ts, _ := currentTasks()
+	var vt []report.BackupTask
+	for _, t := range ts {
+		if isVinchinTask(t) {
+			vt = append(vt, t)
+		}
+	}
+	vinMu.Lock()
+	defer vinMu.Unlock()
+	if len(vt) == 0 {
+		vinRows, vinOK = nil, false
+		return nil
+	}
+	if vinOK && time.Since(vinAt) < vinchinEvery {
+		return vinRows
+	}
+	var out []report.Backup
+	for _, t := range vt {
+		out = append(out, vinchinTaskRows(t)...)
+	}
+	vinRows, vinAt, vinOK = out, time.Now(), true
+	return vinRows
+}
+
+func vinchinPrefix(t report.BackupTask) string {
+	if n := strings.TrimSpace(t.Name); n != "" {
+		return n
+	}
+	return "Vinchin"
+}
+
+func vinchinTaskRows(t report.BackupTask) []report.Backup {
+	addr := strings.TrimSpace(t.Path)
+	if addr == "" {
+		addr = "https://localhost"
+	}
+	user := strings.TrimSpace(t.User)
+	if user == "" {
+		user = "admin"
+	}
+	prefix := vinchinPrefix(t)
+	c := newVinchinClient(addr, user, t.Pass)
+	runs, err := c.history(200)
+	if err != nil {
+		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
+			MaxAgeH: t.MaxAgeHours, Error: trimStr(err.Error(), 200)}}
+	}
+	return vinchinJobRows(runs, prefix, addr, t.MaxAgeHours)
+}
+
+// ---- разбор истории заданий ----
+
+type vinchinRun struct {
+	Job    string
+	Start  time.Time
+	Finish time.Time
+	Result string // Success, Warning, Failed
+	Status string // текст консоли как есть
+}
+
+var (
+	reVinSkip   = regexp.MustCompile(`(?i)restore|recover|verif|migrat|mount|instant`)
+	reVinAbort  = regexp.MustCompile(`(?i)terminat|abort|cancel|stop|取消|终止`)
+	reVinFail   = regexp.MustCompile(`(?i)unsucc|incomplet|fail|error|abort|cancel|失败|错误|取消`)
+	reVinOK     = regexp.MustCompile(`(?i)succe|complet|finish|ok|done|成功|完成`)
+	reVinSpaces = regexp.MustCompile(`\s+`)
+)
+
+// vinchinStatus: текст статуса консоли → Success/Warning/Failed. Неизвестный
+// текст — не успех (abnormal), как в открытом клиенте GLPI backupinfo.
+func vinchinStatus(text string) string {
+	t := strings.TrimSpace(text)
+	switch {
+	case reVinAbort.MatchString(t):
+		return "Warning" // остановлено вручную: свежесть копии проверит срок
+	case reVinFail.MatchString(t):
+		return "Failed"
+	case reVinOK.MatchString(t):
+		return "Success"
+	}
+	return "Failed"
+}
+
+func vinchinTime(v any) time.Time {
+	zero := time.Time{}
+	switch x := v.(type) {
+	case float64:
+		if x <= 0 {
+			return zero
+		}
+		if x > 1e12 { // миллисекунды
+			x /= 1000
+		}
+		return time.Unix(int64(x), 0)
+	case string:
+		s := strings.TrimSpace(x)
+		if s == "" {
+			return zero
+		}
+		for _, lay := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04:05.999999",
+			"2006/01/02 15:04:05", "2006-01-02T15:04:05Z07:00", "2006-01-02"} {
+			if t, err := time.ParseInLocation(lay, s, time.Local); err == nil {
+				return t
+			}
+		}
+	}
+	return zero
+}
+
+// vinchinParseRun: строка /jobs/history → запуск (не restore/verify/…).
+func vinchinParseRun(row map[string]any) (vinchinRun, bool) {
+	typ := vinchinStr(row, "job_type")
+	job := strings.TrimSpace(vinchinStr(row, "job_name"))
+	if job == "" || reVinSkip.MatchString(typ) {
+		return vinchinRun{}, false
+	}
+	status := vinchinStr(row, "job_status")
+	r := vinchinRun{
+		Job:    job,
+		Start:  vinchinTime(row["start_time"]),
+		Finish: vinchinTime(row["finish_time"]),
+		Result: vinchinStatus(status),
+		Status: trimStr(reVinSpaces.ReplaceAllString(strings.TrimSpace(status), " "), 200),
+	}
+	if r.Finish.IsZero() {
+		r.Finish = r.Start
+	}
+	if r.Finish.IsZero() {
+		return vinchinRun{}, false
+	}
+	return r, true
+}
+
+// vinchinJobRows: история → по одному источнику на задание: LastRun/Result —
+// последний запуск (любой), Last — последняя успешная копия (её и проверяет
+// срок), Message — текст статуса последнего запуска.
+func vinchinJobRows(rows []map[string]any, prefix, addr string, maxAgeH int) []report.Backup {
+	type acc struct {
+		lastRun, last time.Time
+		result, msg   string
+	}
+	byJob := map[string]*acc{}
+	var order []string
+	for _, row := range rows {
+		r, ok := vinchinParseRun(row)
+		if !ok {
+			continue
+		}
+		a := byJob[r.Job]
+		if a == nil {
+			a = &acc{}
+			byJob[r.Job] = a
+			order = append(order, r.Job)
+		}
+		if r.Finish.After(a.lastRun) {
+			a.lastRun, a.result, a.msg = r.Finish, r.Result, r.Status
+		}
+		if r.Result == "Success" && r.Finish.After(a.last) {
+			a.last = r.Finish
+		}
+	}
+	sort.Strings(order)
+	if len(order) > 30 {
+		order = order[:30]
+	}
+	host := addr
+	parseAddr := addr
+	if !strings.Contains(addr, "://") {
+		parseAddr = "https://" + addr
+	}
+	if u, err := url.Parse(parseAddr); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	out := make([]report.Backup, 0, len(order))
+	for _, job := range order {
+		a := byJob[job]
+		b := report.Backup{Name: prefix + ": " + job, Kind: "vinchin", Path: host,
+			Last: a.last, LastRun: a.lastRun, Result: a.result, Message: a.msg, MaxAgeH: maxAgeH}
+		out = append(out, b)
+	}
+	return out
+}
+
+// ---- клиент консоли ----
+
+const (
+	vinKey = "7ebec7acd38b0643c34b09c84ea54393" // статические константы консоли
+	vinIV  = "sNONwyJtvi2ch2in"                 // Vinchin (не секреты клиента)
+	vinPub = "MIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQCq/O2gNw8H3RNTCfJlXYWTPX3JmTeKoPr6lCaHpEBgBg9FTt7Ftu+zYVaPtBLt" +
+		"PVYpxXzHdnjrkFThCuI30TZnh23RbU92Ap67IV6V0DqL3gQRPVsEgRCeH7Uwsvt5/YFZTgUT/V+hW5+Hq6fjMf8ghaAFDro/vHElH2FA" +
+		"evLy0wIDAQAB"
+)
+
+type vinchinClient struct {
+	base  string
+	user  string
+	pass  string
+	hc    *http.Client
+	token string
+	csrf  string
+}
+
+func newVinchinClient(addr, user, pass string) *vinchinClient {
+	if !strings.Contains(addr, "://") {
+		addr = "https://" + addr
+	}
+	return &vinchinClient{
+		base: strings.TrimRight(addr, "/") + "/api/v1",
+		user: user, pass: pass,
+		hc: &http.Client{
+			Timeout: 20 * time.Second,
+			Transport: &http.Transport{TLSClientConfig: &tls.Config{
+				// консоль Vinchin почти всегда с самоподписанным сертификатом
+				InsecureSkipVerify: true}},
+		},
+	}
+}
+
+// vinchinSign: params + timestamp → сортировка ключей → JSON → AES-256-CBC →
+// hex; подпись добавляется в params (сами params не сортируются).
+func vinchinSign(params map[string]any) map[string]any {
+	keys := make([]string, 0, len(params))
+	for k := range params {
+		if k != "sign" {
+			keys = append(keys, k)
+		}
+	}
+	sort.Strings(keys)
+	var b bytes.Buffer
+	b.WriteByte('{')
+	for i, k := range keys {
+		if i > 0 {
+			b.WriteByte(',')
+		}
+		kj, _ := json.Marshal(k)
+		b.Write(kj)
+		b.WriteByte(':')
+		vj, _ := vinchinJSON(params[k])
+		b.Write(vj)
+	}
+	b.WriteByte('}')
+	sum, err := vinchinAES(b.Bytes())
+	if err != nil {
+		return params
+	}
+	params["sign"] = hex.EncodeToString(sum)
+	return params
+}
+
+// vinchinJSON — компактный JSON как у консоли: без экранирования HTML и
+// юникода (иначе подпись не совпадёт).
+func vinchinJSON(v any) ([]byte, error) {
+	var b bytes.Buffer
+	enc := json.NewEncoder(&b)
+	enc.SetEscapeHTML(false)
+	if err := enc.Encode(v); err != nil {
+		return nil, err
+	}
+	return bytes.TrimRight(b.Bytes(), "\n"), nil
+}
+
+func vinchinAES(plain []byte) ([]byte, error) {
+	block, err := aes.NewCipher([]byte(vinKey))
+	if err != nil {
+		return nil, err
+	}
+	pad := block.BlockSize() - len(plain)%block.BlockSize()
+	p := make([]byte, len(plain)+pad)
+	copy(p, plain)
+	for i := len(plain); i < len(p); i++ {
+		p[i] = byte(pad)
+	}
+	out := make([]byte, len(p))
+	cipher.NewCBCEncrypter(block, []byte(vinIV)).CryptBlocks(out, p)
+	return out, nil
+}
+
+// vinchinAESOpen — расшифровка для тестов (проверка подписи).
+func vinchinAESOpen(enc []byte) ([]byte, error) {
+	block, err := aes.NewCipher([]byte(vinKey))
+	if err != nil {
+		return nil, err
+	}
+	if len(enc) == 0 || len(enc)%block.BlockSize() != 0 {
+		return nil, errors.New("длина не кратна блоку")
+	}
+	out := make([]byte, len(enc))
+	cipher.NewCBCDecrypter(block, []byte(vinIV)).CryptBlocks(out, enc)
+	if n := int(out[len(out)-1]); n > 0 && n <= block.BlockSize() {
+		out = out[:len(out)-n]
+	}
+	return out, nil
+}
+
+func vinchinRSAEncrypt(plain string) string {
+	der, err := base64.StdEncoding.DecodeString(vinPub)
+	if err != nil {
+		return ""
+	}
+	pub, err := x509.ParsePKIXPublicKey(der)
+	if err != nil {
+		return ""
+	}
+	rsaPub, ok := pub.(*rsa.PublicKey)
+	if !ok {
+		return ""
+	}
+	enc, err := rsa.EncryptPKCS1v15(rand.Reader, rsaPub, []byte(plain))
+	if err != nil {
+		return ""
+	}
+	return base64.StdEncoding.EncodeToString(enc)
+}
+
+func vinchinStr(row map[string]any, key string) string {
+	if v, ok := row[key].(string); ok {
+		return v
+	}
+	return ""
+}
+
+// call: один запрос (с повторами при 910087); возвращает data успешного ответа.
+func (c *vinchinClient) call(method, path string, params map[string]any) (any, error) {
+	var lastErr error
+	for attempt := 0; attempt < 4; attempt++ {
+		if attempt > 0 { // повтор: 910087 — CSRF-токен ещё не готов
+			time.Sleep(300 * time.Millisecond)
+		}
+		body, ct, err := c.request(method, path, params)
+		if err != nil {
+			return nil, err
+		}
+		target := c.base + path
+		if method == http.MethodGet { // подписанные параметры — в query
+			target += string(body)
+			body = nil
+		}
+		req, err := http.NewRequest(method, target, bytes.NewReader(body))
+		if err != nil {
+			return nil, err
+		}
+		req.Header.Set("x-api-version", "1.0-rev0")
+		req.Header.Set("X-Requested-With", "XMLHttpRequest")
+		req.Header.Set("Accept", "application/json")
+		if ct != "" {
+			req.Header.Set("Content-Type", ct)
+		}
+		if c.csrf != "" {
+			req.Header.Set("X-Csrf-Token", c.csrf)
+		}
+		if c.token != "" {
+			req.Header.Set("Authorization", c.token)
+		}
+		resp, err := c.hc.Do(req)
+		if err != nil {
+			return nil, fmt.Errorf("консоль Vinchin %s: %v", hostOf(c.base), err)
+		}
+		if t := resp.Header.Get("__token__"); t != "" {
+			c.csrf = t
+		}
+		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<22))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			return nil, fmt.Errorf("консоль Vinchin: HTTP %d (%s)", resp.StatusCode, hostOf(c.base))
+		}
+		var env struct {
+			Success bool            `json:"success"`
+			Code    json.RawMessage `json:"code"`
+			Message string          `json:"message"`
+			Msg     string          `json:"msg"`
+			Data    json.RawMessage `json:"data"`
+		}
+		if err := json.Unmarshal(raw, &env); err != nil {
+			return nil, fmt.Errorf("консоль Vinchin: ответ не JSON (%s)", hostOf(c.base))
+		}
+		if env.Success {
+			var data any
+			if len(env.Data) > 0 && string(env.Data) != "null" {
+				if err := json.Unmarshal(env.Data, &data); err != nil {
+					return nil, fmt.Errorf("консоль Vinchin: data не JSON: %v", err)
+				}
+			}
+			return data, nil
+		}
+		code := strings.Trim(string(env.Code), `"`)
+		if code == "910087" {
+			lastErr = fmt.Errorf("CSRF-токен не принят (910087)")
+			continue
+		}
+		msg := env.Message
+		if msg == "" {
+			msg = env.Msg
+		}
+		return nil, fmt.Errorf("консоль Vinchin: код %s %s", code, trimStr(msg, 160))
+	}
+	return nil, lastErr
+}
+
+// request: подписанные параметры — GET в query, POST в JSON-теле
+// (Content-Type у консоли — form-urlencoded, как требует её протокол).
+// Возвращает тело (для GET — строку query) и Content-Type.
+func (c *vinchinClient) request(method, path string, params map[string]any) ([]byte, string, error) {
+	p := map[string]any{}
+	for k, v := range params {
+		p[k] = v
+	}
+	p["timestamp"] = time.Now().UnixMilli()
+	p = vinchinSign(p)
+	if method == http.MethodGet {
+		q := url.Values{}
+		for k, v := range p {
+			switch x := v.(type) {
+			case string:
+				q.Set(k, x)
+			case bool:
+				if x {
+					q.Set(k, "true")
+				} else {
+					q.Set(k, "false")
+				}
+			default:
+				j, _ := vinchinJSON(v)
+				q.Set(k, string(j))
+			}
+		}
+		return []byte(q.Encode()), "", nil
+	}
+	j, err := vinchinJSON(p)
+	if err != nil {
+		return nil, "", err
+	}
+	return j, "application/x-www-form-urlencoded; charset=UTF-8", nil
+}
+
+func hostOf(addr string) string {
+	if u, err := url.Parse(addr); err == nil && u.Host != "" {
+		return u.Host
+	}
+	return addr
+}
+
+// login: вход с RSA-шифрованием пароля, при неудаче — открытым текстом.
+func (c *vinchinClient) login() error {
+	for _, pw := range []string{vinchinRSAEncrypt(c.pass), c.pass} {
+		if pw == "" {
+			continue
+		}
+		data, err := c.call(http.MethodPost, "/login", map[string]any{"username": c.user, "password": pw})
+		if err != nil {
+			return err
+		}
+		if m, ok := data.(map[string]any); ok {
+			if tok, ok := m["access_token"].(string); ok && tok != "" {
+				c.token = tok
+				return nil
+			}
+		}
+	}
+	return errors.New("консоль Vinchin: вход не выполнен — проверьте логин и пароль")
+}
+
+// history: последние запуски заданий (несколько страниц, до limit строк).
+func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
+	if err := c.login(); err != nil {
+		return nil, err
+	}
+	var rows []map[string]any
+	off := 0
+	for page := 0; page < 5 && len(rows) < limit; page++ {
+		data, err := c.call(http.MethodPost, "/jobs/history", map[string]any{"offset": off, "limit": 100})
+		if err != nil {
+			return nil, err
+		}
+		m, _ := data.(map[string]any)
+		if m == nil {
+			break
+		}
+		var batch []any
+		if r, ok := m["rows"].([]any); ok {
+			batch = r
+		} else if l, ok := m["list"].([]any); ok {
+			batch = l
+		}
+		total := 0
+		if t, ok := m["total"].(float64); ok {
+			total = int(t)
+		}
+		for _, r := range batch {
+			if rm, ok := r.(map[string]any); ok {
+				rows = append(rows, rm)
+			}
+		}
+		if len(batch) == 0 || (total > 0 && off+len(batch) >= total) {
+			break
+		}
+		off += len(batch)
+	}
+	return rows, nil
+}
+
+// vinchinSelfTest — встроенная проверка протокола (для тестов и отладки):
+// подпись расшифровывается обратно в отсортированный JSON.
+func vinchinSelfTest() error {
+	p := vinchinSign(map[string]any{"b": 2, "a": "тест", "timestamp": 1700000000000})
+	sig, _ := p["sign"].(string)
+	if sig == "" {
+		return errors.New("подпись не построена")
+	}
+	enc, err := hex.DecodeString(sig)
+	if err != nil {
+		return err
+	}
+	open, err := vinchinAESOpen(enc)
+	if err != nil {
+		return err
+	}
+	want := `{"a":"тест","b":2,"timestamp":1700000000000}`
+	if string(open) != want {
+		return errors.New("подпись: " + string(open) + " вместо " + want)
+	}
+	return nil
+}

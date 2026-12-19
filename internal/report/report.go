@@ -879,7 +879,7 @@ type Watch struct {
 // Backup is the state of one backup source.
 type Backup struct {
 	Name    string    `json:"name"`
-	Kind    string    `json:"kind"` // folder, wsb, veeam, task (Task Scheduler job)
+	Kind    string    `json:"kind"` // folder, wsb, veeam, task, vinchin (1.0.192)
 	Path    string    `json:"path,omitempty"`
 	Last    time.Time `json:"last"`              // newest file / last successful backup
 	LastRun time.Time `json:"lastRun,omitempty"` // last run with any result
@@ -1019,6 +1019,12 @@ type BackupTask struct {
 	Mask        string `json:"mask,omitempty"` // e.g. *.bak;*.zip
 	MaxAgeHours int    `json:"maxAgeHours"`
 	MinMB       int    `json:"minMB,omitempty"` // the newest file must be at least this big
+	// Kind: пусто/«folder» — проверка папки с копиями; «vinchin» — статус
+	// заданий Vinchin Backup & Recovery через API консоли (1.0.192): Path —
+	// адрес консоли (по умолчанию https://localhost), User/Pass — вход.
+	Kind string `json:"kind,omitempty"`
+	User string `json:"user,omitempty"`
+	Pass string `json:"pass,omitempty"`
 }
 
 // Command is a remote action requested by the administrator.

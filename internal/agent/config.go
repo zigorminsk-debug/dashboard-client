@@ -9,6 +9,7 @@ import (
 	"os"
 	"path/filepath"
 	"runtime"
+	"sync"
 
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
@@ -59,7 +60,31 @@ func Dir() string {
 		}
 		return filepath.Join(pd, "NetMonitorAgent")
 	}
-	return filepath.Join(os.TempDir(), "NetMonitorAgent")
+	// Linux-служба (1.0.192): /var/lib/netmonitor-agent; без root — в домашней
+	// папке (для отладки `run` под обычным пользователем)
+	return linuxDir()
+}
+
+var (
+	linuxDirOnce sync.Once
+	linuxDirVal  string
+)
+
+func linuxDir() string {
+	linuxDirOnce.Do(func() {
+		for _, d := range []string{"/var/lib/netmonitor-agent",
+			filepath.Join(os.Getenv("HOME"), ".local", "share", "netmonitor-agent")} {
+			if d == filepath.Join(os.Getenv("HOME"), ".local", "share", "netmonitor-agent") && os.Getenv("HOME") == "" {
+				continue
+			}
+			if err := os.MkdirAll(d, 0o700); err == nil {
+				linuxDirVal = d
+				return
+			}
+		}
+		linuxDirVal = filepath.Join(os.TempDir(), "NetMonitorAgent")
+	})
+	return linuxDirVal
 }
 
 func configPath() string { return filepath.Join(Dir(), "config.json") }

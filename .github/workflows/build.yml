@@ -132,6 +132,26 @@ jobs:
           LD="-s -w -X $PKG.Version=$VERSION -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuildDate=$(date -u +%Y-%m-%dT%H:%MZ) -X $PKG.Variant=legacy"
           go build -trimpath -ldflags "$LD" -o dist/NetMonitorAgent-legacy.exe ./cmd/netmonitor-agent
 
+      # Агент для Linux-серверов (1.0.192): Rocky Linux 9.2 и другие
+      # x86_64/aarch64 — метрики ОС + мониторинг заданий Vinchin Backup
+      # (API консоли). Внутри архива: бинарник, install.sh (systemd), README.
+      - name: Сборка агента для Linux
+        shell: bash
+        env:
+          GOOS: linux
+          CGO_ENABLED: '0'
+        run: |
+          go version
+          LD="-s -w -X $PKG.Version=$VERSION -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuildDate=$(date -u +%Y-%m-%dT%H:%MZ)"
+          # staging вне dist/: в релиз gh идёт только сам архив (gh release create dist/*)
+          for A in amd64 arm64; do
+            mkdir -p pkg/linux-$A
+            GOARCH=$A go build -trimpath -ldflags "$LD" -o pkg/linux-$A/NetMonitorAgent ./cmd/netmonitor-agent
+            cp installer/linux/install.sh installer/linux/README.md pkg/linux-$A/
+            tar czf dist/NetMonitorAgent-linux-$A-$VERSION.tar.gz -C pkg/linux-$A NetMonitorAgent install.sh README.md
+          done
+          ls -la dist/*.tar.gz
+
       - name: Установка Inno Setup
         shell: pwsh
         run: |
@@ -210,7 +230,7 @@ jobs:
         shell: bash
         run: |
           cd dist
-          sha256sum *.exe | sed 's/ \*/  /' > SHA256SUMS.txt
+          sha256sum *.exe *.tar.gz | sed 's/ \*/  /' > SHA256SUMS.txt
           cat SHA256SUMS.txt
           ls -la
 
@@ -307,6 +327,7 @@ jobs:
             echo "- **NetMonitor-Setup-$VERSION.exe** — установщик программы администратора (Windows 10/11)"
             echo "- **NetMonitorAgent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
             echo "- **NetMonitor-$VERSION.exe**, **NetMonitorAgent-$VERSION.exe**, **NetMonitorAgent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
+            echo "- **NetMonitorAgent-linux-amd64-$VERSION.tar.gz**, **NetMonitorAgent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
             echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
           echo "- **NetMonitorExtension-$VERSION.zip** — расширение для Chrome (режим ИИ) + инструкция: распакуйте, chrome://extensions → «Режим разработчика» → «Загрузить распакованное» (README.md внутри)"
             if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
