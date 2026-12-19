@@ -9,7 +9,7 @@ import (
 )
 
 // WTSSendMessage: a message box in the session of a logged-on user — the
-// classic «msg.exe» mechanism. The NetMonitor Agent service (session 0) shows
+// classic «msg.exe» mechanism. The Zentrix CSL Agent service (session 0) shows
 // the text in every interactive session; nothing is executed, only displayed.
 var procWTSSendMessageW = wtsapi32.NewProc("WTSSendMessageW")
 

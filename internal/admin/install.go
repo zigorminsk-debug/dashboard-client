@@ -14,7 +14,7 @@ import (
 
 // Remote installation of the agent (1.0.31, agent/install.go). On the
 // «Устройства» tab of a client the administrator picks a found computer
-// and types an administrator login of it once. NetMonitor queues one
+// and types an administrator login of it once. Zentrix CSL queues one
 // «install-agent» command for the main agent of the client network with the
 // login attached (report.Command.Cred) and forgets it:
 //
@@ -38,7 +38,7 @@ import (
 // minInstallAgent: the first agent version that installs other agents.
 const minInstallAgent = "1.0.31"
 
-// installJob: an installation started from this NetMonitor (in memory).
+// installJob: an installation started from this Zentrix CSL (in memory).
 type installJob struct {
 	ID       string
 	ClientID string
@@ -335,7 +335,7 @@ func (a *App) installViewLocked(c *Client, id string) *installView {
 }
 
 // installViewsLocked: the installations of a client network — started here
-// and the ones the main agents report (also after a restart of NetMonitor).
+// and the ones the main agents report (also after a restart of Zentrix CSL).
 func (a *App) installViewsLocked(c *Client) []*installView {
 	byID := map[string]*installView{}
 	since := map[string]time.Time{}

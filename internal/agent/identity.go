@@ -12,7 +12,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
-// Agent identity (1.0.18). Before, NetMonitor told agents apart only by
+// Agent identity (1.0.18). Before, Zentrix CSL told agents apart only by
 // «key + computer name»: two servers with the same name (SRV-DC01 at two
 // clients, a VM cloned from a template) merged into one row whose data and
 // address jumped between them. Now every report carries MachineID:
@@ -42,7 +42,7 @@ var (
 	idCached *Identity
 )
 
-// Identity of this computer for NetMonitor.
+// Identity of this computer for Zentrix CSL.
 type Identity struct {
 	MachineID    string // what the server keys the agent by
 	HardwareUUID string // SMBIOS system UUID ("" when unavailable / a placeholder)

@@ -13,7 +13,7 @@ import (
 )
 
 // Package snmp is a minimal SNMP v2c client (GET / GETNEXT), standard library
-// only. NetMonitor polls routers (uptime, interfaces, traffic), UPSes and
+// only. Zentrix CSL polls routers (uptime, interfaces, traffic), UPSes and
 // printers with it; the agent does the same in the client's network.
 
 const (

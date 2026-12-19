@@ -9,7 +9,7 @@ const SEC_MAIN = [ // [key, title, text, type]; boolinv — the setting is «…
   ['secProcAudit', 'Аудит создания процессов с командной строкой', 'Агенты сами включают на серверах аудит создания процессов (журнал Security, событие 4688) с командной строкой и увеличивают журнал Security до 256 МБ. Без него короткие команды шифровальщиков — удаление теневых копий и бэкапов (vssadmin, wbadmin, bcdedit) — выполняются за секунды и могут остаться незамеченными.', 'bool'],
   ['secOff', 'Проверки безопасности серверов', 'Подбор паролей, новые администраторы, признаки шифровальщика, очистка журналов, состояние RDP и теневых копий.', 'boolinv'],
   ['secThreatOff', 'Поиск вредоносных программ по поведению', 'Агенты 1.0.33+: майнеры, подготовка шифровальщика, массовое шифрование документов, кража паролей, отключение защиты, сканирование сети, DDoS- и спам-боты.', 'boolinv'],
-  ['secCanaryOff', 'Контрольные файлы-приманки', 'Скрытый файл «!NetMonitor-canary-ИМЯ.docx» в общих папках серверов. Его изменение — первый признак шифровальщика.', 'boolinv'],
+  ['secCanaryOff', 'Контрольные файлы-приманки', 'Скрытый файл «!Zentrix CSL-canary-ИМЯ.docx» в общих папках серверов. Его изменение — первый признак шифровальщика.', 'boolinv'],
   ['anomalyOff', 'Аномалии', 'Сравнение загрузки ЦП, трафика, соединений и изменений файлов серверов, трафика роутеров (SNMP) и MikroTik с обычным уровнем для этого времени суток (изучение — около 3 суток).', 'boolinv'],
   ['secLanAll', 'Новые устройства в сети — у всех клиентов', 'Тревога о новом устройстве в локальной сети любого клиента (кроме устройств со случайным MAC — телефоны в Wi-Fi). Иначе — по галочке в карточке клиента.', 'bool'],
 ];
@@ -21,7 +21,7 @@ const SEC_MORE = [
   ['secLogDays', 'Журнал безопасности на самих серверах (агенты 1.0.33+): хранить N дней (0 — 90). Свой срок сервера — кнопкой «🗓» в таблице серверов', 'number'],
   ['secWatchPaths', 'Пути контроля — файл, задание планировщика или запись реестра, чьё появление на сервере означает заражение (по одному на строку; tsched:\\ — задание, reg:\\ — реестр; proc:\\ и pmem:\\ не проверяются — системные процессы есть всегда)', 'ta'],
 ];
-const SECLOG_CMD = '& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" seclog --days 7';
+const SECLOG_CMD = '& "C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe" seclog --days 7';
 const SEC_KEYS = SEC_MAIN.map(f => f[0]).concat(SEC_MORE.map(f => f[0]));
 // manual commands for a server where the agent cannot turn the audit on (or without an agent)
 const SEC_AUDIT_CMDS = [
@@ -70,7 +70,7 @@ function uaDeniesTable(dn) {
     `</table>${dn.length > 30 ? `<div class="muted small">… и ещё ${dn.length - 30}</div>` : ''}`;
 }
 function uaSharesTable(sh) {
-  if (!sh.length) return '<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент NetMonitor на Windows-сервере.</div>';
+  if (!sh.length) return '<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент Zentrix CSL на Windows-сервере.</div>';
   return `<h3>Сетевые диски (общие папки) — пользователи с доступом (${sh.length})</h3><table class="small"><tr><th>Сервер</th><th>Шара</th><th>Папка</th><th>Пользователи с доступом</th></tr>` +
     sh.slice(0, 30).map(x => `<tr><td><a href="#/agent/${esc(x.agent)}"><b>${esc(x.host)}</b></a><div class="muted">${esc(x.client)}</div></td><td><b>${esc(x.name)}</b></td><td class="mono" style="word-break:break-all">${esc(x.path)}</td><td>${(x.users || []).length ? x.users.map(u => `<span class="badge ${u.deny ? 'err' : 'info'}" title="${esc(u.right || '')}">${esc(u.user)}${u.deny ? ' ✗' : ''}</span>`).join(' ') : '<span class="muted">нет пользователей</span>'}</td></tr>`).join('') +
     `</table>${sh.length > 30 ? `<div class="muted small">… и ещё ${sh.length - 30}</div>` : ''}`;
@@ -143,7 +143,7 @@ views.security = {
     if (Date.now() - (this.uaAt || 0) > 15000) this.ua();
   },
   // logins of the local console of the main agents (1.0.45, consoleusers.go): created, deleted
-  // and given new passwords only here; NetMonitor keeps only the hashes and sends them to the agents
+  // and given new passwords only here; Zentrix CSL keeps only the hashes and sends them to the agents
   async cu() {
     this.cuAt = Date.now();
     let d;
@@ -157,7 +157,7 @@ views.security = {
     const AGS = { ok: ['ok', 'получены'], wait: ['warn', 'ждём отчёт'], old: ['err', 'старая версия агента'], notls: ['err', 'нет TLS'], none: ['', 'без входа'] };
     $('#cu-add-wrap').innerHTML = ro ? '' : '<button class="btn primary sm" id="cu-add">＋ Учётная запись</button>';
     el.classList.remove('muted', 'small');
-    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Локальная консоль главного агента («NetMonitor Agent — локальная консоль» на сервере) открывается только у администратора Windows. Когда здесь есть хотя бы одна учётная запись, консоль дополнительно спрашивает логин и пароль. Создать, удалить учётную запись и сменить пароль можно <b>только здесь</b>: на агенте этого сделать нельзя. NetMonitor хранит только хеш пароля и передаёт его главным агентам со следующим отчётом (только по TLS), поэтому вход работает и без связи с NetMonitor. Сеанс завершается через 30 минут без действий; после 5 неверных паролей — пауза.</div>
+    el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Локальная консоль главного агента («Zentrix CSL Agent — локальная консоль» на сервере) открывается только у администратора Windows. Когда здесь есть хотя бы одна учётная запись, консоль дополнительно спрашивает логин и пароль. Создать, удалить учётную запись и сменить пароль можно <b>только здесь</b>: на агенте этого сделать нельзя. Zentrix CSL хранит только хеш пароля и передаёт его главным агентам со следующим отчётом (только по TLS), поэтому вход работает и без связи с Zentrix CSL. Сеанс завершается через 30 минут без действий; после 5 неверных паролей — пауза.</div>
       ${!d.tls && users.length ? '<div class="small warnc" style="margin-bottom:8px;padding:8px 10px;border:1px solid var(--warn);border-radius:8px">⚠ Шифрование TLS для агентов выключено («Настройки» → «Подключение агентов»): учётные записи не передаются агентам и не удаляются с них. Агент, который их ещё не получал, открывает консоль без входа.</div>' : ''}
       ${users.length ? `<table class="small"><tr><th>Логин</th><th>Действует у клиентов</th><th>Примечание</th><th>Пароль задан</th><th>Кем</th><th></th></tr>
         ${users.map(u => `<tr><td class="mono"><b>${esc(u.login)}</b></td><td>${scope(u)}</td><td>${esc(u.note || '')}</td><td>${fmtTime(u.changed)}</td><td>${esc(u.by || '')}</td>
@@ -224,7 +224,7 @@ views.security = {
     // ключ одним касанием; без генератора остаётся ручной ввод.
     try {
       const qr = qrcode(0, 'L');
-      qr.addData(d.otpauth || ('otpauth://totp/NetMonitor?secret=' + d.secret + '&issuer=NetMonitor'));
+      qr.addData(d.otpauth || ('otpauth://totp/Zentrix CSL?secret=' + d.secret + '&issuer=Zentrix CSL'));
       qr.make();
       const z = $('#totp-qr');
       if (z) z.innerHTML = qr.createSvgTag(4, 2, 'QR-код ключа Google Authenticator');
@@ -289,7 +289,7 @@ views.security = {
     const noAudit = all.filter(x => secProcState(x) === 'off').length;
     const list = S.secBad === true ? probs : all;
     const lanN = (d.lan || []).reduce((t, x) => t + x.devices.length, 0);
-    if (!all.length) { el.innerHTML = 'Агентов пока нет — данные безопасности собирает агент NetMonitor 1.0.10+ на серверах Windows.'; return; }
+    if (!all.length) { el.innerHTML = 'Агентов пока нет — данные безопасности собирает агент Zentrix CSL 1.0.10+ на серверах Windows.'; return; }
     const ok = v => v ? '<span class="okc">✓</span>' : '<span class="warnc">✗</span>';
     const audit = x => { const p = secProcState(x); return `<div>процессы ${p ? ok(p === 'ok') : '<span class="muted">?</span>'}</div><div>входы ${x.audit == null ? '<span class="muted">?</span>' : ok(x.audit)}</div>`; };
     el.classList.remove('muted', 'small');
@@ -304,7 +304,7 @@ views.security = {
         <td class="small">${x.status === 'none' ? '—' : audit(x)}</td>
         <td>${x.off ? '<span class="badge">выключено</span>' : x.status === 'none' ? '<span class="muted small">нет данных</span>' : `<span class="badge ${{ ok: 'ok', warn: 'warn', bad: 'err' }[x.status]}">${{ ok: 'норма', warn: 'внимание', bad: 'угроза' }[x.status]}</span>${(x.problems || []).length ? `<div class="small muted">${esc(x.problems.join('; '))}</div>` : ''}`}</td>
         <td style="white-space:nowrap">${x.status === 'none' ? '' : `<button class="btn sm" data-sl-open="${esc(x.agentId)}" title="Журнал безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал</button> <button class="btn sm" data-sl-days="${esc(x.agentId)}" title="Срок хранения журнала на сервере: ${x.logDays} дн.${x.logOwn ? ' (свой)' : ''}">🗓 ${x.logDays}</button> <button class="btn sm" data-sl-filters="${esc(x.agentId)}" title="Фильтры шума">🔇${(x.filters || []).length ? ' ' + x.filters.length : ''}</button>`}</td></tr>`).join('')}</table>` : '<div class="muted">Замечаний нет.</div>'}
-      <p class="small muted" style="margin-top:8px">«📜 Журнал» — все уведомления безопасности, которые агент записал на самом сервере, в том числе скрытые фильтрами и пока не было связи. На сервере его можно прочитать и без NetMonitor: <span class="mono copy" data-copy="${esc(SECLOG_CMD)}" title="Скопировать команду для PowerShell">NetMonitorAgent.exe seclog --days 7</span> (PowerShell от имени администратора; <span class="mono">--all</span> — со скрытыми, <span class="mono">--csv файл.csv</span> — в файл).</p>
+      <p class="small muted" style="margin-top:8px">«📜 Журнал» — все уведомления безопасности, которые агент записал на самом сервере, в том числе скрытые фильтрами и пока не было связи. На сервере его можно прочитать и без Zentrix CSL: <span class="mono copy" data-copy="${esc(SECLOG_CMD)}" title="Скопировать команду для PowerShell">NetMonitorAgent.exe seclog --days 7</span> (PowerShell от имени администратора; <span class="mono">--all</span> — со скрытыми, <span class="mono">--csv файл.csv</span> — в файл).</p>
       ${lanN ? `<h3>Новые устройства в сетях клиентов (${lanN})</h3><div class="small muted" style="margin-bottom:6px">Устройства, появившиеся после первого сканирования и ещё не отмеченные как известные. Отметить — на вкладке «Устройства» в карточке клиента.</div>
         <table><tr><th>Клиент</th><th>Устройства</th></tr>${d.lan.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a></td><td class="small">${x.devices.slice(0, 8).map(v => `${esc(v.ip)}${v.name ? ' (' + esc(v.name) + ')' : ''}${v.vendor ? ' · ' + esc(v.vendor) : ''} <span class="muted">с ${fmtTime(v.firstSeen)}</span>`).join('<br>')}${x.devices.length > 8 ? `<br>… и ещё ${x.devices.length - 8}` : ''}</td></tr>`).join('')}</table>` : ''}`;
     const agent = id => (S.st?.agents || []).find(a => a.id === id);
@@ -333,9 +333,9 @@ views.security = {
       <details class="small" style="margin-bottom:8px"><summary><b>Как добавить в MikroTik</b></summary><ol style="margin:6px 0 0 18px;padding:0">
         <li>Скачайте архив и распакуйте. В нём <span class="mono">netmonitor-blacklist.rsc</span>, <span class="mono">blacklist.txt</span> и <span class="mono">ИНСТРУКЦИЯ.txt</span>.</li>
         <li>Winbox → <b>Files</b> → перетащите <span class="mono">netmonitor-blacklist.rsc</span>.</li>
-        <li><b>New Terminal</b>: <span class="mono" data-copy="/import file-name=netmonitor-blacklist.rsc" style="cursor:pointer" title="Скопировать">/import file-name=netmonitor-blacklist.rsc</span>. В конце появится «NetMonitor: addresses in ${esc(d.list)}: N».<br>Без файла: «📋 Скопировать скрипт» и вставьте текст в New Terminal.</li>
-        <li>Скрипт заменяет записи списка <span class="mono">${esc(d.list)}</span>, которые добавил NetMonitor (ваши записи не трогает), и один раз добавляет первым правилом в <b>IP → Firewall → Raw</b> (prerouting) правило drop для этого списка. Так закрыт и роутер, и серверы за ним, в том числе RDP через dst-nat.</li>
-        <li>Обновляйте: скачайте свежий файл и импортируйте снова (например, раз в неделю). Отменить всё: <span class="mono">/ip firewall raw remove [find comment="NetMonitor: drop bruteforce"]</span> и <span class="mono">/ip firewall address-list remove [find list=${esc(d.list)} comment~"^NetMonitor"]</span> (ваши записи списка останутся).</li></ol></details>
+        <li><b>New Terminal</b>: <span class="mono" data-copy="/import file-name=netmonitor-blacklist.rsc" style="cursor:pointer" title="Скопировать">/import file-name=netmonitor-blacklist.rsc</span>. В конце появится «Zentrix CSL: addresses in ${esc(d.list)}: N».<br>Без файла: «📋 Скопировать скрипт» и вставьте текст в New Terminal.</li>
+        <li>Скрипт заменяет записи списка <span class="mono">${esc(d.list)}</span>, которые добавил Zentrix CSL (ваши записи не трогает), и один раз добавляет первым правилом в <b>IP → Firewall → Raw</b> (prerouting) правило drop для этого списка. Так закрыт и роутер, и серверы за ним, в том числе RDP через dst-nat.</li>
+        <li>Обновляйте: скачайте свежий файл и импортируйте снова (например, раз в неделю). Отменить всё: <span class="mono">/ip firewall raw remove [find comment="Zentrix CSL: drop bruteforce"]</span> и <span class="mono">/ip firewall address-list remove [find list=${esc(d.list)} comment~"^Zentrix CSL"]</span> (ваши записи списка останутся).</li></ol></details>
       ${items.length ? `<table class="small"><tr><th>Адрес</th><th>Попыток за час (макс.)</th><th>Серверы</th><th>Учётные записи</th><th>Первая — последняя попытка</th><th></th></tr>
         ${items.map(x => `<tr><td class="mono"><b>${esc(x.ip)}</b></td><td><b class="${x.peak >= 100 ? 'errc' : ''}">${x.peak}</b><div class="muted">${esc(typ(x.types))}</div></td>
           <td>${x.servers.map(esc).join('<br>')}</td><td>${esc(x.users.join(', ')) || '—'}</td><td>${fmtTime(x.first)} — ${fmtTime(x.last)}</td>
@@ -427,7 +427,7 @@ views.uacr = {
       h += `<div class="small" style="background:#fff6e5;border:1px solid #f0d9a8;border-radius:8px;padding:8px 10px;margin:6px 0">⚠ Аудит доступа к файлам, похоже, выключен: <b>${esc(off.join(', '))}</b> — отказы в доступе не записываются. Включите «Аудит доступа к файлам» (успех и отказ): редактирование групповой политики → Конфигурация компьютера → Конфигурация Windows → Безопасность Windows → Локальные политики → Параметры аудита.</div>`;
     }
     h += `<h3 style="margin-top:0">Все сетевые диски клиента (${sh.length})</h3>`;
-    h += sh.length ? uaSharesTable(sh).replace(/^<h3>[^<]*<\/h3>/, '') : '<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент NetMonitor на Windows-сервере.</div>';
+    h += sh.length ? uaSharesTable(sh).replace(/^<h3>[^<]*<\/h3>/, '') : '<div class="small muted">Общие папки ещё не инвентаризированы — нужен агент Zentrix CSL на Windows-сервере.</div>';
     h += uaTasksTable(tk);
     h += uaDeniesTable(dn);
     setHTML(el2, h);

@@ -439,7 +439,7 @@ func (a *App) apiFailover(w http.ResponseWriter, r *http.Request, sub string) {
 		return
 	}
 	if uid == "" {
-		writeErr(w, 400, "запрос доступен только рабочим местам NetMonitor")
+		writeErr(w, 400, "запрос доступен только рабочим местам Zentrix CSL")
 		return
 	}
 	switch {
@@ -567,7 +567,7 @@ func (a *App) buildReplica() ([]byte, error) {
 	certPEM, _ := os.ReadFile(filepath.Join(a.dir, "agent-cert.pem"))
 	keyPEM, _ := os.ReadFile(filepath.Join(a.dir, "agent-key.pem"))
 	host, _ := os.Hostname()
-	p := replicaPayload{Version: 1, App: "NetMonitor " + version.Version, Server: host, Created: time.Now().UTC(), CertPEM: certPEM, KeyPEM: keyPEM}
+	p := replicaPayload{Version: 1, App: "Zentrix CSL " + version.Version, Server: host, Created: time.Now().UTC(), CertPEM: certPEM, KeyPEM: keyPEM}
 	a.mu.RLock()
 	s := a.data.Settings
 	if s.FailoverOff {
@@ -722,7 +722,7 @@ func (a *App) mergeHandback(hb *handback) *foReturnInfo {
 	}
 	a.requestAgentSave()
 	if tg {
-		go a.sendTelegram(fmt.Sprintf("✅ <b>Основной сервер NetMonitor снова работает</b>\nРезервный сервер «%s» работал с %s по %s (%s) и передал данные: инцидентов %d.",
+		go a.sendTelegram(fmt.Sprintf("✅ <b>Основной сервер Zentrix CSL снова работает</b>\nРезервный сервер «%s» работал с %s по %s (%s) и передал данные: инцидентов %d.",
 			html.EscapeString(hb.Standby), hb.From.Local().Format("02.01 15:04"), hb.To.Local().Format("15:04"),
 			humanDuration(hb.To.Sub(hb.From)), info.Incidents), nil, false)
 	}

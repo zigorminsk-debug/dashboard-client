@@ -119,7 +119,7 @@ func (a *App) guiHandler() http.Handler {
 			tok := a.Settings().GUIToken
 			// Токен в query авторизует запрос с любого Host — это доступ к
 			// панели с других машин (LAN/VPN, 1.0.187): ссылка из трея и
-			// расширение NetMonitor ИИ. Без токена работает только
+			// расширение Zentrix CSL ИИ. Без токена работает только
 			// 127.0.0.1/localhost — защита от DNS-rebinding остаётся:
 			// чужая страница не знает токен, её запросы проходят проверку Host.
 			tokOK := r.URL.Query().Get("t") != "" && keyEq(r.URL.Query().Get("t"), tok)
@@ -142,7 +142,7 @@ func (a *App) guiHandler() http.Handler {
 			case aiExt && r.Method == http.MethodOptions:
 				// без авторизации
 			case aiExt && tokOK:
-				if r.Method != "GET" && r.Header.Get("X-NetMonitor") != "1" {
+				if r.Method != "GET" && r.Header.Get("X-ZentrixCSL") != "1" {
 					http.Error(w, "csrf", http.StatusForbidden)
 					return
 				}
@@ -156,10 +156,10 @@ func (a *App) guiHandler() http.Handler {
 				if err != nil || !keyEq(c.Value, tok) {
 					w.Header().Set("Content-Type", "text/html; charset=utf-8")
 					w.WriteHeader(http.StatusUnauthorized)
-					io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>NetMonitor</title><body style="font-family:Segoe UI,sans-serif;padding:40px;background:#0f1722;color:#e6edf3"><h2>NetMonitor</h2><p>Откройте панель через значок NetMonitor в области уведомлений (возле часов).</p></body>`)
+					io.WriteString(w, `<!doctype html><meta charset="utf-8"><title>Zentrix CSL</title><body style="font-family:Segoe UI,sans-serif;padding:40px;background:#0f1722;color:#e6edf3"><h2>Zentrix CSL</h2><p>Откройте панель через значок Zentrix CSL в области уведомлений (возле часов).</p></body>`)
 					return
 				}
-				if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != "GET" && r.Header.Get("X-NetMonitor") != "1" {
+				if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != "GET" && r.Header.Get("X-ZentrixCSL") != "1" {
 					http.Error(w, "csrf", http.StatusForbidden)
 					return
 				}
@@ -771,7 +771,7 @@ type agentSummary struct {
 	AnyDeskID  string `json:"anydeskId,omitempty"`
 }
 
-// groupAgentsLocked sets Parent of the records that are not NetMonitor Agents
+// groupAgentsLocked sets Parent of the records that are not Zentrix CSL Agents
 // (Zabbix / hardware): the agent that polls them (Via), or else the agent
 // running as a VM on that hardware, or else the main agent of the client —
 // the one with most records polled through it, then online, then by name.
@@ -1236,7 +1236,7 @@ func agentAddresses(public string, ips []string) []agentAddr {
 
 // tlsErrLog receives the error log of the agent port. A Go client that
 // rejects the certificate (an agent or a workstation with the pinned
-// fingerprint of another NetMonitor — reinstalled, moved, the standby)
+// fingerprint of another Zentrix CSL — reinstalled, moved, the standby)
 // closes the handshake with «bad certificate»; before 1.0.17 such an agent
 // was invisible on the server.
 type tlsErrLog struct{ a *App }
@@ -1525,7 +1525,7 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 				return
 			}
 			if devKind(h) == "" {
-				h.SNMP = false // a router: NetMonitor cannot reach it directly; UPSes / printers are polled by the agent
+				h.SNMP = false // a router: Zentrix CSL cannot reach it directly; UPSes / printers are polled by the agent
 			}
 			h.Cfg = false
 		case "vpn", "auto":
@@ -1935,9 +1935,9 @@ func (a *App) apiFirewall(w http.ResponseWriter) {
 // openFirewall adds the inbound rule for the agent port (asks for elevation).
 //
 // 1.0.19: the rule is for the port only, without program= — the rule tied to
-// the exe path stopped working when NetMonitor was started from another file
-// (portable NetMonitor-1.0.N.exe of the releases, a moved folder). Besides,
-// inbound rules of this exe are deleted first: when NetMonitor starts for the
+// the exe path stopped working when Zentrix CSL was started from another file
+// (portable ZentrixCSL-1.0.N.exe of the releases, a moved folder). Besides,
+// inbound rules of this exe are deleted first: when Zentrix CSL starts for the
 // first time Windows asks about network access, and a VPN adapter (Radmin
 // 26.x.x.x is an «unidentified», i.e. public network) left unticked gets a
 // BLOCK rule for the program, which beats any allow rule — ping works, but
@@ -1953,14 +1953,14 @@ func firewallArgs(agentPort int, guiNet bool, guiPort int, exe string) string {
 		cmds = append(cmds, fmt.Sprintf(`netsh advfirewall firewall delete rule name=all dir=in program="%s"`, exe))
 	}
 	cmds = append(cmds,
-		`netsh advfirewall firewall delete rule name="NetMonitor Agents"`,
-		fmt.Sprintf(`netsh advfirewall firewall add rule name="NetMonitor Agents" dir=in action=allow protocol=TCP localport=%d profile=any`, agentPort))
+		`netsh advfirewall firewall delete rule name="Zentrix CSL Agents"`,
+		fmt.Sprintf(`netsh advfirewall firewall add rule name="Zentrix CSL Agents" dir=in action=allow protocol=TCP localport=%d profile=any`, agentPort))
 	// правило для панели (1.0.187): без него «Панель доступна с других
 	// компьютеров» работает до первого скана портов — GUI-порт закрыт
 	if guiNet && guiPort > 0 && guiPort != agentPort {
 		cmds = append(cmds,
-			`netsh advfirewall firewall delete rule name="NetMonitor GUI"`,
-			fmt.Sprintf(`netsh advfirewall firewall add rule name="NetMonitor GUI" dir=in action=allow protocol=TCP localport=%d profile=any`, guiPort))
+			`netsh advfirewall firewall delete rule name="Zentrix CSL GUI"`,
+			fmt.Sprintf(`netsh advfirewall firewall add rule name="Zentrix CSL GUI" dir=in action=allow protocol=TCP localport=%d profile=any`, guiPort))
 	}
 	return "/c " + strings.Join(cmds, " & ")
 }
@@ -2016,10 +2016,10 @@ func (a *App) restartAgentServer() {
 func (a *App) agentHandler() http.Handler {
 	mux := http.NewServeMux()
 	mux.HandleFunc("/api/v1/ping", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]string{"service": "NetMonitor", "version": version.Version})
+		writeJSON(w, map[string]string{"service": "Zentrix CSL", "version": version.Version})
 	})
 	mux.HandleFunc("/api/failover/ping", func(w http.ResponseWriter, r *http.Request) {
-		writeJSON(w, map[string]interface{}{"service": "NetMonitor", "version": version.Version, "standby": a.standby != nil, "server": true})
+		writeJSON(w, map[string]interface{}{"service": "Zentrix CSL", "version": version.Version, "standby": a.standby != nil, "server": true})
 	})
 	mux.HandleFunc("/api/v1/report", a.handleAgentReport)
 	mux.Handle("/", a.remoteHandler()) // workstations and browsers of other administrators
@@ -2103,7 +2103,7 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	host, _ := os.Hostname()
 	tpl := &x509.Certificate{
 		SerialNumber: serial,
-		Subject:      pkix.Name{CommonName: "NetMonitor " + host, Organization: []string{"NetMonitor"}},
+		Subject:      pkix.Name{CommonName: "Zentrix CSL " + host, Organization: []string{"Zentrix CSL"}},
 		NotBefore:    time.Now().Add(-24 * time.Hour),
 		NotAfter:     time.Now().AddDate(20, 0, 0),
 		KeyUsage:     x509.KeyUsageDigitalSignature,

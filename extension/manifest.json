@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "NetMonitor ИИ",
+  "name": "Zentrix CSL ИИ",
   "version": "1.1.8",
-  "description": "Отправляет текст ошибок NetMonitor в Google (режим ИИ) и VirusTotal, возвращает рекомендации и вердикты прямо в ошибку панели",
+  "description": "Отправляет текст ошибок Zentrix CSL в Google (режим ИИ) и VirusTotal, возвращает рекомендации и вердикты прямо в ошибку панели",
   "permissions": ["alarms", "storage", "tabs"],
   "host_permissions": [
     "http://*/*",

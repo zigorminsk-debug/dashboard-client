@@ -15,15 +15,15 @@ import (
 )
 
 // Servers of clients that already have a configured Zabbix agent are
-// monitored without NetMonitor Agent: the Zabbix agent is polled in passive
+// monitored without Zentrix CSL Agent: the Zabbix agent is polled in passive
 // mode (package zabbix) and its data is turned into an ordinary agent report.
 // Such a "virtual agent" (AgentRec.Source == "zabbix") is shown on the
-// Agents page and goes through the same analysis as NetMonitor Agent: disks,
+// Agents page and goes through the same analysis as Zentrix CSL Agent: disks,
 // CPU, memory, disk forecast, stopped services, 1C / SQL services, rphost
 // memory. What Zabbix can't give in passive mode (event log, S.M.A.R.T.,
-// backups, remote commands) stays a feature of NetMonitor Agent.
+// backups, remote commands) stays a feature of Zentrix CSL Agent.
 //
-// Who polls: this computer for direct / VPN hosts; the client's NetMonitor
+// Who polls: this computer for direct / VPN hosts; the client's Zentrix CSL
 // Agent for hosts of the local network (conn "agent", report.Probe.Zabbix).
 
 // ZabbixInfo is the polling state shown with the host.
@@ -248,7 +248,7 @@ func (a *App) apiZabbixTest(w http.ResponseWriter, r *http.Request) {
 	cleanHost(&h)
 	h.Zabbix = true
 	if h.Conn == "agent" {
-		writeErr(w, 400, "этот узел в локальной сети клиента: Zabbix-агент опрашивает агент NetMonitor клиента (версии 1.0.8 и новее). Сохраните карточку — данные появятся в течение пары минут, ошибки — в описании узла")
+		writeErr(w, 400, "этот узел в локальной сети клиента: Zabbix-агент опрашивает агент Zentrix CSL клиента (версии 1.0.8 и новее). Сохраните карточку — данные появятся в течение пары минут, ошибки — в описании узла")
 		return
 	}
 	addr := zabbixAddr(&h)

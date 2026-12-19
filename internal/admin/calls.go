@@ -203,7 +203,7 @@ func (a *App) CloseCall(id string) bool {
 }
 
 // apiCallShot отдаёт снимок экрана из заявки (карточка тревоги показывает его
-// картинкой). Снимки живут в памяти: после перезапуска NetMonitor снимка
+// картинкой). Снимки живут в памяти: после перезапуска Zentrix CSL снимка
 // больше нет — заявка читаема, а картинка отдаёт 404.
 func (a *App) apiCallShot(w http.ResponseWriter, agentID, nonce string) {
 	if !callNonceOK(nonce) {
@@ -214,7 +214,7 @@ func (a *App) apiCallShot(w http.ResponseWriter, agentID, nonce string) {
 	b := a.callShots[agentID+"/"+nonce]
 	a.mu.RUnlock()
 	if len(b) == 0 {
-		writeErr(w, 404, "снимка нет: он не был приложен, устарел или NetMonitor перезапускался")
+		writeErr(w, 404, "снимка нет: он не был приложен, устарел или Zentrix CSL перезапускался")
 		return
 	}
 	jpg, err := base64.StdEncoding.DecodeString(string(b))

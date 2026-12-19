@@ -74,7 +74,7 @@ func TestSecNotes(t *testing.T) {
 		Events: []report.SecEvent{
 			{Time: now, Kind: "service", Detail: "MpKslDrv: x.sys"},
 			{Time: now, Kind: "group-add", User: "SRV\\hacker", Group: "BUILTIN\\Administrators", SID: "S-1-5-32-544"},
-			{Time: now, Kind: "canary", Detail: `D:\Share\!NetMonitor-canary.docx: файл удалён`},
+			{Time: now, Kind: "canary", Detail: `D:\Share\!Zentrix CSL-canary.docx: файл удалён`},
 		},
 	}
 	got := secNotes(r, o, st, now)
@@ -143,7 +143,7 @@ func TestSecMonitorJournalAndFilter(t *testing.T) {
 	}}
 	m.journal(now)
 	if _, err := os.Stat(filepath.Join(dir, "seclog")); !os.IsNotExist(err) {
-		t.Fatal("nothing is written before the options of NetMonitor arrive")
+		t.Fatal("nothing is written before the options of Zentrix CSL arrive")
 	}
 	m.apply(&report.SecSettings{LogDays: 14, Filters: []report.SecFilter{{Kind: "service", Match: "mpksl"}}})
 	m.journal(now)

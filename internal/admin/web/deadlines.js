@@ -2,7 +2,7 @@
 // ---------------------------------------------------------------- deadlines
 // «Сроки» (#/deadlines, 1.0.20): licences, contracts, warranties and
 // subscriptions entered by hand + SSL certificates and domains found by
-// NetMonitor. Reminders: 30 → 14 → 7 days (Настройки) or «за N дней» of the
+// Zentrix CSL. Reminders: 30 → 14 → 7 days (Настройки) or «за N дней» of the
 // entry. Server side: internal/admin/deadlines.go, /api/deadlines.
 const DL_KINDS = [['license', '🔑 Лицензия'], ['contract', '📄 Договор'], ['warranty', '🛡 Гарантия'], ['payment', '💳 Оплата / подписка'], ['other', '📅 Другое']];
 const DL_ICON = { license: '🔑', contract: '📄', warranty: '🛡', payment: '💳', other: '📅', cert: '🔒', domain: '🌐' };
@@ -88,7 +88,7 @@ function deadlinesCard(clientId, items) {
   items = items || [];
   return `<div class="card" id="dl-card"><div class="row"><h2 class="grow" style="margin:0">Сроки: лицензии, договоры, гарантии</h2>
     <a class="btn sm" href="#/deadlines">Все клиенты →</a><button class="btn sm primary" id="dl-add">＋ Добавить</button></div>
-    <div style="margin-top:8px">${dlTable(items.filter(it => !it.auto), false) || '<div class="small muted">Добавьте, что у клиента истекает: лицензии 1С и антивируса, договоры с провайдером, гарантию серверов, подписки — NetMonitor напомнит заранее. SSL-сертификаты и домены (поля в карточке клиента) проверяются автоматически и показаны ниже в «Сертификаты и домены».</div>'}</div></div>`;
+    <div style="margin-top:8px">${dlTable(items.filter(it => !it.auto), false) || '<div class="small muted">Добавьте, что у клиента истекает: лицензии 1С и антивируса, договоры с провайдером, гарантию серверов, подписки — Zentrix CSL напомнит заранее. SSL-сертификаты и домены (поля в карточке клиента) проверяются автоматически и показаны ниже в «Сертификаты и домены».</div>'}</div></div>`;
 }
 
 views.deadlines = {

@@ -3,7 +3,7 @@
 // project uses the standard library of Go 1.20 only, crypto/pbkdf2 came in
 // Go 1.24).
 //
-// NetMonitor hashes a password once, when the administrator sets it; the
+// Zentrix CSL hashes a password once, when the administrator sets it; the
 // password itself is not stored anywhere and never goes to the agents — they
 // receive only the hash. Format:
 //
@@ -97,7 +97,7 @@ func parse(enc string) (parsed, error) {
 }
 
 // Valid tells whether enc is a well-formed hash (checked before it is stored
-// or accepted from NetMonitor).
+// or accepted from Zentrix CSL).
 func Valid(enc string) bool {
 	_, err := parse(enc)
 	return err == nil

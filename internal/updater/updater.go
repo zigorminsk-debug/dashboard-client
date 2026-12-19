@@ -68,7 +68,7 @@ func (r *Release) exact(name string) *Asset {
 	return nil
 }
 
-// VersionedName: "NetMonitor-Setup.exe", "1.0.13" -> "NetMonitor-Setup-1.0.13.exe".
+// VersionedName: "ZentrixCSL-Setup.exe", "1.0.13" -> "ZentrixCSL-Setup-1.0.13.exe".
 // Other names (SHA256SUMS.txt) are returned as is.
 func VersionedName(name, ver string) string {
 	if ver == "" || !strings.HasSuffix(strings.ToLower(name), ".exe") {
@@ -92,7 +92,7 @@ func get(ctx context.Context, url string) (*http.Response, error) {
 	if err != nil {
 		return nil, err
 	}
-	req.Header.Set("User-Agent", "NetMonitor/"+version.Version)
+	req.Header.Set("User-Agent", "ZentrixCSL/"+version.Version)
 	if strings.HasPrefix(url, "https://api.github.com/") {
 		req.Header.Set("Accept", "application/vnd.github+json")
 	}

@@ -1,5 +1,5 @@
 'use strict';
-/* NetMonitor web UI — vanilla JS, no dependencies. */
+/* Zentrix CSL web UI — vanilla JS, no dependencies. */
 
 const $ = (s, el = document) => el.querySelector(s);
 const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
@@ -36,7 +36,7 @@ const stDot = s => ({ down: 'down', work: 'work', warn: 'warn', ok: 'up' }[s] ||
 
 // ---------------------------------------------------------------- helpers
 async function api(method, url, body, timeoutMs, totpRetry) {
-  const opt = { method, headers: { 'X-NetMonitor': '1' } };
+  const opt = { method, headers: { 'X-ZentrixCSL': '1' } };
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   // таймаут: без него зависший запрос (пропала связь с сервером) оставлял
   // страницу на «Загрузка...» навсегда (1.0.58)
@@ -372,10 +372,10 @@ function aiAnsHTML(ref) {
   if (ans) return `<div class="ai-ans small" style="margin-top:4px;border-left:3px solid var(--accent,#2f8fff);padding:4px 8px;background:rgba(47,143,255,.08);border-radius:0 6px 6px 0"><b>💡 Рекомендации ИИ:</b><br>${esc(ans).replace(/\n/g, '<br>')}</div>`;
   // задача в канале расширения — что сейчас происходит (а не «ничего»)
   const st = ai?.states && ai.states[ref];
-  if (st === 'ready') return `<div class="small muted" style="margin-top:4px">⏳ В очереди: расширение NetMonitor ИИ откроет Chrome с текстом — рекомендации появятся здесь</div>`;
+  if (st === 'ready') return `<div class="small muted" style="margin-top:4px">⏳ В очереди: расширение Zentrix CSL ИИ откроет Chrome с текстом — рекомендации появятся здесь</div>`;
   if (st === 'wait-script') return `<div class="small muted" style="margin-top:4px">⏳ Скрипт запрошен у агента — после получения уйдёт в Chrome на анализ</div>`;
   if (st === 'sent') return `<div class="small muted" style="margin-top:4px">⏳ Ждём ответ Google — вкладку не закрывайте (до 90 секунд)</div>`;
-  if (st === 'failed') return `<div class="small" style="margin-top:4px;color:var(--err)">❌ Рекомендации не пришли: проверьте расширение NetMonitor ИИ (ссылка панели и токен в его настройках) и ответ Google во вкладке. Нажмите кнопку ещё раз, чтобы повторить.</div>`;
+  if (st === 'failed') return `<div class="small" style="margin-top:4px;color:var(--err)">❌ Рекомендации не пришли: проверьте расширение Zentrix CSL ИИ (ссылка панели и токен в его настройках) и ответ Google во вкладке. Нажмите кнопку ещё раз, чтобы повторить.</div>`;
   return '';
 }
 function aiScriptModal(path, ans, title) {
@@ -429,7 +429,7 @@ function airExtHTML(live) {
   if (!live) return '';
   const seen = S.st?.ai?.extSeen || 0;
   const age = seen ? (Date.now() - seen) / 1000 : Infinity;
-  if (age >= 90) return `<div class="small" style="color:var(--warn);margin-top:4px">⚠ Расширение NetMonitor ИИ не опрашивает панель${seen ? ' — последний раз ' + dur(age) + ' назад' : ' (ещё не опрашивало)'}: откройте его в Chrome, значок расширения → Настройки, проверьте ссылку панели и токен (кнопка «Проверить связь»).</div>`;
+  if (age >= 90) return `<div class="small" style="color:var(--warn);margin-top:4px">⚠ Расширение Zentrix CSL ИИ не опрашивает панель${seen ? ' — последний раз ' + dur(age) + ' назад' : ' (ещё не опрашивало)'}: откройте его в Chrome, значок расширения → Настройки, проверьте ссылку панели и токен (кнопка «Проверить связь»).</div>`;
   // очередь (1.0.188): сколько задач ждёт Google; по кнопке хвост можно
   // сбросить, не перезапуская панель
   const q = S.st?.ai?.queued || 0;
@@ -461,7 +461,7 @@ function aiReportGo(a, force) {
   api('POST', 'agents/' + a.id + '/ai-report', force ? { force: true } : {})
     .then(() => {
       airLocal[ref] = { kind: 'wait', at: Date.now() };
-      toast('Журнал хоста отправлен в Google ИИ — отчёт откроется здесь (до ~2 минут; расширение NetMonitor ИИ должно быть запущено)');
+      toast('Журнал хоста отправлен в Google ИИ — отчёт откроется здесь (до ~2 минут; расширение Zentrix CSL ИИ должно быть запущено)');
       aiReportWait(a);
     })
     .catch(e => toast(e.message, 'err'));
@@ -484,7 +484,7 @@ function aiReportWait(a) {
     if (st === 'failed') {
       clearInterval(aiRTimer); aiRTimer = null;
       airLocal[ref] = { kind: 'failed', at: Date.now() };
-      toast('Разбор не удался: проверьте расширение NetMonitor ИИ (панель и токен в его настройках) и нажмите кнопку ещё раз', 'err');
+      toast('Разбор не удался: проверьте расширение Zentrix CSL ИИ (панель и токен в его настройках) и нажмите кнопку ещё раз', 'err');
       return;
     }
     if (++ticks > 96) {
@@ -543,7 +543,7 @@ function aiReportModal(ans, a) {
   const secs = aiReportParse(ans);
   if (!secs.length) { toast('Пустой ответ ИИ — нажмите «Пересобрать»', 'err'); return; }
   modal(`<h2>🧠 Разбор заражения — ${esc(a.hostname || a.id)}</h2>
-    <div class="small muted">Отчёт собран Google ИИ по журналу безопасности этого сервера (канал расширения NetMonitor ИИ). ИИ может ошибаться — проверяйте факты.</div>
+    <div class="small muted">Отчёт собран Google ИИ по журналу безопасности этого сервера (канал расширения Zentrix CSL ИИ). ИИ может ошибаться — проверяйте факты.</div>
     <div class="air" style="margin-top:10px">${aiReportSecsHTML(secs, false, true)}</div>
     <div class="row" style="justify-content:flex-end;gap:8px;margin-top:14px">
       <button class="btn" id="air-dl" title="Скачать отчёт отдельным файлом HTML — можно отправить или распечатать">📥 Скачать HTML</button>
@@ -565,7 +565,7 @@ function aiReportDownload(secs, a) {
   const doc = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
     '<title>Разбор заражения — ' + esc(host) + '</title><style>' + css + '</style></head><body><main>' +
     '<h1>🧠 Разбор заражения — ' + esc(host) + '</h1>' +
-    '<div class="meta">NetMonitor · Google ИИ · ' + fmtTime(new Date().toISOString()) + '</div>' +
+    '<div class="meta">Zentrix CSL · Google ИИ · ' + fmtTime(new Date().toISOString()) + '</div>' +
     aiReportSecsHTML(secs, true, false) +
     '<footer>Сформировано автоматически по журналу безопасности сервера. ИИ может ошибаться — проверяйте факты.</footer>' +
     '</main></body></html>';
@@ -678,7 +678,7 @@ function renderShell() {
     hb.style.display = on ? '' : 'none';
     hb.className = 'pill ' + (st.heartbeat?.error ? 'err' : 'ok');
     hb.textContent = st.heartbeat?.error ? '♥ Heartbeat: ошибка' : '♥ Heartbeat ' + (st.heartbeat?.last && !st.heartbeat.last.startsWith('0001') ? fmtTime(st.heartbeat.last) : '…');
-    hb.title = st.heartbeat?.error || 'Внешний контроль работы NetMonitor';
+    hb.title = st.heartbeat?.error || 'Внешний контроль работы Zentrix CSL';
   }
   const b = $('#banner');
   // код вкладки может остаться старым (SPA не перезагружается сама, а «О
@@ -712,12 +712,12 @@ function renderShell() {
   let bh = '';
   if (crit.length) bh += `<div class="banner"><span>🔴 ${crit.length === 1 && alertTarget(crit[0]) ? `<a href="${esc(alertTarget(crit[0]).href)}" style="color:inherit;text-decoration:underline">${esc(crit[0].title)}</a>` : crit.length === 1 ? esc(crit[0].title) : 'Неподтверждённых сбоев: ' + crit.length}</span><span class="grow"></span>${st.soundOff ? '<span class="small">звук выключен в трее</span>' : ''}<a class="btn sm" href="#/alerts">Подробнее</a><button class="btn sm" id="ack-all">Подтвердить все</button></div>`;
   if (staleUI) bh = `<div class="banner"><span>⏳ Интерфейс этой вкладки (${esc(decodeURIComponent(uiTag[1]))}) устарел: программа уже ${esc(own)}. Нажмите Ctrl+F5 (или F5), чтобы загрузить новый — часть страниц может не работать.</span></div>` + bh;
-  else if (wsOld) bh = `<div class="banner"><span>ℹ️ Программа рабочего места (${esc(S.local.version)}) старее сервера (${esc(st.version)}) — обновите NetMonitor на этом компьютере (или дождитесь автообновления); пока часть новых функций сервера может не отображаться.</span></div>` + bh;
+  else if (wsOld) bh = `<div class="banner"><span>ℹ️ Программа рабочего места (${esc(S.local.version)}) старее сервера (${esc(st.version)}) — обновите Zentrix CSL на этом компьютере (или дождитесь автообновления); пока часть новых функций сервера может не отображаться.</span></div>` + bh;
   if (b.__html !== bh) {
     b.innerHTML = bh; b.__html = bh;
     if (crit.length) $('#ack-all').onclick = async () => { if (await confirmBox(`Подтвердить все тревоги (${active.filter(a => !a.acked).length})? Сирена и эскалация по ним остановятся.`, 'Подтвердить все')) act(() => api('POST', 'ack', { id: '' }), 'Тревоги подтверждены').then(poll); };
   }
-  document.title = (active.length ? `(${active.length}) ` : '') + 'NetMonitor';
+  document.title = (active.length ? `(${active.length}) ` : '') + 'Zentrix CSL';
 }
 function setConn(ok, err) {
   S.online = ok;
@@ -1048,7 +1048,7 @@ function clientCard(c, s) {
 
 // ---------------------------------------------------------------- расследование трафика
 // Расследование аномального трафика: бэкапы это или вирусы. Схема движения
-// (источник → внутренние узлы и пиры NetMonitor → внешние IP), адреса
+// (источник → внутренние узлы и пиры Zentrix CSL → внешние IP), адреса
 // «ip:port ×n» из последнего отчёта агента, кнопки «✅ Это бэкапи» (фильтр
 // уведомлений) и «🤖 Google AI» (рекомендации из Chrome — прямо сюда).
 // Состояние одно на окно (модальное) и на вкладку «Трафик»: кнопка
@@ -1315,7 +1315,7 @@ function trSchemeHTML(v, c, compact, dash, hname) {
           : rp.bad ? ' · ⚠ известен как атакующий: упоминается в ' + rp.count + ' угрозах AlienVault OTX'
           : ' · репутация чистая (OTX)';
         return `<g class="tr-node" data-tr-node="${esc(n.ip)}" style="cursor:pointer">
-        <title>${esc(n.ip + (n.peer ? ' — пир NetMonitor ' + n.peer : n.ext ? ' — внешний адрес' : ' — локальная сеть') + (n.in && !n.out ? ' — входящее соединение (к серверу обращались)' : '') + ': ' + n.hits + ' соед.; ' + n.procs.join(', ') + repT)}</title>
+        <title>${esc(n.ip + (n.peer ? ' — пир Zentrix CSL ' + n.peer : n.ext ? ' — внешний адрес' : ' — локальная сеть') + (n.in && !n.out ? ' — входящее соединение (к серверу обращались)' : '') + ': ' + n.hits + ' соед.; ' + n.procs.join(', ') + repT)}</title>
         <circle cx="${n.x}" cy="${n.y}" r="6" fill="${col(n)}" stroke="${sel && sel.ip === n.ip ? '#111' : '#fff'}" stroke-width="${sel && sel.ip === n.ip ? 2.5 : 1.5}"/>
         <rect x="${px}" y="${n.y - 8}" width="${w}" height="16" rx="4" fill="#0b0f14" fill-opacity=".85"/>
         <text x="${px + 6}" y="${n.y + 4}" font-size="12" fill="#e6edf3">${esc(t)}</text>
@@ -1323,9 +1323,9 @@ function trSchemeHTML(v, c, compact, dash, hname) {
       }).join('')}
     </svg>`;
   }
-  const legend = nodes.length ? `<div class="small muted" style="margin-top:2px">🟢 пир NetMonitor (сервер↔сервер — обычно бэкап) · ⚪ локальная сеть · 🔵 внешний адрес · 🟣 входящий — к серверу обращались (без исходящих) · 🔴 процесс из пользовательской папки · ⚠ адрес известен как атакующий (AlienVault OTX) · толщина линии — число соединений${rest ? ` · и ещё ${rest} адресов (в таблице)` : ''}</div>` : '';
+  const legend = nodes.length ? `<div class="small muted" style="margin-top:2px">🟢 пир Zentrix CSL (сервер↔сервер — обычно бэкап) · ⚪ локальная сеть · 🔵 внешний адрес · 🟣 входящий — к серверу обращались (без исходящих) · 🔴 процесс из пользовательской папки · ⚠ адрес известен как атакующий (AlienVault OTX) · толщина линии — число соединений${rest ? ` · и ещё ${rest} адресов (в таблице)` : ''}</div>` : '';
   const bar = sel ? `<div class="card" style="margin-top:8px;border-left:3px solid ${col(sel)}">
-    <b>${esc(sel.ip)}</b> — ${sel.ext ? 'внешний адрес' + (geoOf(sel.ip) ? ` (${esc(geoOf(sel.ip))})` : '') : 'локальная сеть'}${sel.peer ? `, пир NetMonitor <b>${esc(sel.peer)}</b>` : ''} · ${sel.hits} соединений${sel.in && !sel.out ? ' (все входящие)' : ''} · процессы: ${esc(sel.procs.join(', '))}
+    <b>${esc(sel.ip)}</b> — ${sel.ext ? 'внешний адрес' + (geoOf(sel.ip) ? ` (${esc(geoOf(sel.ip))})` : '') : 'локальная сеть'}${sel.peer ? `, пир Zentrix CSL <b>${esc(sel.peer)}</b>` : ''} · ${sel.hits} соединений${sel.in && !sel.out ? ' (все входящие)' : ''} · процессы: ${esc(sel.procs.join(', '))}
     ${sel.ext ? trRepLine(sel.ip) : ''}
     <div class="row" style="margin-top:8px">
       <button class="btn sm" data-tr-backup="${esc(sel.ip)}" data-tr-what="${esc(sel.ip)}" title="Создать фильтр уведомлений: тревоги на этот адрес больше не появятся, активная тревога погаснет">✅ Это бэкапи — не сигналить</button>
@@ -2015,7 +2015,7 @@ function schedHTML(v, agents, hosts) {
   const agHostIds = new Set(list.map(a => a.hostId).filter(Boolean));
   const agNames = new Set(list.map(a => String(a.hostname || a.id).toLowerCase()));
   const orphan = (hosts || []).filter(h => h && h.name && !agHostIds.has(h.id) && !agNames.has(String(h.name).toLowerCase()));
-  const orphanCard = orphan.length ? `<div class="card"><div class="row"><h3 class="grow" style="margin:0;font-size:16px">⛔ Без агента</h3></div><div class="small muted">Эти компьютеры клиента не отправляют задания планировщика — агент NetMonitor на них не установлен: ${orphan.map(h => esc(h.name)).join(', ')}.</div></div>` : '';
+  const orphanCard = orphan.length ? `<div class="card"><div class="row"><h3 class="grow" style="margin:0;font-size:16px">⛔ Без агента</h3></div><div class="small muted">Эти компьютеры клиента не отправляют задания планировщика — агент Zentrix CSL на них не установлен: ${orphan.map(h => esc(h.name)).join(', ')}.</div></div>` : '';
   if (!list.length) {
     return head + (orphanCard || `<div class="card"><div class="muted">Ни одного компьютера клиента: задания появятся, когда агенты свяжутся с сервером.</div></div>`);
   }
@@ -2107,13 +2107,13 @@ function lanHTML(v, c) {
       (d.hw ? ` <span class="badge ${hon.has(d.ip) ? 'info' : 'warn'}" title="${esc(d.hwProduct || '')}">${hon.has(d.ip) ? 'RAID ✓' : d.hw === 'esxi' ? (/vcenter/i.test(d.hwProduct) ? 'vCenter' : 'ESXi') : 'iDRAC / iLO'}</span>` : '') +
       (d.snmp ? ` <span class="badge ${isMon ? 'info' : 'warn'}" title="${esc(d.snmpProduct || '')} — отвечает по SNMP (community «public»)">${d.snmp === 'ups' ? '🔋 ИБП' : '🖨 Принтер'}</span>` : '');
     const ins = inst[d.ip], canInst = freeKeys.has(d.key);
-    return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td>${canInst ? `<input type="checkbox" data-lan-sel="${esc(d.key)}" ${sel.has(d.key) ? 'checked' : ''} title="Отметить для установки агента">` : ''}</td><td class="mono">${esc(d.ip)}${d.smb ? ' <span class="badge" title="Открыт общий доступ к файлам Windows (порт 445): обычно компьютер или сервер Windows, иногда сетевое хранилище">SMB</span>' : ''}</td><td>${esc(d.name || '')}${agIP.has(d.ip) ? ' <span class="badge ok" title="На этом компьютере работает агент NetMonitor">агент</span>' : ''}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}${ins ? instLine(ins) : ''}</td><td>${esc(d.vendor || '')}</td>
+    return `<tr class="${d.new && !isMon ? 'lan-new' : ''}"><td>${canInst ? `<input type="checkbox" data-lan-sel="${esc(d.key)}" ${sel.has(d.key) ? 'checked' : ''} title="Отметить для установки агента">` : ''}</td><td class="mono">${esc(d.ip)}${d.smb ? ' <span class="badge" title="Открыт общий доступ к файлам Windows (порт 445): обычно компьютер или сервер Windows, иногда сетевое хранилище">SMB</span>' : ''}</td><td>${esc(d.name || '')}${agIP.has(d.ip) ? ' <span class="badge ok" title="На этом компьютере работает агент Zentrix CSL">агент</span>' : ''}${d.note ? `<div class="small muted">${esc(d.note)}</div>` : ''}${ins ? instLine(ins) : ''}</td><td>${esc(d.vendor || '')}</td>
       <td class="mono small">${esc(d.mac || '')}</td><td class="small">${d.ms ? Math.round(d.ms) + ' мс' : '<span class="muted" title="Не отвечает на ping, найдено по ARP">ARP</span>'}</td>
       <td class="small">${fmtTime(d.firstSeen)}</td><td class="small">${fmtTime(d.lastSeen)}</td><td>${st}</td>
-      <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''}${d.mac ? ` <button class="btn sm" data-lan-wol="${esc(d.key)}" title="Включить компьютер по сети (Wake-on-LAN): агент клиента отправит magic-пакет на MAC. Нужно, чтобы Wake-on-LAN был включён в BIOS/UEFI и в свойствах сетевой карты, а какой-нибудь агент этого клиента был на связи">⏻ WOL</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? 'Главный агент ' + v.installVia + ' установит на этот компьютер агента NetMonitor (нужен логин администратора компьютера)' : 'Установить агента NetMonitor на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
+      <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''}${d.mac ? ` <button class="btn sm" data-lan-wol="${esc(d.key)}" title="Включить компьютер по сети (Wake-on-LAN): агент клиента отправит magic-пакет на MAC. Нужно, чтобы Wake-on-LAN был включён в BIOS/UEFI и в свойствах сетевой карты, а какой-нибудь агент этого клиента был на связи">⏻ WOL</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? 'Главный агент ' + v.installVia + ' установит на этот компьютер агента Zentrix CSL (нужен логин администратора компьютера)' : 'Установить агента Zentrix CSL на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
   });
   return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
-      <button class="btn sm ${v.autoInstall ? 'primary' : ''}" id="lan-auto" title="Автоматически ставить агента на каждый новый компьютер сети: включите, укажите логин и пароль администратора — и появившееся устройство (не сервер NetMonitor, не в мониторинге, с открытым SMB) получит агента само">⚙ Автоустановка агентов${v.autoInstall ? ' · вкл' : ''}</button>
+      <button class="btn sm ${v.autoInstall ? 'primary' : ''}" id="lan-auto" title="Автоматически ставить агента на каждый новый компьютер сети: включите, укажите логин и пароль администратора — и появившееся устройство (не сервер Zentrix CSL, не в мониторинге, с открытым SMB) получит агента само">⚙ Автоустановка агентов${v.autoInstall ? ' · вкл' : ''}</button>
       <span class="small muted">${v.nets?.length ? 'Сеть: ' + esc(v.nets.join(', ')) + ' · ' : ''}${v.lastScan && !String(v.lastScan).startsWith('0001') ? 'сканирование: ' + fmtTime(v.lastScan) : ''}${devs.length ? ' · найдено: ' + devs.length : ''}${newN ? ` · <b style="color:var(--err)">новых: ${newN}</b>` : ''}</span></div>
     ${bulk}${devs.length ? `<table style="margin-top:10px"><tr><th></th><th>IP</th><th>Имя</th><th>Производитель</th><th>MAC</th><th>Ping</th><th>Впервые</th><th>Последний раз</th><th></th><th></th></tr>${moreBlock(rows, 'устройства', 12)}</table>` : '<div class="muted" style="margin-top:10px">Устройства ещё не найдены.</div>'}
     <p class="small muted" style="margin-top:10px">Устройства, добавленные в мониторинг, проверяет агент клиента изнутри сети: белый IP и VPN для них не нужны. «Новое» — устройство появилось после первого сканирования.</p></div>`;
@@ -2126,11 +2126,11 @@ async function autoInstallModal(reload) {
   try { st = await api('GET', 'autoinstall'); } catch (e) { toast(e.message, 'err'); }
   const tries = (st.tries || []).map(t => `<li><b>${esc(t.device || t.ip)}</b> <span class="mono">${esc(t.ip)}</span>${t.client ? ' · ' + esc(t.client) : ''} — попыток: ${t.n}, ${t.done ? '<span class="badge ok">завершено</span>' : 'последняя: ' + fmtTime(t.last)}${t.why ? `<div class="small muted">${esc(t.why)}</div>` : ''}</li>`).join('');
   modal(`<h2>⚙ Автоустановка агентов</h2>
-    <div class="small">Пока включена: в сети клиента появился <b>новый компьютер</b> (не в мониторинге, открыт общий доступ Windows — порт 445) — агент NetMonitor ставится на него автоматически, главным агентом клиента. Пропускаются: сам сервер NetMonitor, узлы в мониторинге, компьютеры где агент уже работает, ИБП, принтеры, ESXi и iDRAC/iLO.</div>
+    <div class="small">Пока включена: в сети клиента появился <b>новый компьютер</b> (не в мониторинге, открыт общий доступ Windows — порт 445) — агент Zentrix CSL ставится на него автоматически, главным агентом клиента. Пропускаются: сам сервер Zentrix CSL, узлы в мониторинге, компьютеры где агент уже работает, ИБП, принтеры, ESXi и iDRAC/iLO.</div>
     <label class="row" style="gap:8px;align-items:center;margin-top:12px"><input type="checkbox" id="ai-on" ${st.on ? 'checked' : ''}> <b>Устанавливать агента на новые компьютеры автоматически</b></label>
     <div class="grid2" style="margin-top:10px"><label class="f"><span>Логин администратора</span><input id="ai-user" autocomplete="off" placeholder="ДОМЕН\\admin" value="${esc(st.user || '')}"></label>
       <label class="f"><span>Пароль</span><input id="ai-pass" type="password" autocomplete="new-password" placeholder="${st.hasPass ? 'сохранён — оставьте пустым' : 'пароль администратора'}"></label></div>
-    <div class="small muted" style="margin-top:6px">🔒 Логин и пароль хранятся в файле данных сервера NetMonitor (как пароль RustDesk) и уходят главному агенту по защищённому каналу TLS вместе с каждой командой установки. Пустой пароль — оставить сохранённый. Нужна учётная запись администратора новых компьютеров (обычно администратор домена), на компьютерах — общий доступ к файлам (порт 445) и WMI.</div>
+    <div class="small muted" style="margin-top:6px">🔒 Логин и пароль хранятся в файле данных сервера Zentrix CSL (как пароль RustDesk) и уходят главному агенту по защищённому каналу TLS вместе с каждой командой установки. Пустой пароль — оставить сохранённый. Нужна учётная запись администратора новых компьютеров (обычно администратор домена), на компьютерах — общий доступ к файлам (порт 445) и WMI.</div>
     ${tries.length ? `<div class="small" style="margin-top:10px"><b>Попытки:</b><ul class="small" style="max-height:160px;overflow:auto;padding-left:18px;margin:4px 0 0">${tries}</ul></div>` : ''}
     <div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="ai-save">Сохранить</button></div>`);
   $('#ai-save').onclick = async () => {
@@ -2315,7 +2315,7 @@ function bindLan(c, v, reload) {
       <p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. Главный агент <b>${esc(v.installVia)}</b> скопирует установщик агента (последний релиз, подпись проверяется) на компьютер через общий ресурс ADMIN$ и запустит его через WMI, а если WMI закрыт брандмауэром — через диспетчер служб. Новый агент будет передавать данные через главного агента — по локальной сети, без VPN.</p>
       <div class="grid2"><label class="f"><span>Администратор компьютера</span><input id="li-user" autocomplete="off" placeholder="ДОМЕН\\admin"></label>
       <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
-      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в NetMonitor, ни на агенте, ни в журналах. Нужна учётная запись администратора этого компьютера (обычно администратор домена). На компьютере должны быть доступны общий доступ к файлам (порт 445) и WMI — в домене они обычно открыты.</div>
+      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в Zentrix CSL, ни на агенте, ни в журналах. Нужна учётная запись администратора этого компьютера (обычно администратор домена). На компьютере должны быть доступны общий доступ к файлам (порт 445) и WMI — в домене они обычно открыты.</div>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить</button></div>`);
     $('#li-ok').onclick = () => {
       const body = { key: d.key, login: $('#li-user').value.trim(), password: $('#li-pass').value };
@@ -2330,7 +2330,7 @@ function bindLan(c, v, reload) {
   $$('[data-lan-forget]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/forget`, { key: b.dataset.lanForget }), 'Убрано из списка').then(reload));
   $$('[data-lan-zbx]').forEach(b => b.onclick = async () => {
     const d = dev(b.dataset.lanZbx); if (!d) return;
-    if (!await confirmBox(`Найден Zabbix agent на ${d.ip}. Подключить? Агент NetMonitor клиента будет опрашивать его (CPU, память, диски, службы, процессы 1С). В конфигурации Zabbix-агента в Server= должен быть указан IP компьютера с агентом NetMonitor.`, 'Подключить')) return;
+    if (!await confirmBox(`Найден Zabbix agent на ${d.ip}. Подключить? Агент Zentrix CSL клиента будет опрашивать его (CPU, память, диски, службы, процессы 1С). В конфигурации Zabbix-агента в Server= должен быть указан IP компьютера с агентом Zentrix CSL.`, 'Подключить')) return;
     act(() => api('POST', `lan/${c.id}/zabbix`, { key: d.key }), 'Zabbix-агент подключён').then(() => { poll(); reload(); });
   });
   $$('[data-lan-hw]').forEach(b => b.onclick = () => {
@@ -2360,7 +2360,7 @@ function bindLan(c, v, reload) {
       <div class="grid2"><label class="f"><span>Название</span><input id="la-name" value="${esc(d.name || '')}" placeholder="Принтер бухгалтерии"></label>
       <label class="f"><span>Тип</span><select id="la-kind">${Object.entries(KINDS).map(([k, [ic, t]]) => `<option value="${k}" ${k === (d.zabbix && guess === 'other' ? 'server' : guess) ? 'selected' : ''}>${ic} ${t}</option>`).join('')}</select></label></div>
       ${d.snmp ? `<div class="small" style="margin-top:8px">${d.snmp === 'ups' ? '🔋' : '🖨'} <b>${esc(d.snmpProduct || '')}</b> отвечает по SNMP — агент будет опрашивать ${d.snmp === 'ups' ? 'заряд батареи, нагрузку, работу от батареи и необходимость замены батареи' : 'уровень тонера, счётчик страниц и ошибки (замятие, нет бумаги, открыта крышка)'}.</div>` : ''}
-      ${d.zabbix ? `<label class="chk" style="margin-top:8px"><input type="checkbox" id="la-zbx" checked> <b>Найден Zabbix agent — получать с него данные мониторинга</b> (CPU, память, диски, службы; в Server= Zabbix-агента должен быть IP компьютера с агентом NetMonitor)</label>` : ''}
+      ${d.zabbix ? `<label class="chk" style="margin-top:8px"><input type="checkbox" id="la-zbx" checked> <b>Найден Zabbix agent — получать с него данные мониторинга</b> (CPU, память, диски, службы; в Server= Zabbix-агента должен быть IP компьютера с агентом Zentrix CSL)</label>` : ''}
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="la-ok">Добавить</button></div>`);
     $('#la-ok').onclick = () => { const name = $('#la-name').value.trim(), kind = $('#la-kind').value, zabbix = !!$('#la-zbx')?.checked; closeModal(); act(() => api('POST', `lan/${c.id}/add`, { key: d.key, name, kind, zabbix }), 'Устройство добавлено в мониторинг').then(() => { poll(); reload(); }); };
   });
@@ -2379,7 +2379,7 @@ function vpnHint(kind) {
 function vpnAdaptersModal() {
   const ads = S.st?.vpn?.adapters || [];
   modal(`<h2>Сетевые адаптеры этого компьютера</h2>
-    <p class="small muted">Через эти адаптеры NetMonitor проверяет узлы с подключением «Через VPN». Тип VPN определяется по имени и драйверу адаптера. Если ваш VPN не распознан, выберите у узла «Другой VPN» и укажите имя адаптера из этого списка.</p>
+    <p class="small muted">Через эти адаптеры Zentrix CSL проверяет узлы с подключением «Через VPN». Тип VPN определяется по имени и драйверу адаптера. Если ваш VPN не распознан, выберите у узла «Другой VPN» и укажите имя адаптера из этого списка.</p>
     <table><tr><th>Адаптер</th><th>VPN</th><th>IP</th><th>Драйвер</th></tr>${ads.map(a => `<tr><td><span class="copy" data-copy="${esc(a.name)}">${esc(a.name)}</span></td><td>${a.kind ? `<span class="badge vpn">${esc(a.title)}</span>` : '<span class="muted">—</span>'}</td><td class="mono">${esc(a.net || a.ip)}</td><td class="small muted">${esc(a.desc || '')}</td></tr>`).join('') || '<tr><td colspan="4" class="muted">Активных адаптеров нет</td></tr>'}</table>
     <p class="small muted">Поддерживаются: ${vpnKinds().filter(k => k.id !== 'other').map(k => esc(k.title)).join(', ')}.</p>
     <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">Закрыть</button></div>`);
@@ -2438,7 +2438,7 @@ function hostAgentHTML(h) {
     if (!['server', 'pc'].includes(h.kind) || (S.st?.agents || []).some(x => x.hostId === h.id)) return '';
     const cl = (S.st?.clients || []).find(c => (c.hosts || []).some(x => x.id === h.id));
     return `<div class="hi-noagent small"><b>⛁ Агента на этом компьютере нет</b> — видна только доступность.
-      Агент NetMonitor покажет диски, журнал безопасности, службы, 1С и резервные копии.
+      Агент Zentrix CSL покажет диски, журнал безопасности, службы, 1С и резервные копии.
       ${cl ? `<a href="#/client/${esc(cl.id)}/agent" data-ui="close">Как установить агента →</a>` : ''}</div>`;
   }
   const al = (S.st?.alerts || []).filter(x => x.active && x.agentId === a.id);
@@ -2503,7 +2503,7 @@ function setupCmd(setup, args) { return `& "$env:USERPROFILE\\Downloads\\${setup
 // with /SERVER /KEY /FP and deleted. Both end with «check», which reports the
 // connection. One line on purpose: a multi-line paste into an old console
 // without PSReadLine would run line by line.
-const AGENT_EXE = 'C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe';
+const AGENT_EXE = 'C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe';
 const psq = v => "'" + String(v == null ? '' : v).replace(/'/g, "''") + "'";
 function agentPS(o) {
   const hex = x => `(-join([Security.Cryptography.SHA256]::Create().ComputeHash(${x})|%{$_.ToString('x2')}))`;
@@ -2532,12 +2532,12 @@ function installCmds(key, srv) {
   const psArgs = `'/VERYSILENT','/SERVER=${srv}','/KEY=${key}'${fp ? `,'/FP=${fp}'` : ''}`;
   const setup = ai.setupName || 'NetMonitorAgent-Setup.exe';
   const ps = /\.exe$/i.test(ai.downloadUrl || '') ? agentPS({ srv, key, fp, name: setup, url: ai.downloadUrl, sums: ai.downloadUrl.replace(/[^/]+$/, 'SHA256SUMS.txt') }) : '';
-  const cli = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
-  const chk = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" check`;
+  const cli = `& "C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
+  const chk = `& "C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe" check`;
   return `<h3>Вариант 1 — установщик (проще всего)</h3>
     <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a> и запустите на сервере клиента — адрес и ключ можно вставить в окне установки или запустить с параметрами (окно откроется уже заполненным):</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
-    <p class="small muted">В конце установщик сам проверяет связь с NetMonitor и говорит, что не так (нет ответа, неверный ключ, другой сертификат). Для тихой установки добавьте <span class="mono">/VERYSILENT</span>; чтобы разрешить удалённые команды (перезапуск службы, очистка временных файлов, перезагрузка — с подтверждением) — <span class="mono">/COMMANDS=1</span>.</p>
+    <p class="small muted">В конце установщик сам проверяет связь с Zentrix CSL и говорит, что не так (нет ответа, неверный ключ, другой сертификат). Для тихой установки добавьте <span class="mono">/VERYSILENT</span>; чтобы разрешить удалённые команды (перезапуск службы, очистка временных файлов, перезагрузка — с подтверждением) — <span class="mono">/COMMANDS=1</span>.</p>
     ${ps ? `<h3>Вариант 2 — одна команда PowerShell (от администратора) на сервере клиента</h3>
     <p class="small">Команда сама скачает установщик агента с GitHub, сверит его контрольную сумму с SHA256SUMS.txt релиза, установит агента с этими параметрами и проверит связь. Если агент уже установлен — запишет ему эти параметры (служба перезапустится) и проверит связь.</p>
     <div class="code">${esc(ps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(ps)}">Копировать</button>` : ''}
@@ -2549,7 +2549,7 @@ function installCmds(key, srv) {
     <ul class="small" style="margin-top:8px">
       <li><b>Нет ответа</b> — сервер клиента не видит адрес <span class="mono">${esc(srv)}</span>. Адрес в VPN (Radmin 26.x, WireGuard, Kerio, Ideco…) работает, только если сервер подключён к той же VPN; иначе выберите выше другой адрес этого компьютера. Порт ${ai.port || 8766} должен быть открыт в брандмауэре этого ПК (Настройки → «Открыть порт в брандмауэре»).</li>
       <li><b>Неверный ключ</b> — попытка видна вверху страницы «Агенты» в «Отклонённых подключениях»; скопируйте ключ ещё раз.</li>
-      <li><b>Сертификат не совпадает</b> — агент ставили с отпечатком другого (или переустановленного) NetMonitor: переустановите его командой отсюда.</li>
+      <li><b>Сертификат не совпадает</b> — агент ставили с отпечатком другого (или переустановленного) Zentrix CSL: переустановите его командой отсюда.</li>
       <li>Агент появляется сразу как <b>«не назначен»</b>, если поставлен с общим ключом: выберите клиента в таблице агентов.</li>
     </ul>`;
 }
@@ -2577,7 +2577,7 @@ function installGuide(key, clientName, clientId) {
   </div>`;
 }
 // The main agent (1.0.29, agent/relay.go): the agents of the other computers of the client
-// network report to it over the LAN and it passes everything to NetMonitor. Only it needs a
+// network report to it over the LAN and it passes everything to Zentrix CSL. Only it needs a
 // connection to this computer. The agents behind it pin its own certificate (/FP).
 const RELAY_PORT = 8767;
 const lanIP = ips => (ips || []).find(ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) || (ips || [])[0] || '';
@@ -2602,7 +2602,7 @@ function relayCmds(a, key, ipSel) {
   const srv = `https://${ip}:${st.port}`;
   const setup = S.st?.agentInfo?.setupName || 'NetMonitorAgent-Setup.exe';
   const args = `/VERYSILENT /SERVER=${srv} /KEY=${key} /FP=${st.fingerprint}`;
-  const cli = `& "C:\\Program Files\\NetMonitor Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
+  const cli = `& "C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
   const sel = ips.length > 1 ? `<div class="row small" style="margin-bottom:6px"><span>Адрес главного агента в сети клиента:</span><select class="relay-addr" data-agent="${esc(a.id)}" data-key="${esc(key)}">${ips.map(x => `<option ${x === ip ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
   return `<div class="relay-cmds">${pub}${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него.</p>
     <div class="code">${esc(relayPS(srv, key, st.fingerprint))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayPS(srv, key, st.fingerprint))}">Копировать</button>
@@ -2640,7 +2640,7 @@ function relayCard(a, sm, cl, key) {
     return `<div class="card"><h2>Связь через главного агента</h2><div class="small">Этот компьютер передаёт данные через главного агента ${m ? `<a href="#/agent/${esc(m.id)}"><b>${esc(m.hostname)}</b></a>` : ''} по локальной сети (адрес ${esc(a.remoteAddr)}).</div></div>`;
   }
   if (!a.relayPort) {
-    return `<div class="card"><h2>Главный агент</h2><div class="small muted">Сделайте этот агент главным для сети клиента: агенты других компьютеров будут передавать данные через него по локальной сети, и доступ к NetMonitor понадобится только этому серверу.</div>
+    return `<div class="card"><h2>Главный агент</h2><div class="small muted">Сделайте этот агент главным для сети клиента: агенты других компьютеров будут передавать данные через него по локальной сети, и доступ к Zentrix CSL понадобится только этому серверу.</div>
       ${key ? `<div class="row" style="margin-top:8px"><button class="btn sm primary" id="relay-on">Сделать главным агентом</button><span class="small muted">порт в локальной сети</span><input id="relay-port" type="number" min="1024" max="65535" value="${RELAY_PORT}" style="width:90px"></div>`
         : `<div class="small muted" style="margin-top:6px">${cl ? 'Недостаточно прав: у этого рабочего места роль «только просмотр».' : 'Сначала привяжите агента к клиенту (страница «Агенты»): главный агент передаёт данные компьютеров сети этого клиента.'}</div>`}</div>`;
   }
@@ -2658,7 +2658,7 @@ function relayCard(a, sm, cl, key) {
       ${st?.rejected ? `<div>Отклонено</div><div>${st.rejected}${st.lastReject ? ` <span class="muted">(${esc(st.lastReject)})</span>` : ''}</div>` : ''}
       <div>Вход в консоль</div><div>${consoleSyncHTML(a)} <a href="#/security" data-ui="cucard">учётные записи</a></div></div>
     ${peers ? `<table class="hi-disks" style="margin-top:8px"><tr><th>Адрес</th><th>Компьютер</th><th>Последний отчёт</th><th></th></tr>${peers}</table>` : ''}
-    ${key ? `<h3>Подключить компьютер сети</h3>${a.viaGlobalKey ? '<p class="small muted">Этот агент установлен с <b>общим ключом</b>, поэтому агенты за ним ставятся с общим ключом. NetMonitor сам привяжет их к этому клиенту.</p>' : ''}${relayCmds(a, key)}
+    ${key ? `<h3>Подключить компьютер сети</h3>${a.viaGlobalKey ? '<p class="small muted">Этот агент установлен с <b>общим ключом</b>, поэтому агенты за ним ставятся с общим ключом. Zentrix CSL сам привяжет их к этому клиенту.</p>' : ''}${relayCmds(a, key)}
       <div class="row" style="margin-top:10px"><button class="btn sm danger" id="relay-off">Больше не главный</button></div>` : ''}
     <div class="small muted" style="margin-top:8px">Порт открыт в брандмауэре Windows только для локальной подсети (профили «Домен» и «Частная»). Отчёты принимаются только с тем же ключом, что у главного агента, и только с адресов локальной сети.</div></div>`;
 }
@@ -2673,13 +2673,13 @@ function bindRelay(a, done) {
   if ($('#relay-on')) $('#relay-on').onclick = () => act(() => api('POST', `agents/${a.id}/relay`, { port: +$('#relay-port').value || RELAY_PORT }), 'Агент станет главным со следующим отчётом').then(done);
   if ($('#relay-off')) $('#relay-off').onclick = async () => {
     const n = (S.st?.agents || []).filter(x => x.viaRelay === a.id).length;
-    if (await confirmBox(n ? `За этим агентом ${n} агент(ов). Они перестанут выходить на связь, пока их не переключат на NetMonitor или на другого главного агента. Продолжить?` : 'Агент перестанет принимать отчёты других агентов. Продолжить?'))
+    if (await confirmBox(n ? `За этим агентом ${n} агент(ов). Они перестанут выходить на связь, пока их не переключат на Zentrix CSL или на другого главного агента. Продолжить?` : 'Агент перестанет принимать отчёты других агентов. Продолжить?'))
       act(() => api('POST', `agents/${a.id}/relay`, { port: 0 }), 'Готово').then(done);
   };
 }
 // agentTab: installation on the client's «Агент мониторинга» tab. With a main agent the commands
 // carry its LAN address first (the computers of the network report to it); the direct address of
-// NetMonitor (VPN / external) is folded — it is for computers that see NetMonitor themselves.
+// Zentrix CSL (VPN / external) is folded — it is for computers that see Zentrix CSL themselves.
 // Without a main agent the tab offers to make one of the client's agents main in one click.
 const IG_DIRECT = { open: false }; // the folded direct variant stays open across the live refresh
 document.addEventListener('toggle', e => { if (e.target.classList?.contains('ig-direct')) IG_DIRECT.open = e.target.open; }, true);
@@ -2692,15 +2692,15 @@ function agentTab(c) {
     return mains.map(m => {
       const key = m.relayGlobal ? S.st?.agentInfo?.globalKey || '' : c.agentKey;
       return `<div class="card ig"><h2>Установка агента для «${esc(c.name)}» — через главного агента «${esc(m.hostname)}»</h2>
-        <p class="small muted">Компьютеры сети клиента передают данные главному агенту по локальной сети, он пересылает их в NetMonitor. Доступ к NetMonitor и интернет им не нужны.</p>
-        ${m.relayGlobal ? '<p class="small muted">Главный агент установлен с общим ключом — в командах общий ключ, NetMonitor сам привяжет агентов к этому клиенту.</p>' : ''}${key ? relayCmds(m, key) : ''}</div>`;
-    }).join('') + `<details class="ig-direct" style="margin:12px 0"${IG_DIRECT.open ? ' open' : ''}><summary class="btn sm">Прямое подключение к NetMonitor (адрес VPN или внешний) — для самого главного агента и компьютеров, которые видят NetMonitor</summary>${direct}</details>`;
+        <p class="small muted">Компьютеры сети клиента передают данные главному агенту по локальной сети, он пересылает их в Zentrix CSL. Доступ к Zentrix CSL и интернет им не нужны.</p>
+        ${m.relayGlobal ? '<p class="small muted">Главный агент установлен с общим ключом — в командах общий ключ, Zentrix CSL сам привяжет агентов к этому клиенту.</p>' : ''}${key ? relayCmds(m, key) : ''}</div>`;
+    }).join('') + `<details class="ig-direct" style="margin:12px 0"${IG_DIRECT.open ? ' open' : ''}><summary class="btn sm">Прямое подключение к Zentrix CSL (адрес VPN или внешний) — для самого главного агента и компьютеров, которые видят Zentrix CSL</summary>${direct}</details>`;
   }
   const cand = all.filter(x => x.clientId === c.id && !x.source && !x.viaRelay && x.online);
   return `<div class="card ig"><h2>Агенты внутри сети клиента</h2>
-    <p class="small">Адрес в командах ниже — адрес <b>этого компьютера NetMonitor</b> (VPN или внешний): так агент подключается напрямую. Чтобы компьютеры сети клиента передавали данные локально, назначьте один сервер <b>главным агентом</b>. Тогда здесь появятся команды с его локальным адресом, и доступ к NetMonitor понадобится только ему.</p>
+    <p class="small">Адрес в командах ниже — адрес <b>этого компьютера Zentrix CSL</b> (VPN или внешний): так агент подключается напрямую. Чтобы компьютеры сети клиента передавали данные локально, назначьте один сервер <b>главным агентом</b>. Тогда здесь появятся команды с его локальным адресом, и доступ к Zentrix CSL понадобится только ему.</p>
     ${cand.length ? `<div class="row" style="flex-wrap:wrap;gap:6px">${cand.map(x => `<button class="btn sm primary" data-relay-on="${esc(x.id)}">Сделать главным: ${esc(x.hostname)}</button>`).join('')}</div>`
-      : '<div class="small muted">У клиента пока нет агента на связи: сначала установите агента на сервер, который видит NetMonitor (команды ниже), затем сделайте его главным.</div>'}</div>` + direct;
+      : '<div class="small muted">У клиента пока нет агента на связи: сначала установите агента на сервер, который видит Zentrix CSL (команды ниже), затем сделайте его главным.</div>'}</div>` + direct;
 }
 
 document.addEventListener('change', e => {
@@ -2749,7 +2749,7 @@ function logonsCard(r, sm) {
   const n = rows.filter(hit).length;
   const body = `<div class="row" style="margin-bottom:8px"><input class="search" id="lg-q" placeholder="Поиск: пользователь, RDP, адрес, причина…" value="${esc(logonsCard.q || '')}" style="width:240px"><span class="small muted" id="lg-n">${n ? n + ' из ' + all.length : 'ничего не найдено'}</span></div>
     <table><tr><th>Вход</th><th>Пользователь</th><th>Как</th></tr><tbody id="lg-tbody">${rows.slice(0, 300).map(x => `<tr${hit(x) ? '' : ' style="display:none"'} data-hay="${esc([x.user, x.kind, x.ip, x.text || ''].join(' ').toLowerCase())}"><td class="small" data-sort="${-new Date(x.t)}">${fmtTime(x.t)}<div class="muted">${ago(x.t)}</div></td><td><b>${esc(x.user || '—')}</b></td><td>${kind(x)}${x.text ? `<div class="small muted">${esc(x.text)}</div>` : ''}</td></tr>`).join('')}</tbody></table>${rows.length > 300 ? '<div class="small muted">Показаны последние 300 записей (из ' + rows.length + ').</div>' : ''}`;
-  return `<div class="card"><h2>👥 История входов и перезагрузок</h2>${body}<div class="small muted" style="margin-top:6px">Журнал Security Windows: вход за компьютером (консоль) и по RDP; выключения и перезагрузки — журнал System (1074 — с инициатором, 6008 — внезапное; агенты 1.0.177+). Поиск — по последним 500 записям, которые хранит NetMonitor (90 дней). Рабочие компьютеры в выходные обычно выключены — пропусков в истории это не создаёт: агент передаёт пропущенное при выходе на связь.</div></div>`;
+  return `<div class="card"><h2>👥 История входов и перезагрузок</h2>${body}<div class="small muted" style="margin-top:6px">Журнал Security Windows: вход за компьютером (консоль) и по RDP; выключения и перезагрузки — журнал System (1074 — с инициатором, 6008 — внезапное; агенты 1.0.177+). Поиск — по последним 500 записям, которые хранит Zentrix CSL (90 дней). Рабочие компьютеры в выходные обычно выключены — пропусков в истории это не создаёт: агент передаёт пропущенное при выходе на связь.</div></div>`;
 }
 // Сортировка таблиц агентов (кнопки-заголовки): состояние одно на все
 // таблицы, живёт в localStorage — переживает перезагрузку панели.
@@ -3232,7 +3232,7 @@ views.edit = {
         <p class="small muted">Если у узла нет белого IP, выберите подключение «Через VPN», укажите VPN (Radmin VPN, WireGuard, OpenVPN, Kerio, Ideco, ZeroTier, Tailscale, VPN-подключение Windows и др.) и адрес узла в этой сети — проверки пойдут через VPN-адаптер этого компьютера. Если туннелей одного типа несколько (например, WireGuard к разным офисам), укажите имя адаптера. Вариант «Белый IP, резерв — через VPN» сначала проверяет белый IP, а при недоступности — через VPN.</p>
         <div id="hosts"></div><button class="btn" id="add-host">＋ Добавить узел</button>
         <h3 style="margin-top:16px">Локальная сеть клиента</h3>
-        <p class="small muted">Принтеры, камеры, коммутаторы и другие устройства без белого IP проверяет агент NetMonitor на сервере клиента: выберите у узла подключение «Через агента». Агент также раз в час находит все устройства сети — они видны на вкладке «Устройства» карточки клиента.</p>
+        <p class="small muted">Принтеры, камеры, коммутаторы и другие устройства без белого IP проверяет агент Zentrix CSL на сервере клиента: выберите у узла подключение «Через агента». Агент также раз в час находит все устройства сети — они видны на вкладке «Устройства» карточки клиента.</p>
         <div class="row"><label class="chk"><input type="checkbox" data-k="lanScanOff" data-inv="1" ${c.lanScanOff ? '' : 'checked'}> Агент сканирует локальную сеть</label>
         <label class="chk"><input type="checkbox" data-k="lanAlerts" ${c.lanAlerts ? 'checked' : ''}> Тревога при появлении нового устройства</label></div>
         <div class="row"><label class="chk"><input type="checkbox" data-k="secOff" data-inv="1" ${c.secOff ? '' : 'checked'}> Проверки безопасности серверов</label>
@@ -3325,10 +3325,10 @@ views.edit = {
         <label class="f c-snmp"><span>SNMP порт (0 = 161)</span><input data-h="snmpPort" type="number" min="0" value="${h.snmpPort || 0}"></label>
         <label class="f c-snmp c-snmpif" style="grid-column:span 2"><span>Контролируемые интерфейсы (WAN1, резервный провайдер…)</span><input data-h="snmpIfs" value="${esc(h.snmpIfs || '')}" placeholder="ether1-isp1, ether2-isp2 или lte1 — тревога, если линк упал"></label>
         <div class="small muted c-snmpdev" style="grid-column:span 2">ИБП: нужна сетевая карта (APC Network Management Card, Eaton Network-M2, Ippon / CyberPower NMC) с включённым SNMP v1/v2c; принтеры и МФУ отвечают по SNMP обычно сразу (community «public»). Узел «через агента» опрашивает агент клиента 1.0.20+.</div>
-        <label class="chk" style="align-self:end" title="Если на сервере уже настроен Zabbix-агент — NetMonitor будет брать с него загрузку ЦП, память, диски, службы (1С, SQL…) без установки своего агента"><input type="checkbox" data-h="zabbix" ${h.zabbix ? 'checked' : ''}> Данные с Zabbix-агента</label>
+        <label class="chk" style="align-self:end" title="Если на сервере уже настроен Zabbix-агент — Zentrix CSL будет брать с него загрузку ЦП, память, диски, службы (1С, SQL…) без установки своего агента"><input type="checkbox" data-h="zabbix" ${h.zabbix ? 'checked' : ''}> Данные с Zabbix-агента</label>
         <label class="f c-zbx"><span>Порт Zabbix-агента (0 = 10050)</span><input data-h="zabbixPort" type="number" min="0" value="${h.zabbixPort || 0}"></label>
         <label class="f c-zbx"><span>Адрес Zabbix-агента <span class="muted">(пусто — адрес узла)</span></span><input data-h="zabbixAddr" value="${esc(h.zabbixAddr || '')}" placeholder="адрес узла"></label>
-        <div class="small muted c-zbx" style="grid-column:span 2">В конфигурации агента (zabbix_agentd.conf / zabbix_agent2.conf) в строку <span class="mono">Server=</span> добавьте IP этого компьютера (для узлов «через агента» IP сервера клиента с агентом NetMonitor) и перезапустите службу Zabbix Agent. Шифрование PSK не поддерживается: нужен <span class="mono">TLSAccept=unencrypted</span> (или <span class="mono">unencrypted,psk</span>).</div>
+        <div class="small muted c-zbx" style="grid-column:span 2">В конфигурации агента (zabbix_agentd.conf / zabbix_agent2.conf) в строку <span class="mono">Server=</span> добавьте IP этого компьютера (для узлов «через агента» IP сервера клиента с агентом Zentrix CSL) и перезапустите службу Zabbix Agent. Шифрование PSK не поддерживается: нужен <span class="mono">TLSAccept=unencrypted</span> (или <span class="mono">unencrypted,psk</span>).</div>
         <label class="chk" style="align-self:end" title="Состояние RAID-контроллера, массивов и физических дисков, датчики, хранилища и снимки VMware — с хоста ESXi, iDRAC/iLO или по SSH. Windows в виртуальной машине этих дисков не видит"><input type="checkbox" data-h="hw" ${h.hw ? 'checked' : ''}> Оборудование и RAID</label>
         <label class="f c-hw"><span>Источник данных</span><select data-h="hwKind">${Object.entries(HW_KINDS).map(([k, t]) => `<option value="${k}" ${(h.hwKind || (h.kind === 'bmc' ? 'redfish' : 'esxi')) === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="f c-hw"><span>Адрес <span class="muted">(пусто — адрес узла)</span></span><input data-h="hwAddr" value="${esc(h.hwAddr || '')}" placeholder="адрес узла или IP iDRAC/iLO"></label>
@@ -3423,7 +3423,7 @@ views.edit = {
         const r = await api('POST', 'router/test', h);
         const i = r.info || {};
         modal(`<h2>SSH: ${esc(h.name || h.address)}</h2><p style="color:var(--ok)">✔ Вход выполнен</p>
-          ${h.cfgType === 'cmd' ? '' : routerKV(i)}<div class="small muted" style="margin-top:8px">Ключ сервера: <span class="mono">${esc(r.hostKey || '')}</span> — запомнится при первой копии; если он потом изменится, NetMonitor предупредит.</div>
+          ${h.cfgType === 'cmd' ? '' : routerKV(i)}<div class="small muted" style="margin-top:8px">Ключ сервера: <span class="mono">${esc(r.hostKey || '')}</span> — запомнится при первой копии; если он потом изменится, Zentrix CSL предупредит.</div>
           <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" data-ui="close">OK</button></div>`);
       } catch (e) { toast(e.message, 'err'); }
       b.disabled = false; b.textContent = 'Проверить SSH';
@@ -3561,7 +3561,7 @@ views.agent = {
               <td><span class="badge ${bad ? 'err' : 'ok'}">${esc(p.health || '—')}</span>${p.opStatus ? `<div class="small muted">${esc(p.opStatus)}</div>` : ''}</td><td>${p.temperature ? p.temperature + ' °C' : '—'}</td><td>${p.wear ? p.wear + '%' : '—'}</td>
               <td>${(p.readErrors || 0) + ' / ' + (p.writeErrors || 0)}</td><td>${p.powerOnHours || '—'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">Нет данных</td></tr>'}</table></div>
           <div class="card"><h2>Остановленные службы (автозапуск)</h2>${(r.stoppedServices || []).length ? `<table>${r.stoppedServices.map(sv => `<tr><td>${esc(sv.display)}</td><td class="mono small muted">${esc(sv.name)}</td><td>${esc(sv.state)}</td></tr>`).join('')}</table>` : '<div class="muted">Все службы с автозапуском работают</div>'}</div>
-          ${a.source === 'zabbix' ? `<div class="card"><h2>Источник данных — Zabbix-агент</h2><div class="small muted">Опрос ${a.via ? 'выполняет агент NetMonitor «' + esc(a.via) + '»' : 'выполняет этот компьютер'} по адресу <span class="mono">${esc(a.remoteAddr)}</span>.${a.pollErr ? ` <span style="color:var(--err)">Последняя ошибка: ${esc(a.pollErr)}</span>` : ''}<br>Журнал событий Windows, S.M.A.R.T., резервные копии, базы SQL и удалённые команды Zabbix-агент в пассивном режиме не отдаёт — для них установите агент NetMonitor.</div></div>` : ''}
+          ${a.source === 'zabbix' ? `<div class="card"><h2>Источник данных — Zabbix-агент</h2><div class="small muted">Опрос ${a.via ? 'выполняет агент Zentrix CSL «' + esc(a.via) + '»' : 'выполняет этот компьютер'} по адресу <span class="mono">${esc(a.remoteAddr)}</span>.${a.pollErr ? ` <span style="color:var(--err)">Последняя ошибка: ${esc(a.pollErr)}</span>` : ''}<br>Журнал событий Windows, S.M.A.R.T., резервные копии, базы SQL и удалённые команды Zabbix-агент в пассивном режиме не отдаёт — для них установите агент Zentrix CSL.</div></div>` : ''}
           ${keyEventsCard(d.keyEvents)}
           <div class="card"><h2>Критические события и ошибки за 24 часа</h2>${(r.events || []).length ? `<div class="tw"><table><tr><th style="width:110px">Время</th><th>Источник</th><th>Сообщение</th></tr>${moreBlock(evGroups(r.events), 'события', 12)}</table></div>` : '<div class="muted">Нет событий</div>'}</div>
         </div>
@@ -3812,7 +3812,7 @@ views.agents = {
     $('#ag-old').textContent = old.length ? `устаревших агентов: ${old.length} (текущая версия ${S.st.version})` : '';
     const rej = S.st?.agentInfo?.rejected || [];
     const rejHtml = rej.length ? `<div class="alert warning"><div>⚠</div><div><div class="t">Отклонённые подключения агентов за сутки: ${rej.length}</div>
-      <div class="small">Эти серверы пытаются отправить отчёт, но NetMonitor его не принимает — такие агенты «не на связи». Чаще всего ключ агента не совпадает ни с одним ключом клиента (ключ сменили кнопкой «Новый ключ», ввели с ошибкой или взяли из другой программы). Исправить на сервере клиента: <span class="mono">NetMonitorAgent.exe config --key КЛЮЧ</span> (ключ — в карточке клиента, вкладка «Агент мониторинга»).</div>
+      <div class="small">Эти серверы пытаются отправить отчёт, но Zentrix CSL его не принимает — такие агенты «не на связи». Чаще всего ключ агента не совпадает ни с одним ключом клиента (ключ сменили кнопкой «Новый ключ», ввели с ошибкой или взяли из другой программы). Исправить на сервере клиента: <span class="mono">NetMonitorAgent.exe config --key КЛЮЧ</span> (ключ — в карточке клиента, вкладка «Агент мониторинга»).</div>
       <table class="small" style="margin-top:6px"><tr><th>Сервер</th><th>Адрес</th><th>Версия</th><th>Причина</th><th>Последняя попытка</th><th>Попыток</th></tr>${rej.map(r => `<tr><td><b>${esc(r.host || '—')}</b></td><td class="mono">${esc(r.ip)}</td><td>${esc(r.version || '—')}</td><td>${esc(r.reason)}</td><td>${fmtTime(r.at)} (${ago(r.at)})</td><td>${r.count}</td></tr>`).join('')}</table></div></div>` : '';
     // секции по клиентам: у каждого своя таблица и своя свёртка (1.0.165)
     setHTML($('#live'), rejHtml + (ag.length ? agentGroups(ag).map(g =>
@@ -4010,7 +4010,7 @@ const SETTINGS = [
     ['alertCritEvents', 'Предупреждать о новых критических событиях в журнале', 'bool'],
     ['avSigAgeDays', 'Базы антивируса устарели, если не обновлялись N дней (0 — не проверять)', 'number'],
   ], 'Это общие значения для всех серверов. Свои пороги отдельного диска — на странице сервера (⚙ у диска); что проверять на конкретном сервере — там же, «⚙ Что мониторить»; службы клиента — в редактировании клиента. Всё отключённое собрано на странице «Исключения».'],
-  ['Резервная копия базы NetMonitor', [
+  ['Резервная копия базы Zentrix CSL', [
     ['dataBackupEnabled', 'Автоматически сохранять копию клиентов, настроек и журнала инцидентов', 'bool'],
     ['dataBackupHours', 'Каждые N часов', 'number'],
     ['dataBackupDir', 'Папка для копий (лучше облачная: OneDrive, Яндекс.Диск, Google Drive). Пусто — папка данных\\backups', 'text'],
@@ -4021,7 +4021,7 @@ const SETTINGS = [
     ['diagOff', 'Выяснять причину сбоя автоматически: интернет этого ПК, DNS, ping, порты, маршрут (трассировка), агент клиента, другие клиенты того же провайдера', 'boolinv'],
     ['diagTelegramOff', 'Присылать вывод диагностики в Telegram — ответом на сообщение о сбое, без звука', 'boolinv'],
   ]],
-  ['Контроль работы NetMonitor', [
+  ['Контроль работы Zentrix CSL', [
     ['watchAgents', 'Агенты-сторожа: если этот компьютер перестанет принимать отчёты (выключен, нет интернета, программа зависла), агенты двух клиентов сами напишут в Telegram. Для этого им передаётся токен бота (только по TLS)', 'bool'],
     ['watchAfterMin', 'Сторожа пишут, если сервер не отвечает дольше, мин', 'number'],
     ['downNotifyOff', 'После выключения, сбоя или сна сообщать в Telegram, сколько мониторинг не работал', 'boolinv'],
@@ -4037,7 +4037,7 @@ const SETTINGS = [
     ['autoUpdate', 'Автоматически устанавливать обновления с GitHub', 'bool'],
     ['updateHours', 'Проверять обновления каждые N часов', 'number'],
     ['guiPort', 'Порт панели (после перезапуска)', 'number'],
-    ['guiNetwork', 'Панель доступна с других компьютеров (LAN/VPN, после перезапуска): панель слушает 0.0.0.0 — ссылка «🔗 Ссылка для расширения NetMonitor ИИ» из трея и открытая по сети панель работают с других машин (расширение ИИ, браузер). После включения откройте порт: «Подключение агентов» → «🛡 Открыть порт в брандмауэре Windows» — правило «NetMonitor GUI» добавится вместе с портом агентов', 'bool'],
+    ['guiNetwork', 'Панель доступна с других компьютеров (LAN/VPN, после перезапуска): панель слушает 0.0.0.0 — ссылка «🔗 Ссылка для расширения Zentrix CSL ИИ» из трея и открытая по сети панель работают с других машин (расширение ИИ, браузер). После включения откройте порт: «Подключение агентов» → «🛡 Открыть порт в брандмауэре Windows» — правило «Zentrix CSL GUI» добавится вместе с портом агентов', 'bool'],
   ]],
 ];
 views.settings = {
@@ -4065,11 +4065,11 @@ views.settings = {
         ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" data-snd="call" title="Сигнал новой заявки «Позвать администратора» (вкладка Help me please)">▶ Заявка</button><button class="btn sm" id="t-notify">Проверить уведомление</button></div>` : ''}
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
         ${title === 'Почта (SMTP)' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-mail">Отправить тестовое письмо</button><span class="small muted">Сохраните настройки перед проверкой. Письмо придёт на адрес из «Получателей по умолчанию».</span></div>` : ''}
-        ${title === 'Резервная копия базы NetMonitor' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
-        ${title === 'Контроль работы NetMonitor' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
+        ${title === 'Резервная копия базы Zentrix CSL' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
+        ${title === 'Контроль работы Zentrix CSL' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Подключение агентов' && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button>${s.agentKey ? `<span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span>` : ''}</div>` : ''}
       </div>`).join('')}
-      ${!client ? `<div class="card section"><h2>🤖 Автодействия по правилам</h2><p class="small muted set-hint">ℹ Тревога совпала с правилом — NetMonitor сам выполнит разрешённую команду агенту (перезапустить службу, написать пользователям…). Каждое срабатывание — в журнале и в Telegram; у правила есть «перезарядка», чтобы при флапе команда не уходила каждую минуту. Перечислено в журнале, как обычная команда агенту.</p><div id="rules-block"><div class="muted small">Загрузка…</div></div></div>` : ''}
+      ${!client ? `<div class="card section"><h2>🤖 Автодействия по правилам</h2><p class="small muted set-hint">ℹ Тревога совпала с правилом — Zentrix CSL сам выполнит разрешённую команду агенту (перезапустить службу, написать пользователям…). Каждое срабатывание — в журнале и в Telegram; у правила есть «перезарядка», чтобы при флапе команда не уходила каждую минуту. Перечислено в журнале, как обычная команда агенту.</p><div id="rules-block"><div class="muted small">Загрузка…</div></div></div>` : ''}
       <div class="card section"><h2>Данные: перенос и выгрузка</h2><div id="tr-block"></div><div class="row">
         ${isBrowserRemote() ? '' : '<button class="btn" id="od">📁 Открыть папку данных</button>'}
         <span class="grow"></span>${isBrowserRemote() ? '' : `<button class="btn danger" id="quit">Завершить программу${client ? ' на этом компьютере' : ''}</button>`}</div></div>`);
@@ -4089,7 +4089,7 @@ views.settings = {
     on('#t-mail', () => act(() => api('POST', 'test/mail'), 'Письмо отправлено'));
     on('#fw', () => act(() => api('POST', 'firewall'), 'Подтвердите запрос прав администратора'));
     on('#od', () => api('POST', 'opendata'));
-    on('#quit', async () => { if (await confirmBox(client ? 'Завершить NetMonitor на этом компьютере? Уведомления сюда приходить не будут, мониторинг на сервере продолжится.' : 'Завершить NetMonitor? Мониторинг будет остановлен до следующего запуска.', 'Завершить')) api('POST', 'quit'); });
+    on('#quit', async () => { if (await confirmBox(client ? 'Завершить Zentrix CSL на этом компьютере? Уведомления сюда приходить не будут, мониторинг на сервере продолжится.' : 'Завершить Zentrix CSL? Мониторинг будет остановлен до следующего запуска.', 'Завершить')) api('POST', 'quit'); });
   },
   // toc: the contents on the left and the search over all settings (1.0.43)
   toc() {
@@ -4165,7 +4165,7 @@ async function checkUpdateNow() {
   await poll();
   if (location.hash === '#/about') views.about.refresh();
 }
-// Developer of NetMonitor — data from https://csl.by (contacts page). Every contact is a link:
+// Developer of Zentrix CSL — data from https://csl.by (contacts page). Every contact is a link:
 // tel: (call), mailto: (write), the site, the address on Yandex Maps; ⧉ copies the value.
 const DEV = {
   name: 'CSL.BY', group: 'Группа компаний «Компьютерная безопасность»',
@@ -4186,12 +4186,12 @@ function devCard() {
     <p class="small">${esc(d.about)}</p>
     <div class="dev-grid">
       <div class="dev-it"><a class="dev-c" href="tel:${d.tel}" title="Позвонить"><span class="dev-ic">📞</span><span><b>${esc(d.phone)}</b><small>${esc(d.phoneHours)}</small></span></a>${cp(d.phone)}</div>
-      <div class="dev-it"><a class="dev-c" href="mailto:${d.email}?subject=${encodeURIComponent('NetMonitor')}" title="Написать письмо"><span class="dev-ic">✉</span><span><b>${esc(d.email)}</b><small>${esc(d.emailHours)}</small></span></a>${cp(d.email)}</div>
+      <div class="dev-it"><a class="dev-c" href="mailto:${d.email}?subject=${encodeURIComponent('Zentrix CSL')}" title="Написать письмо"><span class="dev-ic">✉</span><span><b>${esc(d.email)}</b><small>${esc(d.emailHours)}</small></span></a>${cp(d.email)}</div>
       <div class="dev-it"><a class="dev-c" href="${d.site}" target="_blank" rel="noopener" title="Открыть сайт"><span class="dev-ic">🌐</span><span><b>csl.by</b><small>сайт компании</small></span></a>${cp(d.site)}</div>
       <div class="dev-it"><a class="dev-c" href="${d.map}" target="_blank" rel="noopener" title="Открыть на Яндекс.Картах"><span class="dev-ic">📍</span><span><b>${esc(d.address)}</b><small>${esc(d.hours)} · на карте</small></span></a>${cp(d.address)}</div>
     </div>
     <div class="dev-svc"><span class="small muted">Услуги:</span> ${d.services.map(([t, p]) => `<a class="chip" href="${d.site}/services/${p}" target="_blank" rel="noopener">${esc(t)}</a>`).join('')}</div>
-    <div class="row" style="margin-top:12px"><a class="btn primary" href="tel:${d.tel}">📞 Позвонить</a><a class="btn" href="mailto:${d.email}?subject=${encodeURIComponent('NetMonitor')}">✉ Написать</a><a class="btn" href="${d.contacts}" target="_blank" rel="noopener">Все контакты на сайте</a></div></div>`;
+    <div class="row" style="margin-top:12px"><a class="btn primary" href="tel:${d.tel}">📞 Позвонить</a><a class="btn" href="mailto:${d.email}?subject=${encodeURIComponent('Zentrix CSL')}">✉ Написать</a><a class="btn" href="${d.contacts}" target="_blank" rel="noopener">Все контакты на сайте</a></div></div>`;
 }
 views.about = {
   mount() { setView('<div id="live"></div>'); this.refresh(); },
@@ -4209,7 +4209,7 @@ views.about = {
     // рабочего места показана только в строке «Сервер: …»
     const ver = ws ? (S.local?.version || '') : st.version;
     setHTML($('#live'), `<div class="toolbar"><h1>О программе</h1></div>
-      <div class="card"><div class="row"><img src="/favicon.png" width="56"><div><h2 style="margin:0">NetMonitor ${esc(st.version)}</h2>
+      <div class="card"><div class="row"><img src="/favicon.png" width="56"><div><h2 style="margin:0">Zentrix CSL ${esc(st.version)}</h2>
         ${isClientMode() && S.local?.version && S.local.version !== st.version ? `<div class="small">Программа на этом компьютере (рабочее место): <b>${esc(S.local.version)}</b> · сервер: <b>${esc(st.version)}</b>. Рабочее место обновляется отдельно (автообновление или «⬆ Установить» ниже).</div>` : ''}
         <div class="muted small">Мониторинг серверов и роутеров клиентов · сборка ${esc(st.buildDate || 'dev')} ${st.commit ? '· ' + esc(st.commit.slice(0, 7)) : ''}</div>
         <div class="small">Разработчик: <a href="${DEV.site}" target="_blank" rel="noopener">${esc(DEV.name)}</a> · <a href="tel:${DEV.tel}">${esc(DEV.phone)}</a> · <a href="mailto:${DEV.email}">${esc(DEV.email)}</a> · <a href="https://github.com/${esc(st.repo)}/releases" target="_blank">Релизы на GitHub</a></div></div></div></div>
@@ -4749,7 +4749,7 @@ function guestVerdictsJS(p) {
 function aiVMState(ref) {
   const ai = S.st?.ai, ans = ai?.answers && ai.answers[ref], st = ai?.states && ai.states[ref];
   if (ans) return '<span class="small muted">💡 отчёт готов — нажмите кнопку</span>';
-  if (st === 'ready') return '<span class="small muted">⏳ в очереди — расширение NetMonitor ИИ откроет Chrome</span>';
+  if (st === 'ready') return '<span class="small muted">⏳ в очереди — расширение Zentrix CSL ИИ откроет Chrome</span>';
   if (st === 'sent') return '<span class="small muted">⏳ ждём ответ Google (вкладку не закрывайте)</span>';
   if (st === 'failed') return '<span class="small" style="color:var(--err)">❌ ответ не пришёл — нажмите кнопку ещё раз</span>';
   return '';
@@ -4804,7 +4804,7 @@ function hwAgentPage(d, cl, sm) {
   const aiAns = S.st?.ai?.answers && S.st.ai.answers[aiRef];
   const aiStText = (() => { const st = S.st?.ai?.states && S.st.ai.states[aiRef];
     if (aiAns) return '<span class="small muted">💡 отчёт готов — нажмите кнопку</span>';
-    if (st === 'ready') return '<span class="small muted">⏳ в очереди — расширение NetMonitor ИИ откроет Chrome</span>';
+    if (st === 'ready') return '<span class="small muted">⏳ в очереди — расширение Zentrix CSL ИИ откроет Chrome</span>';
     if (st === 'sent') return '<span class="small muted">⏳ ждём ответ Google (вкладку не закрывайте)</span>';
     if (st === 'failed') return '<span class="small" style="color:var(--err)">❌ ответ не пришёл — нажмите кнопку ещё раз</span>';
     return ''; })();
@@ -4827,14 +4827,14 @@ function hwAgentPage(d, cl, sm) {
     <div class="detail" style="margin-top:14px">
       <div>
         <div class="card"><h2>Сервер</h2><div class="kv">${kv('Источник', HW_KINDS[x.source])}${kv('Система', x.product)}${kv('Имя хоста', x.host)}${kv('Производитель', x.vendor)}${kv('Модель', x.model)}${kv('Серийный №', x.serial)}${kv('Общее состояние', x.overall ? HWT[x.overall] : '')}
-          ${kv('Адрес', a.remoteAddr)}${kv('Опрос', a.via ? 'агентом NetMonitor «' + a.via + '»' : 'с этого компьютера')}${kv('Сертификат', a.hwPin ? a.hwPin.slice(0, 24) + '…' : '')}</div>
+          ${kv('Адрес', a.remoteAddr)}${kv('Опрос', a.via ? 'агентом Zentrix CSL «' + a.via + '»' : 'с этого компьютера')}${kv('Сертификат', a.hwPin ? a.hwPin.slice(0, 24) + '…' : '')}</div>
           ${cpuCard}
           ${aiCard}
           ${(x.licenses || []).length ? `<div class="small" style="margin-top:8px"><b>Лицензии:</b> ${(x.licenses || []).map(l => `<span class="badge ${l.eval ? 'warn' : 'ok'}" title="${esc(l.key || '')}">${esc(l.name || 'ключ')}${l.eval && l.expires && !isZeroT(l.expires) ? ' · до ' + new Date(l.expires).toLocaleDateString('ru-RU') : ''}</span>`).join(' ')}</div>` : ''}
           ${a.hwPin && !/сертификат/.test(a.pollErr || '') ? '<button class="btn sm" id="hw-resetpin" style="margin-top:8px" title="Если сертификат устройства обновили или устройство заменили">Сбросить сертификат</button>' : ''}
           <div class="small muted" style="margin-top:8px">Узел и логин настраиваются в карточке клиента (узел «${esc(a.hostname.replace(/ \(.*\)$/, ''))}», галочка «Оборудование и RAID»). Чтобы убрать сервер из списка, снимите эту галочку.</div></div>
         <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details${sensBad.length ? '' : ' open'}><summary class="small muted">в норме: ${sensOk.length}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
-        ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>vCPU</th><th>Занято CPU</th><th>RAM</th><th>Снимки</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент NetMonitor">агент</span>` : `<b>${esc(v.name)}</b>`}${v.consolidate ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится. Snapshots → Consolidate disks">⚠ консолидация</span>' : ''}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small">${v.vcpu || '—'}</td><td class="small">${v.cpuMhz ? ghz(v.cpuMhz) : '—'}</td><td class="small">${v.memMB ? (v.memMB / 1024).toFixed(1) + ' ГБ' : '—'}</td><td class="small">${ss.length ? `<span class="${od > 7 ? 'badge warn' : ''}" title="${esc(ss.map(s => s.name + ' — ' + new Date(s.created).toLocaleDateString('ru-RU')).join('\n'))}">${ss.length} · старейший ${od} дн.</span>` : '<span class="muted">—</span>'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table>${x.cpuCores ? `<div class="small muted" style="margin-top:6px">vCPU и «Занято CPU» — назначенные процессоры и потребление по данным ESXi (агенты 1.0.178+). Сумма vCPU работающих ВМ выше ×2 физических потоков — «большая переподписка». Снимки поимённо — подсказка при наведении; «⚠ консолидация» — зависшие снимки, выполните Consolidate disks.</div>` : ''}</div>` : ''}
+        ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>vCPU</th><th>Занято CPU</th><th>RAM</th><th>Снимки</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент Zentrix CSL">агент</span>` : `<b>${esc(v.name)}</b>`}${v.consolidate ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится. Snapshots → Consolidate disks">⚠ консолидация</span>' : ''}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small">${v.vcpu || '—'}</td><td class="small">${v.cpuMhz ? ghz(v.cpuMhz) : '—'}</td><td class="small">${v.memMB ? (v.memMB / 1024).toFixed(1) + ' ГБ' : '—'}</td><td class="small">${ss.length ? `<span class="${od > 7 ? 'badge warn' : ''}" title="${esc(ss.map(s => s.name + ' — ' + new Date(s.created).toLocaleDateString('ru-RU')).join('\n'))}">${ss.length} · старейший ${od} дн.</span>` : '<span class="muted">—</span>'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table>${x.cpuCores ? `<div class="small muted" style="margin-top:6px">vCPU и «Занято CPU» — назначенные процессоры и потребление по данным ESXi (агенты 1.0.178+). Сумма vCPU работающих ВМ выше ×2 физических потоков — «большая переподписка». Снимки поимённо — подсказка при наведении; «⚠ консолидация» — зависшие снимки, выполните Consolidate disks.</div>` : ''}</div>` : ''}
         ${x.source === 'esxi' ? vmJournalCard(a.id, 'hw', { pollErr: a.pollErr, ver: (a.report || {}).agentVersion, vmCount: vms.length }) : ''}
       </div>
       <div>
@@ -4875,7 +4875,7 @@ function extPortsCard(c, scan) {
     : scan.vpn ? '⚠️ адрес в сети VPN (Radmin/CGNAT) — проверка идёт по туннелю, а не из интернета' : '') : '';
   let body = '';
   if (!scan) {
-    body = `<div class="muted small">Проверка ещё не выполнялась. NetMonitor сам постучится в типовые порты (RDP, SMB, Winbox, базы данных…) на адресе офиса — как это сделал бы взломщик из интернета. Сторонние сервисы не используются.</div>`;
+    body = `<div class="muted small">Проверка ещё не выполнялась. Zentrix CSL сам постучится в типовые порты (RDP, SMB, Winbox, базы данных…) на адресе офиса — как это сделал бы взломщик из интернета. Сторонние сервисы не используются.</div>`;
   } else {
     const danger = [], other = [], filtered = [];
     (scan.ports || []).forEach(p => {
@@ -4899,7 +4899,7 @@ function extPortsCard(c, scan) {
     </div>
     ${!hasIP ? `<div class="small muted" style="margin-bottom:6px">Внешний IP офиса не задан: «Редактировать» → «Внешний IP офиса». Отсканированный список портов:</div>` : ''}
     ${body}
-    <p class="small muted" style="margin:8px 0 0">Список портов фиксированный (типовые службы Windows, MikroTik, СУБД). Проверяет сам NetMonitor, раз в неделю повторяет автоматически; открытые снаружи опасные порты — тревога «предупреждение».</p></div>`;
+    <p class="small muted" style="margin:8px 0 0">Список портов фиксированный (типовые службы Windows, MikroTik, СУБД). Проверяет сам Zentrix CSL, раз в неделю повторяет автоматически; открытые снаружи опасные порты — тревога «предупреждение».</p></div>`;
 }
 
 // mailCard: «Почта и репутация» (1.0.75) — SPF/DMARC/DKIM доменов клиента и
@@ -4910,7 +4910,7 @@ function mailCard(c, scan) {
   if (!hasDomains && !hasIP && !scan) return '';
   let body = '';
   if (!scan) {
-    body = `<div class="muted small">Проверка ещё не выполнялась. NetMonitor проверит по DNS: SPF, DMARC и DKIM доменов клиента, MX-записи и чёрные списки (DNSBL) внешнего IP офиса. Сторонние сервисы не используются — только DNS-запросы.</div>`;
+    body = `<div class="muted small">Проверка ещё не выполнялась. Zentrix CSL проверит по DNS: SPF, DMARC и DKIM доменов клиента, MX-записи и чёрные списки (DNSBL) внешнего IP офиса. Сторонние сервисы не используются — только DNS-запросы.</div>`;
   } else {
     const badge = chk => {
       if (chk.found && chk.bad) return '<span class="badge err" title="Есть проблема">есть проблема</span>';
@@ -4934,7 +4934,7 @@ function mailCard(c, scan) {
     ${hasDomains || hasIP ? `<button class="btn sm" id="mail-rescan">✉ Проверить сейчас</button>` : ''}</div>
     ${!hasDomains ? `<div class="small muted" style="margin-bottom:6px">Домены не заданы: «Редактировать» → «Домены (почта, сайт)» — через запятую, до 3 (по ним проверяются SPF/DMARC/DKIM).${hasIP ? '' : ' Внешний IP офиса — для проверки чёрных списков.'}</div>` : ''}
     ${body}
-    <p class="small muted" style="margin:8px 0 0">DKIM проверяется по типовым селекторам (google, default, selector1/2, mail, k1, s1, dkim) — со своим селектором он может быть настроен. Проверяет сам NetMonitor, раз в неделю повторяет автоматически; проблемы — тревога «предупреждение».</p></div>`;
+    <p class="small muted" style="margin:8px 0 0">DKIM проверяется по типовым селекторам (google, default, selector1/2, mail, k1, s1, dkim) — со своим селектором он может быть настроен. Проверяет сам Zentrix CSL, раз в неделю повторяет автоматически; проблемы — тревога «предупреждение».</p></div>`;
 }
 
 // Network colours: every router (or any host other devices depend on) starts its own
@@ -5216,10 +5216,10 @@ views.reports = {
     const ms = v => v ? (v < 10 ? v.toFixed(1) : v.toFixed(0)) + ' мс' : '—';
     el.classList.remove('muted', 'small');
     el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">${d.period}: ${measured.length ? (bad.length ? `<b style="color:var(--err)">проблемы у ${bad.length} из ${measured.length}</b>` : '<b style="color:var(--ok)">все каналы в норме</b>') : 'данных пока нет'}.
-        «Из сети клиента» — измерение агентом 1.0.9+ (каждые 15 с, точнее всего); «с NetMonitor» — по проверкам роутера с этого компьютера (без потерь и джиттера).</div>
+        «Из сети клиента» — измерение агентом 1.0.9+ (каждые 15 с, точнее всего); «с Zentrix CSL» — по проверкам роутера с этого компьютера (без потерь и джиттера).</div>
       ${list.length ? `<table class="isp"><tr><th>Клиент · провайдер</th><th>Измерение</th><th>Доступность</th><th>Обрывы</th><th>Задержка</th><th>Потери</th><th>Джиттер</th><th>Оценка</th><th></th></tr>
       ${list.map(x => `<tr><td><a href="#/client/${x.clientId}"><b>${esc(x.client)}</b></a>${x.isp ? `<div class="small muted">${esc(x.isp)}${x.ispPhone ? ' · ' + esc(x.ispPhone) : ''}</div>` : ''}</td>
-        <td class="small">${x.source === 'agent' ? `из сети клиента<div class="muted"><a href="#/agent/${x.agentId}">${esc(x.point)}</a>${x.since ? ` · с ${fmtTime(x.since)}` : ''}${x.coverage >= 0 && x.coverage < 90 ? ` · измерено ${x.coverage.toFixed(0)}%` : ''}</div>` : x.source === 'server' ? `с NetMonitor<div class="muted">${esc(x.point)}</div>` : '<span class="muted">нет агента и роутера</span>'}</td>
+        <td class="small">${x.source === 'agent' ? `из сети клиента<div class="muted"><a href="#/agent/${x.agentId}">${esc(x.point)}</a>${x.since ? ` · с ${fmtTime(x.since)}` : ''}${x.coverage >= 0 && x.coverage < 90 ? ` · измерено ${x.coverage.toFixed(0)}%` : ''}</div>` : x.source === 'server' ? `с Zentrix CSL<div class="muted">${esc(x.point)}</div>` : '<span class="muted">нет агента и роутера</span>'}</td>
         <td>${x.hasAvail ? `<b class="${x.avail >= 99.8 ? 'okc' : x.avail >= 99 ? 'warnc' : 'errc'}">${x.avail.toFixed(2)}%</b>` : '—'}</td>
         <td>${x.outages ? `<b>${x.outages}</b><div class="small muted">всего ${dur(x.downSec)}${x.outages > 1 ? ', макс. ' + dur(x.longestSec) : ''}</div>` : (x.hasAvail ? '<span class="okc">нет</span>' : '—')}</td>
         <td>${ms(x.avgMs)}${x.peakHour >= 0 && x.peakMs > x.avgMs * 1.5 ? `<div class="small muted">в ${pad(x.peakHour)}–${pad((x.peakHour + 1) % 24)} ч: ${ms(x.peakMs)}</div>` : ''}</td>
@@ -5238,7 +5238,7 @@ views.reports = {
     const low = x => !!x.level; // own thresholds of the volume or the general ones (diskrules.go)
     const list = S.fcAll ? d.disks : d.disks.filter(x => (x.days >= 0 && x.basedOnDays >= 3 && x.days <= 90) || low(x));
     const dbs = d.databases.filter(x => x.basedOnDays >= 3 && x.growth30MB > 0).slice(0, 15);
-    if (!d.disks.length) { el.innerHTML = 'Данных о дисках пока нет — они приходят от агентов NetMonitor и Zabbix.'; return; }
+    if (!d.disks.length) { el.innerHTML = 'Данных о дисках пока нет — они приходят от агентов Zentrix CSL и Zabbix.'; return; }
     el.classList.remove('muted', 'small');
     const daysTxt = x => x.days < 0 || x.basedOnDays < 3 ? '<span class="muted">не растёт</span>' : x.days < 1 ? '<b class="errc">менее суток</b>' : `<b class="${x.days <= warn ? 'errc' : x.days <= 60 ? 'warnc' : ''}">≈ ${Math.round(x.days)} дн.</b><div class="small muted">${new Date(Date.now() + x.days * 864e5).toLocaleDateString('ru-RU')}</div>`;
     el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Дисков: ${d.disks.length}; заполнятся в ближайшие 90 дней: ${soon.length ? `<b style="color:var(--warn)">${soon.length}</b>` : '<b style="color:var(--ok)">ни один</b>'}. Прогноз — по росту занятого места за последние 3 недели (нужно не меньше 3 дней данных); предупреждение — раньше чем через ${warn} дн.</div>
@@ -5257,7 +5257,7 @@ views.reports = {
     const el = $('#mod'); if (!el) return;
     const cl = d.items || [];
     const hosts = cl.flatMap(c => c.hosts.map(h => Object.assign({ clientId: c.clientId, client: c.client }, h)));
-    if (!hosts.length) { el.innerHTML = 'Данных пока нет — план строится по отчётам агентов NetMonitor (версия Windows, диски, память).'; return; }
+    if (!hosts.length) { el.innerHTML = 'Данных пока нет — план строится по отчётам агентов Zentrix CSL (версия Windows, диски, память).'; return; }
     const sum = k => cl.reduce((n, c) => n + c[k], 0);
     const LV = { crit: ['err', 'срочно'], warn: ['warn', 'в течение года'], info: ['info', 'рекомендация'], ok: ['ok', 'в порядке'] };
     const RANK = { ok: 0, info: 1, warn: 2, crit: 3 };
@@ -5451,7 +5451,7 @@ async function updateAllAgents() {
     ${r.queued.length + r.old.length + r.noCmd.length ? '' : '<p>Все агенты уже последней версии.</p>'}
     ${li('Команда поставлена в очередь', r.queued)}${r.offline.length ? `<p class="small muted">Из них сейчас не на связи: ${r.offline.length} — обновятся, когда выйдут на связь.</p>` : ''}
     ${li('Старше 1.0.12 — обновятся сами (через 2 минуты после запуска службы и каждые 6 часов) или после перезапуска службы NetMonitorAgent', r.old)}
-    ${li('Удалённые команды на сервере выключены (так по умолчанию при установке) или нет TLS — команду поставить нельзя, но агент обновится сам', r.noCmd)}${r.noCmd.length ? `<p class="small muted">Автообновление агента не зависит от удалённых команд. Агенты 1.0.38 и новее узнают о новой версии из ответа NetMonitor и обновляются в течение получаса после её выхода (агенты за главным агентом — тоже, файлы берутся через него). Более старые проверяют обновление раз в 6 часов и через 2 минуты после запуска службы — чтобы обновить сразу, перезапустите службу NetMonitorAgent или выполните на сервере <code>NetMonitorAgent.exe update</code>. Разрешить команды: переустановить агент с галочкой «Разрешить удалённые команды» или <code>NetMonitorAgent.exe config --commands true</code>.</p>` : ''}
+    ${li('Удалённые команды на сервере выключены (так по умолчанию при установке) или нет TLS — команду поставить нельзя, но агент обновится сам', r.noCmd)}${r.noCmd.length ? `<p class="small muted">Автообновление агента не зависит от удалённых команд. Агенты 1.0.38 и новее узнают о новой версии из ответа Zentrix CSL и обновляются в течение получаса после её выхода (агенты за главным агентом — тоже, файлы берутся через него). Более старые проверяют обновление раз в 6 часов и через 2 минуты после запуска службы — чтобы обновить сразу, перезапустите службу NetMonitorAgent или выполните на сервере <code>NetMonitorAgent.exe update</code>. Разрешить команды: переустановить агент с галочкой «Разрешить удалённые команды» или <code>NetMonitorAgent.exe config --commands true</code>.</p>` : ''}
     <div class="row" style="justify-content:flex-end;margin-top:12px"><button class="btn primary" id="au-ok">OK</button></div>`);
   $('#au-ok').onclick = closeModal;
   views.agents.refresh();
@@ -5641,7 +5641,7 @@ async function helpStart(agentId, callId = "") {
       // 1.0.82: диагностика воркера — «ничего не работает» теперь называет причину
       const dg = $('#hp-diag');
       if (dg) {
-        if (st.worker === undefined) { dg.textContent = '⚠ сервер NetMonitor старше 1.0.82 — точной диагностики нет. Обновите сервер; причина обычно — нет активного сеанса на компьютере (подробно: журнал агента)'; dg.style.color = 'var(--warn)'; }
+        if (st.worker === undefined) { dg.textContent = '⚠ сервер Zentrix CSL старше 1.0.82 — точной диагностики нет. Обновите сервер; причина обычно — нет активного сеанса на компьютере (подробно: журнал агента)'; dg.style.color = 'var(--warn)'; }
         else if (st.workerErr) { dg.textContent = '⚠ воркер: ' + st.workerErr; dg.style.color = 'var(--warn)'; }
         else if (!st.worker) { dg.textContent = '⚠ воркер управления не отвечает — кадры не появятся (подробности в журнале агента)'; dg.style.color = 'var(--warn)'; }
         else { dg.textContent = `воркер: сеанс ${st.workerSid || '?'}${st.workerWho ? ' · ' + st.workerWho : ''}`; dg.style.color = ''; }
@@ -5856,7 +5856,7 @@ function agentExtras(a, r, verdicts) {
         ${r.rustdeskId ? `<span class="rd-open"><a class="btn sm" href="rustdesk://connection/new/${esc(r.rustdeskId)}" data-rd="${esc(r.rustdeskId)}" title="Открыть RustDesk и подставить ID ${esc(r.rustdeskId)} в окно подключения (программа должна быть установлена на этом компьютере). Если протокол не настроен и программа не откроется — ID автоматически скопируется">🟩 RustDesk</a><span class="small muted">ID: <span class="mono copy" data-copy="${esc(r.rustdeskId)}" title="Нажмите, чтобы скопировать ID клиента">${esc(r.rustdeskId)}</span></span></span>` : ''}
         <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
-        ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше NetMonitor ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
+        ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше Zentrix CSL ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
         <p class="small muted">Фиксированный набор безопасных действий; произвольные команды агент не выполняет — исключение: «⌨ PowerShell-консоль» (команды, логин и пароль вводите вы в открытом окне; учётные данные уходят с каждой командой и нигде не сохраняются). Команда выполняется при следующем отчёте агента.</p>`
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
       ${cmds ? `<h3>Последние команды</h3><div class="tw"><table>${moreBlock(cmds, 'команды', 4)}</table></div>` : ''}</div>`}`
@@ -6026,7 +6026,7 @@ function bindHV(a, refresh) {
     const id = tr.dataset.vm; hvOpen.has(id) ? hvOpen.delete(id) : hvOpen.add(id); refresh();
   });
   $$('#view [data-vmoff]').forEach(b => b.onclick = async () => {
-    if (!(await confirmBox('ВМ выключена намеренно? Тревога закроется; NetMonitor снова начнёт следить за ВМ, когда её запустят.', 'Да, намеренно'))) return;
+    if (!(await confirmBox('ВМ выключена намеренно? Тревога закроется; Zentrix CSL снова начнёт следить за ВМ, когда её запустят.', 'Да, намеренно'))) return;
     await act(() => api('POST', `agents/${a.id}/vm-off`, { vm: b.dataset.vmoff }), 'Тревога закрыта');
     refresh();
   });
@@ -6064,7 +6064,7 @@ function netCard(a) {
   if (a.source) return '';
   const n = a.net;
   if (!n) return `<div class="card"><h2>Интернет из сети клиента</h2><div class="small muted">Качество канала измеряют агенты версии 1.0.9 и новее — агент обновится автоматически.</div></div>`;
-  if (n.blocked) return `<div class="card"><h2>Интернет из сети клиента</h2><div class="small" style="color:var(--warn)">Измерение невозможно: с этого сервера закрыты исходящие соединения на порт 443 (${esc((n.targets || []).join(', '))}). Канал оценивается по проверкам с компьютера NetMonitor.</div></div>`;
+  if (n.blocked) return `<div class="card"><h2>Интернет из сети клиента</h2><div class="small" style="color:var(--warn)">Измерение невозможно: с этого сервера закрыты исходящие соединения на порт 443 (${esc((n.targets || []).join(', '))}). Канал оценивается по проверкам с компьютера Zentrix CSL.</div></div>`;
   const day = Date.now() - 864e5;
   const outs = (a.netOutages || []).filter(o => isZeroT(o.end) || new Date(o.end) > day);
   const downSec = outs.reduce((t, o) => t + ((isZeroT(o.end) ? Date.now() : +new Date(o.end)) - Math.max(+new Date(o.start), day)) / 1000, 0);
@@ -6115,7 +6115,7 @@ function secCard(v, a) {
     ${(v.journal || []).length ? `<h3>Журнал безопасности (7 дней)</h3><table class="small">${journalGroups(v.journal).slice(0, 15).map(g => { const badge = `<span class="sev ${sevC[g.sev] || ''}">${g.sev === 'critical' ? 'КРИТ.' : g.sev === 'warning' ? 'ВНИМ.' : 'ИНФО'}</span>`; return `<tr><td style="width:96px">${fmtTime(g.time)}</td><td>${badge}</td><td>${esc(g.text)}${g.n > 1 ? ` <span class="badge info al-jn" title="Ещё ${g.n - 1} такой же записи — щёлкните, показать">×${g.n}</span>` : ''}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(g.text) : ''}</td></tr>` + g.rest.map(r => `<tr class="jdx" hidden><td style="width:96px">${fmtTime(r.time)}</td><td>${badge}</td><td>${esc(r.text)}${g.sev === 'critical' || g.sev === 'warning' ? ' ' + aiBtn(r.text) : ''}</td></tr>`).join(''); }).join('')}</table>` : ''}
     <h3>Журнал на сервере и фильтры шума <a class="small" href="#/security" style="font-weight:normal">все серверы и настройки — «Безопасность»</a></h3>
     <div class="small">Уведомления безопасности записываются и на самом сервере: хранятся <b>${v.logDays} дн.</b> ${v.logOwn ? '(свой срок этого сервера)' : '(как в настройках)'}${v.filtered ? ` · в последнем отчёте скрыто фильтрами: <b>${v.filtered}</b>` : ''}${(v.filters || []).length ? ` · фильтров: ${v.filters.length}` : ''}</div>
-    <div class="row" style="margin-top:6px">${airHave ? `<button class="btn sm" id="ai-report" title="Собрать журнал этого сервера и отправить в Google ИИ (режим ИИ): отчёт — откуда пришло заражение, как оно проходило и что делать">${airLbl}</button>` : ''}<button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в NetMonitor (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
+    <div class="row" style="margin-top:6px">${airHave ? `<button class="btn sm" id="ai-report" title="Собрать журнал этого сервера и отправить в Google ИИ (режим ИИ): отчёт — откуда пришло заражение, как оно проходило и что делать">${airLbl}</button>` : ''}<button class="btn sm" id="sl-open" title="Записи журнала безопасности, который ведёт агент на этом сервере (агенты 1.0.33+)">📜 Журнал сервера</button><button class="btn sm" id="sl-days" title="Сколько дней сервер хранит свой журнал безопасности">🗓 Срок хранения</button><button class="btn sm" id="sl-filters" title="Уведомления, которые не являются угрозой: агент не присылает их в Zentrix CSL (нет тревог), но пишет в свой журнал с пометкой «скрыто»">🔇 Фильтры шума${(v.filters || []).length ? ' (' + v.filters.length + ')' : ''}</button></div>
     ${airStatusHTML(a)}
     ${(v.hints || []).length ? `<div class="small muted" style="margin-top:8px">💡 ${v.hints.map(esc).join('<br>💡 ')}</div>` : ''}
     ${(v.errors || []).length ? `<div class="small muted" style="margin-top:6px">${esc(v.errors.join('; '))}</div>` : ''}</div>`;
@@ -6320,7 +6320,7 @@ async function secFiltersModal(a, refresh, pre) {
   const list = (d.filters || []).slice().sort((x, y) => applies(y) - applies(x));
   const cl = a.clientId && (S.st?.clients || []).find(x => x.id === a.clientId);
   modal(`<h2>Фильтры шума уведомлений безопасности</h2>
-    <div class="small muted">Фильтр скрывает уведомления, которые не являются угрозой (например, служба <span class="mono">MpKslDrv</span>, которую Microsoft Defender ставит при каждом обновлении, или блокировки учётной записи, у которой на телефоне сохранён старый пароль). Агент <b>не присылает</b> такие уведомления в NetMonitor — нет тревог и записей в журнале NetMonitor, — но записывает их в журнал на сервере с пометкой «скрыто». Новых администраторов, удаление теневых копий и признаки шифровальщика в общих папках скрыть нельзя. В шаблоне <span class="mono">*</span> — любой текст; без <span class="mono">*</span> — часть текста.</div>
+    <div class="small muted">Фильтр скрывает уведомления, которые не являются угрозой (например, служба <span class="mono">MpKslDrv</span>, которую Microsoft Defender ставит при каждом обновлении, или блокировки учётной записи, у которой на телефоне сохранён старый пароль). Агент <b>не присылает</b> такие уведомления в Zentrix CSL — нет тревог и записей в журнале Zentrix CSL, — но записывает их в журнал на сервере с пометкой «скрыто». Новых администраторов, удаление теневых копий и признаки шифровальщика в общих папках скрыть нельзя. В шаблоне <span class="mono">*</span> — любой текст; без <span class="mono">*</span> — часть текста.</div>
     <table class="small" style="margin-top:8px"><tr><th>Вид</th><th>Что скрывать</th><th>Где</th><th>Почему</th><th></th></tr>
       ${list.map(f => `<tr${applies(f) ? '' : ' style="opacity:.55"'}><td>${esc((SEC_KINDS[f.kind] || f.kind).split(' — ')[0])}</td><td class="mono">${esc(f.match || 'все')}</td><td>${esc(scopeTxt(f))}</td><td>${esc(f.note || '')}${f.by ? `<div class="muted">${esc(f.by)}, ${fmtTime(f.created)}</div>` : `<div class="muted">${fmtTime(f.created)}</div>`}</td><td><button class="btn sm danger" data-fdel="${esc(f.id)}">✕</button></td></tr>`).join('') || '<tr><td class="muted" colspan="5">Фильтров нет</td></tr>'}</table>
     <h3>Добавить фильтр</h3>
@@ -6928,7 +6928,7 @@ async function totpForceOpen() {
   if (inp) { inp.focus(); inp.onkeydown = e => { if (e.key === 'Enter') go(); }; }
   try {
     const qr = qrcode(0, 'L');
-    qr.addData(d.otpauth || ('otpauth://totp/NetMonitor?secret=' + d.secret + '&issuer=NetMonitor'));
+    qr.addData(d.otpauth || ('otpauth://totp/Zentrix CSL?secret=' + d.secret + '&issuer=Zentrix CSL'));
     qr.make();
     const z = $('#totp-qr');
     if (z) z.innerHTML = qr.createSvgTag(4, 2, 'QR-код ключа Google Authenticator');
@@ -7006,7 +7006,7 @@ async function init() {
 // remote.js (loaded after this file) must be ready before the first render
 if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init); else init();
 
-// watchBlock: who watches NetMonitor itself (settings → «Контроль работы»)
+// watchBlock: who watches Zentrix CSL itself (settings → «Контроль работы»)
 async function watchBlock() {
   let w;
   try { w = await api('GET', 'watch'); } catch (e) { return; }
@@ -7017,7 +7017,7 @@ async function watchBlock() {
   el.innerHTML = `<div class="wd"><div class="small"><b>Кто сообщит, если этот компьютер перестанет работать:</b></div>
     <ul class="small wd-list">
       <li>${w.ready ? '✅' : w.enabled ? '⚠️' : '○'} Агенты-сторожа: ${w.enabled ? (ag || '—') : 'выключены'}${w.problem ? ` <span class="muted">— ${esc(w.problem)}</span>` : ''}</li>
-      <li>${st.telegramDaily && st.telegramEnabled ? '✅ Ежедневная сводка в ' + esc(st.telegramDaily) + ': если утром её нет — NetMonitor не работает' : '○ Ежедневная сводка выключена (раздел Telegram). С ней отсутствие утреннего сообщения — тоже сигнал'}</li>
+      <li>${st.telegramDaily && st.telegramEnabled ? '✅ Ежедневная сводка в ' + esc(st.telegramDaily) + ': если утром её нет — Zentrix CSL не работает' : '○ Ежедневная сводка выключена (раздел Telegram). С ней отсутствие утреннего сообщения — тоже сигнал'}</li>
       <li>${st.heartbeatUrl ? '✅ Внешний heartbeat настроен' : '○ Внешний heartbeat не настроен (самый надёжный вариант — бесплатный healthchecks.io)'}</li>
       <li>✅ Рабочие места администраторов предупреждают звуком, если сервер не отвечает минуту</li>
     </ul></div>`;

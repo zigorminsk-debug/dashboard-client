@@ -31,7 +31,7 @@ import (
 // One main computer (the server) monitors the clients and receives the agent
 // reports. Other administrators connect to it:
 //
-//   - NetMonitor installed in "workstation" mode: the local interface works as
+//   - Zentrix CSL installed in "workstation" mode: the local interface works as
 //     usual, every API request is forwarded to the server (with the access key,
 //     the server certificate is pinned), alerts are shown as Windows
 //     notifications with sound on the workstation;
@@ -106,7 +106,7 @@ func remoteForbidden(p, method, role string) string {
 	switch {
 	case p == "quit" || p == "opendata" || p == "firewall" || p == "test/sound" || p == "test/notify" || p == "backups/open" || p == "action",
 		p == "remote" || strings.HasPrefix(p, "remote/"), strings.HasPrefix(p, "local/"):
-		return "это действие доступно только на самом сервере NetMonitor"
+		return "это действие доступно только на самом сервере Zentrix CSL"
 	}
 	if role == "full" || p == "failover/hello" {
 		return ""
@@ -146,12 +146,12 @@ func (a *App) remoteHandler() http.Handler {
 		w.Header().Set("Cache-Control", "no-store")
 		w.Header().Set("X-Frame-Options", "DENY")
 		securityHeaders(w, "'none'")
-		w.Header().Set("X-NetMonitor-Version", version.Version)
+		w.Header().Set("X-ZentrixCSL-Version", version.Version)
 		s := a.Settings()
 		isAPI := strings.HasPrefix(r.URL.Path, "/api/")
 		if !s.RemoteAllow {
 			if isAPI {
-				writeErr(w, 403, "на сервере NetMonitor выключено подключение рабочих мест (Настройки → Сервер и рабочие места)")
+				writeErr(w, 403, "на сервере Zentrix CSL выключено подключение рабочих мест (Настройки → Сервер и рабочие места)")
 				return
 			}
 			remotePage(w, 403, "Подключение с других компьютеров выключено", "Включите его на сервере: Настройки → «Сервер и рабочие места».", false)
@@ -208,7 +208,7 @@ func (a *App) remoteHandler() http.Handler {
 			w.Write([]byte(html))
 			return
 		}
-		if via == "browser" && r.Method != "GET" && r.Header.Get("X-NetMonitor") != "1" {
+		if via == "browser" && r.Method != "GET" && r.Header.Get("X-ZentrixCSL") != "1" {
 			http.Error(w, "csrf", http.StatusForbidden)
 			return
 		}
@@ -238,7 +238,7 @@ func (a *App) touchRemote(u *RemoteUser, r *http.Request, via string) {
 	remoteLast[u.ID] = remoteSeen{Time: now, IP: ip, Via: via}
 	remoteMu.Unlock()
 	if !ok || prev.IP != ip || now.Sub(prev.Time) > time.Hour {
-		how := "рабочее место NetMonitor"
+		how := "рабочее место Zentrix CSL"
 		if via == "browser" {
 			how = "браузер"
 		}
@@ -256,12 +256,12 @@ func remotePage(w http.ResponseWriter, code int, title, text string, form bool) 
 		f = `<form method="post" action="/login"><input name="key" type="password" autofocus placeholder="Ключ доступа" autocomplete="current-password"><button>Войти</button></form>
 <p class="m">Ключ выдаёт администратор на сервере: Настройки → «Сервер и рабочие места» → «Добавить рабочее место». Можно вставить строку подключения целиком.</p>`
 	}
-	fmt.Fprintf(w, `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>NetMonitor</title><link rel="icon" href="/favicon.png">
+	fmt.Fprintf(w, `<!doctype html><html lang="ru"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>Zentrix CSL</title><link rel="icon" href="/favicon.png">
 <style>body{font-family:Segoe UI,system-ui,sans-serif;background:#0f1722;color:#e6edf3;display:flex;min-height:100vh;align-items:center;justify-content:center;margin:0}
 .b{background:#16202e;border:1px solid #243246;border-radius:12px;padding:28px 30px;max-width:420px;width:calc(100%% - 40px)}h2{margin:0 0 6px;display:flex;gap:10px;align-items:center}h2 img{width:28px}
 p{color:#9fb0c3}.m{font-size:12px}input{width:100%%;box-sizing:border-box;padding:10px 12px;border-radius:8px;border:1px solid #2c3d55;background:#0f1722;color:#e6edf3;font-size:14px;margin:8px 0}
 button{width:100%%;padding:10px;border:0;border-radius:8px;background:#2ee8a5;color:#06281b;font-weight:600;font-size:14px;cursor:pointer}</style>
-<div class="b"><h2><img src="/favicon.png" alt="">NetMonitor</h2><p><b style="color:#e6edf3">%s</b><br>%s</p>%s</div></html>`, html.EscapeString(title), html.EscapeString(text), f)
+<div class="b"><h2><img src="/favicon.png" alt="">Zentrix CSL</h2><p><b style="color:#e6edf3">%s</b><br>%s</p>%s</div></html>`, html.EscapeString(title), html.EscapeString(text), f)
 }
 
 func (a *App) remoteLogin(w http.ResponseWriter, r *http.Request) {
@@ -552,7 +552,7 @@ func newRemoteConn(ci *connInfo) *remoteConn {
 		Transport: tr,
 		ErrorLog:  log.New(io.Discard, "", 0),
 		ErrorHandler: func(w http.ResponseWriter, r *http.Request, err error) {
-			writeErr(w, 502, "нет связи с сервером NetMonitor "+base.Host+": "+netErrText(err))
+			writeErr(w, 502, "нет связи с сервером Zentrix CSL "+base.Host+": "+netErrText(err))
 		},
 	}
 	return rc
@@ -566,7 +566,7 @@ func netErrText(err error) string {
 			return s[i:]
 		}
 	case strings.Contains(s, "refused") || strings.Contains(s, "actively refused"):
-		return "сервер не принимает подключения (NetMonitor не запущен или порт закрыт брандмауэром)"
+		return "сервер не принимает подключения (Zentrix CSL не запущен или порт закрыт брандмауэром)"
 	case strings.Contains(s, "timeout") || strings.Contains(s, "deadline"):
 		return "сервер не отвечает (выключен, нет сети или VPN, порт закрыт брандмауэром)"
 	case strings.Contains(s, "no such host"):
@@ -586,7 +586,7 @@ func (rc *remoteConn) do(ctx context.Context, method, path string, body interfac
 		return err
 	}
 	req.Header.Set("Authorization", "Bearer "+rc.info.token)
-	req.Header.Set("X-NetMonitor", "1")
+	req.Header.Set("X-ZentrixCSL", "1")
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -604,7 +604,7 @@ func (rc *remoteConn) do(ctx context.Context, method, path string, body interfac
 			return errors.New(e.Error)
 		}
 		if resp.StatusCode == 404 {
-			return errors.New("по этому адресу отвечает не сервер NetMonitor (или старая версия без подключения рабочих мест — обновите сервер)")
+			return errors.New("по этому адресу отвечает не сервер Zentrix CSL (или старая версия без подключения рабочих мест — обновите сервер)")
 		}
 		return fmt.Errorf("ответ сервера: HTTP %d", resp.StatusCode)
 	}
@@ -627,7 +627,7 @@ func (rc *remoteConn) whoami(ctx context.Context) (*remoteState, error) {
 		return nil, err
 	}
 	if info.Mode != "remote" {
-		return nil, errors.New("по этому адресу отвечает не сервер NetMonitor")
+		return nil, errors.New("по этому адресу отвечает не сервер Zentrix CSL")
 	}
 	return &remoteState{Connected: true, LastOK: time.Now(), User: info.User, Role: info.Role, ServerName: info.ServerName, ServerVersion: info.Version}, nil
 }
@@ -675,7 +675,7 @@ func (a *App) remoteLoop() {
 		if err != nil {
 			failures++
 			if a.rcState.Connected || first {
-				log.Printf("сервер NetMonitor недоступен: %v", err)
+				log.Printf("сервер Zentrix CSL недоступен: %v", err)
 			}
 			// 1.0.66: обновление сервера (перезапуск) кладёт связь на ~минуту —
 			// уведомления «нет связи» и звук сыпались при каждом обновлении.
@@ -691,7 +691,7 @@ func (a *App) remoteLoop() {
 					winapi.PlayWav(soundWarning)
 				}
 				if a.tray != nil {
-					a.tray.Notify("Сервер NetMonitor недоступен "+humanDuration(now.Sub(downSince)), trimRunes(err.Error(), 200), winapi.NotifyError)
+					a.tray.Notify("Сервер Zentrix CSL недоступен "+humanDuration(now.Sub(downSince)), trimRunes(err.Error(), 200), winapi.NotifyError)
 				}
 			}
 			a.rcState.Connected = false
@@ -790,7 +790,7 @@ func (a *App) remoteAction(path string, body interface{}) {
 	ctx, cancel := context.WithTimeout(context.Background(), 20*time.Second)
 	defer cancel()
 	if err := a.conn().do(ctx, "POST", path, body, nil); err != nil && a.tray != nil {
-		a.tray.Notify("Сервер NetMonitor", err.Error(), winapi.NotifyWarning)
+		a.tray.Notify("Сервер Zentrix CSL", err.Error(), winapi.NotifyWarning)
 	}
 }
 

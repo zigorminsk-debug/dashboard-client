@@ -18,7 +18,7 @@ func TestAIPanel(t *testing.T) {
 	// 1) ошибка → в очередь
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"error","ref":"al-1","text":"  Server HTTP 500  "}`))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiAIAsk(w, r)
 	if w.Code != 200 {
 		t.Fatalf("ask: %d %s", w.Code, w.Body.String())
@@ -58,7 +58,7 @@ func TestAIPanel(t *testing.T) {
 	// 3) ответ из Chrome → сохраняется по ref и уходит в state
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest("POST", "/api/ai/result", bytes.NewBufferString(`{"id":"`+pend.ID+`","answer":"Перезапустите IIS","ok":true}`))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiAIResult(w, r)
 	if w.Code != 200 {
 		t.Fatalf("result: %d %s", w.Code, w.Body.String())
@@ -77,7 +77,7 @@ func TestAIPanel(t *testing.T) {
 	a.agents["ag1"] = &AgentRec{ID: "ag1", Hostname: "pc1"}
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"script","agentId":"ag1","path":"C:/tasks/backup.ps1"}`))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiAIAsk(w, r)
 	if w.Code != 200 {
 		t.Fatalf("script ask: %d %s", w.Code, w.Body.String())
@@ -99,7 +99,7 @@ func TestAIPanel(t *testing.T) {
 	// агент неизвестен → ошибка, не очередь
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"script","agentId":"nope","path":"C:/x.ps1"}`))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiAIAsk(w, r)
 	if w.Code != 400 {
 		t.Fatalf("нет агента: %d", w.Code)
@@ -116,7 +116,7 @@ func TestAIPanel(t *testing.T) {
 		t.Fatalf("pending скрипта: %s", body)
 	}
 
-	// 6) CSRF: POST без X-NetMonitor — 403
+	// 6) CSRF: POST без X-ZentrixCSL — 403
 	w = httptest.NewRecorder()
 	r = httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"error","text":"x"}`))
 	a.apiAIAsk(w, r)
@@ -154,7 +154,7 @@ func TestAIAskDedupe(t *testing.T) {
 	for i := 0; i < 3; i++ {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"error","ref":"al-9","text":"ping"}`))
-		r.Header.Set("X-NetMonitor", "1")
+		r.Header.Set("X-ZentrixCSL", "1")
 		a.apiAIAsk(w, r)
 	}
 	a.mu.Lock()
@@ -178,7 +178,7 @@ func TestAIAskScriptPathClean(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"script","agentId":"ag1","path":"/d C:\\Tasks\\hpatchmonTask.cmd"}`))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiAIAsk(w, r)
 	if w.Code != 200 {
 		t.Fatalf("ask script: %d %s", w.Code, w.Body.String())
@@ -204,7 +204,7 @@ func TestAIPanelVT(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"vt","agentId":"ag1","path":"C:/tasks/upd.ps1"}`))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiAIAsk(w, r)
 	if w.Code != 200 {
 		t.Fatalf("ask vt: %d %s", w.Code, w.Body.String())
@@ -274,7 +274,7 @@ func TestAITaskTTLAndClear(t *testing.T) {
 	ask := func(ref string) {
 		w := httptest.NewRecorder()
 		r := httptest.NewRequest("POST", "/api/ai/ask", bytes.NewBufferString(`{"kind":"error","ref":"`+ref+`","text":"ошибка"}`))
-		r.Header.Set("X-NetMonitor", "1")
+		r.Header.Set("X-ZentrixCSL", "1")
 		a.apiAIAsk(w, r)
 		if w.Code != 200 {
 			t.Fatalf("ask %s: %d %s", ref, w.Code, w.Body.String())
@@ -327,7 +327,7 @@ func TestAITaskTTLAndClear(t *testing.T) {
 	// очистка: живых задач нет (обе failed) — cleared=0; новые — сбрасываются
 	w = httptest.NewRecorder()
 	cr := httptest.NewRequest("POST", "/api/ai/clear", nil)
-	cr.Header.Set("X-NetMonitor", "1")
+	cr.Header.Set("X-ZentrixCSL", "1")
 	a.apiAIClear(w, cr)
 	var cl struct {
 		Cleared int `json:"cleared"`
@@ -339,7 +339,7 @@ func TestAITaskTTLAndClear(t *testing.T) {
 	ask("al-y")
 	w = httptest.NewRecorder()
 	cr = httptest.NewRequest("POST", "/api/ai/clear", nil)
-	cr.Header.Set("X-NetMonitor", "1")
+	cr.Header.Set("X-ZentrixCSL", "1")
 	a.apiAIClear(w, cr)
 	if err := json.Unmarshal(w.Body.Bytes(), &cl); err != nil || cl.Cleared != 2 {
 		t.Fatalf("clear 2: %v (%s)", err, w.Body.String())
@@ -349,7 +349,7 @@ func TestAITaskTTLAndClear(t *testing.T) {
 	if got := strings.TrimSpace(w.Body.String()); got != "{}" {
 		t.Fatalf("после очистки pending пуст: %s", got)
 	}
-	// без X-NetMonitor — csrf
+	// без X-ZentrixCSL — csrf
 	w = httptest.NewRecorder()
 	a.apiAIClear(w, httptest.NewRequest("POST", "/api/ai/clear", nil))
 	if w.Code != 403 {

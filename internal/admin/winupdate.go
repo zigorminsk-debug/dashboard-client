@@ -1,7 +1,7 @@
 package admin
 
 // Windows Update (1.0.48): the agents report the missing updates and the
-// last installation (report.WinUpdate); NetMonitor warns when updates have
+// last installation (report.WinUpdate); Zentrix CSL warns when updates have
 // not been installed for WUDays days, lists all computers in «Отчёты» →
 // «Обновления Windows» and orders the night installation («wu-install»,
 // several computers at once): at the chosen time the agent installs the
@@ -38,7 +38,7 @@ var wuJobStates = map[string]string{
 }
 
 // wuRebooting: the computer restarts after the updates ordered from
-// NetMonitor — up to an hour after the planned restart (installing the
+// Zentrix CSL — up to an hour after the planned restart (installing the
 // updates during the restart takes long).
 func wuRebooting(rec *AgentRec, now time.Time) bool {
 	if rec.Report == nil || rec.Report.WinUpdate == nil || rec.Report.WinUpdate.Job == nil {

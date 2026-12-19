@@ -67,8 +67,8 @@ func TestRelayForwardsWithKeyOnly(t *testing.T) {
 	post := func(key string) (int, string) {
 		req, _ := http.NewRequest("POST", base+"/api/v1/report", bytes.NewReader([]byte(`{"hostname":"PC1"}`)))
 		req.Header.Set("Authorization", "Bearer "+key)
-		req.Header.Set("X-NetMonitor-Relay", "forged")       // must be replaced
-		req.Header.Set("X-NetMonitor-Relay-Peer", "8.8.8.8") // must be replaced
+		req.Header.Set("X-ZentrixCSL-Relay", "forged")       // must be replaced
+		req.Header.Set("X-ZentrixCSL-Relay-Peer", "8.8.8.8") // must be replaced
 		resp, err := cl.Do(req)
 		if err != nil {
 			t.Fatal(err)
@@ -82,10 +82,10 @@ func TestRelayForwardsWithKeyOnly(t *testing.T) {
 	}
 	mu.Lock()
 	if len(got) != 1 {
-		t.Fatalf("NetMonitor got %d requests", len(got))
+		t.Fatalf("Zentrix CSL got %d requests", len(got))
 	}
 	h := got[0]
-	if h.Get("X-NetMonitor-Relay") != "main-mid" || h.Get("X-NetMonitor-Relay-Peer") != "127.0.0.1" || h.Get("Authorization") != "Bearer client-key" {
+	if h.Get("X-ZentrixCSL-Relay") != "main-mid" || h.Get("X-ZentrixCSL-Relay-Peer") != "127.0.0.1" || h.Get("Authorization") != "Bearer client-key" {
 		t.Fatalf("headers: %v", h)
 	}
 	if string(bodies[0]) != `{"hostname":"PC1"}` {
@@ -106,7 +106,7 @@ func TestRelayForwardsWithKeyOnly(t *testing.T) {
 		t.Fatalf("state: %+v", st)
 	}
 
-	// ping answers as NetMonitor (the installer's check)
+	// ping answers as Zentrix CSL (the installer's check)
 	resp, err := cl.Get(base + "/api/v1/ping")
 	if err != nil {
 		t.Fatal(err)
@@ -114,11 +114,11 @@ func TestRelayForwardsWithKeyOnly(t *testing.T) {
 	var p map[string]interface{}
 	json.NewDecoder(resp.Body).Decode(&p)
 	resp.Body.Close()
-	if p["service"] != "NetMonitor" || p["relay"] != true {
+	if p["service"] != "Zentrix CSL" || p["relay"] != true {
 		t.Fatalf("ping: %v", p)
 	}
 	// only the agent files of a release are passed on
-	resp, _ = cl.Get(base + updater.RelayAssetPath + "NetMonitor-Setup-1.0.29.exe")
+	resp, _ = cl.Get(base + updater.RelayAssetPath + "ZentrixCSL-Setup-1.0.29.exe")
 	resp.Body.Close()
 	if resp.StatusCode != 404 {
 		t.Fatalf("foreign asset: %d", resp.StatusCode)
@@ -195,8 +195,13 @@ func TestLanPeer(t *testing.T) {
 
 func TestRelayAssetNames(t *testing.T) {
 	for n, want := range map[string]bool{
+		// прежние имена (алиасы релиза для копий до 1.0.192)
 		"NetMonitorAgent-1.0.29.exe": true, "NetMonitorAgent-legacy-1.0.29.exe": true, "SHA256SUMS.txt": true, "SHA256SUMS.txt.sig": true,
-		"NetMonitor-Setup-1.0.29.exe": false, "NetMonitorAgent.zip": false, "../x": false,
+		// бренд 1.0.193
+		"ZentrixCSL-Agent-1.0.29.exe": true, "ZentrixCSL-Agent-legacy-1.0.29.exe": true,
+		"ZentrixCSL-Agent-linux-amd64-1.0.29.tar.gz": true, "ZentrixCSL-Agent-linux-arm64-1.0.29.tar.gz": true,
+		// установщики и чужие файлы через релей не идут
+		"ZentrixCSL-Setup-1.0.29.exe": false, "ZentrixCSL-1.0.29.exe": false, "NetMonitorAgent.zip": false, "../x": false,
 	} {
 		if relayAsset(n) != want {
 			t.Errorf("relayAsset(%q) != %v", n, want)

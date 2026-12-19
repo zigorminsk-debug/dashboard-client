@@ -3,7 +3,7 @@ package admin
 // Installed software (1.0.48): the agents send the list of programs
 // (Programs and Features), the activation of Windows and Office and the
 // names of the running programs (report.SoftwareInv, every 6 hours; the list
-// itself only when it changed — Reply.SoftwareSum). NetMonitor:
+// itself only when it changed — Reply.SoftwareSum). Zentrix CSL:
 //   - searches the programs of all computers («Инвентаризация» →
 //     «📦 Программы»: «где стоит AnyDesk»);
 //   - warns about forbidden programs (Settings.SWBanned for all clients plus
@@ -340,7 +340,7 @@ func swCheckUninstallArg(rec *AgentRec, arg string) error {
 	return fmt.Errorf("программы «%s» нет в описи этого компьютера — нажмите «⟳ Опись сейчас» и повторите", arg)
 }
 
-// keepSoftware: the list NetMonitor already has travels only as its Sum —
+// keepSoftware: the list Zentrix CSL already has travels only as its Sum —
 // take it from the stored report; a report without the inventory (a light
 // or a partial one) keeps the stored inventory.
 func keepSoftware(r, old *report.Report) {

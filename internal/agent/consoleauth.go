@@ -16,7 +16,7 @@ import (
 )
 
 // Logins of the local console (1.0.45). The accounts are managed in
-// NetMonitor only (Безопасность → «Вход в локальную консоль»): created,
+// Zentrix CSL only (Безопасность → «Вход в локальную консоль»): created,
 // deleted, passwords changed there. A main agent receives them with the
 // reply to its report (report.Reply.ConsoleAuth) — login and PBKDF2 hash of
 // the password, never the password — and keeps them in console-users.json in
@@ -26,13 +26,13 @@ import (
 // The login is required in addition to the administrator rights of Windows
 // (the console still asks for them): while there are no accounts, the console
 // opens as before. The accounts are taken only over the pinned TLS channel to
-// NetMonitor. A file deleted or changed on the computer is put back by the
-// next reply: the agent reports the revision it keeps and NetMonitor sends the
+// Zentrix CSL. A file deleted or changed on the computer is put back by the
+// next reply: the agent reports the revision it keeps and Zentrix CSL sends the
 // list again when it differs.
 
 const consoleUsersFile = "console-users.json"
 
-// consoleLoginRe: the logins NetMonitor accepts (lower case).
+// consoleLoginRe: the logins Zentrix CSL accepts (lower case).
 var consoleLoginRe = regexp.MustCompile(`^[a-z0-9][a-z0-9._-]{0,31}$`)
 
 const maxConsoleUsers = 200
@@ -48,7 +48,7 @@ var consoleUsersMu sync.Mutex
 
 func consoleUsersPath() string { return filepath.Join(Dir(), consoleUsersFile) }
 
-// checkConsoleAuth validates a list from NetMonitor (or from the file).
+// checkConsoleAuth validates a list from Zentrix CSL (or from the file).
 func checkConsoleAuth(a *report.ConsoleAuth) error {
 	if len(a.Users) > maxConsoleUsers {
 		return fmt.Errorf("слишком много учётных записей (%d)", len(a.Users))
@@ -73,7 +73,7 @@ func checkConsoleAuth(a *report.ConsoleAuth) error {
 }
 
 // loadConsoleUsers: the accounts kept by this agent (nil — none, or the file
-// is damaged: then the agent reports no revision and NetMonitor sends the
+// is damaged: then the agent reports no revision and Zentrix CSL sends the
 // list again).
 func loadConsoleUsers() *consoleUsers {
 	consoleUsersMu.Lock()
@@ -97,7 +97,7 @@ func consoleAuthRev() string {
 	return ""
 }
 
-// applyConsoleAuth stores the accounts from NetMonitor; changed=false when the
+// applyConsoleAuth stores the accounts from Zentrix CSL; changed=false when the
 // agent already has this revision.
 func applyConsoleAuth(a *report.ConsoleAuth) (changed bool, err error) {
 	if a == nil {
@@ -134,7 +134,7 @@ func applyConsoleAuth(a *report.ConsoleAuth) (changed bool, err error) {
 	return true, nil
 }
 
-// consoleAuthTrusted: the accounts are taken only from a NetMonitor
+// consoleAuthTrusted: the accounts are taken only from a Zentrix CSL
 // authenticated by its pinned certificate — never over plain http (an empty
 // list either: a man in the middle must not switch the login off).
 func consoleAuthTrusted(cfg *Config) bool {

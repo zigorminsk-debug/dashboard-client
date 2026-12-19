@@ -2,7 +2,7 @@ package admin
 
 // UPSes and printers (item 10 of the owner's plan): hosts of the kind «ИБП» /
 // «Принтер / МФУ» with «Опрос по SNMP» are polled with package devmon —
-// directly by NetMonitor or, for hosts «через агента», by the client's agent
+// directly by Zentrix CSL or, for hosts «через агента», by the client's agent
 // (report.Probe.SNMP). A UPS connected to a server over USB comes with the
 // agent's report (report.Report.UPS). Alerts:
 //   - host:  dev:<hostID>:ups:… / dev:<hostID>:prn:… / dev:<hostID>:nodata
@@ -46,7 +46,7 @@ func devCommunity(h *Host) string {
 	return h.SNMPCommunity
 }
 
-// runDevSNMP polls a UPS or a printer that NetMonitor reaches itself.
+// runDevSNMP polls a UPS or a printer that Zentrix CSL reaches itself.
 func (a *App) runDevSNMP(c *Client, h Host) {
 	ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
 	u, p, err := devmon.Collect(ctx, h.Kind, snmpAddr(&h), devCommunity(&h))

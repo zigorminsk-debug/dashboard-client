@@ -43,7 +43,7 @@ func PingTTL(dst, src net.IP, ttl int, timeout time.Duration) (hop net.IP, rtt t
 		srcAddr = binary.LittleEndian.Uint32(s4)
 	}
 	opt := ipOptionInformation{TTL: uint8(ttl)}
-	payload := []byte("NetMonitor-trace-0123456789abcd")
+	payload := []byte("Zentrix CSL-trace-0123456789abcd")
 	reply := make([]byte, 256+len(payload))
 	ms := uint32(timeout / time.Millisecond)
 	if ms == 0 {

@@ -46,8 +46,15 @@ const (
 // canaryPrefix: bait files start with "!" so that they are among the first
 // files of the folder (ransomware usually walks folders in alphabetical
 // order). The name contains the computer name: with DFS replication every
-// server watches its own file.
-const canaryPrefix = "!NetMonitor-canary"
+// server watches its own file. 1.0.193: бренд Zentrix CSL; приманки,
+// созданные прежними версиями («!NetMonitor-canary…»), продолжают
+// распознаваться (canaryPrefixOld) — иначе они теряли защиту.
+const canaryPrefix = "!Zentrix CSL-canary"
+const canaryPrefixOld = "!NetMonitor-canary"
+
+func isCanaryName(n string) bool {
+	return strings.HasPrefix(n, canaryPrefix) || strings.HasPrefix(n, canaryPrefixOld)
+}
 
 func canaryBase() string {
 	h, _ := os.Hostname()
@@ -65,9 +72,9 @@ func canaryBase() string {
 
 func canaryName() string { return canaryBase() + ".docx" }
 
-const canaryText = "NetMonitor: контрольный файл для раннего обнаружения программ-шифровальщиков.\r\n" +
-	"Не удаляйте и не изменяйте его. Если файл мешает, отключите контрольные файлы в настройках NetMonitor.\r\n" +
-	"NetMonitor bait file for early ransomware detection. Please do not delete or modify.\r\n"
+const canaryText = "Zentrix CSL: контрольный файл для раннего обнаружения программ-шифровальщиков.\r\n" +
+	"Не удаляйте и не изменяйте его. Если файл мешает, отключите контрольные файлы в настройках Zentrix CSL.\r\n" +
+	"Zentrix CSL bait file for early ransomware detection. Please do not delete or modify.\r\n"
 
 type canaryState struct {
 	Path    string    `json:"path"`
@@ -103,7 +110,7 @@ type secMonitor struct {
 	slog      *secLog
 	slState   *secLogState
 	slPath    string
-	optsSet   bool // the options of NetMonitor have arrived (filters are known)
+	optsSet   bool // the options of Zentrix CSL have arrived (filters are known)
 	hide      func(path string)
 	extraDirs func() []string // folders checked besides the shares
 
@@ -217,7 +224,7 @@ func (m *secMonitor) journal(now time.Time) {
 	m.slog.prune(now, false)
 }
 
-// readLog answers a request of NetMonitor for the local log.
+// readLog answers a request of Zentrix CSL for the local log.
 func (m *secMonitor) readLog(q *report.SecLogRequest) *report.SecLogData {
 	if m.slog == nil {
 		return &report.SecLogData{ID: q.ID, Entries: []report.SecLogEntry{}, Error: "журнал недоступен"}
@@ -308,13 +315,13 @@ func (m *secMonitor) runThreat(now time.Time) {
 	}
 	before := crit()
 	m.threat.update(raw, m.fileChanges, now)
-	// Пути контроля (1.0.168): настройки NetMonitor — файл/задание/запись
+	// Пути контроля (1.0.168): настройки Zentrix CSL — файл/задание/запись
 	// реестра из списка существует = индикатор прошлого заражения. Обычный
 	// конвейер находок: ключ watch:<hash>, дедупликация в addEvent.
 	for _, f := range watchFindings(m.opts.WatchPaths, now) {
 		m.threat.addEvent(f, now)
 	}
-	// turn on the process-creation audit when NetMonitor asks (every 6 h
+	// turn on the process-creation audit when Zentrix CSL asks (every 6 h
 	// while it is off: a domain policy may switch it off again)
 	if m.opts.ProcAudit && m.threat.auditKnown && (!m.threat.procAudit || !m.threat.cmdLine) && now.Sub(m.threat.auditTried) > 6*time.Hour {
 		m.threat.auditTried = now
@@ -517,11 +524,18 @@ func (m *secMonitor) createCanary(folder string, now time.Time) *canaryState {
 	rand.Read(token)
 	data := []byte(canaryText + "ID: " + hex.EncodeToString(token) + "\r\n")
 	c := &canaryState{Path: p, Since: now}
-	// remnants of an old bait file (also renamed by ransomware)
+	// remnants of an old bait file (also renamed by ransomware) + переход на
+	// бренд 1.0.193: прежняя приманка «!NetMonitor-canary…» этого сервера
+	// заменяется новой (Zentrix CSL) — старое имя больше не отслеживается
+	pre := strings.ToLower(canaryBase() + ".")
+	oldBase := strings.ToLower(strings.Replace(canaryBase(), strings.ToLower(canaryPrefix), strings.ToLower(canaryPrefixOld), 1) + ".")
 	if ents, err := os.ReadDir(folder); err == nil {
-		pre := strings.ToLower(canaryBase() + ".")
 		for _, e := range ents {
-			if !e.IsDir() && strings.HasPrefix(strings.ToLower(e.Name()), pre) {
+			if e.IsDir() {
+				continue
+			}
+			ln := strings.ToLower(e.Name())
+			if strings.HasPrefix(ln, pre) || strings.HasPrefix(ln, oldBase) {
 				os.Remove(filepath.Join(folder, e.Name()))
 			}
 		}
@@ -664,7 +678,7 @@ func scanRansom(dir string, now time.Time) (*report.SecRansom, int) {
 				}
 				continue
 			}
-			if strings.HasPrefix(n, canaryPrefix) {
+			if isCanaryName(n) {
 				continue
 			}
 			p := filepath.Join(d, n)
@@ -777,7 +791,7 @@ func garbled(path string, want [][]byte) bool {
 }
 
 // attach puts the latest security data into the report; notifications
-// hidden by the noise filters of NetMonitor are left out (they are only in
+// hidden by the noise filters of Zentrix CSL are left out (they are only in
 // the local log, marked as hidden).
 // mergeUserAct (1.0.129): denied-access events arrive raw (RecordId, time,
 // user, object); count each event once, aggregate the new ones per object

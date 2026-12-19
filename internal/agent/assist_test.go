@@ -255,7 +255,7 @@ func TestAssistServeHTTP(t *testing.T) {
 	if csp := w.Header().Get("Content-Security-Policy"); !strings.Contains(csp, "default-src 'self'") {
 		t.Errorf("CSP: %q", csp)
 	}
-	// пинг отвечает телом NetMonitor assist
+	// пинг отвечает телом Zentrix CSL assist
 	w = assistDo(t, a, "GET", "/ping", "", false)
 	if w.Code != 200 || !strings.HasPrefix(w.Body.String(), assistPingBody) {
 		t.Errorf("ping: %d %q", w.Code, w.Body.String())
@@ -313,12 +313,12 @@ func TestAssistRunAssistNoService(t *testing.T) {
 	var boxed string
 	err := RunAssist(nil, func(title, text string) { boxed = text })
 	if err == nil {
-		t.Skip("на 127.0.0.1 кто-то отвечает как служба NetMonitor")
+		t.Skip("на 127.0.0.1 кто-то отвечает как служба Zentrix CSL")
 	}
-	if !strings.Contains(err.Error(), "Служба NetMonitor не отвечает") {
+	if !strings.Contains(err.Error(), "Служба Zentrix CSL не отвечает") {
 		t.Errorf("ошибка без службы: %v", err)
 	}
-	if boxed != "" && !strings.Contains(boxed, "Служба NetMonitor не отвечает") {
+	if boxed != "" && !strings.Contains(boxed, "Служба Zentrix CSL не отвечает") {
 		t.Errorf("MessageBox: %q", boxed)
 	}
 }

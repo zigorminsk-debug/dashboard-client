@@ -48,7 +48,7 @@ func TestInjectCommands(t *testing.T) {
 			t.Fatalf("%s → %s %v", s, out, ok)
 		}
 	}
-	// not a reply of NetMonitor: untouched
+	// not a reply of Zentrix CSL: untouched
 	for _, s := range []string{`[]`, `oops`, `{"commands":"x"}`} {
 		if out, ok := injectCommands([]byte(s), []report.Command{{ID: "local-3"}}); ok || string(out) != s {
 			t.Fatalf("%s: %s %v", s, out, ok)
@@ -73,7 +73,7 @@ func gzipJSON(t *testing.T, v interface{}) []byte {
 }
 
 // The console queues a command for an agent of the network; the main agent
-// adds it to NetMonitor's reply to that agent only and takes the result from
+// adds it to Zentrix CSL's reply to that agent only and takes the result from
 // the agent's next report.
 func TestRelayConsoleCommands(t *testing.T) {
 	t.Setenv("NM_AGENT_DIR", t.TempDir())
@@ -153,7 +153,7 @@ func TestRelayConsoleCommands(t *testing.T) {
 	if p.Host != "BUH-PC" || p.Version != "1.0.43" || p.MinFreeDisk != "D:" || p.MinFreePct != 7 || p.Stopped != 1 || !p.CommandsEnabled || p.Reports != 2 || p.Errors == nil {
 		t.Fatalf("peer: %+v", p)
 	}
-	// NetMonitor sees the name and version too (RelayState)
+	// Zentrix CSL sees the name and version too (RelayState)
 	if s := rl.state(); s.Peers[0].Host != "BUH-PC" || s.Peers[0].Version != "1.0.43" {
 		t.Fatalf("relay state: %+v", s.Peers)
 	}
@@ -371,7 +371,7 @@ func TestConsoleProblems(t *testing.T) {
 		Nets: []report.NetProfile{{Alias: "Ethernet0", Category: "Public"}}},
 		Peers: []ConsolePeer{
 			{RelayPeer: report.RelayPeer{IP: "192.168.1.5", Host: "BUH", Version: "1.0.43", LastSeen: now.Add(-time.Hour)}, CommandsEnabled: true},
-			{RelayPeer: report.RelayPeer{IP: "192.168.1.6", Host: "SKLAD", Version: "1.0.43", LastSeen: now, LastErr: "NetMonitor ответил 403"}},
+			{RelayPeer: report.RelayPeer{IP: "192.168.1.6", Host: "SKLAD", Version: "1.0.43", LastSeen: now, LastErr: "Zentrix CSL ответил 403"}},
 		}}
 	link = &LinkState{LastOK: now, EverOK: now}
 	l = consoleProblems(cfg, nil, "running", link, bs, true, true, now)

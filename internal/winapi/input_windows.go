@@ -8,7 +8,7 @@ package winapi
 // are injected here with SendInput — the same session that CaptureScreen
 // reads the screen from, so the actions land on the user's interactive
 // desktop. No third-party software or extra ports: the events travel over the
-// agent's existing report connection to NetMonitor.
+// agent's existing report connection to Zentrix CSL.
 
 import (
 	"errors"

@@ -12,7 +12,7 @@ import (
 )
 
 // TestTrafficEndpoint — вкладка «Трафик»: последний отчёт агента клиента
-// с адресами, классификацией (внешний / локальный / пир NetMonitor).
+// с адресами, классификацией (внешний / локальный / пир Zentrix CSL).
 func TestTrafficEndpoint(t *testing.T) {
 	a := newTestApp(t)
 	now := time.Now().UTC()
@@ -25,14 +25,14 @@ func TestTrafficEndpoint(t *testing.T) {
 					RemoteAddrs: []string{"192.168.1.10:445 ×30", "203.0.113.9:443 ×10"}},
 				{Name: "upd.exe", Conns: 3, UserDir: true, RemoteAddrs: []string{"198.51.100.7:80"}},
 			}}}}}
-	// пир NetMonitor (другой клиент) с адресом 192.168.1.10 — бэкап server↔server
+	// пир Zentrix CSL (другой клиент) с адресом 192.168.1.10 — бэкап server↔server
 	a.agents["ag2"] = &AgentRec{ID: "ag2", Hostname: "SRV-PEER", ClientID: "c2", LastSeen: now,
 		Report: &report.Report{IPs: []string{"192.168.1.10"}}}
 	a.mu.Unlock()
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/api/traffic/c1", nil)
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	if w.Code != 200 {
 		t.Fatalf("traffic: %d %s", w.Code, w.Body.String())
@@ -66,7 +66,7 @@ func TestTrafficEndpoint(t *testing.T) {
 	// неизвестный клиент — пустой ответ, не ошибка
 	w2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest("GET", "/api/traffic/nope", nil)
-	r2.Header.Set("X-NetMonitor", "1")
+	r2.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w2, r2)
 	var empty trOut
 	if err := json.Unmarshal(w2.Body.Bytes(), &empty); err != nil || empty.AgentID != "" || w2.Code != 200 {
@@ -95,7 +95,7 @@ func TestTrafficHosts(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/api/traffic/c1", nil)
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	if w.Code != 200 {
 		t.Fatalf("traffic: %d %s", w.Code, w.Body.String())
@@ -119,7 +119,7 @@ func TestTrafficHosts(t *testing.T) {
 	// неизвестный клиент — пустой ответ без hosts
 	w2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest("GET", "/api/traffic/nope", nil)
-	r2.Header.Set("X-NetMonitor", "1")
+	r2.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w2, r2)
 	var empty trOut
 	if err := json.Unmarshal(w2.Body.Bytes(), &empty); err != nil || empty.AgentID != "" || len(empty.Hosts) != 0 {
@@ -217,7 +217,7 @@ func TestSecFilterResolvesTrafficAlert(t *testing.T) {
 	body := `{"kind":"anomaly","match":"203.0.113.9","note":"бэкап на NAS — подтверждено при расследовании","scope":"all"}`
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("POST", "/api/security/filters", bytes.NewBufferString(body))
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	if w.Code != 200 {
 		t.Fatalf("фильтр: %d %s", w.Code, w.Body.String())
@@ -264,7 +264,7 @@ func TestTrafficInbound(t *testing.T) {
 	// схема: входящие адреса на месте и помечены
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/api/traffic/c1", nil)
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	if w.Code != 200 {
 		t.Fatalf("traffic: %d %s", w.Code, w.Body.String())
@@ -343,7 +343,7 @@ func TestTrafficChart(t *testing.T) {
 
 	w := httptest.NewRecorder()
 	r := httptest.NewRequest("GET", "/api/traffic/chart?client=c1&days=1", nil)
-	r.Header.Set("X-NetMonitor", "1")
+	r.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w, r)
 	if w.Code != 200 {
 		t.Fatalf("chart: %d %s", w.Code, w.Body.String())
@@ -368,7 +368,7 @@ func TestTrafficChart(t *testing.T) {
 	// период «за неделю» принимается
 	w2 := httptest.NewRecorder()
 	r2 := httptest.NewRequest("GET", "/api/traffic/chart?client=c1&days=7", nil)
-	r2.Header.Set("X-NetMonitor", "1")
+	r2.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w2, r2)
 	if w2.Code != 200 {
 		t.Fatalf("chart 7d: %d %s", w2.Code, w2.Body.String())
@@ -385,7 +385,7 @@ func TestTrafficChart(t *testing.T) {
 	// без клиента — 400
 	w3 := httptest.NewRecorder()
 	r3 := httptest.NewRequest("GET", "/api/traffic/chart", nil)
-	r3.Header.Set("X-NetMonitor", "1")
+	r3.Header.Set("X-ZentrixCSL", "1")
 	a.apiRouter(w3, r3)
 	if w3.Code != 400 {
 		t.Fatalf("без клиента: %d", w3.Code)

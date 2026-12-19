@@ -15,9 +15,9 @@ import (
 
 // The main agent of a client network (1.0.29, agent/relay.go). The agents of
 // the other computers report to it on the LAN and it passes the reports on
-// with two headers: X-NetMonitor-Relay (its MachineID) and
-// X-NetMonitor-Relay-Peer (the LAN address of the sender). The headers are
-// believed only when they are consistent with what NetMonitor knows itself:
+// with two headers: X-ZentrixCSL-Relay (its MachineID) and
+// X-ZentrixCSL-Relay-Peer (the LAN address of the sender). The headers are
+// believed only when they are consistent with what Zentrix CSL knows itself:
 //
 //   - the report carries the key the main agent itself uses: the key of its
 //     client, or the common key when the main agent was installed with it and
@@ -30,7 +30,7 @@ import (
 // An agent with the common key behind a main agent is attached to the client
 // of the main agent (it is in that client's network).
 
-const relayHdr, relayPeerHdr = "X-NetMonitor-Relay", "X-NetMonitor-Relay-Peer"
+const relayHdr, relayPeerHdr = "X-ZentrixCSL-Relay", "X-ZentrixCSL-Relay-Peer"
 
 // relayOfLocked returns the main agent a report came through and the LAN
 // address of the sender ("" when the report is direct or not believable).
@@ -273,7 +273,7 @@ func relayNetHints(st *report.RelayState) []relayNetHint {
 				continue
 			}
 			h := relayNetHint{Alias: n.Alias, Addr: ip.String(), Subnet: sub.String(),
-				Cmd: fmt.Sprintf(`netsh advfirewall firewall add rule name="NetMonitor Agent - LAN %s" dir=in action=allow protocol=TCP localport=%d remoteip=%s profile=any`, sub.String(), st.Port, sub.String())}
+				Cmd: fmt.Sprintf(`netsh advfirewall firewall add rule name="Zentrix CSL Agent - LAN %s" dir=in action=allow protocol=TCP localport=%d remoteip=%s profile=any`, sub.String(), st.Port, sub.String())}
 			if safeAlias.MatchString(n.Alias) {
 				h.Alt = fmt.Sprintf(`Set-NetConnectionProfile -InterfaceAlias "%s" -NetworkCategory Private`, n.Alias)
 			}

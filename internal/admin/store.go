@@ -19,11 +19,11 @@ import (
 type Settings struct {
 	GUIPort         int    `json:"guiPort"`
 	// GUINetwork: панель доступна с других компьютеров (LAN/VPN): GUI слушает
-	// 0.0.0.0:порт — ссылка «🔗 Ссылка для расширения NetMonitor ИИ» из трея
+	// 0.0.0.0:порт — ссылка «🔗 Ссылка для расширения Zentrix CSL ИИ» из трея
 	// и открытая по сети панель работают с других машин (1.0.187). Без этого
 	// панель слушала только 127.0.0.1 и расширение с другой машины получало
-	// «Failed to fetch». Вступает в силу после перезапуска NetMonitor; порт
-	// открывает кнопка «Открыть порт в брандмауэре» (правило «NetMonitor GUI»).
+	// «Failed to fetch». Вступает в силу после перезапуска Zentrix CSL; порт
+	// открывает кнопка «Открыть порт в брандмауэре» (правило «Zentrix CSL GUI»).
 	GUINetwork      bool   `json:"guiNetwork"`
 	GUIToken        string `json:"guiToken"`
 	OpenInAppWindow bool   `json:"openInAppWindow"`
@@ -60,7 +60,7 @@ type Settings struct {
 
 	// Автоустановка агента на новые компьютеры сети (1.0.117): пока
 	// включено, каждое новое устройство из сканирования (не в
-	// мониторинге, с открытым SMB; сервер NetMonitor, ИБП, принтеры,
+	// мониторинге, с открытым SMB; сервер Zentrix CSL, ИБП, принтеры,
 	// ESXi и iDRAC/iLO пропускаются) получает агента автоматически —
 	// главный агент клиента ставит его с логином и паролем из этих
 	// полей (autoinstall.go). Пароль хранится в файле данных, как
@@ -218,7 +218,7 @@ type Settings struct {
 	TelegramCommands bool   `json:"telegramCommands"`
 	TelegramDaily    string `json:"telegramDaily"` // "09:00" — daily summary, empty = off
 
-	// Backup of the NetMonitor database.
+	// Backup of the Zentrix CSL database.
 	DataBackupEnabled     bool   `json:"dataBackupEnabled"`
 	DataBackupDir         string `json:"dataBackupDir"`
 	DataBackupHours       int    `json:"dataBackupHours"`
@@ -235,7 +235,7 @@ type Settings struct {
 	// (computer off, no internet). The bot token is sent to these agents.
 	WatchAgents   bool `json:"watchAgents"`
 	WatchAfterMin int  `json:"watchAfterMin"`
-	// DownNotify: after a restart or sleep tell Telegram how long NetMonitor
+	// DownNotify: after a restart or sleep tell Telegram how long Zentrix CSL
 	// was not working.
 	DownNotifyOff bool `json:"downNotifyOff,omitempty"`
 
@@ -246,7 +246,7 @@ type Settings struct {
 	WinboxPath string `json:"winboxPath"`
 
 	// Server and workstations (see remote.go). Role "client" = this computer
-	// is a workstation of another NetMonitor server.
+	// is a workstation of another Zentrix CSL server.
 	Role           string       `json:"role,omitempty"`
 	RemoteAllow    bool         `json:"remoteAllow"`
 	RemoteUsers    []RemoteUser `json:"remoteUsers,omitempty"`
@@ -343,15 +343,15 @@ type Host struct {
 	CfgCmd  string `json:"cfgCmd,omitempty"`
 	TempMax int    `json:"tempMax,omitempty"` // °C, 0 = 75
 	// Zabbix agent of the host polled in passive mode (zabbix.go): CPU,
-	// memory, disks, services, 1C processes — like NetMonitor Agent. Hosts
-	// with conn "agent" are polled by the client's NetMonitor Agent.
+	// memory, disks, services, 1C processes — like Zentrix CSL Agent. Hosts
+	// with conn "agent" are polled by the client's Zentrix CSL Agent.
 	Zabbix     bool   `json:"zabbix,omitempty"`
 	ZabbixPort int    `json:"zabbixPort,omitempty"` // 0 = 10050
 	ZabbixAddr string `json:"zabbixAddr,omitempty"` // empty = address of the host
 	// Hardware of the server (hardware.go, package hw): RAID, disks, sensors
 	// over the vSphere API of ESXi, Redfish of the BMC or SSH with the RAID
 	// utilities; Login / Password above. Hosts with conn "agent" are polled
-	// by the client's NetMonitor Agent (1.0.20+, over TLS only).
+	// by the client's Zentrix CSL Agent (1.0.20+, over TLS only).
 	HW      bool   `json:"hw,omitempty"`
 	HWKind  string `json:"hwKind,omitempty"`  // esxi | redfish | ssh
 	HWAddr  string `json:"hwAddr,omitempty"`  // empty = address of the host

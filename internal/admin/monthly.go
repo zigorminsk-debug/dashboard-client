@@ -504,7 +504,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>Совет: в окне печати выберите «Сохранить как PDF»</span></div>
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Период: {{.Period}}</div></div>
-<div class="muted" style="text-align:right"><span class="logo">NetMonitor</span><br>сформирован {{.Generated}}</div></div>
+<div class="muted" style="text-align:right"><span class="logo">Zentrix CSL</span><br>сформирован {{.Generated}}</div></div>
 {{range .Clients}}<div class="client">
 <h2>{{.Name}}</h2>{{if .Address}}<div class="muted">{{.Address}}</div>{{end}}
 <div class="kpis">
@@ -520,7 +520,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <td class="n">{{dur .Down}}</td><td class="n">{{.Incidents}}</td><td class="n">{{if .AvgMs}}{{f1 .AvgMs}} мс{{else}}—{{end}}</td></tr>{{end}}</table>{{end}}
 {{if .ISP}}<h3>Интернет-канал</h3>
 <table><tr><th>Измерение</th><th class="n">Доступность</th><th class="n">Обрывов</th><th class="n">Без связи</th><th class="n">Задержка</th><th class="n">Потери</th><th>Оценка</th></tr>
-{{range .ISP}}<tr><td>{{if eq .Source "agent"}}из сети клиента ({{.Point}}){{else}}проверка «{{.Point}}» с NetMonitor{{end}}</td>
+{{range .ISP}}<tr><td>{{if eq .Source "agent"}}из сети клиента ({{.Point}}){{else}}проверка «{{.Point}}» с Zentrix CSL{{end}}</td>
 <td class="n {{upclass .Avail}}">{{pct .Avail}}</td><td class="n">{{.Outages}}</td><td class="n">{{secs .DownSec}}</td>
 <td class="n">{{if .AvgMs}}{{f1 .AvgMs}} мс{{else}}—{{end}}</td><td class="n">{{if .HasLoss}}{{f1 .Loss}}%{{else}}—{{end}}</td>
 <td class="{{if eq .Verdict "good"}}good{{else if eq .Verdict "bad"}}bad{{else}}warn{{end}}">{{.VerdictText}}{{range $i, $p := .Problems}}{{if $i}},{{else}}:{{end}} {{$p}}{{end}}</td></tr>{{end}}</table>{{end}}
@@ -549,7 +549,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 {{if .Works}}<h3>Выполненные работы{{if .WorkHours}} — всего {{.WorkHours}}{{end}}</h3>
 <table><tr><th style="width:90px">Дата</th><th>Что сделано</th><th style="width:110px">Источник</th><th style="width:70px">Часы</th></tr>
 {{range .Works}}<tr><td>{{.Date}}</td><td>{{.Title}}</td><td>{{.Source}}</td><td class="n">{{.Hours}}</td></tr>{{end}}</table>
-<p class="small muted">Из журнала работ NetMonitor («Учёт времени»); полный список и «Акт выполненных работ» — по запросу.</p>{{end}}
+<p class="small muted">Из журнала работ Zentrix CSL («Учёт времени»); полный список и «Акт выполненных работ» — по запросу.</p>{{end}}
 {{if .Recurring}}<h3>Регламент</h3>
 <table><tr><th>Правило</th><th>Периодичность</th><th>Последний раз</th><th>Состояние</th></tr>
 {{range .Recurring}}<tr><td>{{.Title}}</td><td>{{.Every}}</td><td>{{.Last}}</td>
@@ -561,7 +561,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <td><span class="{{if eq .Severity "critical"}}bad{{else}}warn{{end}}">{{.Title}}</span><div class="muted">{{.Message}}</div>{{range .Comments}}<div class="cm">{{.}}</div>{{end}}</td></tr>{{end}}</table>
 {{else}}<p class="good">За период инцидентов не было.</p>{{end}}
 </div>{{end}}
-<p class="muted" style="margin-top:30px;font-size:11px">Доступность рассчитана по результатам автоматических проверок; периоды обслуживания не учитываются. NetMonitor {{.Version}}</p>
+<p class="muted" style="margin-top:30px;font-size:11px">Доступность рассчитана по результатам автоматических проверок; периоды обслуживания не учитываются. Zentrix CSL {{.Version}}</p>
 </div><script src="/print.js"></script></body></html>`))
 
 // apiMonthlyReport renders the printable report:

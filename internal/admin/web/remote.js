@@ -1,9 +1,9 @@
 'use strict';
-/* NetMonitor: moving hosts between computers (export / import / CSV) and the
+/* Zentrix CSL: moving hosts between computers (export / import / CSV) and the
    "server + administrator workstations" mode. Loaded after app.js. */
 
 // ---------------------------------------------------------------- mode of this window
-// S.local.mode: "server" — monitoring runs here; "client" — NetMonitor in
+// S.local.mode: "server" — monitoring runs here; "client" — Zentrix CSL in
 // workstation mode (API goes to the server); "remote" — a browser opened the
 // server directly.
 const isClientMode = () => S.local?.mode === 'client';
@@ -39,7 +39,7 @@ function renderRemoteBadge() {
   } else if (L.mode === 'remote') {
     b.innerHTML = `🖧 ${esc(L.serverName)} · ${esc(L.user)} <a href="/logout" title="Выйти" style="margin-left:4px">⏏</a>`;
     b.classList.add('ok');
-    b.title = 'Подключено к серверу NetMonitor через браузер, права: ' + (ROLE_NAMES[L.role] || L.role);
+    b.title = 'Подключено к серверу Zentrix CSL через браузер, права: ' + (ROLE_NAMES[L.role] || L.role);
   } else if (L.remoteAllow) {
     b.textContent = '🖧 Сервер · мест: ' + L.users;
     b.title = 'Этот компьютер — сервер мониторинга, к нему могут подключаться рабочие места администраторов';
@@ -58,7 +58,7 @@ setInterval(() => { if (isClientMode() || !S.local) loadLocal(); }, 10000);
 
 // ---------------------------------------------------------------- file helpers
 async function download(url, body, fallbackName) {
-  const opt = { method: body ? 'POST' : 'GET', headers: { 'X-NetMonitor': '1' } };
+  const opt = { method: body ? 'POST' : 'GET', headers: { 'X-ZentrixCSL': '1' } };
   if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   const r = await fetch('/api/' + url, opt);
   if (!r.ok) { let d = null; try { d = await r.json(); } catch (e) { } throw new Error((d && d.error) || 'HTTP ' + r.status); }
@@ -237,7 +237,7 @@ async function csvImportDialog(file) {
 
 // ---------------------------------------------------------------- server and workstations
 const fmtSeen = s => !s ? '<span class="muted">не подключалось</span>' :
-  `${(Date.now() - new Date(s.time)) < 30000 ? '<span class="ok-t">● онлайн</span>' : esc(fmtTime(s.time))} <span class="muted small">${esc(s.ip)} · ${s.via === 'browser' ? 'браузер' : 'NetMonitor'}</span>`;
+  `${(Date.now() - new Date(s.time)) < 30000 ? '<span class="ok-t">● онлайн</span>' : esc(fmtTime(s.time))} <span class="muted small">${esc(s.ip)} · ${s.via === 'browser' ? 'браузер' : 'Zentrix CSL'}</span>`;
 
 async function remoteBlock() {
   const el = $('#rm-block'); if (!el) return;
@@ -246,7 +246,7 @@ async function remoteBlock() {
     const st = L.state || {};
     el.innerHTML = `<p>Этот компьютер — <b>рабочее место</b>. Мониторинг, агенты, Telegram и проверки выполняет сервер, здесь — панель, всплывающие уведомления и звук.</p>
       <div class="kv"><span>Сервер</span><b class="mono">${esc(L.server)}</b>
-        <span>Компьютер</span><b>${esc(st.serverName || '—')}${st.serverVersion ? ' · NetMonitor ' + esc(st.serverVersion) : ''}</b>
+        <span>Компьютер</span><b>${esc(st.serverName || '—')}${st.serverVersion ? ' · Zentrix CSL ' + esc(st.serverVersion) : ''}</b>
         <span>Связь</span><b class="${st.connected ? 'ok-t' : 'bad-t'}">${st.connected ? '● подключено' : '● нет связи' + (st.error ? ' — ' + esc(st.error) : '')}</b>
         <span>Рабочее место</span><b>${esc(st.user || '—')} · ${esc(ROLE_NAMES[st.role] || st.role || '—')}</b></div>
       <div class="row" style="margin-top:12px"><button class="btn" id="rm-change">Сменить сервер…</button><button class="btn danger" id="rm-off">Сделать этот компьютер сервером</button></div>
@@ -265,7 +265,7 @@ async function remoteBlock() {
   }
   let d;
   try { d = await apiOrig('GET', 'remote'); } catch (e) { el.innerHTML = `<p class="bad-t">${esc(e.message)}</p>`; return; }
-  el.innerHTML = `<p class="small muted">Один компьютер (этот) ведёт мониторинг и принимает отчёты агентов. Другие администраторы подключаются к нему: программой NetMonitor в режиме «рабочее место» (уведомления и звук на их компьютере) или просто браузером. Подключение идёт на порт агентов <b>${d.port}</b>${d.tls ? ' с шифрованием TLS' : ' <span class="bad-t">без шифрования — включите TLS в разделе агентов</span>'}.</p>
+  el.innerHTML = `<p class="small muted">Один компьютер (этот) ведёт мониторинг и принимает отчёты агентов. Другие администраторы подключаются к нему: программой Zentrix CSL в режиме «рабочее место» (уведомления и звук на их компьютере) или просто браузером. Подключение идёт на порт агентов <b>${d.port}</b>${d.tls ? ' с шифрованием TLS' : ' <span class="bad-t">без шифрования — включите TLS в разделе агентов</span>'}.</p>
     <label class="chk"><input type="checkbox" id="rm-allow" ${d.allow ? 'checked' : ''}> <b>Разрешить подключение рабочих мест к этому компьютеру</b></label>
     ${d.allow ? `
     <table class="tbl" style="margin-top:10px"><tr><th>Рабочее место</th><th>Права</th><th>Последнее подключение</th><th></th></tr>
@@ -307,11 +307,11 @@ function addUserDialog() {
     try { r = await apiOrig('POST', 'remote/users', { name, role: $('#ru-role').value }); } catch (e) { return toast(e.message, 'err'); }
     $('.modal-box').classList.add('wide');
   modal(`<h2>Рабочее место «${esc(r.user.name)}» создано</h2>
-      <p><b>1. Программой NetMonitor</b> (уведомления и звук на том компьютере): установите NetMonitor, откройте Настройки → «Сервер и рабочие места» → «Подключиться к серверу» и вставьте строку:</p>
+      <p><b>1. Программой Zentrix CSL</b> (уведомления и звук на том компьютере): установите Zentrix CSL, откройте Настройки → «Сервер и рабочие места» → «Подключиться к серверу» и вставьте строку:</p>
       <div class="codebox mono copy" data-copy="${esc(r.connect)}">${esc(r.connect)}</div>
       <p style="margin-top:12px"><b>2. Браузером</b> (с любого компьютера в той же сети или VPN): откройте <span class="mono copy" data-copy="${esc(r.browserUrl)}">${esc(r.browserUrl)}</span> и введите ключ:</p>
       <div class="codebox mono copy" data-copy="${esc(r.token)}">${esc(r.token)}</div>
-      <p class="small muted">Браузер предупредит о самоподписанном сертификате — это нормально (программа NetMonitor проверяет отпечаток сертификата сервера автоматически). Ключ показывается один раз — сохраните его. Если адрес сервера в строке неверный (например, нужен адрес в VPN), исправьте его в разделе агентов («Адрес этого ПК для агентов») и создайте ключ заново или поправьте адрес вручную.</p>
+      <p class="small muted">Браузер предупредит о самоподписанном сертификате — это нормально (программа Zentrix CSL проверяет отпечаток сертификата сервера автоматически). Ключ показывается один раз — сохраните его. Если адрес сервера в строке неверный (например, нужен адрес в VPN), исправьте его в разделе агентов («Адрес этого ПК для агентов») и создайте ключ заново или поправьте адрес вручную.</p>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-copy="${esc(r.connect)}">Скопировать строку</button><button class="btn primary" id="ru-done">Готово</button></div>`);
     $('#ru-done').onclick = closeModal;
     loadLocal(); remoteBlock();
@@ -319,7 +319,7 @@ function addUserDialog() {
 }
 
 function connectDialog() {
-  modal(`<h2>Подключиться к серверу NetMonitor</h2>
+  modal(`<h2>Подключиться к серверу Zentrix CSL</h2>
     <p class="small muted">На сервере: Настройки → «Сервер и рабочие места» → «Добавить рабочее место». Скопируйте строку подключения (начинается с nmsrv://) и вставьте сюда.</p>
     <label class="f"><span>Строка подключения</span><input id="cn-str" class="mono" placeholder="nmsrv://192.168.1.10:8766/?t=…&fp=…"></label>
     <div id="cn-res" class="small" style="min-height:20px;margin-top:6px"></div>
@@ -330,7 +330,7 @@ function connectDialog() {
   $('#cn-no').onclick = closeModal;
   $('#cn-test').onclick = async () => {
     res.className = 'small muted'; res.textContent = 'Проверка…';
-    try { const w = await apiOrig('POST', 'local/test', { connect: str() }); res.className = 'small ok-t'; res.textContent = `✔ Сервер ${w.serverName} (NetMonitor ${w.serverVersion}), рабочее место «${w.user}», ${ROLE_NAMES[w.role] || w.role}`; }
+    try { const w = await apiOrig('POST', 'local/test', { connect: str() }); res.className = 'small ok-t'; res.textContent = `✔ Сервер ${w.serverName} (Zentrix CSL ${w.serverVersion}), рабочее место «${w.user}», ${ROLE_NAMES[w.role] || w.role}`; }
     catch (e) { res.className = 'small bad-t'; res.textContent = e.message; }
   };
   $('#cn-ok').onclick = async () => {
@@ -346,7 +346,7 @@ function restartWait(text) {
   let n = 0;
   const t = setInterval(async () => {
     if (++n < 3) return;
-    try { const r = await fetch('/api/local/info', { headers: { 'X-NetMonitor': '1' } }); if (r.ok) { clearInterval(t); location.reload(); } } catch (e) { }
-    if (n > 60) { clearInterval(t); closeModal(); toast('Программа не запустилась — запустите NetMonitor вручную', 'err'); }
+    try { const r = await fetch('/api/local/info', { headers: { 'X-ZentrixCSL': '1' } }); if (r.ok) { clearInterval(t); location.reload(); } } catch (e) { }
+    if (n > 60) { clearInterval(t); closeModal(); toast('Программа не запустилась — запустите Zentrix CSL вручную', 'err'); }
   }, 1000);
 }

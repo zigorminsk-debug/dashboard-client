@@ -30,7 +30,7 @@ var (
 	navyRim  = color.RGBA{0x14, 0x2a, 0x5c, 0xff}
 	navyFace = color.RGBA{0x0a, 0x22, 0x4a, 0xff}
 
-	// StyleApp is the NetMonitor application icon (mint radar on navy).
+	// StyleApp is the Zentrix CSL application icon (mint radar on navy).
 	StyleApp = Style{Accent: color.RGBA{0x2e, 0xe8, 0xa5, 0xff}, Rim: navyRim, Face: navyFace}
 	// StyleAgent is the agent icon (sky-blue radar on navy).
 	StyleAgent = Style{Accent: color.RGBA{0x3d, 0xc2, 0xff, 0xff}, Rim: navyRim, Face: navyFace}

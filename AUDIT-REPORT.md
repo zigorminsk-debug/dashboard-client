@@ -52,7 +52,7 @@
 
 ### 4.1 Аутентификация и пароли
 - **`internal/pwhash`** — PBKDF2-HMAC-SHA256: случайная соль, диапазон итераций 10k–5M (по умолчанию 210k, в согласии с OWASP), сравнение в постоянном времени. **Ошибок нет.**
-- **`internal/admin/server.go`** — ключ-токен в cookie (`HttpOnly`), проверка токена в постоянном времени, **защита от DNS-rebinding** (проверка Host), проверка заголовка `X-NetMonitor` для не-GET (**CSRF**), CSP и security-headers. **Защита полная.**
+- **`internal/admin/server.go`** — ключ-токен в cookie (`HttpOnly`), проверка токена в постоянном времени, **защита от DNS-rebinding** (проверка Host), проверка заголовка `X-ZentrixCSL` для не-GET (**CSRF**), CSP и security-headers. **Защита полная.**
 - **`internal/agent/consoleauth.go`** — логины по regex, PBKDF2, **заглушка-хеш для неизвестных пользователей** (защита от timing-атаки), блокировка при сбоях. Только по защищённому HTTPS. **Ошибок нет.**
 - **`internal/admin/remote.go`** — токен `nm_remote` (`HttpOnly`+`Secure`+`SameSite strict`), константа-временное SHA-256 сравнение (отклоняет короткие ключи, 1s-пауза на плохой ключ). **Защита хорошая.**
 

@@ -1,5 +1,5 @@
 // Package probe contains the availability checks (ping, TCP, HTTP) shared by
-// NetMonitor and its agent: the administrator checks hosts directly or
+// Zentrix CSL and its agent: the administrator checks hosts directly or
 // through a VPN, the agent checks devices of the client's local network.
 // The package must stay compatible with Go 1.20 (legacy agent build).
 package probe
@@ -109,7 +109,7 @@ func HTTP(ctx context.Context, rawURL, addr string, src net.IP, timeout time.Dur
 		r.Error = err.Error()
 		return r
 	}
-	req.Header.Set("User-Agent", "NetMonitor")
+	req.Header.Set("User-Agent", "Zentrix CSL")
 	start := time.Now()
 	resp, err := cl.Do(req)
 	if err != nil {

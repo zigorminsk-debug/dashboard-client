@@ -91,7 +91,7 @@ func signedMessage(ver string, sums []byte) []byte {
 var sumsVersionRe = regexp.MustCompile(`-(\d+\.\d+\.\d+(?:\.\d+)?)\.exe$`)
 
 // SumsVersion returns the version in the file names of SHA256SUMS.txt
-// ("NetMonitor-1.0.24.exe" → "1.0.24"); all files must carry the same one.
+// ("ZentrixCSL-1.0.24.exe" → "1.0.24"); all files must carry the same one.
 func SumsVersion(sums []byte) (string, error) {
 	ver := ""
 	files := 0
@@ -170,7 +170,7 @@ func VerifySums(keys []ed25519.PublicKey, ver string, sums, sigFile []byte) erro
 // EncodePrivateKey / DecodePrivateKey: the key file of the administrator.
 func EncodePrivateKey(priv ed25519.PrivateKey) string {
 	pub := priv.Public().(ed25519.PublicKey)
-	return "# Закрытый ключ подписи обновлений NetMonitor (Ed25519). НИКОМУ НЕ ПЕРЕДАВАЙТЕ.\n" +
+	return "# Закрытый ключ подписи обновлений Zentrix CSL (Ed25519). НИКОМУ НЕ ПЕРЕДАВАЙТЕ.\n" +
 		"# Храните на флешке или в другом месте вне компьютера и сделайте резервную копию:\n" +
 		"# без него новые версии нельзя будет подписать и установленные программы перестанут обновляться.\n" +
 		"# Ключ " + KeyID(pub) + ", открытая часть: " + PublicKeyString(pub) + "\n" +
@@ -188,5 +188,5 @@ func DecodePrivateKey(s string) (ed25519.PrivateKey, error) {
 			return ed25519.NewKeyFromSeed(b), nil
 		}
 	}
-	return nil, errors.New("это не файл ключа подписи NetMonitor (нет строки «private:»)")
+	return nil, errors.New("это не файл ключа подписи Zentrix CSL (нет строки «private:»)")
 }

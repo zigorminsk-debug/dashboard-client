@@ -13,12 +13,12 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
-// Who watches the watchman? Three safety nets for the case when NetMonitor
+// Who watches the watchman? Three safety nets for the case when Zentrix CSL
 // itself stops working and therefore cannot raise any alert:
 //
 //  1. Watcher agents: up to two agents of clients know the Telegram bot and
 //     write themselves when this computer stops accepting their reports.
-//  2. Downtime report: NetMonitor remembers that it was alive every minute;
+//  2. Downtime report: Zentrix CSL remembers that it was alive every minute;
 //     after a shutdown, crash or sleep it reports how long nobody watched.
 //  3. The daily summary works as an "I am alive" signal, the external
 //     heartbeat (loops.go) as a dead man's switch.
@@ -58,7 +58,7 @@ func (a *App) checkDowntime(now time.Time) {
 	if m.Clean {
 		why = "программа была закрыта"
 	}
-	a.reportDowntime(m.Time, now, why, "NetMonitor снова работает")
+	a.reportDowntime(m.Time, now, why, "Zentrix CSL снова работает")
 }
 
 // reportDowntime logs a period without monitoring and sends it to Telegram.
@@ -101,7 +101,7 @@ func (a *App) aliveTick(prev, now time.Time) {
 	// wall clock (Round(0) drops the monotonic reading, which on Windows
 	// does not advance during sleep)
 	if gap := now.Round(0).Sub(prev.Round(0)); gap > 4*time.Minute {
-		a.reportDowntime(prev, now, "компьютер был в спящем режиме или программа зависла", "NetMonitor снова работает после перерыва")
+		a.reportDowntime(prev, now, "компьютер был в спящем режиме или программа зависла", "Zentrix CSL снова работает после перерыва")
 	}
 }
 

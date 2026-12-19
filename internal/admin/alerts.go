@@ -585,7 +585,7 @@ func (a *App) setupTray() {
 	if !winapi.Supported || a.opt.Dev {
 		return
 	}
-	t := winapi.NewTray("NetMonitor "+version.Version, icoIdle)
+	t := winapi.NewTray("Zentrix CSL "+version.Version, icoIdle)
 	t.OnOpen = a.OpenUI
 	t.OnExit = a.Quit
 	t.MenuProvider = func() []winapi.MenuItem {
@@ -605,7 +605,7 @@ func (a *App) setupTray() {
 		}
 		return []winapi.MenuItem{
 			{ID: menuOpen, Title: "Открыть панель мониторинга", Default: true},
-			{ID: menuCopyAI, Title: "🔗 Ссылка для расширения NetMonitor ИИ"},
+			{ID: menuCopyAI, Title: "🔗 Ссылка для расширения Zentrix CSL ИИ"},
 			{Separator: true},
 			{ID: menuAck, Title: fmt.Sprintf("Подтвердить все тревоги (%d)", n), Disabled: n == 0},
 			{ID: menuMute, Title: "Выключить звук", Checked: mute},
@@ -659,7 +659,7 @@ func (a *App) setupTray() {
 		case menuLogs:
 			winapi.OpenURL(a.dir)
 		case menuCopyAI:
-			// ссылка для настроек расширения NetMonitor ИИ: адрес, доступный с
+			// ссылка для настроек расширения Zentrix CSL ИИ: адрес, доступный с
 			// других компьютеров (PublicAddress / VPN / LAN — aiExtURL), плюс
 			// токен ?t=… — ровно то, что ждёт options.js расширения. Раньше
 			// копировался guiURL (127.0.0.1 при 0.0.0.0:порт) — он работал только
@@ -676,7 +676,7 @@ func (a *App) setupTray() {
 			// слушает только 127.0.0.1, она с других машин не откроется
 			title, kind := "Ссылка для расширения скопирована — вставьте её в настройках расширения", winapi.NotifyInfo
 			if !a.Settings().GUINetwork {
-				title, kind = "Ссылка скопирована, но панель слушает только 127.0.0.1 — включите «Панель доступна с других компьютеров» в Настройках → «Программа» и перезапустите NetMonitor", winapi.NotifyWarning
+				title, kind = "Ссылка скопирована, но панель слушает только 127.0.0.1 — включите «Панель доступна с других компьютеров» в Настройках → «Программа» и перезапустите Zentrix CSL", winapi.NotifyWarning
 			}
 			a.tray.Notify(title, link, kind)
 		}
@@ -728,7 +728,7 @@ func (a *App) updateTrayLocked() {
 	case total > 0:
 		state, ico = "ok", icoOK
 	}
-	tip := fmt.Sprintf("NetMonitor %s\nДоступно: %d из %d", version.Version, up, total)
+	tip := fmt.Sprintf("Zentrix CSL %s\nДоступно: %d из %d", version.Version, up, total)
 	if crit+warn > 0 {
 		tip += fmt.Sprintf("\nСбоев: %d, предупреждений: %d", crit, warn)
 	}

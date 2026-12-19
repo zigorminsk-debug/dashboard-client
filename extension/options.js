@@ -4,7 +4,7 @@ const $ = id => document.getElementById(id);
 // недоступны, скрипт падал молча — статус оставался «—», а кнопки «не
 // работали». Говорим об этом явно и просим открыть страницу через расширение.
 if (typeof chrome === 'undefined' || !chrome.storage || !chrome.storage.local) {
-  $('status').textContent = 'Страница открыта как файл — расширению она недоступна. Откройте настройки через расширение: chrome://extensions → «NetMonitor ИИ» → «Настройки» (или значок расширения → «Настройки»).';
+  $('status').textContent = 'Страница открыта как файл — расширению она недоступна. Откройте настройки через расширение: chrome://extensions → «Zentrix CSL ИИ» → «Настройки» (или значок расширения → «Настройки»).';
   document.querySelectorAll('button').forEach(b => { b.disabled = true; });
   throw new Error('chrome.storage недоступен: options.html открыта не через расширение');
 }
@@ -25,7 +25,7 @@ $('save').onclick = async () => {
     // панель обычно на другом сервере — подсказываем, где взять рабочую ссылку
     const loop = u.hostname === 'localhost' || u.hostname === '::1' || /^127\./.test(u.hostname);
     $('st').textContent = 'Сохранено: ' + u.origin + (loop
-      ? ' — 127.0.0.1 работает только на этом же компьютере. Если панель на другом сервере: в трее NetMonitor → «🔗 Ссылка для расширения NetMonitor ИИ» (ссылка теперь содержит адрес сети/VPN).'
+      ? ' — 127.0.0.1 работает только на этом же компьютере. Если панель на другом сервере: в трее Zentrix CSL → «🔗 Ссылка для расширения Zentrix CSL ИИ» (ссылка теперь содержит адрес сети/VPN).'
       : '');
     showStatus();
     chrome.runtime.sendMessage({ nmRefresh: true }).catch(() => {}); // значок на панели инструментов
@@ -81,7 +81,7 @@ $('clearq').onclick = async () => {
   }
   try {
     const r = await fetch(o.panel + '/api/ai/clear?t=' + encodeURIComponent(o.token), {
-      method: 'POST', headers: { 'X-NetMonitor': '1' },
+      method: 'POST', headers: { 'X-ZentrixCSL': '1' },
     });
     if (!r.ok) {
       $('chk').textContent = 'Панель ответила HTTP ' + r.status + ' (нужна панель 1.0.188+)';
@@ -119,6 +119,6 @@ $('check').onclick = async () => {
   } catch (e) {
     await remember({ ts: Date.now(), ok: false, err: 'панель не отвечает' });
     $('chk').textContent = 'Панель недоступна: ' + ((e && e.message) || e)
-      + ' — если только что обновили расширение, перезагрузите его (chrome://extensions → «NetMonitor ИИ» → ⟳) и проверьте, что адрес панели открывается в браузере с этого компьютера';
+      + ' — если только что обновили расширение, перезагрузите его (chrome://extensions → «Zentrix CSL ИИ» → ⟳) и проверьте, что адрес панели открывается в браузере с этого компьютера';
   }
 };

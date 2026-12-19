@@ -33,7 +33,7 @@ func Ping(dst, src net.IP, timeout time.Duration) (time.Duration, error) {
 		srcAddr = binary.LittleEndian.Uint32(s4)
 	}
 	dstAddr := binary.LittleEndian.Uint32(d4)
-	payload := []byte("NetMonitor-ping-0123456789abcdef")
+	payload := []byte("Zentrix CSL-ping-0123456789abcdef")
 	reply := make([]byte, 256+len(payload))
 	ms := uint32(timeout / time.Millisecond)
 	if ms == 0 {

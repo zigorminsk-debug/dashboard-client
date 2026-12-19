@@ -1,6 +1,6 @@
 // Package devmon polls office devices over SNMP v2c: UPSes (UPS-MIB, RFC 1628,
 // and APC PowerNet-MIB) and network printers / MFPs (Printer-MIB, RFC 3805,
-// and Host Resources MIB). The same code runs in NetMonitor (devices it
+// and Host Resources MIB). The same code runs in Zentrix CSL (devices it
 // reaches directly) and in the agent (devices of the client's network).
 package devmon
 

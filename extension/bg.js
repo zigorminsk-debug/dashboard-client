@@ -1,4 +1,4 @@
-// NetMonitor ИИ — фоновая служба расширения.
+// Zentrix CSL ИИ — фоновая служба расширения.
 // Опрашивает панель (/api/ai/pending), открывает Google в режиме ИИ (udm=50)
 // с текстом ошибки; content.js забирает ответ и шлёт /api/ai/result.
 // Наружу уходит только то, что прислала панель: текст ошибки или скрипт —
@@ -113,7 +113,7 @@ async function sendResult(msg) {
     try {
       r = await fetch(c.panel + '/api/ai/result?t=' + encodeURIComponent(c.token), {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'X-NetMonitor': '1' },
+        headers: { 'Content-Type': 'application/json', 'X-ZentrixCSL': '1' },
         body: JSON.stringify({ id: msg.id, answer: msg.answer || '', ok: !!msg.ok }),
       });
     } catch (e) {

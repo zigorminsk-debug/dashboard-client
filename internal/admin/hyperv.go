@@ -256,7 +256,7 @@ func (a *App) vmsText(q string) string {
 		hosts = append(hosts, host{cn, rec.Hostname, rec})
 	}
 	if len(hosts) == 0 {
-		return "🖥 Хостов Hyper-V с агентом NetMonitor 1.0.13+ нет"
+		return "🖥 Хостов Hyper-V с агентом Zentrix CSL 1.0.13+ нет"
 	}
 	sort.Slice(hosts, func(i, j int) bool {
 		if hosts[i].client != hosts[j].client {

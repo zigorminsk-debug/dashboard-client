@@ -23,9 +23,9 @@ import (
 //
 //	2026-12-02T19:47:16+03:00 <TAB> warning <TAB> brute <TAB> 185.1.2.3 <TAB> <hidden by> <TAB> text
 //
-// The files are kept SecSettings.LogDays days (set in NetMonitor for every
+// The files are kept SecSettings.LogDays days (set in Zentrix CSL for every
 // server individually). The log is read on the server with
-// «NetMonitorAgent.exe seclog» and from NetMonitor (Reply.SecLog →
+// «NetMonitorAgent.exe seclog» and from Zentrix CSL (Reply.SecLog →
 // Report.SecLog). Notifications hidden by noise filters are written too
 // (column 5 = the filter), so nothing is lost: hidden is not deleted.
 //
@@ -503,7 +503,7 @@ func secNotes(r *report.SecReport, o report.SecSettings, st *secLogState, now ti
 	// 5. shadow copies and signs of ransomware (cannot be hidden)
 	// Backup programs create shadow copies for the time of a backup and
 	// delete them: critical only together with signs of ransomware (as in
-	// NetMonitor, admin/security.go).
+	// Zentrix CSL, admin/security.go).
 	if r.Shadows >= 0 {
 		if st.Shadows > 0 && r.Shadows == 0 {
 			e := report.SecLogEntry{Time: now.UTC(), Sev: "info", Kind: "shadows", Text: fmt.Sprintf("Теневые копии удалены: было %d, давних (старше 3 дней) среди них не было — так обычно работает программа резервного копирования. Признаков шифровальщика нет.", st.Shadows)}

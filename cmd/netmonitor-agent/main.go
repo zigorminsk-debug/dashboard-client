@@ -1,6 +1,6 @@
-// NetMonitor Agent — runs on client servers as a Windows service and sends
+// Zentrix CSL Agent — runs on client servers as a Windows service and sends
 // system health (CPU, memory, disks, S.M.A.R.T., event log, services...) to
-// the administrator's NetMonitor.
+// the administrator's Zentrix CSL.
 package main
 
 import (
@@ -23,7 +23,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
-const usage = `NetMonitor Agent %s
+const usage = `Zentrix CSL Agent %s
 
 Использование:
   NetMonitorAgent.exe install   --server АДРЕС --key КЛЮЧ [--fp ОТПЕЧАТОК] [--name ИМЯ] [--interval 60]
@@ -35,13 +35,13 @@ const usage = `NetMonitor Agent %s
   NetMonitorAgent.exe status    состояние службы и настройки
   NetMonitorAgent.exe console   [--port N] [--no-browser]
                                 локальная консоль в браузере (только с этого компьютера):
-                                связь с NetMonitor, настройки и служба агента; на главном
+                                связь с Zentrix CSL, настройки и служба агента; на главном
                                 агенте — агенты сети, команды им, установка агентов
   NetMonitorAgent.exe test      собрать данные и отправить один отчёт
   NetMonitorAgent.exe check     [--server ...] [--key ...] [--fp ...]
-                                быстро проверить связь с NetMonitor и объяснить ошибку
+                                быстро проверить связь с Zentrix CSL и объяснить ошибку
                                 (код выхода: 0 — связь есть, 3 — нет ответа, 4 — DNS,
-                                5 — отпечаток, 6 — ключ, 7 — не NetMonitor/протокол)
+                                5 — отпечаток, 6 — ключ, 7 — не Zentrix CSL/протокол)
   NetMonitorAgent.exe collect   вывести собранные данные (JSON)
   NetMonitorAgent.exe run       работать в консоли (отладка)
   NetMonitorAgent.exe update    проверить и установить обновление
@@ -50,14 +50,14 @@ const usage = `NetMonitor Agent %s
                                 (--all — вместе со скрытыми фильтрами; нужны права администратора)
   NetMonitorAgent.exe assist    «Позвать администратора»: ярлык пользователя —
                                 открывает страницу заявки (текст + снимок экрана уходят
-                                в NetMonitor); запускается ярлыком, права администратора не нужны
+                                в Zentrix CSL); запускается ярлыком, права администратора не нужны
   NetMonitorAgent.exe help    <sid>  воркер удалённого управления (внутренний; запускает служба
                                 в сеансе пользователя — снимок экрана и ввод для «помощь»)
 
 АДРЕС — адрес компьютера администратора, например https://26.10.20.30:8766
 (можно указать IP этого компьютера в VPN: Radmin VPN, WireGuard, OpenVPN,
 Kerio, Ideco и др.). Ключ и команду установки можно
-скопировать в NetMonitor: карточка клиента → «Агент».
+скопировать в Zentrix CSL: карточка клиента → «Агент».
 `
 
 func main() {
@@ -74,6 +74,11 @@ func main() {
 	args := os.Args[2:]
 	switch cmd {
 	case "service":
+		if runtime.GOOS != "windows" {
+			fmt.Println("На Linux службой управляет systemd: установите её командой «NetMonitorAgent install»,")
+			fmt.Println("состояние — systemctl status netmonitor-agent; для отладки в консоли — «NetMonitorAgent run».")
+			os.Exit(1)
+		}
 		dd := agent.SecureDataDir() // before the log file is opened (A-12)
 		agent.SetupLog(false)
 		agent.LogDataDir(dd)
@@ -134,8 +139,8 @@ func main() {
 			return
 		}
 		if cmd == "install" {
-			check(winapi.InstallService(agent.ServiceName, "NetMonitor Agent",
-				"Отправляет состояние сервера (ЦП, память, диски, S.M.A.R.T., журналы событий) администратору NetMonitor.",
+			check(winapi.InstallService(agent.ServiceName, "Zentrix CSL Agent",
+				"Отправляет состояние сервера (ЦП, память, диски, S.M.A.R.T., журналы событий) администратору Zentrix CSL.",
 				`"`+exe+`" service`))
 			fmt.Println("Служба установлена.")
 		} else {
@@ -191,7 +196,7 @@ func main() {
 		fmt.Printf("Успешно. Сервер принял отчёт (клиент: %s, интервал %d с).\n", orDash(reply.Client), reply.Interval)
 	case "check":
 		// used by the installer right after installation (agent.iss): one
-		// quick partial report — the agent appears in NetMonitor at once —
+		// quick partial report — the agent appears in Zentrix CSL at once —
 		// and an explanation of what is wrong if it is not delivered
 		cfg, err := agent.LoadConfig()
 		check(err)
@@ -256,7 +261,7 @@ func main() {
 		agent.SetupLog(false)
 		check(agent.RunHelpWorker(args[0], os.Stdout))
 	case "version", "--version", "-v":
-		fmt.Println("NetMonitor Agent", version.Version, version.Variant)
+		fmt.Println("Zentrix CSL Agent", version.Version, version.Variant)
 	default:
 		fmt.Printf(usage, version.Version)
 		os.Exit(2)
@@ -388,19 +393,26 @@ func splitList(s string) []string {
 }
 
 func needAdmin(cmd string, args []string) {
-	if !winapi.Supported || winapi.IsAdmin() {
-		return
+	if winapi.Supported { // Windows: повышение прав через UAC
+		if winapi.IsAdmin() {
+			return
+		}
+		exe, _ := os.Executable()
+		q := []string{cmd}
+		for _, a := range args {
+			q = append(q, `"`+strings.ReplaceAll(a, `"`, `\"`)+`"`)
+		}
+		fmt.Println("Требуются права администратора — запрос повышения прав…")
+		if err := winapi.ShellExecute("runas", exe, strings.Join(q, " "), "", 1); err != nil {
+			check(err)
+		}
+		os.Exit(0)
 	}
-	exe, _ := os.Executable()
-	q := []string{cmd}
-	for _, a := range args {
-		q = append(q, `"`+strings.ReplaceAll(a, `"`, `\"`)+`"`)
+	// Linux и другие: UAC нет — служебные команды выполняются от root
+	if !winapi.IsAdmin() {
+		fmt.Printf("Недостаточно прав: выполните sudo NetMonitorAgent %s (и остальные аргументы)\n", cmd)
+		os.Exit(1)
 	}
-	fmt.Println("Требуются права администратора — запрос повышения прав…")
-	if err := winapi.ShellExecute("runas", exe, strings.Join(q, " "), "", 1); err != nil {
-		check(err)
-	}
-	os.Exit(0)
 }
 
 func printStatus() {

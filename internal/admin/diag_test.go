@@ -337,7 +337,7 @@ func TestDowntimeReported(t *testing.T) {
 	a.checkDowntime(time.Now())
 	found := false
 	for _, e := range a.events {
-		if e.Title == "NetMonitor снова работает" && strings.Contains(e.Message, "3 ч") && strings.Contains(e.Message, "аварийно") {
+		if e.Title == "Zentrix CSL снова работает" && strings.Contains(e.Message, "3 ч") && strings.Contains(e.Message, "аварийно") {
 			found = true
 		}
 	}

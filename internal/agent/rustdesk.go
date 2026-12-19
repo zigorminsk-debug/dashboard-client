@@ -9,7 +9,7 @@ import (
 
 // RustDesk corporate deployment (1.0.90+): after a silent install the config
 // of the client points at the company's server — the address and the key the
-// administrator entered in NetMonitor (Настройки → «Подключение агентов»).
+// administrator entered in Zentrix CSL (Настройки → «Подключение агентов»).
 // The same merge runs in the installer (installer/agent.iss [Code]).
 //
 // Опции RustDesk (сервер, ключ) читаются из RustDesk2.toml (Config) под

@@ -223,7 +223,7 @@ Write-Output 'TIMEOUT'; exit 4
 		case 2:
 			return &installErr{"нет прав администратора на " + target + " (WMI отказал в запуске)", "Нужна учётная запись администратора этого компьютера."}
 		case 9:
-			return &installErr{"на " + target + " не найден скопированный установщик", "Антивирус мог удалить файл C:\\Windows\\Temp\\NetMonitorAgent-Setup.exe — добавьте его в исключения."}
+			return &installErr{"на " + target + " не найден скопированный установщик", "Антивирус мог удалить файл C:\\Windows\\Temp\\ZentrixCSL-Agent-Setup.exe — добавьте его в исключения."}
 		}
 		return &installErr{fmt.Sprintf("WMI не запустил установщик на %s (код %d)", target, rc), ""}
 	case strings.HasPrefix(last, "ERR:"):
@@ -260,7 +260,7 @@ func (winOps) runSvc(ctx context.Context, target string, cred report.Credential,
 	// «start» detaches the installer: the service process (cmd) is stopped by
 	// the service manager in 30 s, the installer keeps running
 	bin := `%SystemRoot%\System32\cmd.exe /c start "" /b ` + cmdline
-	if err := winapi.RemoteRunOnce(target, remoteSvcName, "NetMonitor Agent remote setup", bin); err != nil {
+	if err := winapi.RemoteRunOnce(target, remoteSvcName, "Zentrix CSL Agent remote setup", bin); err != nil {
 		return scmInstallErr(err, target)
 	}
 	started()

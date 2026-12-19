@@ -23,7 +23,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 )
 
-// Backups of the NetMonitor database (clients, settings, incidents).
+// Backups of the Zentrix CSL database (clients, settings, incidents).
 //
 // File format (.nmbak):
 //
@@ -104,7 +104,7 @@ func openBackup(b []byte, password string) (*backupPayload, error) {
 		if checkImportShape(b) == nil && json.Unmarshal(b, &d) == nil && (len(d.Clients) > 0 || d.Settings.GUIPort != 0) {
 			return &backupPayload{Data: &d}, nil
 		}
-		return nil, errors.New("это не резервная копия NetMonitor")
+		return nil, errors.New("это не резервная копия Zentrix CSL")
 	}
 	mode := b[len(bakMagic)]
 	body := b[len(bakMagic)+1:]
@@ -157,7 +157,7 @@ var importLimits = jsonlimit.Limits{Array: 200000, Containers: 500000, Depth: 64
 
 func checkImportShape(b []byte) error {
 	if jsonlimit.Check(b, importLimits) != nil {
-		return errors.New("файл слишком сложный для выгрузки NetMonitor (миллионы элементов или глубокая вложенность) — он повреждён или подделан")
+		return errors.New("файл слишком сложный для выгрузки Zentrix CSL (миллионы элементов или глубокая вложенность) — он повреждён или подделан")
 	}
 	return nil
 }
@@ -192,7 +192,7 @@ func (a *App) CreateBackup(reason string) (string, error) {
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return "", fmt.Errorf("папка копий недоступна: %v", err)
 	}
-	name := "NetMonitor-" + time.Now().Format("2006-01-02_15-04") + bakExt
+	name := "Zentrix CSL-" + time.Now().Format("2006-01-02_15-04") + bakExt
 	path := filepath.Join(dir, name)
 	if err := writeFileAtomic(path, sealed); err != nil {
 		return "", err
@@ -255,7 +255,9 @@ func pruneBackups(dir string, keep int) {
 	}
 	var auto []BackupFile
 	for _, b := range listBackups(dir) {
-		if strings.HasSuffix(strings.ToLower(b.Name), bakExt) && strings.HasPrefix(b.Name, "NetMonitor-") {
+		// 1.0.193: дампы с брендом Zentrix CSL и прежним префиксом «NetMonitor-»
+		if strings.HasSuffix(strings.ToLower(b.Name), bakExt) &&
+			(strings.HasPrefix(b.Name, "Zentrix CSL-") || strings.HasPrefix(b.Name, "NetMonitor-")) {
 			auto = append(auto, b)
 		}
 	}
@@ -365,7 +367,7 @@ func (a *App) dataBackupCheck(now time.Time) {
 		a.backupBusy = false
 		if err != nil {
 			a.lastBackupErr = err.Error()
-			a.raiseLocked(alertSpec{Key: "local:databackup", Severity: "warning", Title: "Не удалось создать резервную копию базы NetMonitor",
+			a.raiseLocked(alertSpec{Key: "local:databackup", Severity: "warning", Title: "Не удалось создать резервную копию базы Zentrix CSL",
 				Message: err.Error() + ". Проверьте папку копий в настройках."})
 		} else {
 			a.resolveLocked("local:databackup", "Резервная копия базы создана", false)

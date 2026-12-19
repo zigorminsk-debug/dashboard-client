@@ -41,7 +41,7 @@ function printerShort(p) {
 // devBadge: the line on the host tile.
 function devBadge(h) {
   if (h.kind !== 'ups' && h.kind !== 'printer') return '';
-  if (!h.snmp) return '<div class="small"><span class="badge" title="Включите «Опрос по SNMP» в карточке узла — NetMonitor покажет заряд батареи, нагрузку, тонер и ошибки">SNMP выключен</span></div>';
+  if (!h.snmp) return '<div class="small"><span class="badge" title="Включите «Опрос по SNMP» в карточке узла — Zentrix CSL покажет заряд батареи, нагрузку, тонер и ошибки">SNMP выключен</span></div>';
   const d = h.status?.dev;
   if (!d) return '<div class="small"><span class="badge" title="Первый опрос по SNMP ещё не выполнен (для узлов «через агента» — 1–2 минуты после сохранения)">SNMP: ожидание</span></div>';
   const err = d.error ? ` <span class="badge err" title="${esc(d.error)}">нет ответа SNMP</span>` : '';
@@ -121,7 +121,7 @@ document.addEventListener('click', e => {
 function devTestModal(h, r) {
   modal(`<h2>SNMP: ${esc(h.name || h.address)}</h2><p style="color:var(--ok)">✔ Устройство отвечает</p>
     ${r.ups ? upsKV(r.ups) : ''}${r.printer ? printerKV(r.printer) : ''}
-    <p class="small muted">После сохранения карточки NetMonitor будет опрашивать устройство раз в минуту; тревоги — в общем списке и в Telegram.</p>
+    <p class="small muted">После сохранения карточки Zentrix CSL будет опрашивать устройство раз в минуту; тревоги — в общем списке и в Telegram.</p>
     <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">OK</button></div>`);
 }
 
@@ -181,7 +181,7 @@ views.inventory = {
           <td>${esc(vendorModel(it.vendor, it.model) || '—')}</td><td class="mono small">${esc(it.serial || '—')}</td><td class="small">${esc(it.software || '')}</td>
           <td class="small">${esc(it.details || '')}${it.type === 'ups' && it.clientId ? ' ' + battDeadlineBtn(it.clientId, it.name, { batteryDate: it.batteryDate, model: it.model }).replace('margin-top:8px', 'margin-top:2px') : ''}</td>
           <td class="small muted" data-sort="${it.seen ? -new Date(it.seen) : ''}">${it.seen ? fmtTime(it.seen) : '—'}</td></tr>`).join('')}</tbody></table>`
-        : `<div class="muted">${all.length ? 'Ничего не найдено.' : 'Оборудования пока нет.'}</div><p class="small muted">Сюда автоматически попадает всё, что знает NetMonitor: компьютеры и серверы с агентом (производитель, модель, серийный номер, процессор, память, ОС), серверы ESXi и iDRAC/iLO, ИБП и принтеры с опросом по SNMP, ИБП по USB. Отметьте «+ найденные в сети», чтобы добавить устройства из сканирования сети агентами.</p>`}</div>`;
+        : `<div class="muted">${all.length ? 'Ничего не найдено.' : 'Оборудования пока нет.'}</div><p class="small muted">Сюда автоматически попадает всё, что знает Zentrix CSL: компьютеры и серверы с агентом (производитель, модель, серийный номер, процессор, память, ОС), серверы ESXi и iDRAC/iLO, ИБП и принтеры с опросом по SNMP, ИБП по USB. Отметьте «+ найденные в сети», чтобы добавить устройства из сканирования сети агентами.</p>`}</div>`;
     if ($('#inv-stale')) $('#inv-stale').onclick = () => { if (stale.length) { this.stale = !this.stale; this.draw(); } };
     if (typeof fitTables === 'function') fitTables();
   }

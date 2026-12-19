@@ -23,7 +23,7 @@ views.oncall = {
     const now = up[0];
     const opts = (sel, empty) => `${empty ? `<option value="">${empty}</option>` : ''}${c.staff.map(s => `<option value="${esc(s.id)}" ${s.id === sel ? 'selected' : ''}>${esc(s.name)}</option>`).join('')}`;
     const local = t => { if (!t) return ''; const x = new Date(t); x.setMinutes(x.getMinutes() - x.getTimezoneOffset()); return x.toISOString().slice(0, 16); };
-    const warnTg = !d.telegram ? '<div class="alert warning"><div>⚠</div><div><div class="t">Telegram не настроен</div><div class="small">Личные сообщения дежурным отправляет бот NetMonitor: укажите токен бота в «Настройки → Telegram».</div></div></div>'
+    const warnTg = !d.telegram ? '<div class="alert warning"><div>⚠</div><div><div class="t">Telegram не настроен</div><div class="small">Личные сообщения дежурным отправляет бот Zentrix CSL: укажите токен бота в «Настройки → Telegram».</div></div></div>'
       : !d.commands ? '<div class="alert warning"><div>ℹ</div><div class="small">Включите «Управление через бота» (Настройки → Telegram), иначе в сообщениях дежурным не будет кнопок «Беру в работу» и «Подтвердить», а команды /oncall и /дежурю не работают.</div></div>' : '';
     setView(`<div class="toolbar"><h1>Дежурства и эскалация</h1><span class="grow"></span>${ro ? '' : '<button class="btn primary" id="oc-save">💾 Сохранить</button>'}</div>
       ${warnTg}
@@ -35,7 +35,7 @@ views.oncall = {
         <div class="card"><h2>Как это работает</h2><div class="small">
           <p>Сбой, который никто не подтвердил и не взял в работу, поднимается выше: <b>сразу</b> — личное сообщение дежурному (со звуком, даже в тихие часы), <b>через N минут</b> — резервному сотруднику, <b>ещё позже</b> — всем сотрудникам и в общий чат.</p>
           <p>Кнопки «🛠 Беру в работу» или «✅ Подтвердить» в сообщении останавливают эскалацию, остальные получают «Ольга взяла в работу». О восстановлении узнают все, кому писали. Вся история — в комментариях инцидента.</p>
-          <p>Chat ID сотрудника: пусть он напишет боту NetMonitor <code>/id</code> — бот ответит номером. Из личного чата работают <code>/oncall</code> (кто дежурит) и <code>/дежурю</code> (взять смену на себя).</p></div></div>
+          <p>Chat ID сотрудника: пусть он напишет боту Zentrix CSL <code>/id</code> — бот ответит номером. Из личного чата работают <code>/oncall</code> (кто дежурит) и <code>/дежурю</code> (взять смену на себя).</p></div></div>
       </div>
       <div class="card section"><h2>Сотрудники</h2>
         <table class="oc-staff"><tr><th>Имя</th><th>Telegram Chat ID</th><th>Телефон</th><th title="В графике дежурств">В графике</th><th title="Отпуск, уволился — не дежурит и не получает эскалацию">Не беспокоить</th><th></th></tr>

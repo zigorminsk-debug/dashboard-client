@@ -18,8 +18,8 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
-// The agent as a watcher of the NetMonitor server: when the server stops
-// accepting reports, NetMonitor cannot alert anybody — so the agent writes
+// The agent as a watcher of the Zentrix CSL server: when the server stops
+// accepting reports, Zentrix CSL cannot alert anybody — so the agent writes
 // to Telegram itself (settings come from the server, see report.Watch).
 
 var telegramAPI = "https://api.telegram.org"
@@ -61,7 +61,7 @@ func (w *watcher) apply(c *report.Watch) {
 	if c == nil || c.Token == "" {
 		w.cfg = nil
 		os.Remove(watchPath())
-		log.Printf("Агент больше не сторожит сервер NetMonitor")
+		log.Printf("Агент больше не сторожит сервер Zentrix CSL")
 		return
 	}
 	w.cfg = c
@@ -69,7 +69,7 @@ func (w *watcher) apply(c *report.Watch) {
 	if err := os.WriteFile(watchPath(), nw, 0600); err != nil {
 		log.Printf("watch: %v", err)
 	}
-	log.Printf("Агент сторожит сервер NetMonitor: сообщит в Telegram, если сервер не отвечает %d мин", c.AfterMin)
+	log.Printf("Агент сторожит сервер Zentrix CSL: сообщит в Telegram, если сервер не отвечает %d мин", c.AfterMin)
 }
 
 // serverDown reports whether a send error means that the server is not
@@ -104,14 +104,14 @@ func (w *watcher) failed(err error, agentName, client string, now time.Time) {
 	}
 	server := c.Server
 	if server == "" {
-		server = "NetMonitor"
+		server = "Zentrix CSL"
 	}
 	who := "«" + agentName + "»"
 	if client != "" {
 		who += " (клиент " + client + ")"
 	}
-	text := fmt.Sprintf("⚠️ <b>NetMonitor не принимает данные</b>\nСервер «%s» не отвечает уже %s — <b>тревоги о сбоях клиентов сейчас не приходят</b>.\n"+
-		"Сообщает агент %s. Ошибка: %s\nПроверьте компьютер с NetMonitor: включён ли он, есть ли интернет, запущена ли программа.\n"+
+	text := fmt.Sprintf("⚠️ <b>Zentrix CSL не принимает данные</b>\nСервер «%s» не отвечает уже %s — <b>тревоги о сбоях клиентов сейчас не приходят</b>.\n"+
+		"Сообщает агент %s. Ошибка: %s\nПроверьте компьютер с Zentrix CSL: включён ли он, есть ли интернет, запущена ли программа.\n"+
 		"<i>Если такое сообщение пришло только от одного агента, возможно, проблема со связью у этого клиента.</i>",
 		html.EscapeString(server), durText(now.Sub(w.since)), html.EscapeString(who), html.EscapeString(trimErr(err.Error())))
 	w.busy = true
@@ -127,7 +127,7 @@ func (w *watcher) ok(agentName string, now time.Time) {
 	if !notified || w.cfg == nil {
 		return
 	}
-	text := fmt.Sprintf("✅ <b>Сервер NetMonitor снова принимает данные</b>\nСвязь агента «%s» с сервером восстановлена, перерыв: %s.",
+	text := fmt.Sprintf("✅ <b>Сервер Zentrix CSL снова принимает данные</b>\nСвязь агента «%s» с сервером восстановлена, перерыв: %s.",
 		html.EscapeString(agentName), durText(now.Sub(since)))
 	go w.deliver(w.cfg, text, false)
 }
@@ -150,11 +150,11 @@ func (w *watcher) deliver(c *report.Watch, text string, down bool) {
 		if down {
 			w.notified = true
 		}
-		log.Printf("Сообщение о сервере NetMonitor отправлено в Telegram")
+		log.Printf("Сообщение о сервере Zentrix CSL отправлено в Telegram")
 		return
 	}
 	w.lastErr = strings.Join(errs, "; ")
-	log.Printf("Не удалось отправить сообщение о сервере NetMonitor в Telegram: %s", w.lastErr)
+	log.Printf("Не удалось отправить сообщение о сервере Zentrix CSL в Telegram: %s", w.lastErr)
 }
 
 // attach adds the watcher state to a report.

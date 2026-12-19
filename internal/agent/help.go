@@ -9,7 +9,7 @@ package agent
 // session 0, where GDI and SendInput cannot reach the user's desktop), runs
 // the terminal line, shows the chat and builds the HelpReport sent back.
 //
-// The channel is the agent's existing report connection to NetMonitor: the
+// The channel is the agent's existing report connection to Zentrix CSL: the
 // same pinned TLS channel as the reports and commands — no extra ports, no
 // third-party software. Consent is the user's «Позвать администратора» call:
 // while the call is active the administrator may connect; the user can abort

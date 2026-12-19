@@ -179,7 +179,7 @@ func (a *App) testTelegram() error {
 	if s.TelegramToken == "" || len(tgChats(s)) == 0 {
 		return errors.New("не указан токен бота или chat id")
 	}
-	text := "🔔 Проверка уведомлений NetMonitor " + version.Version
+	text := "🔔 Проверка уведомлений Zentrix CSL " + version.Version
 	if s.TelegramCommands {
 		text += "\nБот принимает команды — отправьте /help"
 	}
@@ -302,7 +302,7 @@ func (a *App) handleTgUpdate(token string, u tgUpdate) {
 	// private chat the chat ID is the ID of the person, so the staff list
 	// still works there.
 	if !tgAllowed(s, m.Chat.ID) {
-		a.sendTelegramTo(chat, "⛔ Доступ запрещён.\nChat ID этого чата: <code>"+chat+"</code> — добавьте его в настройки NetMonitor (Telegram → Chat ID), если это ваш чат.", nil, false)
+		a.sendTelegramTo(chat, "⛔ Доступ запрещён.\nChat ID этого чата: <code>"+chat+"</code> — добавьте его в настройки Zentrix CSL (Telegram → Chat ID), если это ваш чат.", nil, false)
 		return
 	}
 	if m.forwarded() {
@@ -394,7 +394,7 @@ func (a *App) tgCallback(data string, from tgUser) string {
 	return "Неизвестная команда"
 }
 
-const tgHelp = `<b>Команды NetMonitor</b>
+const tgHelp = `<b>Команды Zentrix CSL</b>
 /status — общее состояние
 /alerts — активные тревоги
 /ack [номер|all] — подтвердить тревогу (без номера — все)
@@ -511,7 +511,7 @@ func (a *App) statusText(daily bool) string {
 	}
 	var b strings.Builder
 	if daily {
-		b.WriteString("☀️ <b>NetMonitor: ежедневная сводка</b>\n")
+		b.WriteString("☀️ <b>Zentrix CSL: ежедневная сводка</b>\n")
 	}
 	if len(al) == 0 {
 		b.WriteString("🟢 <b>Всё работает</b>\n")

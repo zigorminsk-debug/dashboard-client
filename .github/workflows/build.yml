@@ -2,7 +2,7 @@ name: Сборка и релиз
 
 # Каждый push собирает программу. Успешная сборка ветки main получает
 # следующий порядковый номер (1.0.N), публикуется как GitHub Release с
-# описанием изменений, после чего установленные копии NetMonitor и агентов
+# описанием изменений, после чего установленные копии Zentrix CSL и агентов
 # обновляются автоматически.
 on:
   push:
@@ -101,7 +101,7 @@ jobs:
           go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico assets/netmonitor.ico -manifest assets/netmonitor.manifest -o cmd/netmonitor/rsrc_windows_amd64.syso
           go run github.com/akavel/rsrc@v0.10.2 -arch amd64 -ico assets/agent.ico -manifest assets/agent.manifest -o cmd/netmonitor-agent/rsrc_windows_amd64.syso
 
-      - name: Сборка NetMonitor и агента
+      - name: Сборка Zentrix CSL и агента
         shell: bash
         env:
           GOOS: windows
@@ -148,7 +148,8 @@ jobs:
             mkdir -p pkg/linux-$A
             GOARCH=$A go build -trimpath -ldflags "$LD" -o pkg/linux-$A/NetMonitorAgent ./cmd/netmonitor-agent
             cp installer/linux/install.sh installer/linux/README.md pkg/linux-$A/
-            tar czf dist/NetMonitorAgent-linux-$A-$VERSION.tar.gz -C pkg/linux-$A NetMonitorAgent install.sh README.md
+            tar czf dist/ZentrixCSL-Agent-linux-$A-$VERSION.tar.gz -C pkg/linux-$A NetMonitorAgent install.sh README.md
+            cp dist/ZentrixCSL-Agent-linux-$A-$VERSION.tar.gz dist/NetMonitorAgent-linux-$A-$VERSION.tar.gz
           done
           ls -la dist/*.tar.gz
 
@@ -215,7 +216,7 @@ jobs:
           & $iscc /Qp "/DAppVersion=$env:VERSION" installer\agent.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
-      # В релизе только файлы с номером версии (NetMonitor-Setup-1.0.19.exe …) —
+      # В релизе только файлы с номером версии (ZentrixCSL-Setup-1.0.19.exe …) —
       # решение владельца: «собирай только те, что с версией». Автообновление
       # 1.0.13+ ищет файл с номером; копии без номера (для установок ≤1.0.12)
       # больше не публикуются.
@@ -223,7 +224,14 @@ jobs:
         shell: bash
         run: |
           cd dist
-          for b in NetMonitor NetMonitorAgent NetMonitorAgent-legacy; do mv "$b.exe" "$b-$VERSION.exe"; done
+          # 1.0.193: бренд Zentrix CSL в именах файлов релиза; копии с прежними
+          # именами — алиасы, чтобы установленные копии до 1.0.192 обновлялись
+          mv NetMonitor.exe ZentrixCSL-$VERSION.exe
+          mv NetMonitorAgent.exe ZentrixCSL-Agent-$VERSION.exe
+          mv NetMonitorAgent-legacy.exe ZentrixCSL-Agent-legacy-$VERSION.exe
+          cp ZentrixCSL-$VERSION.exe NetMonitor-$VERSION.exe
+          cp ZentrixCSL-Agent-$VERSION.exe NetMonitorAgent-$VERSION.exe
+          cp ZentrixCSL-Agent-legacy-$VERSION.exe NetMonitorAgent-legacy-$VERSION.exe
           ls -la
 
       - name: Контрольные суммы
@@ -236,7 +244,7 @@ jobs:
 
       - uses: actions/upload-artifact@v7
         with:
-          name: NetMonitor-${{ env.VERSION }}
+          name: Zentrix CSL-${{ env.VERSION }}
           path: dist/
           if-no-files-found: error
 
@@ -290,7 +298,7 @@ jobs:
 
       - uses: actions/download-artifact@v8
         with:
-          name: NetMonitor-${{ env.VERSION }}
+          name: Zentrix CSL-${{ env.VERSION }}
           path: dist
 
       # Расширение для Chrome + инструкция — тем же релизом, что и программа:
@@ -305,15 +313,15 @@ jobs:
           # 1.0.NNN той же сборки
           python3 -c "import json,sys; p='extension/manifest.json'; m=json.load(open(p,encoding='utf-8')); m['version']=sys.argv[1]; json.dump(m,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2); open(p,'a',encoding='utf-8').write('\n')" "$VERSION"
           python3 -c "import json; v=json.load(open('extension/manifest.json'))['version']; assert v.startswith('1.0.'), v; print('расширение:', v)"
-          zip -r "dist/NetMonitorExtension-$VERSION.zip" extension
-          unzip -l "dist/NetMonitorExtension-$VERSION.zip"
+          zip -r "dist/ZentrixCSL-Extension-$VERSION.zip" extension
+          unzip -l "dist/ZentrixCSL-Extension-$VERSION.zip"
 
       - name: Описание изменений
         run: |
           prev=$(git tag -l 'v*' --sort=-v:refname | head -1)
           if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
           {
-            echo "## NetMonitor $VERSION — сборка №$NUMBER"
+            echo "## Zentrix CSL $VERSION — сборка №$NUMBER"
             echo
             echo "### Что изменилось"
             git log --no-merges --reverse --pretty=format:'- **%s** (%h)%n%w(0,2,2)%b' $range | grep -viE '^[[:space:]]*(co-authored-by|signed-off-by):' | sed '/^[[:space:]]*$/d'
@@ -324,12 +332,13 @@ jobs:
               echo
             fi
             echo "### Файлы"
-            echo "- **NetMonitor-Setup-$VERSION.exe** — установщик программы администратора (Windows 10/11)"
-            echo "- **NetMonitorAgent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
-            echo "- **NetMonitor-$VERSION.exe**, **NetMonitorAgent-$VERSION.exe**, **NetMonitorAgent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
-            echo "- **NetMonitorAgent-linux-amd64-$VERSION.tar.gz**, **NetMonitorAgent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
+            echo "- **ZentrixCSL-Setup-$VERSION.exe** — установщик программы администратора (Windows 10/11)"
+            echo "- **ZentrixCSL-Agent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
+            echo "- **ZentrixCSL-$VERSION.exe**, **ZentrixCSL-Agent-$VERSION.exe**, **ZentrixCSL-Agent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
+            echo "- **ZentrixCSL-Agent-linux-amd64-$VERSION.tar.gz**, **ZentrixCSL-Agent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
+            echo "- Файлы с прежними именами (NetMonitor…, NetMonitorAgent…) — те же программы для копий до 1.0.192: они обновятся автоматически"
             echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
-          echo "- **NetMonitorExtension-$VERSION.zip** — расширение для Chrome (режим ИИ) + инструкция: распакуйте, chrome://extensions → «Режим разработчика» → «Загрузить распакованное» (README.md внутри)"
+          echo "- **ZentrixCSL-Extension-$VERSION.zip** — расширение для Chrome (режим ИИ) + инструкция: распакуйте, chrome://extensions → «Режим разработчика» → «Загрузить распакованное» (README.md внутри)"
             if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
               echo "- **SHA256SUMS.txt.sig** — подпись администратора (Ed25519): без неё установленные копии обновление не примут"
             fi
@@ -338,7 +347,7 @@ jobs:
           } > notes.md
           cat notes.md
           ls -la dist
-          test -f "dist/NetMonitor-Setup-$VERSION.exe" && test -f "dist/NetMonitorAgent-Setup-$VERSION.exe" && test -f "dist/NetMonitorAgent-$VERSION.exe" && test -f dist/SHA256SUMS.txt
+          test -f "dist/ZentrixCSL-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-$VERSION.exe" && test -f dist/SHA256SUMS.txt
           if ls dist/*.exe | grep -vE -- "-$VERSION\.exe$"; then echo "::error::в релизе должны быть только файлы с номером версии"; exit 1; fi
           (cd dist && sha256sum -c SHA256SUMS.txt)
 
@@ -359,7 +368,7 @@ jobs:
               echo
               echo "### Подпись (для администратора)"
               echo "1. Скачайте SHA256SUMS.txt: https://github.com/$GITHUB_REPOSITORY/actions/runs/$GITHUB_RUN_ID → внизу Artifacts → **SHA256SUMS-$VERSION** (zip с файлом) или из файлов этого черновика (Assets)."
-              echo "2. Перетащите SHA256SUMS.txt на NetMonitor.exe (флешка с ключом вставлена) или выполните \`NetMonitor.exe sign SHA256SUMS.txt\` — должно появиться «Релиз $VERSION подписан…»."
+              echo "2. Перетащите SHA256SUMS.txt на ZentrixCSL.exe (флешка с ключом вставлена) или выполните \`ZentrixCSL.exe sign SHA256SUMS.txt\` — должно появиться «Релиз $VERSION подписан…»."
               echo "3. Прикрепите SHA256SUMS.txt.sig к этому черновику (карандаш «Edit») и нажмите **Publish release**."
             } > notes-draft.md
             cp notes-draft.md notes.md
@@ -370,7 +379,7 @@ jobs:
           create_err=""
           for attempt in 1 2 3; do
             if gh release create "v$VERSION" dist/* $draft \
-              --title "NetMonitor $VERSION" \
+              --title "Zentrix CSL $VERSION" \
               --notes-file notes.md \
               --target "$GITHUB_SHA" 2>create-err.txt; then
               create_err=""
@@ -393,7 +402,7 @@ jobs:
           edit=${html/\/releases\/tag\//\/releases\/edit\/}
           {
             if [ -n "$draft" ]; then
-              echo "## Черновик NetMonitor $VERSION создан — ждёт подписи"
+              echo "## Черновик Zentrix CSL $VERSION создан — ждёт подписи"
               echo
               echo "Если на странице Releases его ещё не видно (GitHub показывает черновики с задержкой), откройте по ссылке (нужно войти в GitHub):"
               echo
@@ -401,9 +410,9 @@ jobs:
               echo "- Просмотр черновика: $html"
               echo "- SHA256SUMS.txt для подписи: внизу этой страницы, Artifacts → **SHA256SUMS-$VERSION**"
               echo
-              echo "Порядок: \`NetMonitor.exe sign SHA256SUMS.txt\` (должно быть «Релиз $VERSION подписан») → прикрепить SHA256SUMS.txt.sig → **Publish release**."
+              echo "Порядок: \`ZentrixCSL.exe sign SHA256SUMS.txt\` (должно быть «Релиз $VERSION подписан») → прикрепить SHA256SUMS.txt.sig → **Publish release**."
             else
-              echo "## Релиз NetMonitor $VERSION опубликован: $html"
+              echo "## Релиз Zentrix CSL $VERSION опубликован: $html"
             fi
           } >> "$GITHUB_STEP_SUMMARY"
           if [ -n "$draft" ]; then

@@ -2,7 +2,7 @@ package admin
 
 // Calendar of deadlines (item 8 of the owner's plan): licences, contracts,
 // warranties, subscriptions entered by hand for every client, plus the dates
-// NetMonitor finds itself — TLS certificates and domains (certs.go). Reminders use the same stages
+// Zentrix CSL finds itself — TLS certificates and domains (certs.go). Reminders use the same stages
 // as certificates (Settings.CertWarnDays → 14 → CertCritDays) unless the entry
 // has its own «remind N days before».
 
@@ -463,9 +463,9 @@ func (a *App) apiDeadlinesICS(w http.ResponseWriter, r *http.Request) {
 	line := func(s string) { b.WriteString(icsFold(s) + "\r\n") }
 	line("BEGIN:VCALENDAR")
 	line("VERSION:2.0")
-	line("PRODID:-//NetMonitor//Сроки//RU")
+	line("PRODID:-//Zentrix CSL//Сроки//RU")
 	line("CALSCALE:GREGORIAN")
-	line("X-WR-CALNAME:NetMonitor — сроки")
+	line("X-WR-CALNAME:Zentrix CSL — сроки")
 	stamp := now.UTC().Format("20060102T150405Z")
 	for _, it := range items {
 		t, ok := parseDate(it.Date)

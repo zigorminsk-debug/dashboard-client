@@ -11,7 +11,7 @@ import (
 	"testing"
 )
 
-const testSums = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  NetMonitor-1.0.24.exe\n" +
+const testSums = "aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa  ZentrixCSL-1.0.24.exe\n" +
 	"bbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbbb  NetMonitorAgent-1.0.24.exe\n"
 
 func TestSignVerify(t *testing.T) {
@@ -80,7 +80,7 @@ func TestSumsVersion(t *testing.T) {
 	if v, err := SumsVersion([]byte(testSums)); err != nil || v != "1.0.24" {
 		t.Fatalf("%q %v", v, err)
 	}
-	if _, err := SumsVersion([]byte(testSums + "cc  NetMonitor-1.0.23.exe\n")); err == nil {
+	if _, err := SumsVersion([]byte(testSums + "cc  ZentrixCSL-1.0.23.exe\n")); err == nil {
 		t.Fatal("mixed versions")
 	}
 	if _, err := SumsVersion([]byte("<html>")); err == nil {
@@ -117,18 +117,18 @@ func TestChecksumRequiresSignature(t *testing.T) {
 	ctx := context.Background()
 
 	trustedKeys = func() []ed25519.PublicKey { return nil }
-	if s, err := Checksum(ctx, rel(false), "NetMonitor-1.0.24.exe"); err != nil || !strings.HasPrefix(s, "aaaa") {
+	if s, err := Checksum(ctx, rel(false), "ZentrixCSL-1.0.24.exe"); err != nil || !strings.HasPrefix(s, "aaaa") {
 		t.Fatalf("transition (no keys): %q %v", s, err)
 	}
 	trustedKeys = func() []ed25519.PublicKey { return []ed25519.PublicKey{pub} }
 	if s, err := Checksum(ctx, rel(true), "NetMonitorAgent-1.0.24.exe"); err != nil || !strings.HasPrefix(s, "bbbb") {
 		t.Fatalf("signed release: %q %v", s, err)
 	}
-	if _, err := Checksum(ctx, rel(false), "NetMonitor-1.0.24.exe"); err == nil || !strings.Contains(err.Error(), "не подписан") {
+	if _, err := Checksum(ctx, rel(false), "ZentrixCSL-1.0.24.exe"); err == nil || !strings.Contains(err.Error(), "не подписан") {
 		t.Fatalf("unsigned release must be refused: %v", err)
 	}
 	files["/SHA256SUMS.txt"] = strings.Replace(testSums, "aaaa", "dddd", 1) // a replaced program
-	if _, err := Checksum(ctx, rel(true), "NetMonitor-1.0.24.exe"); err == nil || !strings.Contains(err.Error(), "недействительна") {
+	if _, err := Checksum(ctx, rel(true), "ZentrixCSL-1.0.24.exe"); err == nil || !strings.Contains(err.Error(), "недействительна") {
 		t.Fatalf("tampered checksums must be refused: %v", err)
 	}
 }

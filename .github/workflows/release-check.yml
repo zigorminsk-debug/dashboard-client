@@ -4,7 +4,7 @@ name: Проверка релиза
 # прикрепляют файлы и нажимают Update/Publish). Защита от ошибок при ручной
 # подписи (A-01, docs/RELEASE-SIGNING.md):
 #  1. удаляет из релиза всё, кроме файлов с номером версии, расширения
-#     NetMonitorExtension-<версия>.zip, SHA256SUMS.txt и SHA256SUMS.txt.sig —
+#     ZentrixCSL-Extension-<версия>.zip, SHA256SUMS.txt и SHA256SUMS.txt.sig —
 #     в первую очередь случайно прикреплённый закрытый ключ netmonitor-sign.key;
 #  2. возвращает метку vX.Y.Z, если релиз опубликован с «untagged-…»;
 #  3. у опубликованного релиза проверяет подпись (ключами из программы этой
@@ -43,16 +43,17 @@ jobs:
           if [ -z "$RID" ]; then RID=$(gh api "repos/$REPO/releases/latest" --jq .id); fi
           gh api "repos/$REPO/releases/$RID" > rel.json
           name=$(jq -r .name rel.json); tag=$(jq -r .tag_name rel.json); draft=$(jq -r .draft rel.json)
-          ver=$(sed -nE 's/^NetMonitor ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<<"$name")
+          ver=$(sed -nE 's/^Zentrix CSL ([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<<"$name")
           [ -n "$ver" ] || ver=$(sed -nE 's/^v([0-9]+\.[0-9]+\.[0-9]+)$/\1/p' <<<"$tag")
           if [ -z "$ver" ]; then
-            echo "::warning::релиз «$name» ($tag) — не релиз NetMonitor, пропускаю"
+            echo "::warning::релиз «$name» ($tag) — не релиз Zentrix CSL, пропускаю"
             echo "skip=true" >> "$GITHUB_OUTPUT"; exit 0
           fi
-          echo "## Релиз NetMonitor $ver (id $RID, $( [ "$draft" = true ] && echo черновик || echo опубликован ))" >> "$GITHUB_STEP_SUMMARY"
+          echo "## Релиз Zentrix CSL $ver (id $RID, $( [ "$draft" = true ] && echo черновик || echo опубликован ))" >> "$GITHUB_STEP_SUMMARY"
 
-          # 1. только разрешённые файлы
-          allowed="^((NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|NetMonitorExtension-${ver//./[.]}[.]zip|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
+          # 1. только разрешённые файлы: бренд ZentrixCSL (1.0.193) и прежние
+          # имена — копии-алиасы релиза для установленных копий до 1.0.192
+          allowed="^((ZentrixCSL|ZentrixCSL-Agent|ZentrixCSL-Agent-legacy|ZentrixCSL-Setup|ZentrixCSL-Agent-Setup|NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|ZentrixCSL-Agent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|NetMonitorAgent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|ZentrixCSL-Extension-${ver//./[.]}[.]zip|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
           leaked=false
           while IFS=$'\t' read -r id an; do
             [ -n "$id" ] || continue
@@ -63,7 +64,7 @@ jobs:
                 echo "::error title=Закрытый ключ в релизе::Файл $an удалён из релиза $ver. Это закрытый ключ подписи — его нельзя прикреплять. Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с этим файлом, ключ надо сменить (docs/RELEASE-SIGNING.md → Смена ключа)."
                 echo "- ❌ **удалён $an — закрытый ключ подписи!** Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с ним, ключ нужно сменить." >> "$GITHUB_STEP_SUMMARY"
               else
-                echo "::warning title=Лишний файл::Файл $an удалён из релиза $ver: в релизе только файлы с номером версии, NetMonitorExtension-$ver.zip, SHA256SUMS.txt и SHA256SUMS.txt.sig"
+                echo "::warning title=Лишний файл::Файл $an удалён из релиза $ver: в релизе только файлы с номером версии, ZentrixCSL-Extension-$ver.zip, SHA256SUMS.txt и SHA256SUMS.txt.sig"
                 echo "- удалён лишний файл $an" >> "$GITHUB_STEP_SUMMARY"
               fi
             fi
@@ -100,7 +101,7 @@ jobs:
           VER: ${{ steps.rel.outputs.ver }}
           TAG: ${{ steps.rel.outputs.tag }}
         run: |
-          if [ -f "NetMonitorExtension-$VER.zip" ]; then exit 0; fi
+          if [ -f "ZentrixCSL-Extension-$VER.zip" ]; then exit 0; fi
           if [ ! -f extension/manifest.json ]; then
             echo "::notice title=Расширение пропущено::в релизе $VER нет папки extension (старая версия)"
             exit 0
@@ -108,10 +109,10 @@ jobs:
           # прошиваем версию релиза в manifest (как в build.yml): в
           # chrome://extensions виден номер релиза, из которого файлы
           python3 -c "import json,sys; p='extension/manifest.json'; m=json.load(open(p,encoding='utf-8')); m['version']=sys.argv[1]; json.dump(m,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2); open(p,'a',encoding='utf-8').write('\n')" "$VER"
-          zip -qr "NetMonitorExtension-$VER.zip" extension
-          gh release upload "$TAG" "NetMonitorExtension-$VER.zip"
-          echo "::notice title=Расширение добавлено::NetMonitorExtension-$VER.zip прикреплён к релизу $VER"
-          echo "- ✅ добавлен NetMonitorExtension-$VER.zip" >> "$GITHUB_STEP_SUMMARY"
+          zip -qr "ZentrixCSL-Extension-$VER.zip" extension
+          gh release upload "$TAG" "ZentrixCSL-Extension-$VER.zip"
+          echo "::notice title=Расширение добавлено::ZentrixCSL-Extension-$VER.zip прикреплён к релизу $VER"
+          echo "- ✅ добавлен ZentrixCSL-Extension-$VER.zip" >> "$GITHUB_STEP_SUMMARY"
 
       # проверяющая программа берётся из той же версии, что и этот файл проверки
       # (в старых релизах её нет); доверенные ключи — из версии релиза, как у
@@ -146,7 +147,7 @@ jobs:
           ls -la
           fail=0
           if [ ! -f SHA256SUMS.txt.sig ]; then
-            echo "::error title=Релиз не подписан::В опубликованном релизе $VER нет SHA256SUMS.txt.sig — установленные копии его не установят. Подпишите SHA256SUMS.txt этого релиза (NetMonitor.exe sign SHA256SUMS.txt) и прикрепите SHA256SUMS.txt.sig (НЕ netmonitor-sign.key)."
+            echo "::error title=Релиз не подписан::В опубликованном релизе $VER нет SHA256SUMS.txt.sig — установленные копии его не установят. Подпишите SHA256SUMS.txt этого релиза (ZentrixCSL.exe sign SHA256SUMS.txt) и прикрепите SHA256SUMS.txt.sig (НЕ netmonitor-sign.key)."
             echo "- ❌ **нет SHA256SUMS.txt.sig** — обновление не установится" >> "$GITHUB_STEP_SUMMARY"
             fail=1
           elif out=$(cd .. && go run ./tools/verifysig "$VER" rel/SHA256SUMS.txt rel/SHA256SUMS.txt.sig 2>&1); then

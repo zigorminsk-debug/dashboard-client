@@ -514,7 +514,7 @@ func (a *App) apiSecurityUsersReport(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	fmt.Fprintf(&b, `<!doctype html><html lang="ru"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>%s — NetMonitor</title><style>
+<title>%s — Zentrix CSL</title><style>
 body{font:14px/1.45 system-ui,-apple-system,"Segoe UI",sans-serif;margin:0;padding:24px;background:#f5f6f8;color:#1c2430}
 h1{font-size:20px;margin:0 0 4px}h2{font-size:16px;margin:26px 0 8px}
 .sub{color:#5b6675;font-size:12px;margin-bottom:16px}
@@ -531,7 +531,7 @@ tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,Menlo,Consolas,m
 .foot{color:#8a94a1;font-size:11px;margin-top:24px}
 </style></head><body>
 <h1>%s</h1>
-<div class="sub">NetMonitor · сформирован %s (местное время)</div>
+<div class="sub">Zentrix CSL · сформирован %s (местное время)</div>
 `, e(title), e(title), e(now.Format("02.01.2006 15:04")))
 
 	// summary
@@ -626,7 +626,7 @@ tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,Menlo,Consolas,m
 		b.WriteString(`</tbody></table>`)
 	}
 
-	b.WriteString(`<div class="foot">NetMonitor · отчёт интерактивный: заголовки таблиц сортируются, поле поиска фильтрует строки · данные накапливаются 30 дней</div>
+	b.WriteString(`<div class="foot">Zentrix CSL · отчёт интерактивный: заголовки таблиц сортируются, поле поиска фильтрует строки · данные накапливаются 30 дней</div>
 <script>
 function flt(id){var q=document.getElementById('q-'+id);q=q?q.value.toLowerCase():'';var t=document.getElementById(id);if(!t)return;
 Array.prototype.forEach.call(t.tBodies[0].rows,function(r){r.style.display=!q||r.textContent.toLowerCase().indexOf(q)>=0?'':'none';});}

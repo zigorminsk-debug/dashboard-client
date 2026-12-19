@@ -30,12 +30,12 @@ import (
 //	                        main agent's listener, the agents behind it, the
 //	                        console commands and their results
 //	console-cmd-<id>.json   a command for an agent of the network (console →
-//	                        service); the main agent adds it to NetMonitor's
+//	                        service); the main agent adds it to Zentrix CSL's
 //	                        reply to that agent, so it runs on the agent just
-//	                        like a command from NetMonitor (only if remote
+//	                        like a command from Zentrix CSL (only if remote
 //	                        commands are allowed there)
 //	console-ev-<id>.json    an action made in the console (console → service),
-//	                        sent to the NetMonitor journal with the next report
+//	                        sent to the Zentrix CSL journal with the next report
 //	console-peers.json      the full picture of every agent of the network (its
 //	                        last report, trimmed) — written by the service while
 //	                        a console runs, when something changed (1.0.47)
@@ -53,7 +53,7 @@ const (
 	consoleEvKeep   = 30 * 24 * time.Hour
 	consoleEvMax    = 50 // events per report
 	// consoleIDPrefix marks the commands of the console among the results
-	// an agent sends (NetMonitor shows them as made in the console).
+	// an agent sends (Zentrix CSL shows them as made in the console).
 	consoleIDPrefix = "local-"
 )
 
@@ -450,7 +450,7 @@ func (r *relay) remember(c consoleCmd, stage, out string) {
 }
 
 // consoleCommands: the console commands queued for ip, added to the reply of
-// NetMonitor (returns the reply to send).
+// Zentrix CSL (returns the reply to send).
 func (r *relay) consoleCommands(ip string, reply []byte) []byte {
 	r.cmdMu.Lock()
 	defer r.cmdMu.Unlock()
@@ -470,7 +470,7 @@ func (r *relay) consoleCommands(ip string, reply []byte) []byte {
 	}
 	out, ok := injectCommands(reply, cmds)
 	if !ok {
-		return reply // not a reply of NetMonitor: the commands wait for the next one
+		return reply // not a reply of Zentrix CSL: the commands wait for the next one
 	}
 	r.mu.Lock()
 	for _, c := range list {
@@ -484,8 +484,8 @@ func (r *relay) consoleCommands(ip string, reply []byte) []byte {
 	return out
 }
 
-// injectCommands appends commands to a reply of NetMonitor; the other fields
-// stay exactly as NetMonitor sent them (a newer NetMonitor may send fields
+// injectCommands appends commands to a reply of Zentrix CSL; the other fields
+// stay exactly as Zentrix CSL sent them (a newer Zentrix CSL may send fields
 // this agent does not know).
 func injectCommands(reply []byte, cmds []report.Command) ([]byte, bool) {
 	var m map[string]json.RawMessage
@@ -600,7 +600,7 @@ func consoleBridge(stop <-chan struct{}, rl *relay, inst *installer) {
 }
 
 // pendingConsoleEvents: the console events to send with the next report and
-// their files (removed once NetMonitor has accepted the report).
+// their files (removed once Zentrix CSL has accepted the report).
 func pendingConsoleEvents(now time.Time) ([]report.ConsoleEvent, []string) {
 	paths, _ := filepath.Glob(filepath.Join(Dir(), consoleEvPrefix+"*.json"))
 	sort.Strings(paths)

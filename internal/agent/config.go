@@ -1,4 +1,4 @@
-// Package agent implements NetMonitor Agent which runs on client servers
+// Package agent implements Zentrix CSL Agent which runs on client servers
 // as a Windows service and reports system health to the administrator.
 package agent
 
@@ -39,7 +39,7 @@ type Config struct {
 	InitChecks *report.InitChecks `json:"initChecks,omitempty"`
 	// RelayPort: this agent is the main agent of the network and accepts the
 	// reports of other agents on this LAN port (relay.go); 0 — it is not.
-	// Set by the administrator in NetMonitor (Reply.RelaySet).
+	// Set by the administrator in Zentrix CSL (Reply.RelaySet).
 	RelayPort int `json:"relayPort,omitempty"`
 
 	dryRun bool // «check»: do not save the trusted fingerprint

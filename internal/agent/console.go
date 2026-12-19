@@ -32,8 +32,8 @@ import (
 )
 
 // The local console of the agent (1.0.43): «NetMonitorAgent.exe console»
-// (Start menu → «NetMonitor Agent — локальная консоль»). The administrator
-// runs it on a main agent at the client to see and fix on site what NetMonitor
+// (Start menu → «Zentrix CSL Agent — локальная консоль»). The administrator
+// runs it on a main agent at the client to see and fix on site what Zentrix CSL
 // shows from afar: the connection of this agent, its settings and service,
 // the agents of the network behind it (their state, commands to them,
 // installation and reinstallation of agents on the computers of the LAN).
@@ -45,19 +45,19 @@ import (
 //     open;
 //   - access only with the one-time secret of the address the console opens
 //     (then an HttpOnly cookie); the Host header must be 127.0.0.1:<port>
-//     (DNS rebinding) and every change needs the X-NetMonitor-Console header
+//     (DNS rebinding) and every change needs the X-ZentrixCSL-Console header
 //     (another site in the browser cannot send it without CORS);
-//   - every change is written to agent.log and sent to the NetMonitor journal
+//   - every change is written to agent.log and sent to the Zentrix CSL journal
 //     (report.ConsoleEvent): what was done on site stays visible;
-//   - 1.0.45: a login and password of an account created in NetMonitor, when
-//     NetMonitor has sent accounts to this agent (consoleauth.go).
+//   - 1.0.45: a login and password of an account created in Zentrix CSL, when
+//     Zentrix CSL has sent accounts to this agent (consoleauth.go).
 
 //go:embed console.html
 var consoleHTML []byte
 
 const (
 	consoleCookie = "nmconsole"
-	consoleHeader = "X-NetMonitor-Console"
+	consoleHeader = "X-ZentrixCSL-Console"
 	consoleIdle   = 12 * time.Hour // the console closes itself when forgotten
 )
 
@@ -175,9 +175,9 @@ func RunConsole(o ConsoleOptions, stop <-chan struct{}) error {
 		if !o.OpenBrowser {
 			how = "— откройте в браузере этого компьютера"
 		}
-		fmt.Fprintf(o.Out, "\nЛокальная консоль NetMonitor Agent %s %s:\n  %s\n\n"+
+		fmt.Fprintf(o.Out, "\nЛокальная консоль Zentrix CSL Agent %s %s:\n  %s\n\n"+
 			"Адрес действует, пока открыто это окно (Ctrl+C или «Выйти» в консоли — закрыть).\n"+
-			"Все изменения записываются в журнал агента и в журнал NetMonitor.\n", version.Version, how, u)
+			"Все изменения записываются в журнал агента и в журнал Zentrix CSL.\n", version.Version, how, u)
 	}
 	log.Printf("Локальная консоль запущена (%s)", orDashA(c.user))
 	if o.OpenBrowser {
@@ -270,7 +270,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if !c.authorized(r) {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 		w.WriteHeader(http.StatusForbidden)
-		io.WriteString(w, "Нет доступа. Откройте консоль заново: «NetMonitorAgent.exe console» (от имени администратора) или ярлык «NetMonitor Agent — локальная консоль».")
+		io.WriteString(w, "Нет доступа. Откройте консоль заново: «NetMonitorAgent.exe console» (от имени администратора) или ярлык «Zentrix CSL Agent — локальная консоль».")
 		return
 	}
 	c.mu.Lock()
@@ -299,7 +299,7 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		consoleJSON(w, 405, map[string]string{"error": "method not allowed"})
 		return
 	}
-	// the login (1.0.45): the accounts come from NetMonitor only
+	// the login (1.0.45): the accounts come from Zentrix CSL only
 	now := time.Now()
 	switch r.Method + " " + r.URL.Path {
 	case "GET /api/auth":
@@ -320,8 +320,8 @@ func (c *console) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		// closing needs no login: it changes nothing
 	default:
 		// the background refresh of the page does not keep an idle login alive
-		if l, req := c.session(now, r.Header.Get("X-NetMonitor-Poll") != "1"); req && l == "" {
-			consoleJSON(w, 401, map[string]interface{}{"error": "Войдите: логин и пароль выдаются в NetMonitor", "login": true})
+		if l, req := c.session(now, r.Header.Get("X-ZentrixCSL-Poll") != "1"); req && l == "" {
+			consoleJSON(w, 401, map[string]interface{}{"error": "Войдите: логин и пароль выдаются в Zentrix CSL", "login": true})
 			return
 		}
 	}
@@ -410,11 +410,11 @@ func readConsoleJSON(r *http.Request, v interface{}) error {
 }
 
 // event writes an action of the console to agent.log and queues it for the
-// NetMonitor journal.
+// Zentrix CSL journal.
 func (c *console) event(text string) {
 	who := c.user
 	if l, _ := c.session(time.Now(), false); l != "" {
-		who = l + " (" + orDashA(c.user) + ")" // the NetMonitor login and the Windows account
+		who = l + " (" + orDashA(c.user) + ")" // the Zentrix CSL login and the Windows account
 	}
 	c.eventAs(who, text)
 }
@@ -549,14 +549,14 @@ func consoleProblems(cfg *Config, cfgErr error, svc string, link *LinkState, bs 
 	case cfgErr != nil:
 		add(consoleProblem{Sev: "err", Title: "Файл настроек агента повреждён", Text: cfgErr.Error() + ". Сохраните настройки заново — файл будет перезаписан.", Fix: "settings", Label: "Настройки"})
 	case cfg.Server == "" || cfg.Key == "":
-		add(consoleProblem{Sev: "err", Title: "Не указан адрес NetMonitor или ключ агента", Text: "Без них агент не может отправлять отчёты. Адрес и ключ — в NetMonitor: «Агенты» → «Установка агента».", Fix: "settings", Label: "Указать"})
+		add(consoleProblem{Sev: "err", Title: "Не указан адрес Zentrix CSL или ключ агента", Text: "Без них агент не может отправлять отчёты. Адрес и ключ — в Zentrix CSL: «Агенты» → «Установка агента».", Fix: "settings", Label: "Указать"})
 	}
 	switch svc {
 	case "running":
 	case "not installed":
 		add(consoleProblem{Sev: "err", Title: "Служба NetMonitorAgent не установлена", Text: "Установите агента заново (NetMonitorAgent-Setup) или выполните «NetMonitorAgent.exe install» от имени администратора."})
 	default:
-		add(consoleProblem{Sev: "err", Title: "Служба NetMonitorAgent не работает (" + svcStateText(svc) + ")", Text: "Пока служба остановлена, этот компьютер и агенты за ним не видны в NetMonitor.", Fix: "svc-start", Label: "Запустить службу"})
+		add(consoleProblem{Sev: "err", Title: "Служба NetMonitorAgent не работает (" + svcStateText(svc) + ")", Text: "Пока служба остановлена, этот компьютер и агенты за ним не видны в Zentrix CSL.", Fix: "svc-start", Label: "Запустить службу"})
 	}
 	if link != nil && link.Failures > 0 {
 		t := link.Hint
@@ -570,7 +570,7 @@ func consoleProblems(cfg *Config, cfgErr error, svc string, link *LinkState, bs 
 		if !link.LastOK.IsZero() {
 			since = "последний отчёт доставлен " + link.LastOK.Local().Format("02.01 15:04")
 		}
-		add(consoleProblem{Sev: "err", Title: fmt.Sprintf("Нет связи с NetMonitor (%s, неудачных попыток: %d)", since, link.Failures), Text: t, Fix: "check", Label: "Проверить связь"})
+		add(consoleProblem{Sev: "err", Title: fmt.Sprintf("Нет связи с Zentrix CSL (%s, неудачных попыток: %d)", since, link.Failures), Text: t, Fix: "check", Label: "Проверить связь"})
 	} else if svc == "running" && (link == nil || link.EverOK.IsZero() && link.LastOK.IsZero()) && cfg != nil && cfg.Server != "" {
 		add(consoleProblem{Sev: "warn", Title: "Агент ещё не доставил ни одного отчёта", Text: "Нажмите «Проверить связь» — консоль объяснит, что мешает.", Fix: "check", Label: "Проверить связь"})
 	}
@@ -578,7 +578,7 @@ func consoleProblems(cfg *Config, cfgErr error, svc string, link *LinkState, bs 
 		add(consoleProblem{Sev: "warn", Title: "Служба не передаёт консоли своё состояние", Text: "Служба старой версии (до 1.0.43) или не отвечает. Перезапустите службу; если не помогло — обновите агента.", Fix: "svc-restart", Label: "Перезапустить службу"})
 	}
 	if cfg != nil && cfg.RelayPort == 0 {
-		add(consoleProblem{Sev: "info", Title: "Этот агент не главный", Text: "Агенты других компьютеров сети передают данные через главного агента. Сделать этот агент главным — в NetMonitor: страница агента → «Сделать главным агентом»."})
+		add(consoleProblem{Sev: "info", Title: "Этот агент не главный", Text: "Агенты других компьютеров сети передают данные через главного агента. Сделать этот агент главным — в Zentrix CSL: страница агента → «Сделать главным агентом»."})
 	}
 	if bs == nil || bs.Relay == nil {
 		return list
@@ -587,7 +587,7 @@ func consoleProblems(cfg *Config, cfgErr error, svc string, link *LinkState, bs 
 	if !rs.Listening || rs.Err != "" {
 		t := "Агенты сети не могут передать отчёты."
 		if strings.Contains(rs.Err, "занят") {
-			t += " Порт занят другой программой — смените порт главного агента в NetMonitor (страница агента)."
+			t += " Порт занят другой программой — смените порт главного агента в Zentrix CSL (страница агента)."
 		}
 		add(consoleProblem{Sev: "err", Title: "Главный агент не принимает отчёты: " + rs.Err, Text: t, Fix: "svc-restart", Label: "Перезапустить службу"})
 	}
@@ -614,7 +614,7 @@ func consoleProblems(cfg *Config, cfgErr error, svc string, link *LinkState, bs 
 			add(consoleProblem{Sev: "info", Title: "Агент " + who + " версии " + p.Version + " старше главного (" + version.Version + ")", Fix: "peers", Label: "Обновить"})
 		}
 		if p.Version != "" && !p.CommandsEnabled {
-			add(consoleProblem{Sev: "info", Title: "На " + who + " запрещены удалённые команды", Text: "Команды из консоли и из NetMonitor там не выполнятся. Разрешить — переустановкой агента или «NetMonitorAgent.exe config --commands true» на том компьютере."})
+			add(consoleProblem{Sev: "info", Title: "На " + who + " запрещены удалённые команды", Text: "Команды из консоли и из Zentrix CSL там не выполнятся. Разрешить — переустановкой агента или «NetMonitorAgent.exe config --commands true» на том компьютере."})
 		}
 	}
 	return list
@@ -691,11 +691,11 @@ func (q consoleConfigReq) apply(cfg *Config) ([]string, error) {
 	var changed []string
 	srv := NormalizeServer(q.Server)
 	if srv == "" {
-		return nil, errors.New("укажите адрес NetMonitor")
+		return nil, errors.New("укажите адрес Zentrix CSL")
 	}
 	u, err := url.Parse(srv)
 	if err != nil || (u.Scheme != "https" && u.Scheme != "http") || u.Hostname() == "" || u.Path != "" || strings.ContainsAny(srv, " \"'<>") {
-		return nil, errors.New("неверный адрес NetMonitor: пример https://26.1.2.3:8766")
+		return nil, errors.New("неверный адрес Zentrix CSL: пример https://26.1.2.3:8766")
 	}
 	fp := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(q.Fingerprint), ":", ""))
 	if fp != "" {
@@ -712,7 +712,7 @@ func (q consoleConfigReq) apply(cfg *Config) ([]string, error) {
 		return nil, errors.New("слишком длинное имя")
 	}
 	if srv != cfg.Server {
-		changed = append(changed, "адрес NetMonitor: "+orDashA(cfg.Server)+" → "+srv)
+		changed = append(changed, "адрес Zentrix CSL: "+orDashA(cfg.Server)+" → "+srv)
 		if fp == cfg.Fingerprint {
 			fp = "" // a new server: its certificate is trusted on the first connection
 		}
@@ -993,7 +993,7 @@ func relayInfoNow(cfg *Config) (relayInfo, error) {
 		return ri, nil
 	}
 	if cfg.RelayPort <= 0 {
-		return ri, errors.New("этот агент не главный: сначала сделайте его главным в NetMonitor (страница агента → «Сделать главным агентом»)")
+		return ri, errors.New("этот агент не главный: сначала сделайте его главным в Zentrix CSL (страница агента → «Сделать главным агентом»)")
 	}
 	cert, err := tls.LoadX509KeyPair(filepath.Join(Dir(), "relay-cert.pem"), filepath.Join(Dir(), "relay-key.pem"))
 	if err != nil || len(cert.Certificate) == 0 {
@@ -1057,7 +1057,7 @@ func (c *console) apiInstall(w http.ResponseWriter, r *http.Request) {
 }
 
 // consoleActions: the commands the console sends to the agents of the
-// network — the same whitelist as NetMonitor's.
+// network — the same whitelist as Zentrix CSL's.
 var consoleActions = map[string]string{
 	"refresh":         "обновить данные",
 	"update-agent":    "обновить агента",

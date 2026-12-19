@@ -74,7 +74,7 @@ func TestPartialReportKeepsHeavy(t *testing.T) {
 	}
 }
 
-// An agent pinned to another NetMonitor's certificate rejects the TLS
+// An agent pinned to another Zentrix CSL's certificate rejects the TLS
 // handshake; the server notes it among the rejected connections.
 func TestAgentCertRejectNoted(t *testing.T) {
 	a := newTestApp(t)

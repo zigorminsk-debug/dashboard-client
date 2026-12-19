@@ -12,7 +12,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
-// AgentRec is a client server running NetMonitor Agent.
+// AgentRec is a client server running Zentrix CSL Agent.
 type AgentRec struct {
 	ID           string    `json:"id"`
 	Hostname     string    `json:"hostname"`
@@ -37,7 +37,7 @@ type AgentRec struct {
 	Net        *NetNow            `json:"net,omitempty"`
 	NetOutages []report.NetOutage `json:"netOutages,omitempty"`
 	// Source "zabbix": the data is polled from a Zabbix agent of the host
-	// HostID (zabbix.go), not reported by NetMonitor Agent; "hardware": the
+	// HostID (zabbix.go), not reported by Zentrix CSL Agent; "hardware": the
 	// RAID / disks / sensors of the server HostID (hardware.go).
 	Source string `json:"source,omitempty"`
 	// NoAutoAssign: the admin chose «не назначен» by hand — autoAssignLocked
@@ -282,8 +282,8 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	}
 	a.mergeLogonsLocked(rec, r, now)
 	if !r.OfflineSince.IsZero() && r.FailedSends > 0 && a.standby == nil {
-		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с NetMonitor",
-			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера NetMonitor (выключен, нет интернета, отключён VPN).",
+		a.logLocked("warning", rec.ClientID, "Агент "+host+" не мог связаться с Zentrix CSL",
+			fmt.Sprintf("С %s по %s, неудачных попыток: %d. Последняя ошибка: %s. Если так сообщают сразу несколько агентов — проблема была на стороне компьютера Zentrix CSL (выключен, нет интернета, отключён VPN).",
 				r.OfflineSince.Local().Format("02.01 15:04"), now.Format("15:04"), r.FailedSends, trimRunes(r.LastSendErr, 200)))
 	}
 	if client != nil {
@@ -718,7 +718,7 @@ func (a *App) checkAgentsOfflineLocked() {
 				// only the quick report of `check` / the installer arrived:
 				// the service itself never reported
 				why = "От агента пришёл только проверочный отчёт (установщик или команда «NetMonitorAgent.exe check»), а сама служба так и не прислала данные. " +
-					"Проверьте на сервере, что служба «NetMonitor Agent» запущена (services.msc), и журнал %ProgramData%\\NetMonitorAgent\\agent.log."
+					"Проверьте на сервере, что служба «Zentrix CSL Agent» запущена (services.msc), и журнал %ProgramData%\\NetMonitorAgent\\agent.log."
 			}
 			sev := "critical"
 			if rw, relayDown := a.relayOfflineWhy(rec, limit); rw != "" {

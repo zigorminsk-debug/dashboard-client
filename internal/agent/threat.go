@@ -28,7 +28,7 @@ import (
 // two such snapshots into:
 //   - report.Activity: CPU of every process over the interval, outgoing
 //     traffic and packets, connections, distinct remote addresses — the
-//     NetMonitor server builds per-hour baselines from it and reports
+//     Zentrix CSL server builds per-hour baselines from it and reports
 //     sustained deviations (admin/threats.go);
 //   - report.ThreatFinding: what the rules below recognise directly —
 //     cryptominers (names, pool ports, stratum, sustained CPU of an unknown

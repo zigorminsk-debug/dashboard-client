@@ -4,12 +4,12 @@ package agent
 //   - every wuEvery (and on the command «wu-scan») the OS part
 //     (winupdate_windows.go) asks Microsoft.Update.Session which updates are
 //     missing and when an update was installed last;
-//   - the command «wu-install» from NetMonitor schedules the installation:
+//   - the command «wu-install» from Zentrix CSL schedules the installation:
 //     at the given time the updates are downloaded and installed, and when
 //     they need a restart (and the administrator allowed it) the logged-on
 //     users are warned and the computer restarts after N minutes.
 // The job is kept in winupdate.json, so it survives the restart of the agent
-// and of the computer; the state goes to NetMonitor with every report.
+// and of the computer; the state goes to Zentrix CSL with every report.
 
 import (
 	"encoding/json"
@@ -296,7 +296,7 @@ func (m *wuMonitor) install() {
 	m.saveLocked()
 	m.mu.Unlock()
 	m.wake()
-	log.Printf("Обновления Windows: установка по заданию NetMonitor")
+	log.Printf("Обновления Windows: установка по заданию Zentrix CSL")
 	out, err := wuInstallFn()
 	r := parseWUInstall(out)
 	m.mu.Lock()
@@ -333,9 +333,9 @@ func (m *wuMonitor) install() {
 		j.Message += ". Нужна перезагрузка — её выбрали не выполнять автоматически"
 		return
 	}
-	text := fmt.Sprintf("NetMonitor: установлены обновления Windows. Компьютер будет перезагружен через %d мин. Сохраните документы и закройте программы.", j.WarnMin)
+	text := fmt.Sprintf("Zentrix CSL: установлены обновления Windows. Компьютер будет перезагружен через %d мин. Сохраните документы и закройте программы.", j.WarnMin)
 	if j.WarnMin == 0 {
-		text = "NetMonitor: установлены обновления Windows. Компьютер перезагружается."
+		text = "Zentrix CSL: установлены обновления Windows. Компьютер перезагружается."
 	}
 	if out, err := wuRebootFn(j.WarnMin, text); err != nil {
 		j.Message += ". Перезагрузить не удалось: " + strings.TrimSpace(out+" "+err.Error())

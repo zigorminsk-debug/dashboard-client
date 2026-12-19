@@ -16,7 +16,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
 )
 
-// Automatic diagnostics: when a host goes down NetMonitor finds out why —
+// Automatic diagnostics: when a host goes down Zentrix CSL finds out why —
 // is the internet of this computer working, does the name resolve, does the
 // host answer ping while a service is down, where the route breaks, is the
 // client's agent still online (= the office has power and internet), are
@@ -354,19 +354,19 @@ func diagnose(n diagRunner, snap diagSnapshot) Diag {
 	// --- this computer: internet and gateway
 	netOK := n.internet()
 	if netOK {
-		step("Интернет на компьютере NetMonitor", "ok", "есть")
+		step("Интернет на компьютере Zentrix CSL", "ok", "есть")
 	} else {
-		step("Интернет на компьютере NetMonitor", "fail", "нет связи с 1.1.1.1, 8.8.8.8, 77.88.8.8")
+		step("Интернет на компьютере Zentrix CSL", "fail", "нет связи с 1.1.1.1, 8.8.8.8, 77.88.8.8")
 	}
 	if gw, err := n.gateway(); err == nil {
 		if rtt, err := n.ping(gw, nil, time.Second); err == nil {
-			step("Шлюз компьютера NetMonitor", "ok", fmt.Sprintf("%s отвечает, %s", gw, msText(rtt)))
+			step("Шлюз компьютера Zentrix CSL", "ok", fmt.Sprintf("%s отвечает, %s", gw, msText(rtt)))
 		} else {
 			st := "warn"
 			if !netOK {
 				st = "fail"
 			}
-			step("Шлюз компьютера NetMonitor", st, fmt.Sprintf("%s не отвечает на ping", gw))
+			step("Шлюз компьютера Zentrix CSL", st, fmt.Sprintf("%s не отвечает на ping", gw))
 		}
 	}
 
@@ -375,7 +375,7 @@ func diagnose(n diagRunner, snap diagSnapshot) Diag {
 	if rerr != nil {
 		if dn, ok := vpn.IsDown(rerr); ok {
 			step("VPN", "fail", dn.Label()+" не подключён на этом компьютере")
-			out.Verdict = dn.Label() + " на компьютере NetMonitor не подключён — узел проверить невозможно."
+			out.Verdict = dn.Label() + " на компьютере Zentrix CSL не подключён — узел проверить невозможно."
 			out.Advice = "Подключите VPN на этом компьютере."
 			return out
 		}
@@ -582,7 +582,7 @@ func diagnose(n diagRunner, snap diagSnapshot) Diag {
 	isRouter := h.Kind == "router" || h.ParentID == ""
 	switch {
 	case !netOK:
-		out.Verdict = "Нет интернета на компьютере NetMonitor — проблема на вашей стороне, а не у клиента."
+		out.Verdict = "Нет интернета на компьютере Zentrix CSL — проблема на вашей стороне, а не у клиента."
 		out.Advice = "Проверьте подключение этого компьютера и его роутер."
 	case pingOK && len(badSvc) > 0:
 		what := strings.Join(badSvc, ", ")

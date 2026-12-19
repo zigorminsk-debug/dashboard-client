@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>NetMonitor Agent — локальная консоль</title>
+<title>Zentrix CSL Agent — локальная консоль</title>
 <style>
 :root {
   --bg: #0d141d; --bg2: #121b26; --card: #16212e; --card2: #1b2837; --line: #253446;
@@ -110,7 +110,7 @@ tr.click td.host b { text-decoration: underline dotted; text-underline-offset: 3
 <body>
 <div id="app">
   <aside class="sidebar">
-    <div class="brand"><b>NetMonitor Agent</b><small>локальная консоль</small><small id="b-host"></small></div>
+    <div class="brand"><b>Zentrix CSL Agent</b><small>локальная консоль</small><small id="b-host"></small></div>
     <nav id="nav">
       <a data-v="overview"><i>◉</i>Обзор<span class="count" id="c-overview"></span></a>
       <a data-v="peers"><i>⇄</i>Агенты сети<span class="count" id="c-peers"></span></a>
@@ -121,7 +121,7 @@ tr.click td.host b { text-decoration: underline dotted; text-underline-offset: 3
     <div class="side-foot">
       <div id="f-user"></div>
       <div id="f-login" class="row" style="display:none"><span id="f-login-name"></span><button class="btn sm" id="logout" title="Завершить вход: для продолжения понадобятся логин и пароль">Выйти из учётной записи</button></div>
-      <div>Консоль доступна только с этого компьютера. Все изменения пишутся в журнал агента и в журнал NetMonitor.</div>
+      <div>Консоль доступна только с этого компьютера. Все изменения пишутся в журнал агента и в журнал Zentrix CSL.</div>
       <button class="btn sm" id="theme">◐ Тема</button>
       <button class="btn sm danger" id="quit">⏻ Выйти из консоли</button>
     </div>
@@ -135,7 +135,7 @@ tr.click td.host b { text-decoration: underline dotted; text-underline-offset: 3
   <label class="f" for="lg-pass">Пароль</label><input id="lg-pass" type="password" autocomplete="current-password" maxlength="128">
   <div class="err" id="lg-err"></div>
   <div class="row" style="margin-top:8px"><button class="btn primary" type="submit" id="lg-go">Войти</button><button class="btn danger" type="button" id="lg-quit">Закрыть консоль</button></div>
-  <div class="hint">Учётные записи консоли создаёт, удаляет и меняет им пароли администратор в NetMonitor: меню «🛡 Безопасность» → кнопка «🔑 Вход в консоль агентов». На самом агенте их изменить нельзя. Вход работает и без связи с NetMonitor.</div>
+  <div class="hint">Учётные записи консоли создаёт, удаляет и меняет им пароли администратор в Zentrix CSL: меню «🛡 Безопасность» → кнопка «🔑 Вход в консоль агентов». На самом агенте их изменить нельзя. Вход работает и без связи с Zentrix CSL.</div>
 </form></div>
 <div id="peer"><div class="pane" id="peer-pane"></div></div>
 <div id="toast"></div>
@@ -150,10 +150,10 @@ if (localStorage.getItem('nmc-theme') === 'light') document.body.classList.add('
 
 async function api(method, path, body, poll) {
   const opt = { method, headers: {} };
-  if (poll) opt.headers['X-NetMonitor-Poll'] = '1'; // a background refresh does not keep an idle login alive
+  if (poll) opt.headers['X-ZentrixCSL-Poll'] = '1'; // a background refresh does not keep an idle login alive
   if (method === 'POST') {
     opt.headers['Content-Type'] = 'application/json';
-    opt.headers['X-NetMonitor-Console'] = '1';
+    opt.headers['X-ZentrixCSL-Console'] = '1';
     opt.body = JSON.stringify(body || {});
   }
   const r = await fetch('/api/' + path, opt);
@@ -163,7 +163,7 @@ async function api(method, path, body, poll) {
   if (!r.ok) throw new Error(j.error || ('HTTP ' + r.status));
   return j;
 }
-// ---- the login: accounts are managed in NetMonitor only ----
+// ---- the login: accounts are managed in Zentrix CSL only ----
 function showLogin(msg) {
   const was = $('#login').classList.contains('on');
   if (S.peerIP) closePeer();
@@ -171,7 +171,7 @@ function showLogin(msg) {
   $('#lg-host').textContent = S.st ? S.st.host + (S.st.user ? ' · Windows: ' + S.st.user : '') : '';
   if (!was) {
     $('#lg-pass').value = '';
-    $('#lg-err').textContent = S.hadLogin && !S.loggedOut ? 'Сеанс завершён (30 минут без действий или пароль изменён в NetMonitor). Войдите снова.' : '';
+    $('#lg-err').textContent = S.hadLogin && !S.loggedOut ? 'Сеанс завершён (30 минут без действий или пароль изменён в Zentrix CSL). Войдите снова.' : '';
     S.hadLogin = S.loggedOut = false;
     if (!S.st) api('GET', 'auth').then(a => { $('#lg-host').textContent = a.user ? 'Windows: ' + a.user : ''; }).catch(() => {});
     setTimeout(() => ($('#lg-login').value ? $('#lg-pass') : $('#lg-login')).focus(), 0);
@@ -269,7 +269,7 @@ async function refresh(poll) {
     $('#login').classList.remove('on'); // no login needed (any more)
   } catch (e) {
     if (e.login) return; // the login form is shown
-    $('#view').innerHTML = `<div class="card err"><h2>Консоль недоступна</h2><div>${esc(e.message)}</div><div class="hint">Окно консоли закрыто или адрес устарел. Запустите консоль заново: ярлык «NetMonitor Agent — локальная консоль» или «NetMonitorAgent.exe console». Почему она закрылась — после запуска в «Журнале агента» (строки «Локальная консоль запущена» / «закрыта»).</div></div>`;
+    $('#view').innerHTML = `<div class="card err"><h2>Консоль недоступна</h2><div>${esc(e.message)}</div><div class="hint">Окно консоли закрыто или адрес устарел. Запустите консоль заново: ярлык «Zentrix CSL Agent — локальная консоль» или «NetMonitorAgent.exe console». Почему она закрылась — после запуска в «Журнале агента» (строки «Локальная консоль запущена» / «закрыта»).</div></div>`;
     S.st = null;
     return;
   }
@@ -295,7 +295,7 @@ const views = {};
 views.overview = () => {
   const st = S.st, c = st.config || {}, l = st.link || {}, r = relay();
   const linkOK = l.lastTry && !l.failures && l.lastOk;
-  const linkCard = `<div class="card ${!c.server ? 'err' : linkOK ? 'ok' : l.failures ? 'err' : 'idle'}"><div class="muted small">Связь с NetMonitor</div>
+  const linkCard = `<div class="card ${!c.server ? 'err' : linkOK ? 'ok' : l.failures ? 'err' : 'idle'}"><div class="muted small">Связь с Zentrix CSL</div>
     <div class="big">${!c.server ? 'не настроена' : linkOK ? 'есть' : l.failures ? 'нет связи' : 'ещё не проверялась'}</div>
     <div class="kv small"><div>Адрес</div><div class="mono">${esc(c.server || '—')}</div>
       <div>Последний отчёт</div><div>${l.lastOk ? fmtTime(l.lastOk) + ' (' + ago(l.lastOk) + ')' : '—'}</div>
@@ -308,7 +308,7 @@ views.overview = () => {
     <div class="row" style="margin-top:8px">${st.service === 'running' ? '<button class="btn sm" data-fix="svc-restart">⟳ Перезапустить</button><button class="btn sm danger" data-svc="stop">■ Остановить</button>' : st.service !== 'not installed' ? '<button class="btn sm primary" data-fix="svc-start">▶ Запустить</button>' : ''}</div></div>`;
   const ps = peers();
   const bad = ps.filter(p => peerState(p)[0] !== 'ok').length;
-  const relayCard = !c.relayPort ? `<div class="card idle"><div class="muted small">Главный агент</div><div class="big">нет</div><div class="small muted">Этот агент не главный. Сделать главным — в NetMonitor на странице агента. Настройки и связь этого компьютера консоль показывает и так.</div></div>`
+  const relayCard = !c.relayPort ? `<div class="card idle"><div class="muted small">Главный агент</div><div class="big">нет</div><div class="small muted">Этот агент не главный. Сделать главным — в Zentrix CSL на странице агента. Настройки и связь этого компьютера консоль показывает и так.</div></div>`
     : `<div class="card ${!r ? 'idle' : r.listening && !r.err ? (bad ? 'warn' : 'ok') : 'err'}"><div class="muted small">Главный агент · порт ${c.relayPort}</div>
       <div class="big">${!r ? 'нет данных от службы' : r.listening && !r.err ? 'принимает отчёты' : 'не принимает'}</div>
       <div class="kv small"><div>Агентов сети</div><div>${ps.length}${bad ? ` <span class="warnc">(с проблемами: ${bad})</span>` : ''}</div>
@@ -325,7 +325,7 @@ views.overview = () => {
   const icon = { err: '🔴', warn: '🟠', info: 'ℹ️' };
   const plist = probs.length ? probs.map(p => `<div class="prob"><div class="ic">${icon[p.sev] || '•'}</div><div class="body"><div class="t">${esc(p.title)}</div>${p.text ? `<div class="small muted">${esc(p.text)}</div>` : ''}</div>
       ${p.fix ? `<button class="btn sm ${p.sev === 'err' ? 'primary' : ''}" data-fix="${esc(p.fix)}" data-arg="${esc(p.arg || '')}">${esc(p.label || 'Исправить')}</button>` : ''}</div>`).join('')
-    : '<div class="prob"><div class="ic">🟢</div><div class="body"><div class="t">Проблем не найдено</div><div class="small muted">Агент на связи с NetMonitor' + (c.relayPort ? ', агенты сети передают отчёты' : '') + '.</div></div></div>';
+    : '<div class="prob"><div class="ic">🟢</div><div class="body"><div class="t">Проблем не найдено</div><div class="small muted">Агент на связи с Zentrix CSL' + (c.relayPort ? ', агенты сети передают отчёты' : '') + '.</div></div></div>';
   return `<h1>Обзор</h1><div class="grid">${linkCard}${svcCard}${relayCard}${hostCard}</div>
     <div class="card"><h2>Что исправить</h2>${plist}</div>
     <div id="check-out"></div>`;
@@ -450,7 +450,7 @@ $('#peer').addEventListener('click', e => { if (e.target.id === 'peer') closePee
 
 views.peers = () => {
   const c = S.st.config || {};
-  if (!c.relayPort) return `<h1>Агенты сети</h1><div class="card idle"><h2>Этот агент не главный</h2><div class="small muted">Агенты других компьютеров передают данные через главного агента. Сделайте этот агент главным в NetMonitor (страница агента → «Сделать главным агентом»), и здесь появятся агенты сети, команды им и их ошибки. Установить агентов можно на вкладке «Сеть и установка» после этого.</div></div>`;
+  if (!c.relayPort) return `<h1>Агенты сети</h1><div class="card idle"><h2>Этот агент не главный</h2><div class="small muted">Агенты других компьютеров передают данные через главного агента. Сделайте этот агент главным в Zentrix CSL (страница агента → «Сделать главным агентом»), и здесь появятся агенты сети, команды им и их ошибки. Установить агентов можно на вкладке «Сеть и установка» после этого.</div></div>`;
   const cols = [
     { k: 'st', t: 'Состояние', v: p => peerState(p)[0] === 'ok' ? 2 : peerState(p)[0] === 'idle' ? 1 : 0 },
     { k: 'host', t: 'Компьютер', v: p => p.host || '' }, { k: 'user', t: 'Пользователь', v: p => sessUser(p.sessions) }, { k: 'ip', t: 'Адрес', v: p => p.ip.split('.').map(x => x.padStart(3, '0')).join('.') },
@@ -505,7 +505,7 @@ views.network = () => {
   const f = S.form || {};
   return `<h1>Сеть и установка агентов</h1>
     <div class="card"><h2>Установить или переустановить агента на компьютеры сети</h2>
-      ${!(S.st.config || {}).relayPort ? '<div class="hint">Установка через консоль работает на главном агенте: новые агенты передают отчёты через него. Сначала сделайте этот агент главным в NetMonitor.</div>' : ''}
+      ${!(S.st.config || {}).relayPort ? '<div class="hint">Установка через консоль работает на главном агенте: новые агенты передают отчёты через него. Сначала сделайте этот агент главным в Zentrix CSL.</div>' : ''}
       <label class="f">Компьютеры — IP-адреса или имена конкретных компьютеров (не сети), через запятую или с новой строки (отметьте их в списке ниже)</label>
       <textarea id="i-targets" rows="2" placeholder="192.168.1.20, 192.168.1.21, BUH-PC">${esc(f.targets || '')}</textarea>
       <div class="row" style="margin-top:6px"><div style="flex:1;min-width:200px"><label class="f">Учётная запись администратора тех компьютеров</label><input id="i-user" placeholder="DOMAIN\\admin или .\\Администратор" value="${esc(f.user || '')}" autocomplete="off"></div>
@@ -534,24 +534,24 @@ views.settings = () => {
   const c = S.st.config || {}, st = S.st;
   return `<h1>Настройки агента</h1>
     ${st.configError ? `<div class="card err">Файл настроек не читается: ${esc(st.configError)}</div>` : ''}
-    <div class="card"><h2>Подключение к NetMonitor</h2>
-      <label class="f">Адрес NetMonitor</label><input id="s-server" value="${esc(c.server || '')}" placeholder="https://26.1.2.3:8766">
-      <label class="f">Ключ агента ${c.keySet ? `(сейчас: ${esc(c.keyHint || 'задан')})` : '<span class="errc">(не задан)</span>'}</label><input id="s-key" placeholder="${c.keySet ? 'оставьте пустым, чтобы не менять' : 'ключ из NetMonitor: «Агенты» → «Установка агента»'}" autocomplete="off">
-      <label class="f">Отпечаток сертификата NetMonitor (SHA-256; пусто — принять при первом подключении)</label><input id="s-fp" class="mono" value="${esc(c.fingerprint || '')}">
-      <label class="f">Имя компьютера в NetMonitor (пусто — имя Windows)</label><input id="s-name" value="${esc(c.name || '')}">
+    <div class="card"><h2>Подключение к Zentrix CSL</h2>
+      <label class="f">Адрес Zentrix CSL</label><input id="s-server" value="${esc(c.server || '')}" placeholder="https://26.1.2.3:8766">
+      <label class="f">Ключ агента ${c.keySet ? `(сейчас: ${esc(c.keyHint || 'задан')})` : '<span class="errc">(не задан)</span>'}</label><input id="s-key" placeholder="${c.keySet ? 'оставьте пустым, чтобы не менять' : 'ключ из Zentrix CSL: «Агенты» → «Установка агента»'}" autocomplete="off">
+      <label class="f">Отпечаток сертификата Zentrix CSL (SHA-256; пусто — принять при первом подключении)</label><input id="s-fp" class="mono" value="${esc(c.fingerprint || '')}">
+      <label class="f">Имя компьютера в Zentrix CSL (пусто — имя Windows)</label><input id="s-name" value="${esc(c.name || '')}">
       <label class="row" style="margin-top:12px"><input type="checkbox" id="s-cmds" ${c.allowCommands ? 'checked' : ''}> Разрешить удалённые команды администратора (перезапуск служб, очистка, перезагрузка; только по TLS)</label>
       <div class="row" style="margin-top:14px"><button class="btn" id="s-check">Проверить связь с этими настройками</button><button class="btn primary" id="s-save">Сохранить и перезапустить службу</button></div>
       <div id="check-out"></div>
       <div class="hint">При смене адреса без нового отпечатка сертификат нового сервера будет принят при первом подключении. Проверка отправляет один короткий отчёт и ничего не сохраняет.</div></div>
     <div class="grid"><div class="card"><h2>Служба</h2><div class="big">${esc(SVC[st.service] || st.service)}</div>
       <div class="row" style="margin-top:8px"><button class="btn sm" data-svc="start">▶ Запустить</button><button class="btn sm" data-svc="restart">⟳ Перезапустить</button><button class="btn sm danger" data-svc="stop">■ Остановить</button></div></div>
-    <div class="card"><h2>Задаётся в NetMonitor</h2><div class="kv small">
+    <div class="card"><h2>Задаётся в Zentrix CSL</h2><div class="kv small">
       <div>Главный агент</div><div>${c.relayPort ? 'да, порт ' + c.relayPort : 'нет'}</div>
       <div>Интервал отчётов</div><div>${c.interval || '—'} с</div>
       <div>Автообновление</div><div>${c.autoUpdate ? 'включено' : 'выключено'}</div>
       <div>Резервные серверы</div><div class="mono">${esc((c.failover || []).join(', ') || '—')}</div>
       <div>Удалённые команды</div><div>${c.commandsAllowed ? 'разрешены' : 'запрещены' + (c.allowCommands ? ' (нужен https)' : '')}</div></div>
-      <div class="hint">Эти настройки NetMonitor присылает агенту сам; изменить их — в NetMonitor на странице агента.</div></div></div>`;
+      <div class="hint">Эти настройки Zentrix CSL присылает агенту сам; изменить их — в Zentrix CSL на странице агента.</div></div></div>`;
 };
 
 views.log = () => {
@@ -646,7 +646,7 @@ function bind() {
   });
   $$('[data-go]').forEach(b => b.onclick = () => go(b.dataset.go));
   $$('[data-svc]').forEach(b => b.onclick = () => {
-    if (b.dataset.svc === 'stop' && !confirm('Остановить службу агента? Этот компьютер и агенты сети за ним пропадут из NetMonitor, пока служба не запущена.')) return;
+    if (b.dataset.svc === 'stop' && !confirm('Остановить службу агента? Этот компьютер и агенты сети за ним пропадут из Zentrix CSL, пока служба не запущена.')) return;
     act(() => api('POST', 'service', { action: b.dataset.svc }));
   });
   $$('[data-cmd-ip]').forEach(s => s.onchange = () => { const a = s.value; s.value = ''; peerCmd(s.dataset.cmdIp, a); });
@@ -727,7 +727,7 @@ const h = location.hash.slice(1);
 if (views[h]) S.view = h;
 refresh().then(() => { if (S.view === 'log') loadLog(); if (S.view === 'network') go('network'); });
 setInterval(() => { if (!S.closed && !document.hidden && !$('#login').classList.contains('on')) refresh(true); }, 4000);
-// the login form is open: notice when NetMonitor removed the last account (the console opens without a login)
+// the login form is open: notice when Zentrix CSL removed the last account (the console opens without a login)
 setInterval(async () => {
   if (S.closed || !$('#login').classList.contains('on')) return;
   try { const a = await api('GET', 'auth'); if (!a.required) { $('#login').classList.remove('on'); S.rendered = ''; refresh(); } } catch (e) { /* closed */ }

@@ -44,7 +44,7 @@ func (a *App) minuteLoop() {
 }
 
 // heartbeatLoop pings the external monitoring URL (healthchecks.io, Uptime
-// Kuma push, etc.): if this computer or NetMonitor stops working, the
+// Kuma push, etc.): if this computer or Zentrix CSL stops working, the
 // external service notices the missing pings and notifies the administrator.
 func (a *App) heartbeatLoop() {
 	cl := &http.Client{Timeout: 15 * time.Second}
@@ -93,7 +93,7 @@ func sendHeartbeat(cl *http.Client, u string) error {
 	if err != nil {
 		return err
 	}
-	req.Header.Set("User-Agent", "NetMonitor")
+	req.Header.Set("User-Agent", "Zentrix CSL")
 	resp, err := cl.Do(req)
 	if err != nil {
 		return fmt.Errorf("%s", shortNetErr(err))

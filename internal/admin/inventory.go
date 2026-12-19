@@ -1,7 +1,7 @@
 package admin
 
 // «Инвентаризация» (item 10 of the owner's plan): one table of the equipment
-// of all clients, assembled from what NetMonitor already knows — agents'
+// of all clients, assembled from what Zentrix CSL already knows — agents'
 // reports (manufacturer, model, serial, CPU, RAM, OS), servers polled over
 // ESXi / iDRAC / iLO / SSH, UPSes and printers polled over SNMP, UPSes on USB
 // and (optionally) the devices found by the agents' network scans.

@@ -1,10 +1,10 @@
 #!/bin/bash
-# NetMonitor Agent для Linux — установка службы systemd (Rocky Linux 9.2 и др.)
+# Zentrix CSL Agent для Linux — установка службы systemd (Rocky Linux 9.2 и др.)
 #
 #   sudo ./install.sh --server АДРЕС --key КЛЮЧ [--name ИМЯ] [--interval 60]
 #
-# АДРЕС — адрес NetMonitor администратора (например https://26.10.20.30:8766),
-# КЛЮЧ — из карточки клиента в NetMonitor («Агент» → ключ установки).
+# АДРЕС — адрес Zentrix CSL администратора (например https://26.10.20.30:8766),
+# КЛЮЧ — из карточки клиента в Zentrix CSL («Агент» → ключ установки).
 # Бинарник NetMonitorAgent должен лежать рядом с install.sh (как в архиве релиза).
 set -e
 

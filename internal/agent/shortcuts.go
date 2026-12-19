@@ -22,7 +22,7 @@ import (
 // of the logged-on users that are members of the local Administrators group
 // (also through domain groups, winapi.IsLocalAdmin), not to the common ones:
 //
-//   - Start menu → Programs: «NetMonitor Agent — локальная консоль» on every agent;
+//   - Start menu → Programs: «Zentrix CSL Agent — локальная консоль» on every agent;
 //   - Desktop: the same on a main agent only (the computer the administrator
 //     works on at the client); removed when the agent stops being the main one.
 //
@@ -36,7 +36,7 @@ import (
 // being the main one, all of them on «uninstall».
 
 // ConsoleShortcutName: the file name of the shortcuts.
-const ConsoleShortcutName = "NetMonitor Agent — локальная консоль.lnk"
+const ConsoleShortcutName = "Zentrix CSL Agent — локальная консоль.lnk"
 
 // AssistShortcutName: the common shortcut «Позвать администратора»
 // (assist.go, 1.0.49) — on the public desktop and in the common start menu,
@@ -44,8 +44,8 @@ const ConsoleShortcutName = "NetMonitor Agent — локальная консо�
 const AssistShortcutName = "Позвать администратора.lnk"
 
 const (
-	consoleShortcutDesc = "Связь с NetMonitor, настройки агента, агенты сети за главным агентом"
-	assistShortcutDesc  = "Вызвать администратора: сообщение и снимок экрана уйдут в NetMonitor"
+	consoleShortcutDesc = "Связь с Zentrix CSL, настройки агента, агенты сети за главным агентом"
+	assistShortcutDesc  = "Вызвать администратора: сообщение и снимок экрана уйдут в Zentrix CSL"
 )
 
 // The kinds of shortcuts (the folders of a user, shortcutOps.folder).

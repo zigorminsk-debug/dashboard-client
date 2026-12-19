@@ -9,7 +9,7 @@ import (
 
 // Why a report could not be delivered, in words an administrator can act on
 // (1.0.17). Before, agent.log had only the raw Go error («dial tcp …: i/o
-// timeout»), and a new agent that could not reach NetMonitor simply never
+// timeout»), and a new agent that could not reach Zentrix CSL simply never
 // appeared in the «Агенты» list. The code is also the exit code of
 // «NetMonitorAgent.exe check» — the installer turns it into a message
 // (installer/agent.iss, CheckMessage).
@@ -39,27 +39,27 @@ func ExplainSendError(err error, server string) (int, string) {
 	var netErr net.Error
 	switch {
 	case strings.Contains(msg, "не настроены адрес"):
-		return LinkNotSet, "не указаны адрес сервера NetMonitor и ключ. Выполните: NetMonitorAgent.exe config --server АДРЕС --key КЛЮЧ (команда есть в NetMonitor: карточка клиента → «Агент мониторинга»)"
+		return LinkNotSet, "не указаны адрес сервера Zentrix CSL и ключ. Выполните: NetMonitorAgent.exe config --server АДРЕС --key КЛЮЧ (команда есть в Zentrix CSL: карточка клиента → «Агент мониторинга»)"
 	case strings.Contains(msg, "отпечаток сертификата"):
-		return LinkCert, msg + ". Если NetMonitor переустанавливали или перенесли на другой компьютер, у него новый сертификат: переустановите агент командой из карточки клиента (она содержит новый отпечаток) или выполните NetMonitorAgent.exe config --server " + server + " (без --fp — отпечаток запомнится заново)"
+		return LinkCert, msg + ". Если Zentrix CSL переустанавливали или перенесли на другой компьютер, у него новый сертификат: переустановите агент командой из карточки клиента (она содержит новый отпечаток) или выполните NetMonitorAgent.exe config --server " + server + " (без --fp — отпечаток запомнится заново)"
 	case strings.Contains(msg, "сервер ответил 403"):
-		return LinkKey, msg + ". Ключ агента не подходит ни к одному клиенту и не совпадает с общим ключом: скопируйте ключ в NetMonitor (карточка клиента → «Агент мониторинга») и выполните NetMonitorAgent.exe config --key КЛЮЧ"
+		return LinkKey, msg + ". Ключ агента не подходит ни к одному клиенту и не совпадает с общим ключом: скопируйте ключ в Zentrix CSL (карточка клиента → «Агент мониторинга») и выполните NetMonitorAgent.exe config --key КЛЮЧ"
 	case strings.Contains(msg, "сервер ответил 400") && strings.Contains(low, "https server"):
-		return LinkProtocol, "NetMonitor на " + host + ":" + port + " принимает отчёты по TLS: укажите адрес https://" + host + ":" + port
+		return LinkProtocol, "Zentrix CSL на " + host + ":" + port + " принимает отчёты по TLS: укажите адрес https://" + host + ":" + port
 	case strings.Contains(msg, "сервер ответил 404"), strings.Contains(msg, "сервер ответил 405"):
-		return LinkProtocol, msg + ". По адресу " + host + ":" + port + " отвечает не NetMonitor (или очень старая версия). Проверьте адрес и порт: порт приёма отчётов агентов указан в NetMonitor → Настройки (по умолчанию 8766)"
+		return LinkProtocol, msg + ". По адресу " + host + ":" + port + " отвечает не Zentrix CSL (или очень старая версия). Проверьте адрес и порт: порт приёма отчётов агентов указан в Zentrix CSL → Настройки (по умолчанию 8766)"
 	case errors.As(err, &dnsErr):
-		return LinkDNS, "имя «" + host + "» не найдено (DNS). Укажите IP-адрес компьютера NetMonitor или проверьте имя"
+		return LinkDNS, "имя «" + host + "» не найдено (DNS). Укажите IP-адрес компьютера Zentrix CSL или проверьте имя"
 	case strings.Contains(low, "server gave http response to https client"), strings.Contains(low, "first record does not look like a tls handshake"):
-		return LinkProtocol, "NetMonitor на " + host + ":" + port + " принимает отчёты без TLS: укажите адрес http://" + host + ":" + port + " или включите TLS для агентов в настройках NetMonitor"
+		return LinkProtocol, "Zentrix CSL на " + host + ":" + port + " принимает отчёты без TLS: укажите адрес http://" + host + ":" + port + " или включите TLS для агентов в настройках Zentrix CSL"
 	case strings.Contains(low, "http: server gave") || strings.Contains(low, "malformed http response"):
-		return LinkProtocol, msg + ". По адресу " + host + ":" + port + " отвечает не NetMonitor"
+		return LinkProtocol, msg + ". По адресу " + host + ":" + port + " отвечает не Zentrix CSL"
 	case strings.Contains(low, "actively refused") || strings.Contains(low, "connection refused") || strings.Contains(low, "connectex: no connection could be made"):
-		return LinkUnreachable, "компьютер " + host + " доступен, но порт " + port + " закрыт: NetMonitor не запущен, приём отчётов агентов выключен в его настройках, порт другой или это не тот компьютер (" + msg + ")"
+		return LinkUnreachable, "компьютер " + host + " доступен, но порт " + port + " закрыт: Zentrix CSL не запущен, приём отчётов агентов выключен в его настройках, порт другой или это не тот компьютер (" + msg + ")"
 	case strings.Contains(low, "no route to host") || strings.Contains(low, "network is unreachable") || strings.Contains(low, "unreachable network") || strings.Contains(low, "unreachable host"):
-		return LinkUnreachable, "нет маршрута до " + host + ": этот сервер не видит адрес NetMonitor. Если адрес — IP в VPN (Radmin 26.x, WireGuard, Kerio, Ideco…), этот сервер должен быть подключён к той же VPN; иначе укажите другой адрес компьютера NetMonitor (" + msg + ")"
+		return LinkUnreachable, "нет маршрута до " + host + ": этот сервер не видит адрес Zentrix CSL. Если адрес — IP в VPN (Radmin 26.x, WireGuard, Kerio, Ideco…), этот сервер должен быть подключён к той же VPN; иначе укажите другой адрес компьютера Zentrix CSL (" + msg + ")"
 	case (errors.As(err, &netErr) && netErr.Timeout()) || strings.Contains(low, "timeout") || strings.Contains(low, "timed out") || strings.Contains(low, "did not properly respond"):
-		return LinkUnreachable, "нет ответа от " + host + ":" + port + ". Чаще всего: 1) этот сервер не видит адрес NetMonitor — адрес в VPN (Radmin 26.x, WireGuard, Kerio…), а сервер к этой VPN не подключён, укажите адрес, доступный с этого сервера; 2) порт " + port + " закрыт брандмауэром на компьютере NetMonitor (Настройки → «Открыть порт в брандмауэре»); 3) компьютер NetMonitor выключен (" + msg + ")"
+		return LinkUnreachable, "нет ответа от " + host + ":" + port + ". Чаще всего: 1) этот сервер не видит адрес Zentrix CSL — адрес в VPN (Radmin 26.x, WireGuard, Kerio…), а сервер к этой VPN не подключён, укажите адрес, доступный с этого сервера; 2) порт " + port + " закрыт брандмауэром на компьютере Zentrix CSL (Настройки → «Открыть порт в брандмауэре»); 3) компьютер Zentrix CSL выключен (" + msg + ")"
 	case strings.Contains(low, "certificate") || strings.Contains(low, "tls:"):
 		return LinkProtocol, "ошибка TLS при подключении к " + host + ":" + port + ": " + msg
 	}

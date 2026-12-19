@@ -21,13 +21,13 @@ import (
 // (agent/security*.go). The addresses classified as an attack
 // (secAttackKind) are remembered per server in SecState.Attackers and kept
 // Settings.SecBlacklistDays after the last attempt. From all servers (or the
-// servers of one client) NetMonitor builds a ready RouterOS script: an
+// servers of one client) Zentrix CSL builds a ready RouterOS script: an
 // address list plus one raw/prerouting drop rule, and a ZIP with the script,
 // a plain list and an instruction in Russian.
 //
 // Only public addresses get into the list: local addresses are computers of
 // the client (check them instead of blocking). Never in the list: addresses
-// from «Не считать атакой», the addresses NetMonitor's agents connect from
+// from «Не считать атакой», the addresses Zentrix CSL's agents connect from
 // (the clients' own offices) and the addresses of monitored hosts.
 //
 // Security (A-21): the addresses come from agents, i.e. from computers of
@@ -40,7 +40,7 @@ const (
 	maxAttackersPerAgent = 2000
 	mikrotikList         = "BL" // 1.0.36; before — netmonitor-bruteforce (mikrotikOldList)
 	mikrotikOldList      = "netmonitor-bruteforce"
-	mikrotikRuleComment  = "NetMonitor: drop bruteforce"
+	mikrotikRuleComment  = "Zentrix CSL: drop bruteforce"
 )
 
 // SecAttacker is an address that guessed passwords on this server.
@@ -315,7 +315,7 @@ func rosSafe(s string, max int) string {
 
 // mikrotikScript is a RouterOS script (v6.36+ and v7) for /import or for
 // pasting into the terminal. Re-importing replaces the entries added by
-// NetMonitor before; entries added by hand are kept.
+// Zentrix CSL before; entries added by hand are kept.
 func mikrotikScript(list []*BlackEntry, scope string, timeoutDays int, now time.Time) string {
 	var b strings.Builder
 	w := func(f string, args ...interface{}) { fmt.Fprintf(&b, f+"\n", args...) }
@@ -331,12 +331,12 @@ func mikrotikScript(list []*BlackEntry, scope string, timeoutDays int, now time.
 			v6 = append(v6, e)
 		}
 	}
-	w("# NetMonitor: black list of addresses that tried to guess passwords on monitored servers")
+	w("# Zentrix CSL: black list of addresses that tried to guess passwords on monitored servers")
 	w("# Generated %s UTC, scope: %s, addresses: %d (IPv4 %d, IPv6 %d)", now.UTC().Format("2006-01-02 15:04"), rosSafe(scope, 60), len(v4)+len(v6), len(v4), len(v6))
 	w("# How to apply: copy this file to the router (Winbox: Files, drag and drop) and run in New Terminal:")
 	w("#   /import file-name=netmonitor-blacklist.rsc")
 	w("# or paste the whole text into New Terminal. Check: /ip firewall address-list print where list=%s", mikrotikList)
-	w("# Re-import after each update: old NetMonitor entries are replaced, entries added by hand are kept.")
+	w("# Re-import after each update: old Zentrix CSL entries are replaced, entries added by hand are kept.")
 	w("# The rule in /ip firewall raw (prerouting) drops all traffic from these addresses: to the router and to the")
 	w("# servers behind it (RDP published by dst-nat included). It is added once, as the first raw rule.")
 	timeout := ""
@@ -349,16 +349,21 @@ func mikrotikScript(list []*BlackEntry, scope string, timeoutDays int, now time.
 	section := func(fam string, entries []*BlackEntry) {
 		wrap := func(cmd string) string {
 			if fam == "ipv6" {
-				return ":do { " + cmd + " } on-error={ :put \"NetMonitor: IPv6 is not available, IPv6 addresses skipped\" }"
+				return ":do { " + cmd + " } on-error={ :put \"Zentrix CSL: IPv6 is not available, IPv6 addresses skipped\" }"
 			}
 			return cmd
 		}
 		w("")
+		w("%s", wrap(fmt.Sprintf("/%s firewall address-list remove [find list=%s comment~\"^Zentrix CSL\"]", fam, mikrotikList)))
+		// a router that imported an older file: its entries of the old list and
+		// with the old comment (до 1.0.193 — «NetMonitor: …») go, its raw rule is
+		// switched to the new list (no-op otherwise)
+		w("%s", wrap(fmt.Sprintf("/%s firewall address-list remove [find list=%s comment~\"^Zentrix CSL\"]", fam, mikrotikOldList)))
 		w("%s", wrap(fmt.Sprintf("/%s firewall address-list remove [find list=%s comment~\"^NetMonitor\"]", fam, mikrotikList)))
-		// a router that imported an older file: its NetMonitor entries of the old
-		// list go, its raw rule is switched to the new list (no-op otherwise)
-		w("%s", wrap(fmt.Sprintf("/%s firewall address-list remove [find list=%s comment~\"^NetMonitor\"]", fam, mikrotikOldList)))
 		w("%s", wrap(fmt.Sprintf("/%s firewall raw set [find comment=\"%s\"] src-address-list=%s", fam, mikrotikRuleComment, mikrotikList)))
+		// правило, поставленное файлом до 1.0.193 (комментарий «NetMonitor: …»),
+		// переключается на новый список и получает новый комментарий
+		w("%s", wrap(fmt.Sprintf("/%s firewall raw set [find comment=\"NetMonitor: drop bruteforce\"] comment=\"%s\" src-address-list=%s", fam, mikrotikRuleComment, mikrotikList)))
 		for _, e := range entries {
 			ip := net.ParseIP(e.IP) // rebuilt: nothing from the agent goes into the script as is
 			if ip == nil {
@@ -368,13 +373,13 @@ func mikrotikScript(list []*BlackEntry, scope string, timeoutDays int, now time.
 			if v4 := ip.To4(); v4 != nil {
 				addr = v4.String()
 			}
-			// the comment: only NetMonitor and the date the address was entered
+			// the comment: only Zentrix CSL and the date the address was entered
 			// (its first attack) — no server names, no counters
 			added := e.First
 			if added.IsZero() {
 				added = e.Last
 			}
-			cm := "NetMonitor " + added.UTC().Format("2006-01-02")
+			cm := "Zentrix CSL " + added.UTC().Format("2006-01-02")
 			w(":do { /%s firewall address-list add list=%s address=%s%s comment=\"%s\" } on-error={}", fam, mikrotikList, addr, timeout, cm)
 		}
 		w("%s", wrap(fmt.Sprintf(":if ([:len [/%s firewall raw find comment=\"%s\"]] = 0) do={ :if ([:len [/%s firewall raw find]] > 0) do={ /%s firewall raw add chain=prerouting src-address-list=%s action=drop comment=\"%s\" place-before=[:pick [/%s firewall raw find] 0] } else={ /%s firewall raw add chain=prerouting src-address-list=%s action=drop comment=\"%s\" } }",
@@ -385,7 +390,7 @@ func mikrotikScript(list []*BlackEntry, scope string, timeoutDays int, now time.
 		section("ipv6", v6)
 	}
 	w("")
-	w(":put (\"NetMonitor: addresses in %s: \" . [:len [/ip firewall address-list find list=%s]])", mikrotikList, mikrotikList)
+	w(":put (\"Zentrix CSL: addresses in %s: \" . [:len [/ip firewall address-list find list=%s]])", mikrotikList, mikrotikList)
 	return strings.ReplaceAll(b.String(), "\n", "\r\n")
 }
 
@@ -406,7 +411,7 @@ func blacklistText(list []*BlackEntry) string {
 
 func blacklistInstruction(scope string, n, days, timeoutDays int, now time.Time) string {
 	t := "Чёрный список для MikroTik — " + scope + "\r\n" +
-		"Сформирован NetMonitor " + now.Local().Format("02.01.2006 15:04") + ", адресов: " + strconv.Itoa(n) + "\r\n\r\n" +
+		"Сформирован Zentrix CSL " + now.Local().Format("02.01.2006 15:04") + ", адресов: " + strconv.Itoa(n) + "\r\n\r\n" +
 		"ЧТО ЭТО\r\n" +
 		"Адреса из интернета, с которых подбирали пароли к серверам клиентов (RDP, вход по сети):\r\n" +
 		"не меньше порога «Подбор паролей» неудачных входов за час с одного адреса. Адрес остаётся в списке\r\n" +
@@ -420,16 +425,16 @@ func blacklistInstruction(scope string, n, days, timeoutDays int, now time.Time)
 		"2. Откройте Files и перетащите в окно файл netmonitor-blacklist.rsc.\r\n" +
 		"3. Откройте New Terminal и выполните:\r\n" +
 		"       /import file-name=netmonitor-blacklist.rsc\r\n" +
-		"   В конце будет строка «NetMonitor: addresses in BL: N».\r\n" +
+		"   В конце будет строка «Zentrix CSL: addresses in BL: N».\r\n" +
 		"   Можно без файла: откройте .rsc в Блокноте, скопируйте весь текст и вставьте в New Terminal.\r\n" +
 		"4. Проверьте:\r\n" +
 		"       /ip firewall address-list print count-only where list=BL\r\n" +
-		"       /ip firewall raw print where comment=\"NetMonitor: drop bruteforce\"\r\n" +
+		"       /ip firewall raw print where comment=\"Zentrix CSL: drop bruteforce\"\r\n" +
 		"   Правило должно быть первым в IP → Firewall → Raw. В столбцах Bytes/Packets видно, что оно срабатывает.\r\n\r\n" +
 		"ЧТО ДЕЛАЕТ СКРИПТ\r\n" +
-		"- Удаляет записи списка BL, которые NetMonitor добавил раньше (комментарий начинается\r\n" +
-		"  с «NetMonitor»), и добавляет текущие. Записи, добавленные вами вручную, не трогает.\r\n" +
-		"  Если раньше импортировался файл со списком netmonitor-bruteforce (до 1.0.36), его записи NetMonitor\r\n" +
+		"- Удаляет записи списка BL, которые Zentrix CSL добавил раньше (комментарий начинается\r\n" +
+		"  с «Zentrix CSL»), и добавляет текущие. Записи, добавленные вами вручную, не трогает.\r\n" +
+		"  Если раньше импортировался файл со списком netmonitor-bruteforce (до 1.0.36), его записи Zentrix CSL\r\n" +
 		"  удаляются, а правило Raw переключается на список BL.\r\n" +
 		"- Один раз добавляет первым правилом в IP → Firewall → Raw (prerouting): action=drop для этого списка.\r\n" +
 		"  Raw отбрасывает пакеты до NAT и отслеживания соединений, поэтому закрыт и сам роутер, и серверы за ним\r\n" +
@@ -440,13 +445,13 @@ func blacklistInstruction(scope string, n, days, timeoutDays int, now time.Time)
 			"  На RouterOS 6 такие записи пропадают и после перезагрузки — импортируйте список заново.\r\n"
 	}
 	t += "\r\nОБНОВЛЕНИЕ\r\n" +
-		"Новые атакующие адреса появляются постоянно. Скачивайте свежий файл в NetMonitor (меню «Безопасность» →\r\n" +
+		"Новые атакующие адреса появляются постоянно. Скачивайте свежий файл в Zentrix CSL (меню «Безопасность» →\r\n" +
 		"«Чёрный список для MikroTik») и импортируйте его заново, например раз в неделю — список заменится целиком.\r\n\r\n" +
 		"КАК ОТМЕНИТЬ\r\n" +
-		"       /ip firewall raw remove [find comment=\"NetMonitor: drop bruteforce\"]\r\n" +
-		"       /ip firewall address-list remove [find list=BL comment~\"^NetMonitor\"]\r\n" +
+		"       /ip firewall raw remove [find comment=\"Zentrix CSL: drop bruteforce\"]\r\n" +
+		"       /ip firewall address-list remove [find list=BL comment~\"^Zentrix CSL\"]\r\n" +
 		"(записи списка BL, добавленные вручную, останутся).\r\n" +
-		"Чтобы адрес больше не попадал в список, нажмите «Исключить» у него в NetMonitor\r\n" +
+		"Чтобы адрес больше не попадал в список, нажмите «Исключить» у него в Zentrix CSL\r\n" +
 		"(адрес добавится в «Не считать атакой»).\r\n\r\n" +
 		"ВАЖНО\r\n" +
 		"Блокировка адресов — дополнительная мера. Главное: не публикуйте RDP в интернет (только через VPN),\r\n" +

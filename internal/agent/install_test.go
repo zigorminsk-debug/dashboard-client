@@ -125,7 +125,7 @@ func TestInstallerRuns(t *testing.T) {
 	if strings.Join(ops.calls, ",") != strings.Join(want, ",") {
 		t.Fatalf("calls: %v", ops.calls)
 	}
-	for _, s := range []string{`"C:\Windows\Temp\NetMonitorAgent-Setup.exe"`, "/VERYSILENT", "/SERVER=https://192.168.0.9:8767", "/KEY=k1", "/FP=ab:12"} {
+	for _, s := range []string{`"C:\Windows\Temp\ZentrixCSL-Agent-Setup.exe"`, "/VERYSILENT", "/SERVER=https://192.168.0.9:8767", "/KEY=k1", "/FP=ab:12"} {
 		if !strings.Contains(ops.cmdline, s) {
 			t.Fatalf("command line %q lacks %q", ops.cmdline, s)
 		}

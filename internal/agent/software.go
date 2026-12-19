@@ -4,8 +4,8 @@ package agent
 // the OS part (software_windows.go) lists the installed programs (Programs
 // and Features: the machine and the loaded user profiles), the activation of
 // Windows and Office and the names of the running programs (portable
-// AnyDesk / RustDesk are not installed). The list goes to NetMonitor only
-// when NetMonitor does not have it yet (Reply.SoftwareSum); the activation
+// AnyDesk / RustDesk are not installed). The list goes to Zentrix CSL only
+// when Zentrix CSL does not have it yet (Reply.SoftwareSum); the activation
 // and the running programs go with every report. The last result is kept in
 // software.json.
 
@@ -42,7 +42,7 @@ type swMonitor struct {
 	mu      sync.Mutex
 	path    string
 	inv     *report.SoftwareInv
-	srvSum  string // the list NetMonitor has (Reply.SoftwareSum)
+	srvSum  string // the list Zentrix CSL has (Reply.SoftwareSum)
 	scanReq chan struct{}
 	Wake    chan struct{}
 	now     func() time.Time
@@ -141,7 +141,7 @@ func (m *swMonitor) hasName(substr string) bool {
 	return false
 }
 
-// attach puts the inventory into the report: the list only when NetMonitor
+// attach puts the inventory into the report: the list only when Zentrix CSL
 // does not have it.
 func (m *swMonitor) attach(rep *report.Report) {
 	m.mu.Lock()

@@ -512,7 +512,7 @@ func (a *App) onCallText() string {
 	c := &s.OnCall
 	sh := c.upcoming(time.Now(), 5)
 	if len(sh) == 0 {
-		return "🛡 График дежурств не настроен: NetMonitor → «Дежурства» — сотрудники и порядок смен."
+		return "🛡 График дежурств не настроен: Zentrix CSL → «Дежурства» — сотрудники и порядок смен."
 	}
 	f := func(t time.Time) string { return ruWeekdays(t.Local().Format("Mon 02.01 15:04")) }
 	b := &strings.Builder{}
@@ -554,7 +554,7 @@ func (a *App) takeShift(from int64) string {
 	c := &a.data.Settings.OnCall
 	st := c.staffByTg(from)
 	if st == nil {
-		return "Вас нет в списке сотрудников NetMonitor («Дежурства» → «Сотрудники», Chat ID " + strconv.FormatInt(from, 10) + ")."
+		return "Вас нет в списке сотрудников Zentrix CSL («Дежурства» → «Сотрудники», Chat ID " + strconv.FormatInt(from, 10) + ")."
 	}
 	now := time.Now()
 	end := now.Add(24 * time.Hour)

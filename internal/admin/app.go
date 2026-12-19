@@ -227,7 +227,7 @@ type HeartbeatInfo struct {
 	Error string    `json:"error,omitempty"`
 }
 
-// DataDir returns the default data directory (%APPDATA%\NetMonitor).
+// DataDir returns the default data directory (%APPDATA%\Zentrix CSL).
 func DataDir() string {
 	base, err := os.UserConfigDir()
 	if err != nil {
@@ -371,7 +371,7 @@ func (a *App) saver() {
 // Run starts all services and blocks until Quit is called.
 func (a *App) Run() error {
 	updater.CleanupOld()
-	log.Printf("NetMonitor %s запущен, данные: %s", version.Version, a.dir)
+	log.Printf("Zentrix CSL %s запущен, данные: %s", version.Version, a.dir)
 	if err := a.startGUI(); err != nil {
 		return err
 	}
@@ -396,7 +396,7 @@ func (a *App) Run() error {
 		if a.tray != nil {
 			a.tray.Remove()
 		}
-		log.Printf("NetMonitor остановлен")
+		log.Printf("Zentrix CSL остановлен")
 		return nil
 	}
 	a.checkDowntime(time.Now())
@@ -426,7 +426,7 @@ func (a *App) Run() error {
 	if a.tray != nil {
 		a.tray.Remove()
 	}
-	log.Printf("NetMonitor остановлен")
+	log.Printf("Zentrix CSL остановлен")
 	return nil
 }
 
@@ -508,10 +508,14 @@ func (a *App) applyAutostart() {
 		return
 	}
 	if a.Settings().AutoStart {
-		if err := winapi.RegSetString(winapi.HKEY_CURRENT_USER, runKey, "NetMonitor", `"`+exe+`" --background`); err != nil {
+		if err := winapi.RegSetString(winapi.HKEY_CURRENT_USER, runKey, "Zentrix CSL", `"`+exe+`" --background`); err != nil {
 			log.Printf("autostart: %v", err)
 		}
+		// 1.0.193: значение автозапуска переименовано — убрать прежнее «NetMonitor»,
+		// чтобы панель не стартовала дважды
+		winapi.RegDeleteValue(winapi.HKEY_CURRENT_USER, runKey, "NetMonitor")
 	} else {
+		winapi.RegDeleteValue(winapi.HKEY_CURRENT_USER, runKey, "Zentrix CSL")
 		winapi.RegDeleteValue(winapi.HKEY_CURRENT_USER, runKey, "NetMonitor")
 	}
 }
@@ -717,13 +721,13 @@ func (a *App) applyCheckLocked(c *Client, h Host, res checkResult, s Settings, n
 		if st.State != "down" {
 			st.State = "unknown"
 		}
-		a.raiseLocked(alertSpec{Key: "local:internet", Severity: "critical", Title: "Нет интернета на компьютере NetMonitor",
+		a.raiseLocked(alertSpec{Key: "local:internet", Severity: "critical", Title: "Нет интернета на компьютере Zentrix CSL",
 			Message: "Внешние адреса недоступны, проверки клиентов приостановлены — тревоги по клиентам не создаются, пока связь не восстановится."})
 		st.next = now.Add(15 * time.Second)
 		return
 	}
 	if netProbed || (res.ok && res.via == "direct" && !isPrivateHost(h.Address)) {
-		a.resolveLocked("local:internet", "Интернет на компьютере NetMonitor восстановлен", false)
+		a.resolveLocked("local:internet", "Интернет на компьютере Zentrix CSL восстановлен", false)
 	}
 	if h.Conn == "vpn" || res.via == "vpn" {
 		a.resolveLocked(vpnAlertKey(&h), vpn.Title(h.VPN)+" снова подключён", false)

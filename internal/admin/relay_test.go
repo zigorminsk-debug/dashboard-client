@@ -330,7 +330,7 @@ func TestRelayNetHints(t *testing.T) {
 		t.Fatalf("hints: %+v", h)
 	}
 	if h[0].Subnet != "192.168.1.0/24" || h[0].Addr != "192.168.1.254" ||
-		h[0].Cmd != `netsh advfirewall firewall add rule name="NetMonitor Agent - LAN 192.168.1.0/24" dir=in action=allow protocol=TCP localport=8767 remoteip=192.168.1.0/24 profile=any` {
+		h[0].Cmd != `netsh advfirewall firewall add rule name="Zentrix CSL Agent - LAN 192.168.1.0/24" dir=in action=allow protocol=TCP localport=8767 remoteip=192.168.1.0/24 profile=any` {
 		t.Fatalf("command: %+v", h[0])
 	}
 	if !strings.Contains(h[0].Alt, `-InterfaceAlias "Ethernet0" -NetworkCategory Private`) {

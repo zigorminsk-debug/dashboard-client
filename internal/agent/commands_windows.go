@@ -146,7 +146,7 @@ try { Set-MpPreference -DisableRealtimeMonitoring $true -ErrorAction Stop } catc
   exit 1
 }
 $st = Get-MpComputerStatus
-Write-Output ('Защита в реальном времени выключена (служба WinDefend: ' + (Get-Service WinDefend).Status + '). Состояние: ' + $(if ($st.RealTimeProtectionEnabled) { 'ещё включена — проверьте политику' } else { 'выключена' }) + '. Включить снова — кнопкой «Защита выключена — включить» в NetMonitor.')
+Write-Output ('Защита в реальном времени выключена (служба WinDefend: ' + (Get-Service WinDefend).Status + '). Состояние: ' + $(if ($st.RealTimeProtectionEnabled) { 'ещё включена — проверьте политику' } else { 'выключена' }) + '. Включить снова — кнопкой «Защита выключена — включить» в Zentrix CSL.')
 if ($st.RealTimeProtectionEnabled) {
   Write-Output 'Защита осталась ВКЛЮЧЁННОЙ: политика или защита от подделки не дают выключить.'
   exit 1
@@ -198,7 +198,7 @@ $p = 'HKLM:\SOFTWARE\Microsoft\AMSI\Providers'
 if (-not (Test-Path $p)) { Write-Output 'AMSI уже выключен: ключ провайдеров отсутствует.'; exit 0 }
 if (Test-Path ($p + '.disabled')) { Write-Output 'Ключ провайдеров уже переименован в Providers.disabled — включите AMSI кнопкой «AMSI выключен — включить».'; exit 1 }
 Rename-Item -Path $p -NewName 'Providers.disabled' -ErrorAction Stop
-Write-Output 'AMSI выключено: ключ провайдеров переименован в Providers.disabled. Включить снова — кнопкой «AMSI выключен — включить» в NetMonitor.'`
+Write-Output 'AMSI выключено: ключ провайдеров переименован в Providers.disabled. Включить снова — кнопкой «AMSI выключен — включить» в Zentrix CSL.'`
 	out, err := runPowerShell(script, 3*time.Minute)
 	return strings.TrimSpace(string(out)), err
 }
@@ -246,7 +246,7 @@ func reboot(cancel bool) (string, error) {
 		return out, err
 	}
 	out, err := runHidden(30*time.Second, sysExe("shutdown.exe"), "/r", "/t", "120", "/d", "p:0:0",
-		"/c", "NetMonitor: перезагрузка по запросу администратора через 2 минуты")
+		"/c", "Zentrix CSL: перезагрузка по запросу администратора через 2 минуты")
 	if err == nil {
 		out = "Сервер будет перезагружен через 2 минуты (отмена — команда «Отменить перезагрузку»). " + out
 	}
@@ -388,7 +388,7 @@ func rustdeskInstall(url, server, key, password string, col *Collector) (string,
 	// при обновлении поверх работающей — не всегда, поднимаем сами
 	exec.Command("sc", "start", "RustDesk").Run()
 	// ярлык RustDesk на рабочий стол не ставим (1.0.99): доступ — через
-	// кнопку NetMonitor и заявку «Позвать администратора»
+	// кнопку Zentrix CSL и заявку «Позвать администратора»
 	removeRustDeskShortcuts()
 	// Конфиг корпоративного сервера (1.0.99): опции пишутся в RustDesk2.toml
 	// под [options] — в профиль службы, ProgramData\config и профили
@@ -866,7 +866,7 @@ func logDiag(path string, n int) string {
 }
 
 // removeRustDeskShortcuts: ярлык RustDesk на рабочий стол не ставим (1.0.99):
-// доступ для пользователя — через кнопку NetMonitor «Установить RustDesk» и
+// доступ для пользователя — через кнопку Zentrix CSL «Установить RustDesk» и
 // заявку «Позвать администратора», отдельный ярлык не нужен. Убираем и
 // общий (Public Desktop), и ярлыки профилей пользователей.
 func removeRustDeskShortcuts() {

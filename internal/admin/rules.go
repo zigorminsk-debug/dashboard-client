@@ -135,7 +135,7 @@ func (a *App) rulesAlertFiredLocked(al *Alert) {
 		if rec == nil {
 			r.LastResult = "нет агента с удалёнными командами"
 			a.logLocked("warning", al.ClientID, "Автодействие не выполнено: "+r.Name,
-				"У клиента нет агента NetMonitor с разрешёнными удалёнными командами.")
+				"У клиента нет агента Zentrix CSL с разрешёнными удалёнными командами.")
 			continue
 		}
 		arg := strings.TrimSpace(r.Arg)
