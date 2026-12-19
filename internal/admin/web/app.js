@@ -3260,8 +3260,8 @@ views.edit = {
         <p class="small muted">Группы проверок по умолчанию для всех серверов клиента — снимите галочки с того, о чём не нужно сообщать. У каждого сервера выбор можно изменить на его странице («⚙ Что мониторить»), там же — список его служб галочками.</p>
         <div class="wm-cats">${(S.st?.checkCats || []).map(k => `<label class="chk"><input type="checkbox" data-chkcat="${k.id}" ${(c.checksOff || []).includes(k.id) ? '' : 'checked'}><span><b>${esc(k.title)}</b><div class="small muted">${esc(k.hint)}</div></span></label>`).join('')}</div></div>
       <div class="card section"><h2>💾 Резервные копии (проверяет агент)</h2>
-        <p class="small muted">Агент на сервере клиента находит самый свежий файл в папке (с подпапками) и сообщает, если копия старше нормы. Windows Server Backup и Veeam проверяются автоматически без настройки.</p>
-        <div id="brules"></div><button class="btn sm" id="add-br">＋ Папка с бэкапами</button></div>
+        <p class="small muted">Агент на сервере клиента находит самый свежий файл в папке (с подпапками) и сообщает, если копия старше нормы. Windows Server Backup и Veeam проверяются автоматически без настройки. Тип «Vinchin» — агент на сервере Vinchin (например, Rocky Linux 9.2) опрашивает API его консоли и проверяет каждый проект резервного копирования: последний запуск, ошибка, срок последней успешной копии.</p>
+        <div id="brules"></div><button class="btn sm" id="add-br">＋ Папка или Vinchin</button></div>
       <div class="row" style="justify-content:flex-end"><button class="btn primary" id="save2">💾 Сохранить</button></div>`);
     this.renderContacts(); this.renderHosts(); this.renderExtra();
     $('#add-mw').onclick = () => { this.collect(); this.c.maintenance.push({ days: [], from: '02:00', to: '04:00' }); this.renderExtra(); };
@@ -3286,6 +3286,8 @@ views.edit = {
     $('#brules').innerHTML = backupRulesEditor(this.c.backups);
     $$('[data-rm-mw]').forEach(b => b.onclick = () => { this.collect(); this.c.maintenance.splice(+b.dataset.rmMw, 1); this.renderExtra(); });
     $$('[data-rm-br]').forEach(b => b.onclick = () => { this.collect(); this.c.backups.splice(+b.dataset.rmBr, 1); this.renderExtra(); });
+    // смена типа источника (папка ↔ Vinchin) — перерисовать поля строки
+    $$('#brules select[data-b="kind"]').forEach(sel => sel.onchange = () => { this.collect(); this.renderExtra(); });
   },
   renderContacts() {
     $('#contacts').innerHTML = this.c.contacts.map((x, i) => `<div class="grid4 contact" style="grid-template-columns:1.3fr 1fr 1fr 1.2fr 1fr auto;margin-bottom:8px">
@@ -5283,7 +5285,7 @@ views.reports = {
     const s = S.st?.settings || {}, all = d.jobs || [];
     const bad = all.filter(j => j.verdict.sev !== 'ok');
     const list = S.bjBad ? bad : all;
-    if (!all.length) { el.innerHTML = 'Агенты пока не нашли резервных копий. Папки с бэкапами задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика определяются автоматически.'; return; }
+    if (!all.length) { el.innerHTML = 'Агенты пока не нашли резервных копий. Папки с бэкапами и задания Vinchin задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика определяются автоматически.'; return; }
     el.classList.remove('muted', 'small');
     el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Всего ${all.length}: ${bad.length ? `<b style="color:var(--err)">с проблемами ${bad.length}</b>` : '<b style="color:var(--ok)">все в норме</b>'}. Обновляется по отчётам агентов (папки — раз в 30 минут).</div>
       ${list.length ? `<table class="bk"><tr><th>Клиент · сервер</th><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>
@@ -5745,7 +5747,7 @@ async function agentCommand(agent, action, arg) {
   views.agent.refresh();
 }
 // backup sources: kind names, row of the agent page, the verdict badge
-const BK_KIND = { folder: 'папка', wsb: 'Windows Server Backup', veeam: 'Veeam', task: 'Планировщик заданий' };
+const BK_KIND = { folder: 'папка', wsb: 'Windows Server Backup', veeam: 'Veeam', task: 'Планировщик заданий', vinchin: 'Vinchin Backup' };
 const isZeroT = t => !t || String(t).startsWith('0001');
 function bkSize(b) {
   if (!b.sized && !b.size) return '';
@@ -5812,7 +5814,7 @@ function agentExtras(a, r, verdicts) {
   return {
     fc,
     html: `
-    ${backups || r.backupsChecked ? `<div class="card"><h2>Резервные копии</h2>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : '<div class="muted">Заданий нет. Папки с бэкапами задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>'}</div>` : ''}
+    ${backups || r.backupsChecked ? `<div class="card"><h2>Резервные копии</h2>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : '<div class="muted">Заданий нет. Папки с бэкапами и задания Vinchin задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>'}</div>` : ''}
     ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${moreBlock(apps, 'службы', 8)}</table>` : ''}
       ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${moreBlock(dbs, 'базы', 8)}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
@@ -6444,14 +6446,21 @@ function maintEditor(list) {
     <button class="btn sm danger" data-rm-mw="${i}">✕</button></div>`).join('') || '<div class="muted small">Окон нет</div>';
 }
 function backupRulesEditor(list) {
-  return (list || []).map((b, i) => `<div class="br grid4" data-i="${i}" style="grid-template-columns:1fr 1fr 2fr 1fr .7fr .7fr auto;margin-bottom:8px">
-    <label class="f"><span>Название</span><input data-b="name" value="${esc(b.name || '')}" placeholder="Бэкап 1С"></label>
+  return (list || []).map((b, i) => {
+    const isV = b.kind === 'vinchin';
+    return `<div class="br grid4" data-i="${i}" style="grid-template-columns:.8fr 1fr 1fr 2fr ${isV ? '1fr 1fr 1fr' : '1fr 1fr .7fr .7fr'} auto;margin-bottom:8px">
+    <label class="f" title="Тип источника: папка с копиями на сервере — агент смотрит свежесть последнего файла; Vinchin — агент на сервере Vinchin опрашивает API его консоли и проверяет каждый проект резервного копирования"><span>Тип</span><select data-b="kind">${isV ? '<option value="folder">Папка</option><option value="vinchin" selected>Vinchin</option>' : '<option value="folder" selected>Папка</option><option value="vinchin">Vinchin</option>'}</select></label>
+    <label class="f"><span>Название</span><input data-b="name" value="${esc(b.name || '')}" placeholder="${isV ? 'Vinchin' : 'Бэкап 1С'}"></label>
     <label class="f"><span>Сервер (имя ПК, пусто — все)</span><input data-b="agent" value="${esc(b.agent || '')}" placeholder="SRV-1C"></label>
-    <label class="f"><span>Папка или файл на сервере</span><input data-b="path" value="${esc(b.path || '')}" placeholder="D:\\Backup\\1C"></label>
-    <label class="f"><span>Маска файлов</span><input data-b="mask" value="${esc(b.mask || '')}" placeholder="*.zip;*.bak"></label>
+    <label class="f"><span>${isV ? 'Адрес консоли Vinchin' : 'Папка или файл на сервере'}</span><input data-b="path" value="${esc(b.path || '')}" placeholder="${isV ? 'https://localhost' : 'D:\\\\Backup\\\\1C'}"></label>
+    ${isV ? `<label class="f"><span>Логин консоли</span><input data-b="user" value="${esc(b.user || '')}" placeholder="admin"></label>
+    <label class="f"><span>Пароль консоли</span><input data-b="pass" type="password" value="${esc(b.pass || '')}"></label>
+    <label class="f" title="Срок считается по последней успешной копии задания"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>`
+      : `<label class="f"><span>Маска файлов</span><input data-b="mask" value="${esc(b.mask || '')}" placeholder="*.zip;*.bak"></label>
     <label class="f"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>
-    <label class="f" title="Последний файл меньше — тревога. 0 — не проверять (подозрительно маленькая копия по сравнению с предыдущими определяется автоматически)"><span>Не меньше, МБ</span><input data-b="minMB" type="number" min="0" value="${b.minMB || 0}"></label>
-    <button class="btn sm danger" style="align-self:end" data-rm-br="${i}">✕</button></div>`).join('') || '<div class="muted small">Папок нет</div>';
+    <label class="f" title="Последний файл меньше — тревога. 0 — не проверять (подозрительно маленькая копия по сравнению с предыдущими определяется автоматически)"><span>Не меньше, МБ</span><input data-b="minMB" type="number" min="0" value="${b.minMB || 0}"></label>`}
+    <button class="btn sm danger" style="align-self:end" data-rm-br="${i}">✕</button></div>`;
+  }).join('') || '<div class="muted small">Папок нет</div>';
 }
 
 // ---------------------------------------------------------------- router & polling

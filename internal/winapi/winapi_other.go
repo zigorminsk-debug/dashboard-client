@@ -169,11 +169,52 @@ type Volume struct {
 }
 
 func FixedVolumes() []Volume {
-	var st syscall.Statfs_t
-	if err := syscall.Statfs("/", &st); err != nil {
-		return nil
+	// 1.0.192: все реальные файловые системы (раньше только «/») — агент на
+	// Rocky Linux с Vinchin видит /var/backup и смонтированные хранилища.
+	f, err := os.Open("/proc/mounts")
+	if err != nil {
+		var st syscall.Statfs_t
+		if err := syscall.Statfs("/", &st); err != nil {
+			return nil
+		}
+		return []Volume{{Mount: "/", FS: "unix", Total: st.Blocks * uint64(st.Bsize), Free: st.Bavail * uint64(st.Bsize)}}
 	}
-	return []Volume{{Mount: "/", FS: "unix", Total: st.Blocks * uint64(st.Bsize), Free: st.Bavail * uint64(st.Bsize)}}
+	defer f.Close()
+	// типы ФС, для которых имеет смысл место (без tmpfs/proc/overlay и пр.)
+	keepFS := map[string]bool{"ext2": true, "ext3": true, "ext4": true, "xfs": true, "btrfs": true,
+		"zfs": true, "f2fs": true, "jfs": true, "reiserfs": true, "ntfs": true, "ntfs3": true,
+		"vfat": true, "exfat": true, "nfs": true, "nfs4": true, "cifs": true, "fuse.glusterfs": true,
+		"fuse.cephfs": true, "ceph": true, "lustre": true, "gfs2": true, "ocfs2": true}
+	skipDev := map[string]bool{"tmpfs": true, "devtmpfs": true, "udev": true, "none": true, "overlay": true}
+	skipMount := map[string]bool{"/proc": true, "/sys": true, "/dev": true, "/run": true,
+		"/boot/efi": true, "/tmp": true, "/snap": true, "/var/lib/docker": true}
+	// приоритет длинных точек монтирования: перекрытия (bind) убираются
+	seen := map[string]bool{} // device: игнорируем повторные монтирования того же раздела
+	var out []Volume
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		fs := strings.Fields(sc.Text())
+		if len(fs) < 3 || skipDev[fs[0]] || !keepFS[fs[2]] || skipMount[fs[1]] || strings.HasPrefix(fs[1], "/snap/") {
+			continue
+		}
+		if seen[fs[0]] {
+			continue
+		}
+		var st syscall.Statfs_t
+		if err := syscall.Statfs(fs[1], &st); err != nil || st.Blocks == 0 {
+			continue
+		}
+		seen[fs[0]] = true
+		out = append(out, Volume{Mount: fs[1], FS: fs[2], Total: st.Blocks * uint64(st.Bsize), Free: st.Bavail * uint64(st.Bsize)})
+	}
+	if len(out) == 0 {
+		var st syscall.Statfs_t
+		if err := syscall.Statfs("/", &st); err != nil {
+			return nil
+		}
+		out = []Volume{{Mount: "/", FS: "unix", Total: st.Blocks * uint64(st.Bsize), Free: st.Bavail * uint64(st.Bsize)}}
+	}
+	return out
 }
 
 // ---- tray stub

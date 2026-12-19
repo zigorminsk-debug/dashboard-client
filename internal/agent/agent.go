@@ -15,6 +15,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"time"
@@ -438,7 +439,7 @@ func Run(stop <-chan struct{}) error {
 			cands.due(cfg)
 			// a newer release is out: check now instead of waiting for the
 			// 6-hour timer (the agent's own auto-update, not a remote command)
-			if cfg.AutoUpdate && !updater.IsDev() && updateHint(reply.AgentLatest, version.Version, &hintAt, time.Now()) {
+			if cfg.AutoUpdate && runtime.GOOS == "windows" && !updater.IsDev() && updateHint(reply.AgentLatest, version.Version, &hintAt, time.Now()) {
 				log.Printf("NetMonitor сообщает о версии %s — проверка обновления", reply.AgentLatest)
 				nextUpdate = time.Now()
 			}

@@ -375,6 +375,12 @@ type BackupRule struct {
 	Mask        string `json:"mask"`
 	MaxAgeHours int    `json:"maxAgeHours"`
 	MinMB       int    `json:"minMB,omitempty"` // the newest file must be at least this big
+	// Kind (1.0.192): пусто/«folder» — папка с копиями; «vinchin» — статус
+	// заданий Vinchin Backup & Recovery через API консоли (Path — адрес
+	// консоли, обычно https://localhost; User/Pass — вход в консоль).
+	Kind string `json:"kind,omitempty"`
+	User string `json:"user,omitempty"`
+	Pass string `json:"pass,omitempty"`
 }
 
 // Contact is a client's contact person.

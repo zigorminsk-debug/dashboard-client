@@ -12,6 +12,7 @@ import (
 	"os"
 	"os/signal"
 	"path/filepath"
+	"runtime"
 	"strings"
 	"syscall"
 	"time"
@@ -118,6 +119,20 @@ func main() {
 		check(cfg.Save())
 		agent.EnsureIdentity() // before the service starts (see identity.go)
 		exe, _ := os.Executable()
+		if runtime.GOOS != "windows" {
+			// Linux (1.0.192): systemd вместо SCM. config — просто сохранить
+			// настройки; install/uninstall — unit-файл и enable --now.
+			if cmd == "install" {
+				check(agent.InstallServiceLinux(exe))
+				fmt.Println("Служба systemd установлена и запущена (netmonitor-agent.service).")
+			} else if cmd == "config" && agent.ServiceRunningLinux() {
+				fmt.Println("Настройки сохранены; перезапуск службы не требуется — параметры читаются при каждом отчёте.")
+			}
+			if cfg.Server == "" || cfg.Key == "" {
+				fmt.Println("ВНИМАНИЕ: не указан адрес сервера или ключ — служба не сможет отправлять данные.")
+			}
+			return
+		}
 		if cmd == "install" {
 			check(winapi.InstallService(agent.ServiceName, "NetMonitor Agent",
 				"Отправляет состояние сервера (ЦП, память, диски, S.M.A.R.T., журналы событий) администратору NetMonitor.",
@@ -136,6 +151,14 @@ func main() {
 		}
 	case "uninstall":
 		needAdmin(cmd, args)
+		if runtime.GOOS != "windows" {
+			if err := agent.RemoveServiceLinux(); err != nil {
+				fmt.Println(err)
+			} else {
+				fmt.Println("Служба systemd удалена.")
+			}
+			return
+		}
 		agent.RemoveShortcuts()
 		if err := winapi.RemoveService(agent.ServiceName); err != nil {
 			fmt.Println(err)
@@ -382,7 +405,11 @@ func needAdmin(cmd string, args []string) {
 
 func printStatus() {
 	cfg, err := agent.LoadConfig()
-	fmt.Println("\nСлужба:   ", winapi.ServiceState(agent.ServiceName))
+	if runtime.GOOS != "windows" {
+		fmt.Println("Служба:   ", agent.ServiceStateLinux())
+	} else {
+		fmt.Println("Служба:   ", winapi.ServiceState(agent.ServiceName))
+	}
 	if err != nil && os.IsPermission(err) {
 		fmt.Println("Настройки: доступны только администраторам — запустите командную строку от имени администратора")
 	}

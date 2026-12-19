@@ -225,6 +225,7 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 	if needHeavy {
 		h := collectHeavy()
 		h.folderBackups, h.backupsOK = scanBackups()
+		h.Backups = append(h.Backups, vinchinBackups()...) // API Vinchin (1.0.192)
 		h.HyperV = collectHyperV()
 		c.mu.Lock()
 		c.heavy, c.heavyAt = h, time.Now()
