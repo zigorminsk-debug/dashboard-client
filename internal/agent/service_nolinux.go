@@ -10,3 +10,4 @@ import "errors"
 func InstallServiceLinux(binPath string) error { return errors.New("systemd доступен только на Linux") }
 func RemoveServiceLinux() error                { return errors.New("systemd доступен только на Linux") }
 func ServiceRunningLinux() bool                { return false }
+func ServiceStateLinux() string                { return "not installed" }
