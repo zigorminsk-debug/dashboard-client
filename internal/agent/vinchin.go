@@ -577,7 +577,7 @@ func vinchinSelfTest() error {
 	if err != nil {
 		return err
 	}
-	want := `{"a":"тест","timestamp":1700000000000}`
+	want := `{"a":"тест","b":2,"timestamp":1700000000000}`
 	if string(open) != want {
 		return errors.New("подпись: " + string(open) + " вместо " + want)
 	}
