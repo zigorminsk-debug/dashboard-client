@@ -163,6 +163,7 @@ func ScanLAN(ctx context.Context, nets []*net.IPNet) []report.LanDevice {
 			d.Name = lookupName(ctx, d.IP)
 			d.Zabbix = zabbixOpen(d.IP)
 			d.SMB = smbOpen(d.IP)
+			d.SSH = sshOpen(d.IP)
 			if f := discoverHW(ctx, d.IP); f != nil {
 				d.HW, d.HWProduct = f.Kind, f.Product
 			} else if k, prod := identifySNMP(ctx, d.IP); k != "" {
@@ -217,6 +218,17 @@ func zabbixOpen(ip string) bool {
 // for the tests.
 var smbOpen = func(ip string) bool {
 	c, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, "445"), 700*time.Millisecond)
+	if err != nil {
+		return false
+	}
+	c.Close()
+	return true
+}
+
+// sshOpen reports whether an SSH server (TCP 22) answers: a Linux server —
+// the agent installs on it over SSH (1.0.197). A variable for the tests.
+var sshOpen = func(ip string) bool {
+	c, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, "22"), 700*time.Millisecond)
 	if err != nil {
 		return false
 	}

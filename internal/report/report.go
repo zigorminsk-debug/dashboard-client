@@ -1269,6 +1269,9 @@ type LanDevice struct {
 	// SMB: TCP 445 is open — Windows file sharing (a Windows computer or a
 	// NAS); remote installation of the agent needs it (agents 1.0.40+)
 	SMB bool `json:"smb,omitempty"`
+	// SSH: TCP 22 is open — an SSH server answers (a Linux server, a NAS or
+	// a network device); the agent installs on Linux over SSH (1.0.197)
+	SSH bool `json:"ssh,omitempty"`
 }
 
 // VPNAddr is a VPN adapter of the agent's server.

@@ -47,6 +47,7 @@ type installJob struct {
 	Target   string
 	User     string // shown in the progress; the password is never kept
 	Auto     bool   // запущено автоустановкой (autoinstall.go), а не кнопкой
+	Linux    bool   // по SSH на Linux (install_ssh.go), а не через WMI
 	Created  time.Time
 }
 
@@ -386,8 +387,13 @@ func (a *App) installViewsLocked(c *Client) []*installView {
 				v.Stage, v.AgentID, v.Agent, v.Error, v.Hint = "online", r.ID, r.Hostname, "", ""
 			} else if v.Stage == "installed" && time.Since(v.At) > 10*time.Minute {
 				v.Stage = "error"
-				v.Error = "установщик отработал, но новый агент не вышел на связь"
-				v.Hint = "Проверьте на " + v.Target + " службу NetMonitorAgent и журнал %ProgramData%\\NetMonitorAgent\\agent.log; брандмауэр главного агента должен пропускать его порт для агентов сети."
+				if j := a.installs[id]; j != nil && j.Linux {
+					v.Error = "установщик отработал, но новый агент не вышел на связь"
+					v.Hint = "Проверьте на " + v.Target + " службу netmonitor-agent (journalctl -u netmonitor-agent) и что с неё открывается адрес главного агента по HTTPS; брандмауэр главного агента должен пропускать его порт для агентов сети."
+				} else {
+					v.Error = "установщик отработал, но новый агент не вышел на связь"
+					v.Hint = "Проверьте на " + v.Target + " службу NetMonitorAgent и журнал %ProgramData%\\NetMonitorAgent\\agent.log; брандмауэр главного агента должен пропускать его порт для агентов сети."
+				}
 			}
 		}
 		out = append(out, v)

@@ -334,6 +334,7 @@ var allowedCommands = map[string]string{
 	"refresh":          "Обновление данных",
 	"update-agent":     "Обновление агента",
 	"install-agent":    "Установка агента на компьютер сети",
+	"install-agent-linux": "Установка агента на Linux-сервер по SSH",
 	"wu-scan":          "Проверка обновлений Windows",
 	"wu-install":       "Установка обновлений Windows",
 	"wu-cancel":        "Отмена установки обновлений Windows",

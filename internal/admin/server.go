@@ -1195,6 +1195,9 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 		"rejected":    a.rejectedListLocked(time.Now()),
 		"setupName":   agentSetupName(a.update.Latest),
 		"addresses":   agentAddresses(s.PublicAddress, ips),
+		// install-agent.sh релиза той же версии и его SHA-256 — команда
+		// «Агент для Linux» проверяет скачанный скрипт этой суммой (1.0.197)
+		"linuxScriptSha256": linuxScriptSHA256(),
 	}
 }
 
