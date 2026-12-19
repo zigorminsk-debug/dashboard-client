@@ -227,7 +227,11 @@ func vinchinJobRows(rows []map[string]any, prefix, addr string, maxAgeH int) []r
 		order = order[:30]
 	}
 	host := addr
-	if u, err := url.Parse(strings.Contains(addr, "://") ? addr : "https://"+addr); err == nil && u.Host != "" {
+	parseAddr := addr
+	if !strings.Contains(addr, "://") {
+		parseAddr = "https://" + addr
+	}
+	if u, err := url.Parse(parseAddr); err == nil && u.Host != "" {
 		host = u.Host
 	}
 	out := make([]report.Backup, 0, len(order))
