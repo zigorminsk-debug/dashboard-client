@@ -2534,6 +2534,12 @@ function installCmds(key, srv) {
   const ps = /\.exe$/i.test(ai.downloadUrl || '') ? agentPS({ srv, key, fp, name: setup, url: ai.downloadUrl, sums: ai.downloadUrl.replace(/[^/]+$/, 'SHA256SUMS.txt') }) : '';
   const cli = `& "C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
   const chk = `& "C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe" check`;
+  // Агент для Linux (1.0.192): ссылки на архивы релиза той же версии, что и
+  // установщик Windows (release содержит оба); без известной версии — страница релизов
+  const lver = (ai.setupName.match(/1\.0\.\d+/) || [])[0] || '';
+  const lbase = lver && /\.exe$/i.test(ai.downloadUrl || '') ? ai.downloadUrl.replace(/[^/]+$/, '') : '';
+  const lhref = arch => lbase ? lbase + `ZentrixCSL-Agent-linux-${arch}-${lver}.tar.gz` : 'https://github.com/' + 'zigorminsk-debug/dashboard-client/releases';
+  const linuxCmd = arch => `tar xzf ZentrixCSL-Agent-linux-${arch}-${lver}.tar.gz\nsudo ./install.sh --server ${srv} --key ${key}`;
   return `<h3>Вариант 1 — установщик (проще всего)</h3>
     <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a> и запустите на сервере клиента — адрес и ключ можно вставить в окне установки или запустить с параметрами (окно откроется уже заполненным):</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
@@ -2551,7 +2557,12 @@ function installCmds(key, srv) {
       <li><b>Неверный ключ</b> — попытка видна вверху страницы «Агенты» в «Отклонённых подключениях»; скопируйте ключ ещё раз.</li>
       <li><b>Сертификат не совпадает</b> — агент ставили с отпечатком другого (или переустановленного) Zentrix CSL: переустановите его командой отсюда.</li>
       <li>Агент появляется сразу как <b>«не назначен»</b>, если поставлен с общим ключом: выберите клиента в таблице агентов.</li>
-    </ul>`;
+    </ul>
+    <h3>Агент для Linux (Rocky Linux 9.2 и другие, systemd)</h3>
+    <p class="small">Скачайте архив под архитектуру сервера, распакуйте и выполните от root (подробно — в справке, раздел «🐧 Агент на Linux-серверах»):</p>
+    <p class="small">amd64: <a href="${esc(lhref('amd64'))}" target="_blank">${esc(lbase ? 'ZentrixCSL-Agent-linux-amd64-' + lver + '.tar.gz' : 'страница релизов')}</a> · arm64: <a href="${esc(lhref('arm64'))}" target="_blank">${esc(lbase ? 'ZentrixCSL-Agent-linux-arm64-' + lver + '.tar.gz' : 'страница релизов')}</a></p>
+    <div class="code">${esc(linuxCmd('amd64'))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(linuxCmd('amd64'))}">Копировать</button>
+    <p class="small muted">Агент для Linux обновляется сам (архив своего релиза, подпись проверяется). Мониторинг заданий Vinchin на том же сервере — тип «Vinchin» в «💾 Резервных копиях» клиента, поле «Сервер» = имя этого агента.</p>`;
 }
 function installGuide(key, clientName, clientId) {
   const ai = S.st?.agentInfo || {};
