@@ -88,7 +88,9 @@ func signedMessage(ver string, sums []byte) []byte {
 	return append([]byte("netmonitor-release-v1\n"+strings.TrimPrefix(strings.TrimSpace(ver), "v")+"\n"), sums...)
 }
 
-var sumsVersionRe = regexp.MustCompile(`-(\d+\.\d+\.\d+(?:\.\d+)?)\.exe$`)
+// В имени файла релиза версия перед расширением: …-1.0.196.exe и, с 1.0.193,
+// архивы агента для Linux …-1.0.196.tar.gz (обе формы обязаны нести номер).
+var sumsVersionRe = regexp.MustCompile(`-(\d+\.\d+\.\d+(?:\.\d+)?)\.(?:exe|tar\.gz)$`)
 
 // SumsVersion returns the version in the file names of SHA256SUMS.txt
 // ("ZentrixCSL-1.0.24.exe" → "1.0.24"); all files must carry the same one.
