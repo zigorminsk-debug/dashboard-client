@@ -4068,9 +4068,28 @@ const SETTINGS = [
     ['autoUpdate', 'Автоматически устанавливать обновления с GitHub', 'bool'],
     ['updateHours', 'Проверять обновления каждые N часов', 'number'],
     ['guiPort', 'Порт панели (после перезапуска)', 'number'],
-    ['guiNetwork', 'Панель доступна с других компьютеров (LAN/VPN, после перезапуска): панель слушает 0.0.0.0 — ссылка «🔗 Ссылка для расширения Zentrix CSL ИИ» из трея и открытая по сети панель работают с других машин (расширение ИИ, браузер). После включения откройте порт: «Подключение агентов» → «🛡 Открыть порт в брандмауэре Windows» — правило «Zentrix CSL GUI» добавится вместе с портом агентов', 'bool'],
+    ['guiNetwork', 'Панель доступна с других компьютеров (LAN/VPN, после перезапуска): панель слушает 0.0.0.0 — ссылка «🔗 Ссылка ИИ — другие компьютеры» из трея, «С других компьютеров» из этого блока и открытая по сети панель работают с других машин (расширение ИИ, браузер). После включения откройте порт: «Подключение агентов» → «🛡 Открыть порт в брандмауэре Windows» — правило «Zentrix CSL GUI» добавится вместе с портом агентов', 'bool'],
   ]],
 ];
+// aiExtLinksBlock — готовые ссылки с токеном для настроек расширения
+// «Zentrix CSL ИИ» (1.0.198): раньше ссылку давал только значок в трее на
+// машине панели, и на рабочем месте её взять было неоткуда. Теперь их можно
+// скопировать прямо из панели в браузере — в том числе открытой с другого
+// компьютера (ссылка «с других компьютеров» — адрес сети/VPN из состояния).
+function aiExtLinksBlock() {
+  const local = (S.st?.ai?.localLink || '').trim() || (() => {
+    try { const u = new URL(location.href); return u.searchParams.get('t') ? u.origin + '/?t=' + u.searchParams.get('t') : ''; } catch (e) { return ''; }
+  })();
+  const ext = (S.st?.ai?.extLink || '').trim();
+  const row = (label, v, note) => v ? `<div class="row" style="margin-top:6px;align-items:baseline"><span class="small muted" style="min-width:180px">${label}</span><span class="mono small copy" data-copy="${esc(v)}">${esc(v)}</span> <button class="btn sm" data-copy="${esc(v)}">Копировать</button></div>${note ? `<div class="small muted" style="margin:2px 0 0 180px">${note}</div>` : ''}` : '';
+  return `<div style="grid-column:1/-1;margin-top:14px;padding-top:10px;border-top:1px solid var(--line,#2a3947)">
+    <h3 style="margin:0 0 4px">🔗 Ссылка для расширения «Zentrix CSL ИИ»</h3>
+    <div class="small muted">Готовая ссылка с токеном — вставьте её в настройках расширения (chrome://extensions → «Zentrix CSL ИИ» → «Настройки» → «Ссылка панели»). Значок в трее панели даёт те же ссылки.</div>
+    ${row('С этого компьютера:', local, 'Работает в браузере этой машины, панель править не нужно (внешний адрес из настроек с неё же часто не открывается — NAT).')}
+    ${row('С других компьютеров:', ext, 'Адрес сети/VPN: работает с других машин, если включено «Панель доступна с других компьютеров» (ниже) и открыт порт — после перезапуска. Ссылка «с этого компьютера» на других машинах не откроется.')}
+  </div>`;
+}
+
 views.settings = {
   async mount() {
     S.editing = true;
@@ -4099,6 +4118,7 @@ views.settings = {
         ${title === 'Резервная копия базы Zentrix CSL' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Контроль работы Zentrix CSL' && !client ? `<div id="wd-block" style="margin-top:12px"></div>` : ''}
         ${title === 'Подключение агентов' && !client ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="fw">🛡 Открыть порт в брандмауэре Windows</button>${s.agentKey ? `<span class="small muted">Общий ключ агентов: <span class="mono copy" data-copy="${esc(s.agentKey)}">${esc(s.agentKey)}</span></span>` : ''}</div>` : ''}
+        ${title === 'Программа' && !client ? aiExtLinksBlock() : ''}
       </div>`).join('')}
       ${!client ? `<div class="card section"><h2>🤖 Автодействия по правилам</h2><p class="small muted set-hint">ℹ Тревога совпала с правилом — Zentrix CSL сам выполнит разрешённую команду агенту (перезапустить службу, написать пользователям…). Каждое срабатывание — в журнале и в Telegram; у правила есть «перезарядка», чтобы при флапе команда не уходила каждую минуту. Перечислено в журнале, как обычная команда агенту.</p><div id="rules-block"><div class="muted small">Загрузка…</div></div></div>` : ''}
       <div class="card section"><h2>Данные: перенос и выгрузка</h2><div id="tr-block"></div><div class="row">

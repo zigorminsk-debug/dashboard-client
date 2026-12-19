@@ -186,9 +186,14 @@ func lanIPv4s() []string {
 // трей копировал 127.0.0.1, и на клиентах расширение не подключалось.
 func (a *App) aiExtURL() string {
 	a.mu.RLock()
+	defer a.mu.RUnlock()
+	return a.aiExtURLLocked()
+}
+
+// aiExtURLLocked: то же под уже взятым a.mu (stateJSONFor, трею нужен RLock).
+func (a *App) aiExtURLLocked() string {
 	gui, token := a.guiURL, a.data.Settings.GUIToken
 	pub := a.data.Settings.PublicAddress
-	a.mu.RUnlock()
 	host, port := "127.0.0.1", ""
 	if u, err := url.Parse(gui); err == nil {
 		host, port = u.Hostname(), u.Port()
@@ -371,6 +376,23 @@ func (a *App) aiStateLocked() map[string]interface{} {
 		ext = a.aiExtSeen.UnixMilli()
 	}
 	return map[string]interface{}{"answers": ans, "queued": n, "states": states, "extSeen": ext}
+}
+
+// aiStateForLocked: состояние канала для /api/state. Ссылка extLink (адрес
+// панели + токен) отдаётся только рабочим местам с полными правами — «только
+// просмотр» токен панели не должен видеть; расширение настраивают из
+// Настроек → «Программа» (кнопки копирования), в том числе с другого
+// компьютера, где панель открыта в браузере.
+func (a *App) aiStateForLocked(viewer bool) map[string]interface{} {
+	st := a.aiStateLocked()
+	if !viewer {
+		// ссылки с токеном для настроек расширения (Настройки → «Программа»):
+		// локальная — всегда работает на машине панели (внешний адрес из
+		// настроек с неё же часто недоступен — NAT), сетевая — с других
+		st["localLink"] = a.guiURL
+		st["extLink"] = a.aiExtURLLocked()
+	}
+	return st
 }
 
 // apiAIPing: GET — проверка связи из настроек расширения (ничего не выдаёт

@@ -1125,7 +1125,7 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 		"incidents": a.newIncidentCountLocked(),
 		"incOpen":    a.openIncidentsCountLocked(),
 		"deadlines": a.deadlinesDueLocked(now),
-		"ai":        a.aiStateLocked(),
+		"ai":        a.aiStateForLocked(viewer),
 		"totpForce": s.NeedTotp && s.TotpSecret == "",
 		"standby":   a.standbyCopyLocked(),
 	}
