@@ -137,7 +137,7 @@ func TestRelayForwardsWithKeyOnly(t *testing.T) {
 	}
 }
 
-func TestRelayZentrix CSLDown(t *testing.T) {
+func TestRelayNetMonitorDown(t *testing.T) {
 	t.Setenv("NM_AGENT_DIR", t.TempDir())
 	cfg := &Config{Server: "https://127.0.0.1:" + strconv.Itoa(freePort(t)), Key: "k", Fingerprint: strings.Repeat("a", 64), dryRun: true}
 	rl := newRelay("m")

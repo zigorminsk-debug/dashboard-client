@@ -149,7 +149,7 @@ func (c *candChecker) due(cfg *Config) {
 	if get == nil {
 		cl := cfg.httpClient()
 		cl.Timeout = candDialTimeout
-		get = func(ctx context.Context, url string) error { return pingZentrix CSL(ctx, cl, url) }
+		get = func(ctx context.Context, url string) error { return pingNetMonitor(ctx, cl, url) }
 	}
 	go func() {
 		res := checkCandidates(cands, get)
@@ -198,9 +198,9 @@ func checkCandidates(cands []report.Candidate, get func(ctx context.Context, url
 	return out
 }
 
-// pingZentrix CSL checks that a Zentrix CSL workstation answers at the URL with
+// pingNetMonitor checks that a Zentrix CSL workstation answers at the URL with
 // the pinned certificate of the server.
-func pingZentrix CSL(ctx context.Context, cl *http.Client, base string) error {
+func pingNetMonitor(ctx context.Context, cl *http.Client, base string) error {
 	req, err := http.NewRequestWithContext(ctx, "GET", base+"/api/failover/ping", nil)
 	if err != nil {
 		return err

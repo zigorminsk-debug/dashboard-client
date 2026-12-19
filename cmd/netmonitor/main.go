@@ -50,7 +50,7 @@ func main() {
 		return
 	}
 
-	const mutex = `Local\Zentrix CSLAdminApp`
+	const mutex = `Local\NetMonitorAdminApp`
 	single := winapi.SingleInstance(mutex)
 	if !single && *waitPrev {
 		for i := 0; i < 60 && !single; i++ {

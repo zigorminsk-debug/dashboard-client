@@ -168,7 +168,7 @@ func NewTray(tip string, ico []byte) *Tray {
 func (t *Tray) loop() {
 	runtime.LockOSThread()
 	hinst, _, _ := procGetModuleHandleW.Call(0)
-	className := u16("Zentrix CSLTrayWindow")
+	className := u16("NetMonitorTrayWindow")
 	wc := wndClassEx{
 		LpfnWndProc:   syscall.NewCallback(trayWndProc),
 		HInstance:     hinst,
