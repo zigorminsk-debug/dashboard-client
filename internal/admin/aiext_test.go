@@ -53,3 +53,32 @@ func TestAIExtURL(t *testing.T) {
 		t.Fatalf("aiExtURL без PublicAddress: %q", got)
 	}
 }
+
+// TestAIExtLinksInState — ссылки с токеном для настроек расширения в /api/state
+// (Настройки → «Программа» → копирование в один клик, в том числе с другого
+// компьютера). «Только просмотр» токен панели не должен видеть.
+func TestAIExtLinksInState(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.guiURL = "http://127.0.0.1:8080/?t=tok123"
+	a.data.Settings.GUIToken = "tok123"
+	a.data.Settings.PublicAddress = "192.168.1.5"
+	a.mu.Unlock()
+
+	full := a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})
+	local, _ := full["localLink"].(string)
+	ext, _ := full["extLink"].(string)
+	if local != "http://127.0.0.1:8080/?t=tok123" {
+		t.Fatalf("localLink = %q", local)
+	}
+	if ext != "http://192.168.1.5:8080/?t=tok123" {
+		t.Fatalf("extLink = %q", ext)
+	}
+	view := a.stateJSONFor(true).(map[string]interface{})["ai"].(map[string]interface{})
+	if _, ok := view["localLink"]; ok {
+		t.Fatal("state для «только просмотр» не должен содержать localLink (токен панели)")
+	}
+	if _, ok := view["extLink"]; ok {
+		t.Fatal("state для «только просмотр» не должен содержать extLink (токен панели)")
+	}
+}

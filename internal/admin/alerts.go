@@ -570,7 +570,8 @@ const (
 	menuCheckAll
 	menuUpdate
 	menuLogs
-	menuCopyAI
+	menuCopyAI      // ссылка ИИ для других компьютеров (PublicAddress / VPN / LAN)
+	menuCopyAILocal // ссылка ИИ для этого компьютера (127.0.0.1 — без правок)
 	menuExit
 )
 
@@ -605,7 +606,8 @@ func (a *App) setupTray() {
 		}
 		return []winapi.MenuItem{
 			{ID: menuOpen, Title: "Открыть панель мониторинга", Default: true},
-			{ID: menuCopyAI, Title: "🔗 Ссылка для расширения Zentrix CSL ИИ"},
+			{ID: menuCopyAILocal, Title: "🔗 Ссылка ИИ — этот компьютер"},
+			{ID: menuCopyAI, Title: "🔗 Ссылка ИИ — другие компьютеры"},
 			{Separator: true},
 			{ID: menuAck, Title: fmt.Sprintf("Подтвердить все тревоги (%d)", n), Disabled: n == 0},
 			{ID: menuMute, Title: "Выключить звук", Checked: mute},
@@ -658,28 +660,36 @@ func (a *App) setupTray() {
 			}
 		case menuLogs:
 			winapi.OpenURL(a.dir)
-		case menuCopyAI:
-			// ссылка для настроек расширения Zentrix CSL ИИ: адрес, доступный с
-			// других компьютеров (PublicAddress / VPN / LAN — aiExtURL), плюс
-			// токен ?t=… — ровно то, что ждёт options.js расширения. Раньше
-			// копировался guiURL (127.0.0.1 при 0.0.0.0:порт) — он работал только
-			// на самой машине панели, и на клиентах расширение не подключалось.
-		link := a.aiExtURL()
-		if err := winapi.SetClipboardText(link); err != nil {
+		case menuCopyAILocal, menuCopyAI:
+			// ссылка для настроек расширения Zentrix CSL ИИ: токен ?t=… — ровно
+			// то, что ждёт options.js расширения. Два пункта: на самой машине
+			// панели работает 127.0.0.1 (внешний адрес из настроек часто
+			// недоступен с неё же — NAT), с других компьютеров — адрес сети
+			// (PublicAddress / VPN / LAN, aiExtURL): раньше копировался только
+			// он, и на машине панели ссылку приходилось править руками (1.0.198).
+			link := a.guiURL
+			title := "Ссылка для расширения скопирована (этот компьютер) — вставьте её в настройках расширения"
+			if id == menuCopyAI {
+				link = a.aiExtURL()
+				title = "Ссылка для расширения скопирована (другие компьютеры) — вставьте её в настройках расширения"
+			}
+			if err := winapi.SetClipboardText(link); err != nil {
+				if a.tray != nil {
+					a.tray.Notify("Не удалось скопировать ссылку", err.Error(), winapi.NotifyError)
+				}
+				return
+			}
 			if a.tray != nil {
-				a.tray.Notify("Не удалось скопировать ссылку", err.Error(), winapi.NotifyError)
+				kind := winapi.NotifyInfo
+				// ссылка на другие компьютеры рассчитана на доступ по сети
+				// (1.0.187): пока панель слушает только 127.0.0.1, она с других
+				// машин не откроется
+				if id == menuCopyAI && !a.Settings().GUINetwork {
+					title = "Ссылка скопирована, но панель слушает только 127.0.0.1 — включите «Панель доступна с других компьютеров» в Настройках → «Программа» и перезапустите Zentrix CSL"
+					kind = winapi.NotifyWarning
+				}
+				a.tray.Notify(title, link, kind)
 			}
-			return
-		}
-		if a.tray != nil {
-			// ссылка рассчитана на доступ по сети (1.0.187): пока панель
-			// слушает только 127.0.0.1, она с других машин не откроется
-			title, kind := "Ссылка для расширения скопирована — вставьте её в настройках расширения", winapi.NotifyInfo
-			if !a.Settings().GUINetwork {
-				title, kind = "Ссылка скопирована, но панель слушает только 127.0.0.1 — включите «Панель доступна с других компьютеров» в Настройках → «Программа» и перезапустите Zentrix CSL", winapi.NotifyWarning
-			}
-			a.tray.Notify(title, link, kind)
-		}
 		case menuExit:
 			a.Quit()
 		}
