@@ -806,7 +806,7 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 			// do not call it semantically empty: a non-empty string field may
 			// simply use an envelope that the parser does not know yet.
 			empty = fmt.Sprintf("консоль Vinchin: 0 распознанных записей истории (пустая или неподдержанный формат; %s; форма ответа: %s; email/SMTP не проверяется)",
-				q.label, vinchinShape(data), total)
+				q.label, vinchinShape(data))
 		}
 	}
 	if empty != "" {
