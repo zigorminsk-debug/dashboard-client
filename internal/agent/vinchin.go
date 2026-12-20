@@ -9,7 +9,8 @@ package agent
 // Протокол консоли (по образцу открытого клиента GLPI backupinfo):
 //   - POST {base}/api/v1/login {username, password} → data.access_token;
 //     пароль сначала RSA-PKCS1v15 открытым ключом консоли (base64), при
-//     неудаче — открытым текстом (старые версии);
+//     отказе консоли — открытым текстом (у части версий ключ консоли иной):
+//     пробуются оба варианта, ошибка — после последней попытки;
 //   - каждый запрос подписан: params + timestamp(ms) → сортировка ключей →
 //     JSON → AES-256-CBC статическим ключом консоли → hex → поле «sign»;
 //   - заголовки: x-api-version: 1.0-rev0, X-Requested-With, Authorization
@@ -426,11 +427,14 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 		if resp.StatusCode != http.StatusOK {
 			return nil, fmt.Errorf("консоль Vinchin: HTTP %d (%s)", resp.StatusCode, hostOf(c.base))
 		}
+		// message/msg — json.RawMessage: консоль присылает их и строкой, и
+		// числом (id текста сообщения); string здесь ломал разбор и маскировал
+		// отказ входа под «ответ не JSON» (v1.0.205)
 		var env struct {
 			Success bool            `json:"success"`
 			Code    json.RawMessage `json:"code"`
-			Message string          `json:"message"`
-			Msg     string          `json:"msg"`
+			Message json.RawMessage `json:"message"`
+			Msg     json.RawMessage `json:"msg"`
 			Data    json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(raw, &env); err != nil {
@@ -449,16 +453,28 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 			}
 			return data, nil
 		}
-		code := strings.Trim(string(env.Code), `"`)
+		code := vinRawStr(env.Code)
 		if code == "910087" {
 			lastErr = fmt.Errorf("CSRF-токен не принят (910087)")
 			continue
 		}
-		msg := env.Message
-		if msg == "" {
-			msg = env.Msg
+		var detail string
+		if msg := vinRawStr(env.Message); msg != "" {
+			detail = "message " + trimStr(msg, 120)
+		} else if msg := vinRawStr(env.Msg); msg != "" {
+			detail = "message " + trimStr(msg, 120)
 		}
-		return nil, fmt.Errorf("консоль Vinchin: код %s %s", code, trimStr(msg, 160))
+		// отказ входа: консоль возвращает в data счётчик неудачных попыток
+		if fc := vinFailCount(env.Data); fc != "" && fc != "0" {
+			if detail != "" {
+				detail += "; "
+			}
+			detail += "неудачных попыток входа: " + fc
+		}
+		if detail == "" {
+			return nil, fmt.Errorf("консоль Vinchin: код %s", code)
+		}
+		return nil, fmt.Errorf("консоль Vinchin: код %s (%s)", code, trimStr(detail, 200))
 	}
 	return nil, lastErr
 }
@@ -506,22 +522,55 @@ func hostOf(addr string) string {
 	return addr
 }
 
-// login: вход с RSA-шифрованием пароля, при неудаче — открытым текстом.
+// vinRawStr — значение конверта консоли (строка или число) → текст для показа.
+func vinRawStr(r json.RawMessage) string {
+	s := strings.TrimSpace(string(r))
+	if len(s) >= 2 && s[0] == '"' {
+		var v string
+		if err := json.Unmarshal(r, &v); err == nil {
+			return v
+		}
+	}
+	return s
+}
+
+// vinFailCount — счётчик неудачных попыток входа из data ответа консоли
+// ({"failCount":N,"lockCount":...}): виден в тексте ошибки входа.
+func vinFailCount(data json.RawMessage) string {
+	var m struct {
+		FailCount json.RawMessage `json:"failCount"`
+	}
+	if err := json.Unmarshal(data, &m); err != nil || len(m.FailCount) == 0 {
+		return ""
+	}
+	return vinRawStr(m.FailCount)
+}
+
+// login: вход с RSA-шифрованием пароля; если консоль отклонила шифрованный
+// вариант, пробуется открытый текст (как в клиенте GLPI backupinfo) — у части
+// версий консоли ключ RSA иной. Обе попытки выполняются всегда (v1.0.205
+// выходил после первой — верные учётные данные не проходили вовсе); ошибка —
+// последней попытки, с кодом и счётчиком неудач консоли.
 func (c *vinchinClient) login() error {
+	var lastErr error
 	for _, pw := range []string{vinchinRSAEncrypt(c.pass), c.pass} {
 		if pw == "" {
 			continue
 		}
 		data, err := c.call(http.MethodPost, "/login", map[string]any{"username": c.user, "password": pw})
-		if err != nil {
-			return err
-		}
-		if m, ok := data.(map[string]any); ok {
-			if tok, ok := m["access_token"].(string); ok && tok != "" {
-				c.token = tok
-				return nil
+		if err == nil {
+			if m, ok := data.(map[string]any); ok {
+				if tok, ok := m["access_token"].(string); ok && tok != "" {
+					c.token = tok
+					return nil
+				}
 			}
+			continue
 		}
+		lastErr = err
+	}
+	if lastErr != nil {
+		return lastErr
 	}
 	return errors.New("консоль Vinchin: вход не выполнен — проверьте логин и пароль")
 }

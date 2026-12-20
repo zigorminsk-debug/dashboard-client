@@ -5,6 +5,7 @@ package agent
 
 import (
 	"encoding/hex"
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/http/httptest"
@@ -189,5 +190,71 @@ func TestVinchinNotJSONDiagnostic(t *testing.T) {
 	e := rows[0].Error
 	if !strings.Contains(e, "ответ не JSON") || !strings.Contains(e, "HTTP 200") || !strings.Contains(e, "<!DOCTYPE html>") {
 		t.Fatalf("в ошибке нет диагностики: %s", e)
+	}
+}
+
+// TestVinchinLoginTriesPlaintext — если консоль отклонила RSA-пароль, клиент
+// пробует открытый текст и входит (v1.0.205 выходил после первой попытки —
+// верные учётные данные не проходили вовсе).
+func TestVinchinLoginTriesPlaintext(t *testing.T) {
+	logins := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			logins++
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if body["password"] == "plainpass" {
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok123"}}`)
+				return
+			}
+			fmt.Fprint(w, `{"success":false,"code":-1,"message":2,"data":{"failCount":`+fmt.Sprint(logins)+`,"lockCount":0,"maxCount":0,"time":0}}`)
+		case "/api/v1/jobs/history":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[{"job_name":"DAILY","job_type":"backup","job_status":"Success","finish_time":"2026-12-18 03:00:00"}]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	c := newVinchinClient(srv.URL, "admin", "plainpass")
+	rows, err := c.history(10)
+	if err != nil {
+		t.Fatalf("история не получена (открытый пароль не попробован): %v", err)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("строк %d, надо 1: %+v", len(rows), rows)
+	}
+	if logins != 2 {
+		t.Fatalf("попыток входа %d, надо 2 (RSA + открытый текст)", logins)
+	}
+}
+
+// TestVinchinNumericMessage — конверт консоли с числовым message (id текста)
+// и счётчиком failCount: раньше числовое message ломало разбор и отказ входа
+// маскировался под «ответ не JSON»; теперь видны код, message и попытки.
+func TestVinchinNumericMessage(t *testing.T) {
+	logins := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		if r.URL.Path == "/api/v1/login" {
+			logins++
+			fmt.Fprint(w, `{"success":false,"code":-1,"message":2,"data":{"failCount":`+fmt.Sprint(logins)+`,"lockCount":0,"maxCount":0,"time":0,"user":""}}`)
+			return
+		}
+		fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "bad", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || rows[0].Error == "" {
+		t.Fatalf("нет источника с ошибкой: %+v", rows)
+	}
+	e := rows[0].Error
+	if strings.Contains(e, "ответ не JSON") {
+		t.Fatalf("числовой message не должен маскироваться под «не JSON»: %s", e)
+	}
+	if !strings.Contains(e, "код -1") || !strings.Contains(e, "неудачных попыток входа: 2") {
+		t.Fatalf("в ошибке нет кода и счётчика попыток: %s", e)
 	}
 }
