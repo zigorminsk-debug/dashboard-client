@@ -32,26 +32,47 @@ type checkCat struct {
 	Title string   `json:"title"`
 	Hint  string   `json:"hint"`
 	Kinds []string `json:"-"`
+	// WinOnly: Linux-агент не производит эти данные (журнал Windows, службы
+	// Windows, 1С/SQL, Defender, Windows Update, Hyper-V, ИБП по USB…) — в
+	// «⚙ Что мониторить» на странице Linux-агента группы не показываются
+	// (1.0.203: «ерунда от винды» на Vinchin и других Linux-серверах).
+	WinOnly bool `json:"winOnly,omitempty"`
 }
 
 var checkCats = []checkCat{
 	{"disks", "Место на дисках", "мало места, прогноз заполнения; хранилища и снимки VMware", []string{"disk:", "forecast:", "snapshot:"}},
-	{"smart", "Здоровье дисков", "S.M.A.R.T., Storage Spaces, перегрев; RAID и датчики сервера (ESXi, iDRAC/iLO)", []string{"smart:", "temp:", "raid:", "hwsensor:"}},
+	{"smart", "Здоровье дисков", "S.M.A.R.T., Storage Spaces, перегрев; RAID и датчики сервера (ESXi, iDRAC/iLO)", []string{"smart:", "temp:", "raid:", "hwsensor:"}, true},
 	{"load", "Загрузка ЦП и памяти", "долгая высокая загрузка", []string{"cpu", "mem"}},
-	{"services", "Службы Windows", "остановленные службы с автозапуском и падения служб (список служб — ниже)", []string{"services", "evt:svc-crash:"}},
-	{"apps", "1С и SQL", "службы 1С, SQL, лицензий; базы, журналы; память rphost", []string{"app:", "rphost", "rphost:", "db:", "dblog:"}},
-	{"events", "Журнал событий", "BSOD, внезапные перезагрузки, ошибки дисков, сбои программ", []string{"evt:", "events:", "reboot:"}},
+	{"services", "Службы Windows", "остановленные службы с автозапуском и падения служб (список служб — ниже)", []string{"services", "evt:svc-crash:"}, true},
+	{"apps", "1С и SQL", "службы 1С, SQL, лицензий; базы, журналы; память rphost", []string{"app:", "rphost", "rphost:", "db:", "dblog:"}, true},
+	{"events", "Журнал событий", "BSOD, внезапные перезагрузки, ошибки дисков, сбои программ", []string{"evt:", "events:", "reboot:"}, true},
 	{"backups", "Резервные копии", "папки с копиями, Windows Server Backup, Veeam, задания", []string{"backup:"}},
-	{"sqlbackup", "Свежесть копий SQL", "полная резервная копия баз MS SQL не старше порога в Настройках (дней; 0 — не проверять)", []string{"sqlbackup"}},
-	{"av", "Антивирус", "защита в реальном времени выключена", []string{"av"}},
-	{"updates", "Обновления Windows", "обновления давно не устанавливались, Центр обновления не работает, установка по заданию не удалась", []string{"wu", "wuerr", "wujob:"}},
-	{"software", "Программы и активация", "запрещённые программы (AnyDesk, TeamViewer… — список в настройках и у клиента), Windows или Office не активированы", []string{"swban", "act:"}},
-	{"security", "Безопасность", "подбор паролей, новые администраторы, шифровальщики, угрозы", []string{"brute", "breach:", "newuser:", "newadmin:", "canary:", "logclear:", "lockouts:", "shadows:", "shadowsgone:", "ransom", "avthreat:"}},
-	{"threats", "Вредоносные программы и аномалии", "майнеры, шифровальщики, DDoS-боты, черви, кража паролей; нагрузка, трафик и соединения намного выше обычного для этого времени", []string{"threat:", "anomaly:"}},
-	{"hyperv", "Hyper-V", "состояние виртуальных машин, репликация, контрольные точки", []string{"hv", "vm:"}},
-	{"ups", "ИБП (USB)", "питание от батареи, батарея на исходе, замена батареи — ИБП, подключённый к серверу по USB", []string{"ups:"}},
+	{"sqlbackup", "Свежесть копий SQL", "полная резервная копия баз MS SQL не старше порога в Настройках (дней; 0 — не проверять)", []string{"sqlbackup"}, true},
+	{"av", "Антивирус", "защита в реальном времени выключена", []string{"av"}, true},
+	{"updates", "Обновления Windows", "обновления давно не устанавливались, Центр обновления не работает, установка по заданию не удалась", []string{"wu", "wuerr", "wujob:"}, true},
+	{"software", "Программы и активация", "запрещённые программы (AnyDesk, TeamViewer… — список в настройках и у клиента), Windows или Office не активированы", []string{"swban", "act:"}, true},
+	{"security", "Безопасность", "подбор паролей, новые администраторы, шифровальщики, угрозы", []string{"brute", "breach:", "newuser:", "newadmin:", "canary:", "logclear:", "lockouts:", "shadows:", "shadowsgone:", "ransom", "avthreat:"}, true},
+	{"threats", "Вредоносные программы и аномалии", "майнеры, шифровальщики, DDoS-боты, черви, кража паролей; нагрузка, трафик и соединения намного выше обычного для этого времени", []string{"threat:", "anomaly:"}, true},
+	{"hyperv", "Hyper-V", "состояние виртуальных машин, репликация, контрольные точки", []string{"hv", "vm:"}, true},
+	{"ups", "ИБП (USB)", "питание от батареи, батарея на исходе, замена батареи — ИБП, подключённый к серверу по USB", []string{"ups:"}, true},
 	{"isp", "Качество интернета", "потери и обрывы канала", []string{"net:", "isploss"}},
 	{"offline", "Агент на связи", "тревога, если агент перестал присылать отчёты (только для серверов: рабочий компьютер может быть выключен — см. «Тип компьютера»)", []string{"offline"}},
+}
+
+// checkCatsFor: группы проверок для агента с такой ОС — у Linux-агента
+// Windows-only группы не показываются (watchsel.js фильтрует по winOnly тоже,
+// но список приходит уже отфильтрованным).
+func checkCatsFor(os string) []checkCat {
+	if !strings.Contains(strings.ToLower(os), "linux") {
+		return checkCats
+	}
+	out := make([]checkCat, 0, len(checkCats))
+	for _, c := range checkCats {
+		if !c.WinOnly {
+			out = append(out, c)
+		}
+	}
+	return out
 }
 
 // checkCatOf returns the group of an alert key of the agent id ("" = none).

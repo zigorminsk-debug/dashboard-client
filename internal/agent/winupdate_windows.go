@@ -2,6 +2,9 @@
 
 package agent
 
+// wuSupported: см. winupdate_other.go.
+const wuSupported = true
+
 import (
 	"strconv"
 	"time"

@@ -5,6 +5,9 @@ package agent
 
 import (
 	"encoding/hex"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -166,5 +169,25 @@ func TestVinchinTime(t *testing.T) {
 	}
 	if time.Time.IsZero(vinchinTime("мусор")) {
 		t.Log("мусор → ноль (ok)")
+	}
+}
+
+// TestVinchinNotJSONDiagnostic — «ответ не JSON» теперь содержит статус и
+// первые байты ответа: видно, ЧТО отвечает по адресу (веб-страница консоли,
+// заглушка nginx, пустой ответ) — 1.0.203, по образцу клиента GLPI backupinfo.
+func TestVinchinNotJSONDiagnostic(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "text/html")
+		fmt.Fprint(w, "<!DOCTYPE html>\n<html lang=\"en\"><head><title>Vinchin</title></head><body>login page</body></html>")
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "x", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || rows[0].Error == "" {
+		t.Fatalf("нет источника с ошибкой: %+v", rows)
+	}
+	e := rows[0].Error
+	if !strings.Contains(e, "ответ не JSON") || !strings.Contains(e, "HTTP 200") || !strings.Contains(e, "<!DOCTYPE html>") {
+		t.Fatalf("в ошибке нет диагностики: %s", e)
 	}
 }
