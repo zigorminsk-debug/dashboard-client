@@ -793,7 +793,7 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 			}
 			continue
 		}
-		batch, total := vinchinBatch(data)
+		batch, _ := vinchinBatch(data)
 		rows := vinchinMapRows(batch, limit)
 		if len(rows) > 0 {
 			c.historyDiag = ""
