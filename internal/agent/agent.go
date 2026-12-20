@@ -201,10 +201,14 @@ func Run(stop <-chan struct{}) error {
 		sec.threat.logonBefore = lg.before // «кто остановил службы» → последний вход
 	}
 	go sec.Loop(stop)
-	var wu *wuMonitor // Windows Update (winupdate.go); на Linux не запускается (wuSupported=false) —
-	// иначе заглушка скана падала в отчёт и сервер звал «Центр обновления Windows не работает»
+	// Windows Update (winupdate.go): объект создаётся всегда — его Wake читает
+	// select основного цикла ниже, и nil-структура паниковала при старте
+	// (1.0.203: Linux-агенты в crash-loop, exit 2). Не запускается только
+	// Loop (wuSupported=false на Linux: заглушка скана падала в отчёт, и сервер
+	// звал «Центр обновления Windows не работает») и attach.
+	wu := newWUMonitor(Dir())
+	wuMon = nil // команды wu-* на Linux отвечают «недоступен» (commands.go)
 	if wuSupported {
-		wu = newWUMonitor(Dir())
 		wuMon = wu
 		go wu.Loop(stop)
 	}
@@ -305,7 +309,7 @@ func Run(stop <-chan struct{}) error {
 		cands.attach(rep)
 		meter.attach(rep, time.Now())
 		sec.attach(rep)
-		if wu != nil {
+		if wuSupported {
 			wu.attach(rep)
 		}
 		sw.attach(rep)

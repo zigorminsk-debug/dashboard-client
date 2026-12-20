@@ -173,3 +173,23 @@ func TestWURunningInterrupted(t *testing.T) {
 		t.Fatalf("%+v", m2.job)
 	}
 }
+
+// TestWUMonitorAlwaysCreated — 1.0.203 сделал wu nil на Linux (монитор не
+// запускался), но select основного цикла читает wu.Wake — обращение к полю
+// nil-структуры паниковало при первом проходе: Linux-агенты (Vinchin и др.)
+// уходили в crash-loop с exit 2 и переставали присылать отчёты. Теперь объект
+// создаётся всегда (Wake валиден), а не запускается только Loop и attach —
+// этот тест фиксирует контракт.
+func TestWUMonitorAlwaysCreated(t *testing.T) {
+	m := newWUMonitorAt(t.TempDir(), time.Now)
+	if m == nil || m.Wake == nil {
+		t.Fatal("wuMonitor (и его Wake) должен создаваться всегда — select основного цикла читает wu.Wake")
+	}
+	// select по nil-каналу безопасен только для приёма из готового канала:
+	// проверяем, что чтение из m.Wake не паникует и не срабатывает мгновенно
+	select {
+	case <-m.Wake:
+		t.Fatal("Wake не должен быть готов без wake()")
+	case <-time.After(20 * time.Millisecond):
+	}
+}
