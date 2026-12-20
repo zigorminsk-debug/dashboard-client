@@ -193,11 +193,14 @@ func TestVinchinNotJSONDiagnostic(t *testing.T) {
 	}
 }
 
-// TestVinchinLoginTriesPlaintext — если консоль отклонила RSA-пароль, клиент
-// пробует открытый текст и входит (v1.0.205 выходил после первой попытки —
-// верные учётные данные не проходили вовсе).
+// TestVinchinLoginTriesPlaintext — если консоль отклонила RSA-форму (обе
+// строки шифрованы), клиент пробует запасные комбинации и входит открытой
+// формой; у успешной попытки username шифрованный, в теле есть very_code,
+// remember и loginFlag — как у рабочего запроса веб-интерфейса.
 func TestVinchinLoginTriesPlaintext(t *testing.T) {
 	logins := 0
+	var lastUser string
+	var lastBody map[string]any
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -205,6 +208,8 @@ func TestVinchinLoginTriesPlaintext(t *testing.T) {
 			logins++
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
+			lastUser, _ = body["username"].(string)
+			lastBody = body
 			if body["password"] == "plainpass" {
 				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok123"}}`)
 				return
@@ -220,13 +225,22 @@ func TestVinchinLoginTriesPlaintext(t *testing.T) {
 	c := newVinchinClient(srv.URL, "admin", "plainpass")
 	rows, err := c.history(10)
 	if err != nil {
-		t.Fatalf("история не получена (открытый пароль не попробован): %v", err)
+		t.Fatalf("история не получена: %v", err)
 	}
 	if len(rows) != 1 {
 		t.Fatalf("строк %d, надо 1: %+v", len(rows), rows)
 	}
-	if logins != 2 {
-		t.Fatalf("попыток входа %d, надо 2 (RSA + открытый текст)", logins)
+	// 1) RSA+RSA — отказ; 2) открытый user + RSA-пароль — отказ; 3) успех
+	if logins != 3 {
+		t.Fatalf("попыток входа %d, надо 3", logins)
+	}
+	if lastUser == "admin" {
+		t.Fatal("успешная попытка с открытым username — RSA-форма не проверена")
+	}
+	for _, k := range []string{"very_code", "remember", "loginFlag"} {
+		if _, ok := lastBody[k]; !ok {
+			t.Fatalf("в теле login нет %s: %v", k, lastBody)
+		}
 	}
 }
 
@@ -254,8 +268,8 @@ func TestVinchinNumericMessage(t *testing.T) {
 	if strings.Contains(e, "ответ не JSON") {
 		t.Fatalf("числовой message не должен маскироваться под «не JSON»: %s", e)
 	}
-	if !strings.Contains(e, "код -1") || !strings.Contains(e, "неудачных попыток входа: 2") {
-		t.Fatalf("в ошибке нет кода и счётчика попыток: %s", e)
+	if !strings.Contains(e, "код -1") || !strings.Contains(e, "неудачных попыток входа: 4") {
+		t.Fatalf("в ошибке нет кода и счётчика попыток (4 попытки входа): %s", e)
 	}
 	// фрагмент data и итог двух попыток (RSA + открытый пароль)
 	if !strings.Contains(e, `"user":""`) || !strings.Contains(e, "вход не выполнен") {
