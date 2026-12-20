@@ -2628,12 +2628,28 @@ function relayCmds(a, key, ipSel) {
   const args = `/VERYSILENT /SERVER=${srv} /KEY=${key} /FP=${st.fingerprint}`;
   const cli = `& "C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key} --fp ${st.fingerprint}`;
   const sel = ips.length > 1 ? `<div class="row small" style="margin-bottom:6px"><span>Адрес главного агента в сети клиента:</span><select class="relay-addr" data-agent="${esc(a.id)}" data-key="${esc(key)}">${ips.map(x => `<option ${x === ip ? 'selected' : ''}>${esc(x)}</option>`).join('')}</select></div>` : '';
+  // Агент для Linux через главного агента (1.0.198): одна команда — скрипт
+  // install-agent.sh и архив релиза скачиваются у релея этого главного агента
+  // (отдаёт скрипт с 1.0.198), сертификат сверяется с отпечатком, суммы — из
+  // SHA256SUMS.txt. Раньше Linux-команда была только в «прямом» варианте
+  // (скачивание с GitHub), и агенту на Linux-сервере без интернета было не
+  // откуда взяться.
+  const rver = sv.version || a.version || '';
+  const lver = ((S.st?.agentInfo?.setupName || '').match(/1\.0\.\d+/) || [])[0] || '';
+  const rsha = S.st?.agentInfo?.linuxScriptSha256 || '';
+  const relayLinux = lver && rsha && !verLess(rver, '1.0.198')
+    ? `curl -kfsSL -o /tmp/nm-install.sh ${srv}/api/v1/release/asset/install-agent.sh && echo '${rsha}  /tmp/nm-install.sh' | sha256sum -c - && sudo bash /tmp/nm-install.sh --from ${srv} --asset-prefix /api/v1/release/asset/ --fp ${st.fingerprint} --server ${srv} --key ${key} --file ZentrixCSL-Agent-linux-{arch}-${lver}.tar.gz && rm -f /tmp/nm-install.sh` : '';
+  const linuxBlock = relayLinux
+    ? `<p class="small muted" style="margin-top:14px">Агент для Linux (Rocky Linux 9.2 и другие, systemd) — одна команда на сервере Linux от root; скрипт и архив релиза скачиваются у «${esc(a.hostname)}», интернет на сервере не нужен:</p>
+    <div class="code">${esc(relayLinux)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayLinux)}">Копировать</button>
+    <p class="small muted">Первая сумма в команде — контрольная сумма самого скрипта (приходит из Zentrix CSL, поэтому первый curl можно без проверки сертификата); дальше скрипт сверяет сертификат «${esc(a.hostname)}» с отпечатком, скачивает архив у него же, проверяет сумму из SHA256SUMS.txt и ставит службу systemd, сам определив архитектуру (amd64/arm64). Агент будет передавать данные через «${esc(a.hostname)}», обновления получит через него.</p>`
+    : (lver && rsha ? `<p class="small muted" style="margin-top:14px">Установка агента на Linux одной командой (без интернета — всё скачается у «${esc(a.hostname)}») появится, когда этот главный агент обновится до 1.0.198 (сейчас ${esc(rver || '?')}).</p>` : '');
   return `<div class="relay-cmds">${pub}${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него.</p>
     <div class="code">${esc(relayPS(srv, key, st.fingerprint))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayPS(srv, key, st.fingerprint))}">Копировать</button>
     <p class="small muted" style="margin-top:8px">Или запустите скачанный установщик с параметрами:</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
     <p class="small muted" style="margin-top:8px">Уже установленный агент переключается на главного агента командой (от администратора):</p>
-    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>${PS_HINT}</div>`;
+    <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>${PS_HINT}${linuxBlock}</div>`;
 }
 document.addEventListener('change', e => {
   const el = e.target.closest && e.target.closest('.relay-addr');

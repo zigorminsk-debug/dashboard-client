@@ -463,6 +463,12 @@ func relayAsset(name string) bool {
 	if n == "sha256sums.txt" || n == strings.ToLower(updater.SigAsset) {
 		return true
 	}
+	// install-agent.sh — установка агента на Linux одной командой через
+	// главного агента (1.0.198): скрипт скачивается у релея, чтобы интернет
+	// на Linux-сервере не был нужен (панель подставляет --from релея).
+	if n == "install-agent.sh" {
+		return true
+	}
 	// Windows-агенты и Linux-агенты обновляются через главного: exe-файлы
 	// агента и архивы …-linux-<arch>-<версия>.tar.gz; бренд ZentrixCSL-Agent
 	// (1.0.193) и прежние имена NetMonitorAgent-… (копии-алиасы релиза).
