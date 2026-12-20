@@ -495,6 +495,9 @@ func TestVinchinEmptyHistoryDiagnostic(t *testing.T) {
 	if !strings.Contains(rows[0].Error, "форма ответа") || !strings.Contains(rows[0].Error, "items") {
 		t.Fatalf("в диагностике нет формы ответа: %s", rows[0].Error)
 	}
+	if !strings.Contains(rows[0].Error, "email/SMTP") || !strings.Contains(rows[0].Error, "не проверяется") {
+		t.Fatalf("диагностика смешивает историю с email: %s", rows[0].Error)
+	}
 }
 
 // TestVinchinHistoryEmbeddedValues — полный ответ маршрута /users/history

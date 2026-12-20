@@ -800,7 +800,10 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 			return rows, nil
 		}
 		if empty == "" {
-			empty = fmt.Sprintf("консоль Vinchin вернула пустую историю заданий (%s; форма ответа: %s; записей: %d)",
+			// History Jobs and Email Notification are separate features in the
+			// Vinchin console. Make that boundary explicit: a successful empty
+			// history response says nothing about SMTP or report delivery.
+			empty = fmt.Sprintf("консоль Vinchin вернула пустую историю заданий (%s; форма ответа: %s; записей: %d; email/SMTP этим запросом не проверяется)",
 				q.label, vinchinShape(data), total)
 		}
 	}
