@@ -846,6 +846,16 @@ func vinchinBatchDepth(data any, depth int) ([]any, int) {
 	if arr, ok := data.([]any); ok {
 		return arr, len(arr)
 	}
+	if text, ok := data.(string); ok {
+		// Vinchin 8.3 can put the actual history in a JSON-encoded
+		// `values` member. Decode at most a few layers: this handles both
+		// `values: "[{...}]"` and a string which was JSON-encoded twice,
+		// without treating arbitrary job/status text as a batch.
+		if embedded, ok := vinchinEmbeddedJSON(text); ok {
+			return vinchinBatchDepth(embedded, depth+1)
+		}
+		return nil, 0
+	}
 	m, ok := data.(map[string]any)
 	if !ok {
 		return nil, 0
@@ -856,7 +866,7 @@ func vinchinBatchDepth(data any, depth int) ([]any, int) {
 	total := vinchinTotal(m)
 	var empty []any
 	emptyTotal := 0
-	keys := []string{"rows", "list", "records", "items", "history", "historyJobs", "jobHistory", "jobs", "results", "content", "data", "result", "payload", "response", "body", "page", "pagination"}
+	keys := []string{"rows", "list", "records", "items", "values", "history", "historyJobs", "jobHistory", "jobs", "results", "content", "data", "result", "payload", "response", "body", "page", "pagination"}
 	seen := map[string]bool{}
 	for _, k := range keys {
 		seen[k] = true
@@ -903,6 +913,31 @@ func vinchinBatchDepth(data any, depth int) ([]any, int) {
 		return empty, total
 	}
 	return nil, total
+}
+
+// vinchinEmbeddedJSON unwraps a JSON value which the console returned as a
+// string. The outer response is already decoded by call(), so this is needed
+// for responses such as {"title":"...","values":"[{\\"jobName\\":...}]"}.
+// A small depth limit prevents a malformed response from becoming an
+// unbounded decoding loop.
+func vinchinEmbeddedJSON(text string) (any, bool) {
+	candidate := strings.TrimSpace(text)
+	for layer := 0; layer < 3 && candidate != ""; layer++ {
+		var decoded any
+		if err := json.Unmarshal([]byte(candidate), &decoded); err != nil {
+			return nil, false
+		}
+		if s, ok := decoded.(string); ok {
+			next := strings.TrimSpace(s)
+			if next == candidate {
+				return nil, false
+			}
+			candidate = next
+			continue
+		}
+		return decoded, true
+	}
+	return nil, false
 }
 
 func vinchinTotal(m map[string]any) int {
