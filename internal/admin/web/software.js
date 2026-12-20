@@ -15,7 +15,8 @@ function swBanText(b) {
 // the card of the agent page (d — /api/agents/<id>)
 function swCard(a, r, d) {
   const inv = r.software;
-  if (a.source || !inv) return '';
+  // Linux-агент не ведёт опись программ Windows (см. wuCard в updates.js)
+  if (a.source || !inv || /linux/i.test(r.os || '')) return '';
   const items = inv.items || [], bans = d.swBanned || [], act = d.activation || [];
   const btn = r.commandsEnabled && swEdit() ? `<button class="btn sm" data-cmd="sw-scan" title="Агент сразу составит опись программ и проверит активацию (до минуты)">⟳ Опись сейчас</button>` : '';
   // «🗑 Удалить» (деинсталляция, 1.0.175): только агент, знающий команду

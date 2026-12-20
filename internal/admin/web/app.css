@@ -220,6 +220,13 @@ th.ag-srt { cursor: pointer; white-space: nowrap; } th.ag-srt:hover { color: var
 
 /* 1.0.3 */
 .modal-box.wide { width: min(760px, 94vw); }
+/* Правила резервных копий в модалке (1.0.204): редактор рассчитан на всю
+   ширину карточки клиента; в узкой модалке 8 полей сжимались до ~60px —
+   «ничего не понятно и не видно надписей». Поля переносятся строками
+   от 160px, ширина — как у .wide и больше. */
+.modal-box.br-modal { width: min(900px, 94vw); }
+.br-modal .br { grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)) !important; }
+.br-modal .br .f { min-width: 0; }
 /* Remote assistance: the box can be resized without affecting other dialogs. */
 .modal-box.help-window { width: min(1200px, 96vw); height: min(820px, 90vh); min-width: min(600px, 96vw); min-height: min(420px, 90vh); max-width: 96vw; max-height: 94vh; resize: both; overflow: auto; container-type: inline-size; }
 .modal-box.help-window.help-max { width: 96vw !important; height: 94vh !important; }
