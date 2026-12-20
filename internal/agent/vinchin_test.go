@@ -205,9 +205,22 @@ func TestVinchinBatchEmbeddedJSON(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	rowJSON, err := json.Marshal(row)
+	if err != nil {
+		t.Fatal(err)
+	}
+	arrayOfStrings, err := json.Marshal([]string{string(rowJSON)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	withBOMAndPrefix := "\ufeff)]}',\n" + string(encoded)
+	htmlEscaped := strings.ReplaceAll(string(encoded), `"`, "&quot;")
 	cases := []any{
 		map[string]any{"title": "history", "values": string(encoded)},
 		map[string]any{"title": "history", "values": string(doubleEncoded)},
+		map[string]any{"title": "history", "values": string(arrayOfStrings)},
+		map[string]any{"title": "history", "values": withBOMAndPrefix},
+		map[string]any{"title": "history", "values": htmlEscaped},
 	}
 	for i, data := range cases {
 		rows, total := vinchinBatch(data)
@@ -216,6 +229,29 @@ func TestVinchinBatchEmbeddedJSON(t *testing.T) {
 		}
 		if got, ok := rows[0].(map[string]any); !ok || got["jobName"] != "DAILY" {
 			t.Fatalf("case %d: embedded row=%v", i, rows[0])
+		}
+	}
+}
+
+func TestVinchinBatchColumnarAndNamedRows(t *testing.T) {
+	columnar := map[string]any{
+		"jobName":   []any{"DAILY"},
+		"jobStatus": []any{"Success"},
+		"endTime":   []any{"2026-12-20 03:00:00"},
+	}
+	named := map[string]any{
+		"DAILY": map[string]any{
+			"status": "Success", "endTime": "2026-12-20 03:00:00",
+		},
+	}
+	for name, data := range map[string]any{"columnar": columnar, "named": named} {
+		rows, total := vinchinBatch(data)
+		if len(rows) != 1 || total != 1 {
+			t.Fatalf("%s: rows=%v total=%d", name, rows, total)
+		}
+		row, ok := rows[0].(map[string]any)
+		if !ok || strings.TrimSpace(vinchinField(row, "jobName", "job_name")) != "DAILY" {
+			t.Fatalf("%s: имя задания не восстановлено: %v", name, rows[0])
 		}
 	}
 }

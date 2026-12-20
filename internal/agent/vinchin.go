@@ -36,6 +36,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"html"
 	"io"
 	"log"
 	"net/http"
@@ -272,16 +273,16 @@ func vinchinTimeFields(row map[string]any, keys ...string) time.Time {
 }
 
 func vinchinParseRun(row map[string]any) (vinchinRun, bool) {
-	typ := vinchinField(row, "job_type", "jobType", "job_type_name", "jobTypeName", "backup_type", "backupType", "operation_type", "operationType", "task_type", "taskType", "job_category", "jobCategory", "module", "type")
-	job := strings.TrimSpace(vinchinField(row, "job_name", "jobName", "jobname", "task_name", "taskName", "backup_job_name", "backupJobName", "project_name", "projectName", "displayName", "title", "name"))
+	typ := vinchinField(row, "job_type", "jobType", "job_type_name", "jobTypeName", "backup_type", "backupType", "operation_type", "operationType", "task_type", "taskType", "job_category", "jobCategory", "module", "module_type", "moduleType", "type")
+	job := strings.TrimSpace(vinchinField(row, "job_name", "jobName", "jobname", "job_name_value", "jobNameValue", "task_name", "taskName", "backup_job_name", "backupJobName", "project_name", "projectName", "displayName", "job_title", "jobTitle", "title", "name"))
 	if job == "" || reVinSkip.MatchString(typ) {
 		return vinchinRun{}, false
 	}
-	status := vinchinField(row, "job_status", "jobStatus", "job_state", "jobState", "backup_status", "backupStatus", "run_status", "runStatus", "execute_status", "executeStatus", "executionStatus", "status_name", "statusName", "result_status", "resultStatus", "status", "state", "result", "message", "resultMessage", "error", "reason")
+	status := vinchinField(row, "job_status", "jobStatus", "job_status_value", "jobStatusValue", "job_state", "jobState", "backup_status", "backupStatus", "run_status", "runStatus", "execute_status", "executeStatus", "execution_status", "executionStatus", "status_name", "statusName", "result_status", "resultStatus", "status", "state", "result", "message", "resultMessage", "error", "reason")
 	r := vinchinRun{
 		Job: job,
-		Start: vinchinTimeFields(row, "start_time", "startTime", "start_date", "startDate", "begin_time", "beginTime", "begin_date", "beginDate", "run_start_time", "runStartTime", "job_start_time", "jobStartTime", "execute_time", "executeTime", "create_time", "createTime", "start"),
-		Finish: vinchinTimeFields(row, "finish_time", "finishTime", "finish_date", "finishDate", "end_time", "endTime", "end_date", "endDate", "complete_time", "completeTime", "complete_date", "completeDate", "completion_time", "completionTime", "run_end_time", "runEndTime", "job_end_time", "jobEndTime", "stop_time", "stopTime", "finish", "end"),
+		Start: vinchinTimeFields(row, "start_time", "startTime", "start_date", "startDate", "begin_time", "beginTime", "begin_date", "beginDate", "run_start_time", "runStartTime", "job_start_time", "jobStartTime", "execute_time", "executeTime", "create_time", "createTime", "history_start_time", "historyStartTime", "start"),
+		Finish: vinchinTimeFields(row, "finish_time", "finishTime", "finish_date", "finishDate", "end_time", "endTime", "end_date", "endDate", "complete_time", "completeTime", "complete_date", "completeDate", "completion_time", "completionTime", "run_end_time", "runEndTime", "job_end_time", "jobEndTime", "stop_time", "stopTime", "history_end_time", "historyEndTime", "finish", "end"),
 		Result: vinchinStatus(status),
 		Status: trimStr(reVinSpaces.ReplaceAllString(strings.TrimSpace(status), " "), 200),
 	}
@@ -839,12 +840,46 @@ func vinchinBatch(data any) ([]any, int) {
 	return vinchinBatchDepth(data, 0)
 }
 
+// vinchinArrayBatch normalises the two array forms seen in Vinchin 8.x:
+// [ {job...}, ... ] and [ "{\\\"job...\\\"}", ... ].  The latter is
+// easy to miss because the outer JSON is valid and vinchinMapRows quite
+// correctly refuses to treat a string as a row. Nested arrays are flattened
+// only when they contain actual row objects; scalar metadata arrays stay out
+// of the history result.
+func vinchinArrayBatch(arr []any, depth int) ([]any, int) {
+	if depth > 6 {
+		return nil, 0
+	}
+	if len(arr) == 0 {
+		return arr, 0
+	}
+	rows := make([]any, 0, len(arr))
+	for _, item := range arr {
+		switch x := item.(type) {
+		case map[string]any:
+			rows = append(rows, x)
+		case string:
+			if embedded, ok := vinchinEmbeddedJSON(x); ok {
+				child, _ := vinchinBatchDepth(embedded, depth+1)
+				rows = append(rows, child...)
+			}
+		case []any:
+			child, _ := vinchinArrayBatch(x, depth+1)
+			rows = append(rows, child...)
+		}
+	}
+	if len(rows) == 0 {
+		return nil, 0
+	}
+	return rows, len(rows)
+}
+
 func vinchinBatchDepth(data any, depth int) ([]any, int) {
 	if depth > 6 || data == nil {
 		return nil, 0
 	}
 	if arr, ok := data.([]any); ok {
-		return arr, len(arr)
+		return vinchinArrayBatch(arr, depth)
 	}
 	if text, ok := data.(string); ok {
 		// Vinchin 8.3 can put the actual history in a JSON-encoded
@@ -860,8 +895,16 @@ func vinchinBatchDepth(data any, depth int) ([]any, int) {
 	if !ok {
 		return nil, 0
 	}
+	// Check columnar data before the single-row predicate: a columnar
+	// response has the same field names, but each value is an array.
+	if rows, total := vinchinColumnarRows(m); len(rows) > 0 {
+		return rows, total
+	}
 	if vinchinLooksLikeRow(m) {
 		return []any{m}, 1
+	}
+	if rows, total := vinchinNamedRows(m, depth); len(rows) > 0 {
+		return rows, total
 	}
 	total := vinchinTotal(m)
 	var empty []any
@@ -915,29 +958,216 @@ func vinchinBatchDepth(data any, depth int) ([]any, int) {
 	return nil, total
 }
 
+func vinchinColumnarRows(m map[string]any) ([]any, int) {
+	columns := map[string][]any{}
+	width := 0
+	for key, value := range m {
+		column, ok := value.([]any)
+		if !ok || len(column) == 0 {
+			continue
+		}
+		columns[key] = column
+		if len(column) > width {
+			width = len(column)
+		}
+	}
+	if width == 0 {
+		return nil, 0
+	}
+	rows := make([]any, width)
+	for i := range rows {
+		row := make(map[string]any, len(columns))
+		for key, column := range columns {
+			if i < len(column) {
+				row[key] = column[i]
+			}
+		}
+		rows[i] = row
+	}
+	if !vinchinRowsLookLikeJobs(rows) {
+		return nil, 0
+	}
+	return rows, len(rows)
+}
+
+// vinchinNamedRows handles an object keyed by job name. A few builds return
+// history as {"Nightly backup": {"status": ..., "endTime": ...}} instead
+// of repeating the job name in every child object. Only children that also
+// contain a status or time field are accepted, so ordinary metadata objects
+// are not mistaken for jobs.
+func vinchinNamedRows(m map[string]any, depth int) ([]any, int) {
+	var keys []string
+	for key := range m {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+	var rows []any
+	for _, key := range keys {
+		value := m[key]
+		switch child := value.(type) {
+		case map[string]any:
+			row := make(map[string]any, len(child)+1)
+			for childKey, childValue := range child {
+				row[childKey] = childValue
+			}
+			if !vinchinHasJobField(row) {
+				row["job_name"] = key
+			}
+			if vinchinLooksLikeRow(row) {
+				rows = append(rows, row)
+			}
+		case string:
+			embedded, ok := vinchinEmbeddedJSON(child)
+			if !ok {
+				continue
+			}
+			batch, _ := vinchinBatchDepth(embedded, depth+1)
+			rows = append(rows, batch...)
+		}
+	}
+	if len(rows) == 0 || !vinchinRowsLookLikeJobs(rows) {
+		return nil, 0
+	}
+	return rows, len(rows)
+}
+
+func vinchinHasJobField(m map[string]any) bool {
+	for _, key := range []string{"job_name", "jobName", "jobname", "job_name_value", "jobNameValue", "task_name", "taskName", "backup_job_name", "backupJobName", "project_name", "projectName", "displayName", "job_title", "jobTitle", "title", "name"} {
+		if _, ok := m[key]; ok {
+			return true
+		}
+	}
+	return false
+}
+
 // vinchinEmbeddedJSON unwraps a JSON value which the console returned as a
 // string. The outer response is already decoded by call(), so this is needed
 // for responses such as {"title":"...","values":"[{\\"jobName\\":...}]"}.
-// A small depth limit prevents a malformed response from becoming an
-// unbounded decoding loop.
+// Besides the normal JSON-string form, accept the harmless wrappers commonly
+// added by web middleware: a UTF-8 BOM, an XSSI/JSONP prefix, HTML escaping,
+// URL escaping, and a base64 value whose decoded payload is JSON. Each
+// transformation is bounded and only accepted when the result parses as JSON.
 func vinchinEmbeddedJSON(text string) (any, bool) {
 	candidate := strings.TrimSpace(text)
-	for layer := 0; layer < 3 && candidate != ""; layer++ {
-		var decoded any
-		if err := json.Unmarshal([]byte(candidate), &decoded); err != nil {
+	for layer := 0; layer < 6 && candidate != ""; layer++ {
+		candidate = vinchinTrimJSONPrefix(candidate)
+		if candidate == "" {
 			return nil, false
 		}
-		if s, ok := decoded.(string); ok {
-			next := strings.TrimSpace(s)
-			if next == candidate {
-				return nil, false
+
+		var decoded any
+		if err := json.Unmarshal([]byte(candidate), &decoded); err == nil {
+			if s, ok := decoded.(string); ok {
+				next := strings.TrimSpace(s)
+				if next == candidate {
+					return nil, false
+				}
+				candidate = next
+				continue
 			}
+			return decoded, true
+		}
+
+		// Some proxy versions return the JSON after HTML or URL escaping.
+		// Do not unescape a valid JSON value above: that would alter job names
+		// containing entities such as '&amp;'.
+		if strings.Contains(candidate, "&") {
+			if next := html.UnescapeString(candidate); next != candidate {
+				candidate = next
+				continue
+			}
+		}
+		if strings.Contains(candidate, "%") {
+			if next, err := url.QueryUnescape(candidate); err == nil && next != candidate && vinchinJSONish(next) {
+				candidate = next
+				continue
+			}
+		}
+
+		// A string encoded once more may arrive without the outer quote, for
+		// example {\\"jobName\\":\\"DAILY\\"}. Treat it as a quoted JSON
+		// string, never as an unrestricted backslash replacement.
+		if next, ok := vinchinQuotedJSON(candidate); ok {
 			candidate = next
 			continue
 		}
-		return decoded, true
+		if next, ok := vinchinJSONFragment(candidate); ok {
+			candidate = next
+			continue
+		}
+		if next, ok := vinchinBase64JSON(candidate); ok {
+			candidate = next
+			continue
+		}
+		return nil, false
 	}
 	return nil, false
+}
+
+func vinchinTrimJSONPrefix(text string) string {
+	text = strings.TrimSpace(strings.TrimPrefix(text, "\ufeff"))
+	for _, prefix := range []string{
+		")]}',", ")]}'\n", "while(1);", "for(;;);",
+	} {
+		if strings.HasPrefix(text, prefix) {
+			return strings.TrimSpace(strings.TrimPrefix(text, prefix))
+		}
+	}
+	return text
+}
+
+func vinchinJSONish(text string) bool {
+	text = strings.TrimSpace(strings.TrimPrefix(text, "\ufeff"))
+	return strings.HasPrefix(text, "{") || strings.HasPrefix(text, "[") || strings.HasPrefix(text, "\"")
+}
+
+func vinchinQuotedJSON(text string) (string, bool) {
+	if !strings.Contains(text, `\`) {
+		return "", false
+	}
+	quoted := `"` + text + `"`
+	var decoded string
+	if err := json.Unmarshal([]byte(quoted), &decoded); err != nil {
+		return "", false
+	}
+	decoded = strings.TrimSpace(decoded)
+	if !vinchinJSONish(decoded) {
+		return "", false
+	}
+	return decoded, decoded != text
+}
+
+func vinchinJSONFragment(text string) (string, bool) {
+	text = strings.TrimSpace(text)
+	start := strings.IndexAny(text, "[{")
+	if start < 0 {
+		return "", false
+	}
+	end := strings.LastIndexAny(text, "]}")
+	if end <= start {
+		return "", false
+	}
+	fragment := strings.TrimSpace(text[start : end+1])
+	var decoded any
+	if err := json.Unmarshal([]byte(fragment), &decoded); err != nil {
+		return "", false
+	}
+	return fragment, true
+}
+
+func vinchinBase64JSON(text string) (string, bool) {
+	text = strings.TrimSpace(text)
+	if len(text) < 8 {
+		return "", false
+	}
+	for _, encoding := range []*base64.Encoding{base64.StdEncoding, base64.RawStdEncoding} {
+		decoded, err := encoding.DecodeString(text)
+		if err != nil || !vinchinJSONish(string(decoded)) {
+			continue
+		}
+		return strings.TrimSpace(string(decoded)), true
+	}
+	return "", false
 }
 
 func vinchinTotal(m map[string]any) int {
@@ -961,17 +1191,26 @@ func vinchinTotal(m map[string]any) int {
 }
 
 func vinchinLooksLikeRow(m map[string]any) bool {
-	job := false
-	for _, k := range []string{"job_name", "jobName", "jobname", "task_name", "taskName", "backup_job_name", "backupJobName", "project_name", "projectName", "displayName", "title", "name"} {
-		if _, ok := m[k]; ok {
-			job = true
-			break
+	if !vinchinHasJobField(m) {
+		// A few responses put the whole row below job/task/detail. Keep this
+		// check deliberately shallow: the normal batch walker handles the
+		// actual envelope and this predicate is only a shape guard.
+		for _, key := range []string{"job", "task", "detail", "details", "result", "data"} {
+			if child, ok := m[key].(map[string]any); ok && vinchinLooksLikeRow(child) {
+				return true
+			}
 		}
-	}
-	if !job {
 		return false
 	}
-	for _, k := range []string{"job_status", "jobStatus", "job_state", "jobState", "backup_status", "backupStatus", "run_status", "runStatus", "execute_status", "executeStatus", "status_name", "statusName", "result_status", "resultStatus", "status", "state", "result", "message", "finish_time", "finishTime", "finish_date", "finishDate", "end_time", "endTime", "complete_time", "completeTime", "completion_time", "completionTime", "start_time", "startTime", "start_date", "startDate", "create_time", "createTime"} {
+	for _, k := range []string{
+		"job_status", "jobStatus", "job_status_value", "jobStatusValue", "job_state", "jobState",
+		"backup_status", "backupStatus", "run_status", "runStatus", "execute_status", "executeStatus",
+		"executionStatus", "status_name", "statusName", "result_status", "resultStatus", "status", "state",
+		"result", "message", "resultMessage", "error", "reason", "finish_time", "finishTime", "finish_date",
+		"finishDate", "end_time", "endTime", "end_date", "endDate", "complete_time", "completeTime",
+		"completion_time", "completionTime", "start_time", "startTime", "start_date", "startDate",
+		"create_time", "createTime",
+	} {
 		if _, ok := m[k]; ok {
 			return true
 		}
@@ -1015,6 +1254,15 @@ func vinchinShape(v any) string {
 				}
 			}
 			return "{" + strings.Join(parts, ",") + "}"
+		case string:
+			s := strings.TrimSpace(y)
+			if s == "" {
+				return "string(empty)"
+			}
+			if embedded, ok := vinchinEmbeddedJSON(s); ok {
+				return fmt.Sprintf("string(json:%s)", shape(embedded, depth+1))
+			}
+			return fmt.Sprintf("string(len=%d)", len(s))
 		default:
 			return fmt.Sprintf("%T", x)
 		}
