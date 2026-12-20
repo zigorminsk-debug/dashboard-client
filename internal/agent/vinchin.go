@@ -7,10 +7,12 @@ package agent
 // с копиями, Veeam и Windows Server Backup, включая тревоги и 🔕-исключения.
 //
 // Протокол консоли (по образцу открытого клиента GLPI backupinfo):
-//   - POST {base}/api/v1/login {username, password} → data.access_token;
-//     пароль сначала RSA-PKCS1v15 открытым ключом консоли (base64), при
-//     отказе консоли — открытым текстом (у части версий ключ консоли иной):
-//     пробуются оба варианта, ошибка — после последней попытки;
+//   - вход как у веб-интерфейса (по рабочему запросу браузера, декабрь
+//     2026): сначала GET /system/get_time — сессия (cookie) и CSRF-токен,
+//     затем POST /login, где И username, И password шифруются RSA-ключом
+//     консоли (обе строки — шифртекст RSA-1024), плюс very_code/remember/
+//     loginFlag; для старых консолей — запасные комбинации (username
+//     открытым, пароль RSA или открытым); ошибка — последней попытки;
 //   - каждый запрос подписан: params + timestamp(ms) → сортировка ключей →
 //     JSON → AES-256-CBC статическим ключом консоли → hex → поле «sign»;
 //   - заголовки: x-api-version: 1.0-rev0, X-Requested-With, Authorization
@@ -564,15 +566,39 @@ func vinFailCount(data json.RawMessage) string {
 // версий консоли ключ RSA иной. Обе попытки выполняются всегда (v1.0.205
 // выходил после первой — верные учётные данные не проходили вовсе); ошибка —
 // последней попытки, с кодом и счётчиком неудач консоли.
+// warm: разогрев перед входом, как у страницы входа консоли: GET
+// /system/get_time — консоль выдаёт сессию (cookie) и CSRF-токен из
+// заголовка ответа __token__, без которых login отвергается.
+func (c *vinchinClient) warm() {
+	_, _ = c.call(http.MethodGet, "/system/get_time", nil)
+}
+
+// login: по рабочему запросу браузера (декабрь 2026, дамп DevTools): сначала
+// warm, затем POST /login, где И username, И password зашифрованы RSA-ключом
+// консоли (обе строки — шифртекст RSA-1024), плюс very_code (captcha),
+// remember, loginFlag. Наш прежний вход слал username открытым текстом —
+// консоль пыталась его расшифровать и отвечала «код -1» при верном пароле.
+// Для старых консолей (контракт GLPI backupinfo: username открытым) —
+// запасные комбинации; ошибка — последней попытки, с данными консоли.
 func (c *vinchinClient) login() error {
+	c.warm()
 	var lastErr error
 	attempts := 0
-	for _, pw := range []string{vinchinRSAEncrypt(c.pass), c.pass} {
-		if pw == "" {
+	type pair struct{ u, p string }
+	for _, x := range []pair{
+		{vinchinRSAEncrypt(c.user), vinchinRSAEncrypt(c.pass)}, // как браузер этой версии
+		{c.user, vinchinRSAEncrypt(c.pass)},                    // старые консоли (GLPI)
+		{vinchinRSAEncrypt(c.user), c.pass},
+		{c.user, c.pass},
+	} {
+		if x.u == "" || x.p == "" {
 			continue
 		}
 		attempts++
-		data, err := c.call(http.MethodPost, "/login", map[string]any{"username": c.user, "password": pw})
+		data, err := c.call(http.MethodPost, "/login", map[string]any{
+			"username": x.u, "password": x.p,
+			"very_code": "", "remember": false, "loginFlag": false,
+		})
 		if err == nil {
 			if m, ok := data.(map[string]any); ok {
 				if tok, ok := m["access_token"].(string); ok && tok != "" {
@@ -586,9 +612,9 @@ func (c *vinchinClient) login() error {
 		lastErr = err
 	}
 	if lastErr != nil {
-		what := "попытки: шифрованный RSA-ключом консоли и открытый пароль"
-		if attempts == 1 {
-			what = "попытка: открытый пароль"
+		what := "4 попытки: username+password RSA-ключом консоли (как веб-интерфейс), затем открытые"
+		if attempts < 4 {
+			what = fmt.Sprintf("%d попытки входа", attempts)
 		}
 		return fmt.Errorf("%v — вход не выполнен (%s)", lastErr, what)
 	}
