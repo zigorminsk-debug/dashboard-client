@@ -667,3 +667,39 @@ func TestESXiLicense(t *testing.T) {
 		t.Fatalf("no-lm licenses: %+v", hw2.Licenses)
 	}
 }
+
+// Память и физические сетевые карты хоста (1.0.212): memorySize и
+// overallMemoryUsage, config.network.pnic — linkSpeed есть (линк) и нет.
+func TestESXiMemoryAndNics(t *testing.T) {
+	const host = `<returnval><obj type="HostSystem">ha-host</obj>` +
+		`<propSet><name>name</name><val>esx01.local</val></propSet>` +
+		`<propSet><name>summary.hardware</name><val xsi:type="HostHardwareSummary">` +
+		`<memorySize>137438953472</memorySize><numCpuCores>16</numCpuCores><cpuMhz>2200</cpuMhz></val></propSet>` +
+		`<propSet><name>summary.quickStats</name><val xsi:type="HostQuickStats">` +
+		`<overallCpuUsage>18300</overallCpuUsage><overallMemoryUsage>65536</overallMemoryUsage></val></propSet>` +
+		`<propSet><name>config.network.pnic</name><val xsi:type="ArrayOfPhysicalNic">` +
+		`<PhysicalNic><device>vmnic0</device><mac>00:50:56:81:aa:bb</mac><linkSpeed><speedMb>10000</speedMb></linkSpeed></PhysicalNic>` +
+		`<PhysicalNic><device>vmnic1</device><mac>00:50:56:81:aa:cc</mac></PhysicalNic>` +
+		`</val></propSet></returnval>`
+	doc, err := parseXML(strings.NewReader(`<RetrievePropertiesResponse xmlns="urn:vim25">` + host + `</RetrievePropertiesResponse>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw := &report.Hardware{}
+	parseESXiObjects(hw, doc.kid("RetrievePropertiesResponse").kids("returnval"), "VirtualCenter")
+	if hw.MemoryMB != 131072 { // 128 ГБ
+		t.Fatalf("MemoryMB: %d, надо 131072", hw.MemoryMB)
+	}
+	if hw.MemoryUsageMB != 65536 {
+		t.Fatalf("MemoryUsageMB: %d, надо 65536", hw.MemoryUsageMB)
+	}
+	if len(hw.Nics) != 2 {
+		t.Fatalf("карт %d, надо 2: %+v", len(hw.Nics), hw.Nics)
+	}
+	if hw.Nics[0].Device != "vmnic0" || hw.Nics[0].MAC != "00:50:56:81:aa:bb" || hw.Nics[0].Speed != 10000 {
+		t.Fatalf("vmnic0: %+v", hw.Nics[0])
+	}
+	if hw.Nics[1].Device != "vmnic1" || hw.Nics[1].Speed != 0 || hw.Nics[1].Host != "" {
+		t.Fatalf("vmnic1 (без линка): %+v", hw.Nics[1])
+	}
+}

@@ -36,6 +36,12 @@ type Hardware struct {
 	CPUMhz       int    `json:"cpuMhz,omitempty"`       // такт одного ядра, МГц
 	CPUReserveMhz int   `json:"cpuReserveMhz,omitempty"` // запас: Σ (ядра × такт)
 	CPUUsageMHz  int    `json:"cpuUsageMhz,omitempty"`  // потребление хоста сейчас, МГц
+	// Память и физические сетевые карты (ESXi/vCenter, 1.0.212): установлено
+	// и занято сейчас (summary.hardware.memorySize, quickStats.
+	// overallMemoryUsage), карты — config.network.pnic (Speed 0 = линка нет).
+	MemoryMB      int     `json:"memoryMB,omitempty"`
+	MemoryUsageMB int     `json:"memoryUsageMB,omitempty"`
+	Nics          []HWNic `json:"nics,omitempty"`
 	Licenses []HWLicense `json:"licenses,omitempty"`
 	// Notes explain missing data («ESXi does not report the RAID: no CIM
 	// provider of the vendor …»).
@@ -44,6 +50,14 @@ type Hardware struct {
 	// key seen — remembered on the first poll, then required.
 	Pin         string    `json:"pin,omitempty"`
 	CollectedAt time.Time `json:"collectedAt"`
+}
+
+// HWNic is a physical network interface of a host (ESXi config.network.pnic).
+type HWNic struct {
+	Host   string `json:"host,omitempty"` // хост (vCenter с несколькими хостами)
+	Device string `json:"device"`         // vmnic0 …
+	MAC    string `json:"mac,omitempty"`
+	Speed  int    `json:"speed,omitempty"` // Мбит/с; 0 — линка нет
 }
 
 // HWController is a RAID / storage controller (with its cache battery).
