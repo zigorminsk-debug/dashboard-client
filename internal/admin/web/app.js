@@ -3560,7 +3560,7 @@ views.agent = {
       if ($('#ai-vmj')) $('#ai-vmj').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['vmj:' + a.id]; if (ans) aiVMModal(a, 'vmj', ans); else aiVMJournalAsk(a.id, false); };
       return;
     }
-    const ex = agentExtras(a, r, d.backupVerdicts);
+    const ex = agentExtras(a, r, d.backupVerdicts, !!(ck && cl));
     const ck = !a.source && cl ? await clientKey(cl.id) : '';
     if (g !== S.gen) return;
     setView(`
@@ -3623,6 +3623,7 @@ views.agent = {
     const wm = () => watchModal(a, d, () => this.refresh());
     if ($('#ag-watch')) $('#ag-watch').onclick = wm;
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
+    if ($('#ag-brules')) $('#ag-brules').onclick = () => backupRulesModal(a, () => this.refresh());
     bindDiskRules(a, () => this.refresh());
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; refreshKeep(this); });
     if ($('#ag-charts-toggle')) $('#ag-charts-toggle').onclick = () => { localStorage.setItem('agChartsOpen', agentChartsOpen() ? '0' : '1'); refreshKeep(this); };
@@ -4032,7 +4033,7 @@ const SETTINGS = [
     ['hvSnapDays', 'Снимки ВМ (Hyper-V и ESXi): предупреждать о снимке/контрольной точке старше N дней (0 — 7 дней, 1000 — не проверять; «требуется консолидация» ESXi — всегда)', 'number'],
     ['swBanned', 'Запрещённые программы на компьютерах всех клиентов (части названий через запятую, например: AnyDesk, TeamViewer, RustDesk; агенты 1.0.48+). Исключения и свои запреты — в редактировании клиента → «📦 Программы»', 'text'],
     ['wuDays', 'Обновления Windows: предупреждать, если обновления ждут установки, а последняя установка была больше N дней назад (агенты 1.0.48+; 0 — 45 дней, 1000 — не проверять)', 'number'],
-  ], 'Правила копий для отдельного клиента (папки, срок) — в редактировании клиента → «Резервные копии»; кнопка 🔕 у тревоги добавляет копию в список «Не отслеживать». Всё отключённое — на странице «Исключения».'],
+  ], 'Правила копий для отдельного клиента (папки, срок) — в редактировании клиента → «Резервные копии», или на странице агента — кнопка «✏️ Правила копий» (1.0.200); кнопка 🔕 у тревоги добавляет копию в список «Не отслеживать». Всё отключённое — на странице «Исключения».'],
   ['Подключение агентов', [
     ['agentListen', 'Принимать отчёты агентов', 'bool'],
     ['agentCommands', 'Разрешать удалённые команды на агентах (перезапуск служб, очистка temp, установка агентов по сети, сообщения на экран). Снимите — команды будут запрещены на всех агентах; агент применит при следующем отчёте (нужен агент 1.0.49+). Отдельный компьютер можно переключить в его локальной консоли', 'bool'],
@@ -5850,7 +5851,7 @@ const gbAuto = v => v >= 1 << 30 ? (v / (1 << 30)).toFixed(1) + ' ГБ' : v >= 1
 // состояние БЕЗОПАСНО (защита включена, RDP выключен, AMSI включён),
 // 🔴 — небезопасно. Раньше «Защита включена — выключить» горела красным,
 // как будто включённая защита — проблема; пользователь просил логику.
-function agentExtras(a, r, verdicts) {
+function agentExtras(a, r, verdicts, brEdit) {
   const s = S.st?.settings || {};
   // рабочий ПК (та же логика, что agentIsPC на сервере): RustDesk ставится
   // и проверяется только на ПК (1.0.163); на серверах его убирают при
@@ -5881,7 +5882,7 @@ function agentExtras(a, r, verdicts) {
   return {
     fc,
     html: `
-    ${backups || r.backupsChecked ? `<div class="card"><h2>Резервные копии</h2>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : '<div class="muted">Заданий нет. Папки с бэкапами и задания Vinchin задаются в карточке клиента (Редактировать → «Резервные копии»); Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>'}</div>` : ''}
+    ${backups || r.backupsChecked || brEdit ? `<div class="card"><div class="row"><h2 style="margin:0">Резервные копии</h2><span class="grow"></span>${brEdit ? `<button class="btn sm" id="ag-brules" title="Правила резервных копий клиента (папки и Vinchin) — редактируются прямо здесь">✏️ Правила копий</button>` : ''}</div>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : `<div class="muted">Заданий нет. ${brEdit ? 'Нажмите «✏️ Правила копий»: правило Vinchin (логин и пароль консоли) задаётся прямо здесь — агент начнёт проверять каждый проект резервного копирования.' : 'Папки с бэкапами и задания Vinchin задаются в карточке клиента (Редактировать → «Резервные копии»);'} Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>`}</div>` : ''}
     ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${moreBlock(apps, 'службы', 8)}</table>` : ''}
       ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${moreBlock(dbs, 'базы', 8)}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
@@ -6512,6 +6513,34 @@ function maintEditor(list) {
     <input data-w="note" value="${esc(w.note || '')}" placeholder="Комментарий (обновления Windows, бэкап…)" style="flex:1;min-width:200px">
     <button class="btn sm danger" data-rm-mw="${i}">✕</button></div>`).join('') || '<div class="muted small">Окон нет</div>';
 }
+// backupRulesModal — правка правил резервных копий клиента прямо со страницы
+// агента (1.0.200): правило Vinchin с логином и паролем консоли жило только в
+// «✎ Редактировать» клиента, и его искали на странице Linux-агента (Vinchin).
+// Модальное окно, а не встроенный блок: страница агента обновляется вживую и
+// стёрла бы недосохранённый ввод. Правила общие для клиента; этот агент
+// выполняет те, у которых «Сервер (имя ПК)» — его имя или пусто.
+async function backupRulesModal(a, after) {
+  let c;
+  try { c = (await api('GET', 'clients/' + a.clientId)).client; } catch (e) { toast(e.message, 'err'); return; }
+  const collect = () => $$('#vm-brules .br').map(el => { const o = {}; $$('[data-b]', el).forEach(x => o[x.dataset.b] = x.type === 'number' ? parseInt(x.value) || 0 : x.value.trim()); return o; });
+  const render = list => {
+    modal(`<h2>💾 Резервные копии клиента «${esc(c.name)}»</h2>
+    <p class="small muted">Правила общие для клиента. Тип «Vinchin» выполняет агент, указанный в «Сервер (имя ПК)»: он опрашивает API консоли Vinchin и проверяет каждый проект резервного копирования — последний запуск, ошибку, срок последней успешной копии. Этот агент — «${esc(a.hostname)}»: правило достанется ему, если в поле его имя или поле пусто. Пароль консоли уходит только этому агенту, нигде не сохраняется.</p>
+    <div id="vm-brules">${backupRulesEditor(list)}</div>
+    <div class="row" style="margin-top:10px"><button class="btn sm" id="vm-br-add">＋ Папка или Vinchin</button><span class="grow"></span><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="vm-br-save">💾 Сохранить</button></div>`);
+    $('#vm-br-add').onclick = () => { c.backups = collect(); c.backups.push({ kind: 'vinchin', name: 'Vinchin', agent: a.hostname, path: 'https://localhost', maxAgeHours: 26 }); render(c.backups); };
+    $$('#vm-brules select[data-b="kind"]').forEach(sel => sel.onchange = () => { c.backups = collect(); render(c.backups); });
+    $$('[data-rm-br]').forEach(b => b.onclick = () => { c.backups = collect(); c.backups.splice(+b.dataset.rmBr, 1); render(c.backups); });
+    $('#vm-br-save').onclick = async () => {
+      c.backups = collect();
+      const badVin = c.backups.find(b => b.kind === 'vinchin' && !String(b.agent || '').trim());
+      if (badVin) { toast('Правило Vinchin «' + (badVin.name || 'без названия') + '»: заполните «Сервер (имя ПК)» — агент опрашивает консоль Vinchin с той же машины, пароль уходит только ему', 'err'); return; }
+      if (await act(() => api('POST', 'clients', c), 'Сохранено')) { closeModal(); if (after) after(); }
+    };
+  };
+  render(c.backups || []);
+}
+
 function backupRulesEditor(list) {
   return (list || []).map((b, i) => {
     const isV = b.kind === 'vinchin';
