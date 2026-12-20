@@ -163,7 +163,7 @@ func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 		return s + `</propSet>`
 	}
 	spec := `<RetrieveProperties xmlns="urn:vim25">` + pcol.xml("_this") + `<specSet>` +
-		props("HostSystem", "name", "summary.hardware", "summary.config.product.fullName", "summary.overallStatus", "runtime.healthSystemRuntime", "summary.quickStats") +
+		props("HostSystem", "name", "summary.hardware", "summary.config.product.fullName", "summary.overallStatus", "runtime.healthSystemRuntime", "summary.quickStats", "config.network.pnic") +
 		props("VirtualMachine", "name", "config.uuid", "config.template", "runtime.powerState", "runtime.host", "snapshot", "config.hardware", "summary.quickStats", "runtime.consolidationNeeded") +
 		props("Datastore", "summary.name", "summary.type", "summary.capacity", "summary.freeSpace", "summary.accessible") +
 		`<objectSet>` + view.xml("obj") + `<skip>true</skip><selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet>` +
@@ -242,11 +242,15 @@ type esxiHost struct {
 	name, product, overall, vendor, model, serial string
 	health                                        *xnode
 	// Процессоры (1.0.178): физический запас — summary.hardware, потребление
-	// сейчас — summary.quickStats.overallCpuUsage (МГц).
+	// сейчас — summary.quickStats.overallCpuUsage (МГц). Память и сетевые
+	// карты (1.0.212): memorySize (байт), overallMemoryUsage (МБ),
+	// config.network.pnic (линк — linkSpeed.speedMb, пусто = линка нет).
 	cpuModel               string
 	cpuSockets, cpuCores   int
 	cpuThreads, cpuMhz     int
 	cpuUsage               int
+	memBytes, memUsed      int
+	nics                   []report.HWNic
 }
 
 // esxiInt: число из строки узла (пусто или не число — 0).
@@ -295,6 +299,7 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 				h.cpuCores = esxiInt(sh.path("numCpuCores"))
 				h.cpuThreads = esxiInt(sh.path("numCpuThreads"))
 				h.cpuMhz = esxiInt(sh.path("cpuMhz"))
+				h.memBytes = esxiInt(sh.path("memorySize")) // байт (1.0.212)
 				for _, oi := range sh.kids("otherIdentifyingInfo") {
 					switch oi.path("identifierType", "key") {
 					case "SerialNumberTag", "ServiceTag", "EnclosureSerialNumberTag":
@@ -306,6 +311,16 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 			}
 			if qs := vals["summary.quickStats"]; qs != nil {
 				h.cpuUsage = esxiInt(qs.path("overallCpuUsage"))
+				h.memUsed = esxiInt(qs.path("overallMemoryUsage")) // МБ (1.0.212)
+			}
+			if pn := vals["config.network.pnic"]; pn != nil { // физические NIC (1.0.212)
+				for _, p := range pn.kids("PhysicalNic") {
+					sp := 0
+					if ls := p.kid("linkSpeed"); ls != nil { // пусто — линка нет
+						sp = esxiInt(ls.path("speedMb"))
+					}
+					h.nics = append(h.nics, report.HWNic{Device: p.path("device"), MAC: p.path("mac"), Speed: sp})
+				}
 			}
 			hosts[ref.val] = h
 			// vCenter иногда возвращает один хост дважды (папка + кластер в
@@ -408,6 +423,14 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		hw.CPUThreads += h.cpuThreads
 		hw.CPUReserveMhz += h.cpuCores * h.cpuMhz
 		hw.CPUUsageMHz += h.cpuUsage
+		hw.MemoryMB += h.memBytes / 1048576 // байт → МБ (1.0.212)
+		hw.MemoryUsageMB += h.memUsed
+		for _, n := range h.nics {
+			if len(hostOrder) > 1 {
+				n.Host = h.name // vCenter с несколькими хостами
+			}
+			hw.Nics = append(hw.Nics, n)
+		}
 		if len(hostOrder) == 1 {
 			hw.CPUModel, hw.CPUMhz = h.cpuModel, h.cpuMhz
 		}

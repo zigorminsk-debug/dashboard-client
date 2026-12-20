@@ -4868,6 +4868,16 @@ function hwAgentPage(d, cl, sm) {
     ${x.cpuUsageMhz ? `<div>Занято сейчас</div><div><b>${ghz(x.cpuUsageMhz)}</b>${x.cpuReserveMhz ? ' — ' + Math.round(x.cpuUsageMhz * 100 / x.cpuReserveMhz) + '% запаса' : ''}</div>` : ''}
     ${vms.length ? `<div>Выдано на ВМ</div><div><b>${vcpuAll} vCPU</b> на ${vms.length} ВМ, у работающих — ${vcpuUp} vCPU${x.cpuThreads ? `, ×${(vcpuAll / x.cpuThreads).toFixed(2)} на поток` : ''}${x.cpuThreads && vcpuUp > x.cpuThreads * 2 ? ' <span class="badge warn" title="Работающим ВМ назначено vCPU больше, чем ×2 физических потоков — при пиковых нагрузках возможны задержки">большая переподписка</span>' : ''}</div>` : ''}
   </div>`;
+  // память хоста(-ов) и выданная на ВМ (1.0.212); переподписка — как у CPU
+  const vmemAll = vms.reduce((s, v) => s + (v.memMB || 0), 0);
+  const gbM = mb => (mb / 1024).toFixed(mb >= 10240 ? 0 : 1) + ' ГБ';
+  const memCard = !x.memoryMB ? '' : `<div class="kv" style="margin-top:8px">
+    <div>Память</div><div><b>${gbM(x.memoryMB)}</b>${x.memoryUsageMB ? ' — занято сейчас ' + gbM(x.memoryUsageMB) + ' (' + Math.round(x.memoryUsageMB * 100 / x.memoryMB) + '%)' : ''}</div>
+    ${vmemAll ? `<div>Выдано на ВМ</div><div><b>${gbM(vmemAll)}</b> на ${vms.length} ВМ — ${Math.round(vmemAll * 100 / x.memoryMB)}% установленной${vmemAll > x.memoryMB ? ' <span class="badge warn" title="ВМ выделено памяти больше, чем установлено: работает за счёт прозрачного переиспользования страниц (TPS), сжатия и подкачки">переподписка</span>' : ''}</div>` : ''}
+  </div>`;
+  // физические сетевые карты хостов (1.0.212): vmnic, MAC, линк и скорость
+  const nics = x.nics || [], multiNic = nics.some(n => n.host);
+  const nicCard = nics.length ? `<table style="margin-top:10px"><tr><th>Сетевые карты</th>${multiNic ? '<th>Хост</th>' : ''}<th>MAC</th><th>Состояние</th></tr>${nics.map(n => `<tr><td class="mono">${esc(n.device)}</td>${multiNic ? `<td class="small">${esc(n.host || '')}</td>` : ''}<td class="mono small">${esc(n.mac || '—')}</td><td>${n.speed ? `<span class="badge ok" title="Линк поднят">подключена</span> <span class="small muted">${n.speed >= 1000 ? (n.speed / 1000).toFixed(n.speed % 1000 ? 1 : 0) + ' Гбит/с' : n.speed + ' Мбит/с'}</span>` : '<span class="badge err">нет линка</span>'}</td></tr>`).join('')}</table>` : '';
   // «🧠 Анализ ESXi (ИИ)» (1.0.179): полная картина хоста уходит в Google
   // через канал расширения (ai-esxi, aipanel.go), ответ — по ref esxi:<id>;
   // готовый открывается кнопкой, «Пересобрать» шлёт заново (force).
@@ -4900,6 +4910,8 @@ function hwAgentPage(d, cl, sm) {
         <div class="card"><h2>Сервер</h2><div class="kv">${kv('Источник', HW_KINDS[x.source])}${kv('Система', x.product)}${kv('Имя хоста', x.host)}${kv('Производитель', x.vendor)}${kv('Модель', x.model)}${kv('Серийный №', x.serial)}${kv('Общее состояние', x.overall ? HWT[x.overall] : '')}
           ${kv('Адрес', a.remoteAddr)}${kv('Опрос', a.via ? 'агентом Zentrix CSL «' + a.via + '»' : 'с этого компьютера')}${kv('Сертификат', a.hwPin ? a.hwPin.slice(0, 24) + '…' : '')}</div>
           ${cpuCard}
+          ${memCard}
+          ${nicCard}
           ${aiCard}
           ${(x.licenses || []).length ? `<div class="small" style="margin-top:8px"><b>Лицензии:</b> ${(x.licenses || []).map(l => `<span class="badge ${l.eval ? 'warn' : 'ok'}" title="${esc(l.key || '')}">${esc(l.name || 'ключ')}${l.eval && l.expires && !isZeroT(l.expires) ? ' · до ' + new Date(l.expires).toLocaleDateString('ru-RU') : ''}</span>`).join(' ')}</div>` : ''}
           ${a.hwPin && !/сертификат/.test(a.pollErr || '') ? '<button class="btn sm" id="hw-resetpin" style="margin-top:8px" title="Если сертификат устройства обновили или устройство заменили">Сбросить сертификат</button>' : ''}
