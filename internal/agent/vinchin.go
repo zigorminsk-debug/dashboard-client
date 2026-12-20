@@ -126,7 +126,7 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 		// envelope that the agent has not learned yet.
 		detail := c.historyDiagnostic()
 		if detail == "" {
-			detail = "консоль Vinchin вернула пустую историю заданий"
+			detail = "консоль Vinchin: 0 распознанных записей истории (пустая или неподдержанный формат; email/SMTP не проверяется)"
 		}
 		log.Printf("Vinchin: %s (%s)", trimStr(detail, 240), hostOf(c.base))
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
@@ -802,8 +802,10 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 		if empty == "" {
 			// History Jobs and Email Notification are separate features in the
 			// Vinchin console. Make that boundary explicit: a successful empty
-			// history response says nothing about SMTP or report delivery.
-			empty = fmt.Sprintf("консоль Vinchin вернула пустую историю заданий (%s; форма ответа: %s; записей: %d; email/SMTP этим запросом не проверяется)",
+			// history response says nothing about SMTP or report delivery. Also
+			// do not call it semantically empty: a non-empty string field may
+			// simply use an envelope that the parser does not know yet.
+			empty = fmt.Sprintf("консоль Vinchin: 0 распознанных записей истории (пустая или неподдержанный формат; %s; форма ответа: %s; email/SMTP не проверяется)",
 				q.label, vinchinShape(data), total)
 		}
 	}
