@@ -363,3 +363,69 @@ func TestVinchinHistoryUnrecognized(t *testing.T) {
 		t.Fatalf("в ошибке нет образца строки: %s", rows[0].Error)
 	}
 }
+
+// TestVinchinHistoryPaginationVariant — Vinchin 8.3 may accept the route but
+// return an empty page for the older offset/limit names. The client must try
+// the page/pageSize contract before declaring that history is empty.
+func TestVinchinHistoryPaginationVariant(t *testing.T) {
+	basic, page := 0, 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			var body map[string]any
+			_ = json.NewDecoder(r.Body).Decode(&body)
+			if _, ok := body["offset"]; ok {
+				basic++
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":0,"rows":[]}}`)
+				return
+			}
+			if _, ok := body["page"]; ok {
+				page++
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"pagination":{"total":1},"items":[{"jobName":"DAILY","jobStatus":"Success","endTime":"2026-12-20 03:00:00"}]}}`)
+				return
+			}
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"rows":[]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if basic != 1 || page != 1 {
+		t.Fatalf("варианты пагинации: basic=%d page=%d", basic, page)
+	}
+	if len(rows) != 1 || rows[0].Error != "" || !strings.Contains(rows[0].Name, "DAILY") {
+		t.Fatalf("история не разобрана после смены пагинации: %+v", rows)
+	}
+}
+
+// TestVinchinEmptyHistoryDiagnostic — empty 200 responses stay visible with
+// route and shape, rather than looking like a missing source.
+func TestVinchinEmptyHistoryDiagnostic(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"pagination":{"total":0},"items":[]}}`)
+		case "/api/v1/users/history":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"records":[]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || rows[0].Error == "" {
+		t.Fatalf("пустая история не показана: %+v", rows)
+	}
+	if !strings.Contains(rows[0].Error, "форма ответа") || !strings.Contains(rows[0].Error, "items") {
+		t.Fatalf("в диагностике нет формы ответа: %s", rows[0].Error)
+	}
+}
