@@ -5376,6 +5376,41 @@ views.reports = {
   }
 };
 
+// ---------------------------------------------------------------- backups view
+// «Бэкапы» (1.0.213): все источники Vinchin всех клиентов на одной странице
+// (kind=vinchin из GET backupjobs) — правило задаётся на клиенте, а его
+// источник раньше был виден только в карточке конкретного агента.
+views.backups = {
+  mount() {
+    setView(`<div class="toolbar"><h1>Бэкапы — серверы Vinchin</h1><span class="grow"></span>
+      <a class="btn" href="#/reports" title="Резервные копии всех клиентов (не только Vinchin) — на странице «Отчёты»">Резервные копии всех клиентов →</a></div>
+      <div id="bk-list" class="muted small">Загрузка…</div>`);
+    this.refresh();
+  },
+  refresh() {
+    const el = $('#bk-list');
+    if (!el) return;
+    api('GET', 'backupjobs').then(d => {
+      const s = S.st?.settings || {};
+      const vin = (d.jobs || []).filter(j => j.kind === 'vinchin');
+      const clients = S.st?.clients || [];
+      const clName = id => (clients.find(c => c.id === id) || {}).name || '— без клиента —';
+      if (!vin.length) {
+        el.classList.add('muted');
+        el.innerHTML = `<div class="card"><h2>Vinchin-серверов нет</h2><div class="muted">Добавьте правило: страница агента → «✏️ Правила копий» (или карточка клиента → Редактировать → «Резервные копии»): тип Vinchin, адрес консоли (как открывается в браузере, с портом), логин и пароль. Источник появится здесь после следующего отчёта агента (~5 минут). Существующие источники с ошибками тоже показываются здесь — по тревоге видно, что именно ответила консоль.</div></div>`;
+        return;
+      }
+      el.classList.remove('muted', 'small');
+      const bad = vin.filter(j => j.verdict && j.verdict.sev !== 'ok');
+      const byClient = {};
+      vin.forEach(j => (byClient[j.clientId || ''] = byClient[j.clientId || ''] || []).push(j));
+      const order = Object.keys(byClient).sort((x, y) => clName(x).localeCompare(clName(y), 'ru'));
+      el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Vinchin-серверов: ${vin.length} из ${clients.length} клиентов, ${bad.length ? `<b style="color:var(--err)">с проблемами: ${bad.length}</b>` : '<b style="color:var(--ok)">все в норме</b>'}. Обновляется по отчётам агентов (Vinchin — раз в 5 минут).</div>` +
+        order.map(cid => `<h2 style="margin:14px 0 8px"><a href="#/client/${cid}">${esc(clName(cid))}</a></h2><div class="card"><table class="bk"><tr><th>Сервер</th><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${byClient[cid].map(j => backupRow(j, j.verdict, s, `<td><a href="#/agent/${j.agentId}" title="Страница агента: правила копий, журнал, действия">${esc(j.agent || '—')}</a>${j.online ? '' : ' <span class="badge warn">не на связи</span>'}</td>`)).join('')}</table></div>`).join('');
+    }).catch(e => { el.textContent = e.message; });
+  },
+};
+
 // support of the agent's Windows (modernize.go) — a row of «Система»
 // rdpKv: статус удалённого рабочего стола из отчёта агента (1.0.51)
 function rdpKv(rdp) {
