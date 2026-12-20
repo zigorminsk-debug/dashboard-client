@@ -276,3 +276,74 @@ func TestVinchinNumericMessage(t *testing.T) {
 		t.Fatalf("в ошибке нет data и итога попыток: %s", e)
 	}
 }
+
+// TestVinchinHistoryFallback — у консоли нет маршрута /jobs/history
+// (WEB_ROUTE_ERROR): история берётся GET /users/history, как у веб-интерфейса
+// этой консоли (дамп браузера, декабрь 2026); поля могут быть camelCase.
+func TestVinchinHistoryFallback(t *testing.T) {
+	jobs, users := 0, 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			jobs++
+			fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs/history","data":null}`)
+		case "/api/v1/users/history":
+			users++
+			if r.Method != http.MethodGet {
+				t.Errorf("users/history должен быть GET, пришёл %s", r.Method)
+			}
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[`+
+				`{"jobName":"DAILY","jobType":"backup","jobStatus":"Success","finishTime":"2026-12-20 03:00:00"},`+
+				`{"jobName":"DAILY","jobType":"backup","jobStatus":"Failed","finishTime":"2026-12-20 04:30:00"}]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if jobs != 1 || users != 1 {
+		t.Fatalf("вызовы: jobs=%d users=%d, надо по 1", jobs, users)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("источников %d, надо 1 (DAILY): %+v", len(rows), rows)
+	}
+	// последний запуск Failed (04:30), последняя успешная — 03:00
+	if rows[0].Result != "Failed" || rows[0].Last.IsZero() || rows[0].LastRun.IsZero() {
+		t.Fatalf("DAILY разобран неверно: %+v", rows[0])
+	}
+	if rows[0].Last.After(rows[0].LastRun) {
+		t.Fatalf("успех позже последнего запуска: %+v", rows[0])
+	}
+}
+
+// TestVinchinHistoryUnrecognized — история получена, но поля не совпали ни с
+// одним известным именем: источник с ошибкой-образцом первой строки, чтобы
+// по тревоге было видно, как консоль называет поля.
+func TestVinchinHistoryUnrecognized(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs/history","data":null}`)
+		case "/api/v1/users/history":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":[{"foo":"bar","n":1}]}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || rows[0].Error == "" {
+		t.Fatalf("нет источника с ошибкой: %+v", rows)
+	}
+	if !strings.Contains(rows[0].Error, "формат истории не распознан") || !strings.Contains(rows[0].Error, "foo") {
+		t.Fatalf("в ошибке нет образца строки: %s", rows[0].Error)
+	}
+}

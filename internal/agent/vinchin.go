@@ -18,9 +18,10 @@ package agent
 //   - заголовки: x-api-version: 1.0-rev0, X-Requested-With, Authorization
 //     (токен), X-Csrf-Token (из заголовка ответа __token__);
 //   - код 910087 «CSRF-токен ещё не готов» — повтор с новым токеном;
-//   - POST /jobs/history {offset, limit} — история заданий: job_name,
-//     job_type, job_status (текст: «Success», «Failed», китайские…),
-//     start_time, finish_time.
+//   - история заданий: POST /jobs/history {offset, limit}; если у консоли
+//     маршрута нет (WEB_ROUTE_ERROR) — GET /users/history без параметров
+//     (как её запрашивает веб-интерфейс этой консоли); job_name/job_type/
+//     job_status/start_time/finish_time и их camelCase-варианты.
 
 import (
 	"bytes"
@@ -112,7 +113,15 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
 			MaxAgeH: t.MaxAgeHours, Error: trimStr(err.Error(), 200)}}
 	}
-	return vinchinJobRows(runs, prefix, addr, t.MaxAgeHours)
+	out := vinchinJobRows(runs, prefix, addr, t.MaxAgeHours)
+	if len(runs) > 0 && len(out) == 0 {
+		// строки истории есть, но ни одна не распознана: показываем образец
+		// первой — по нему видно, как эта версия консоли называет поля
+		sample, _ := vinchinJSON(runs[0])
+		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
+			MaxAgeH: t.MaxAgeHours, Error: trimStr("формат истории не распознан: "+string(sample), 220)}}
+	}
+	return out
 }
 
 // ---- разбор истории заданий ----
@@ -148,7 +157,19 @@ func vinchinStatus(text string) string {
 	return "Failed"
 }
 
-func vinchinTime(v any) time.Time {
+// vinchinTime — время из строки истории (unix-секунды/миллисекунды или
+// строка); с несколькими аргументами берёт первое распознанное значение
+// (версии консоли называют поля времени по-разному).
+func vinchinTime(vals ...any) time.Time {
+	for _, v := range vals {
+		if t := vinchinTimeOne(v); !t.IsZero() {
+			return t
+		}
+	}
+	return time.Time{}
+}
+
+func vinchinTimeOne(v any) time.Time {
 	zero := time.Time{}
 	switch x := v.(type) {
 	case float64:
@@ -175,17 +196,28 @@ func vinchinTime(v any) time.Time {
 }
 
 // vinchinParseRun: строка /jobs/history → запуск (не restore/verify/…).
+// vinchinField — первое непустое значение строки истории по списку имён
+// (версии консоли называют поля по-разному).
+func vinchinField(row map[string]any, keys ...string) string {
+	for _, k := range keys {
+		if s := vinchinStr(row, k); s != "" {
+			return s
+		}
+	}
+	return ""
+}
+
 func vinchinParseRun(row map[string]any) (vinchinRun, bool) {
-	typ := vinchinStr(row, "job_type")
-	job := strings.TrimSpace(vinchinStr(row, "job_name"))
+	typ := vinchinField(row, "job_type", "jobType", "type")
+	job := strings.TrimSpace(vinchinField(row, "job_name", "jobName", "jobname", "name"))
 	if job == "" || reVinSkip.MatchString(typ) {
 		return vinchinRun{}, false
 	}
-	status := vinchinStr(row, "job_status")
+	status := vinchinField(row, "job_status", "jobStatus", "status", "state")
 	r := vinchinRun{
 		Job:    job,
-		Start:  vinchinTime(row["start_time"]),
-		Finish: vinchinTime(row["finish_time"]),
+		Start:  vinchinTime(row["start_time"], row["startTime"]),
+		Finish: vinchinTime(row["finish_time"], row["finishTime"], row["end_time"], row["endTime"]),
 		Result: vinchinStatus(status),
 		Status: trimStr(reVinSpaces.ReplaceAllString(strings.TrimSpace(status), " "), 200),
 	}
@@ -403,7 +435,7 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 		}
 		target := c.base + path
 		if method == http.MethodGet { // подписанные параметры — в query
-			target += string(body)
+			target += "?" + string(body) // разделитель: без «?» маршрут не распознаётся
 			body = nil
 		}
 		req, err := http.NewRequest(method, target, bytes.NewReader(body))
@@ -622,10 +654,27 @@ func (c *vinchinClient) login() error {
 }
 
 // history: последние запуски заданий (несколько страниц, до limit строк).
+// Основной маршрут — POST /jobs/history (v7 OpenAPI, offset/limit); у части
+// версий консоли его нет (WEB_ROUTE_ERROR) — тогда GET /users/history, как
+// историю запрашивает собственный веб-интерфейс этой консоли: без параметров,
+// в query только timestamp и подпись (по дампу браузера, декабрь 2026).
 func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 	if err := c.login(); err != nil {
 		return nil, err
 	}
+	rows, err := c.historyJobs(limit)
+	if err == nil {
+		return rows, nil
+	}
+	users, err2 := c.historyUsers(limit)
+	if err2 != nil {
+		return nil, err // ошибка основного маршрута
+	}
+	return users, nil
+}
+
+// historyJobs: страницы POST /jobs/history {offset, limit} → data {rows|list, total}.
+func (c *vinchinClient) historyJobs(limit int) ([]map[string]any, error) {
 	var rows []map[string]any
 	off := 0
 	for page := 0; page < 5 && len(rows) < limit; page++ {
@@ -633,20 +682,7 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 		if err != nil {
 			return nil, err
 		}
-		m, _ := data.(map[string]any)
-		if m == nil {
-			break
-		}
-		var batch []any
-		if r, ok := m["rows"].([]any); ok {
-			batch = r
-		} else if l, ok := m["list"].([]any); ok {
-			batch = l
-		}
-		total := 0
-		if t, ok := m["total"].(float64); ok {
-			total = int(t)
-		}
+		batch, total := vinchinBatch(data)
 		for _, r := range batch {
 			if rm, ok := r.(map[string]any); ok {
 				rows = append(rows, rm)
@@ -658,6 +694,49 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 		off += len(batch)
 	}
 	return rows, nil
+}
+
+// historyUsers: GET /users/history — без offset/limit, одним вызовом; data —
+// список строк либо {rows|list, total}, как у основного маршрута.
+func (c *vinchinClient) historyUsers(limit int) ([]map[string]any, error) {
+	data, err := c.call(http.MethodGet, "/users/history", nil)
+	if err != nil {
+		return nil, err
+	}
+	var rows []map[string]any
+	add := func(batch []any) {
+		for _, r := range batch {
+			if rm, ok := r.(map[string]any); ok && len(rows) < limit {
+				rows = append(rows, rm)
+			}
+		}
+	}
+	if arr, ok := data.([]any); ok {
+		add(arr)
+		return rows, nil
+	}
+	batch, _ := vinchinBatch(data)
+	add(batch)
+	return rows, nil
+}
+
+// vinchinBatch: data ответа → (строки, всего).
+func vinchinBatch(data any) ([]any, int) {
+	m, _ := data.(map[string]any)
+	if m == nil {
+		return nil, 0
+	}
+	var batch []any
+	if r, ok := m["rows"].([]any); ok {
+		batch = r
+	} else if l, ok := m["list"].([]any); ok {
+		batch = l
+	}
+	total := 0
+	if t, ok := m["total"].(float64); ok {
+		total = int(t)
+	}
+	return batch, total
 }
 
 // vinchinSelfTest — встроенная проверка протокола (для тестов и отладки):
