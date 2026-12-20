@@ -114,21 +114,30 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 	c := newVinchinClient(addr, user, t.Pass)
 	runs, err := c.history(200)
 	if err != nil {
+		log.Printf("Vinchin: ошибка опроса %s: %s", hostOf(c.base), trimStr(err.Error(), 220))
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
 			MaxAgeH: t.MaxAgeHours, Error: trimStr(err.Error(), 200)}}
 	}
 	if len(runs) == 0 {
-		// An empty successful response must not make the source disappear:
-		// it can mean «no jobs» or an API envelope whose list key we do not
-		// know yet. Keep a visible diagnostic in the panel.
+		// An empty successful response must not make the source disappear. Keep
+		// the route and response shape in the panel: on Vinchin 8.3 this is the
+		// difference between an actually empty history and a new pagination
+		// envelope that the agent has not learned yet.
+		detail := c.historyDiagnostic()
+		if detail == "" {
+			detail = "консоль Vinchin вернула пустую историю заданий"
+		}
+		log.Printf("Vinchin: %s (%s)", trimStr(detail, 240), hostOf(c.base))
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
-			MaxAgeH: t.MaxAgeHours, Error: "консоль Vinchin вернула пустую историю заданий"}}
+			MaxAgeH: t.MaxAgeHours, Error: trimStr(detail, 220)}}
 	}
 	out := vinchinJobRows(runs, prefix, addr, t.MaxAgeHours)
 	if len(runs) > 0 && len(out) == 0 {
 		// строки истории есть, но ни одна не распознана: показываем образец
 		// первой — по нему видно, как эта версия консоли называет поля
 		sample, _ := vinchinJSON(runs[0])
+		detail := trimStr("формат истории не распознан: "+string(sample), 220)
+		log.Printf("Vinchin: %s (%s)", detail, hostOf(c.base))
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
 			MaxAgeH: t.MaxAgeHours, Error: trimStr("формат истории не распознан: "+string(sample), 220)}}
 	}
@@ -191,6 +200,14 @@ func vinchinTimeOne(v any) time.Time {
 			x /= 1000
 		}
 		return time.Unix(int64(x), 0)
+	case json.Number:
+		return vinchinTimeOne(string(x))
+	case int:
+		return vinchinTimeOne(float64(x))
+	case int64:
+		return vinchinTimeOne(float64(x))
+	case uint64:
+		return vinchinTimeOne(float64(x))
 	case string:
 		s := strings.TrimSpace(x)
 		if s == "" {
@@ -203,7 +220,8 @@ func vinchinTimeOne(v any) time.Time {
 			return time.Unix(int64(n), 0)
 		}
 		for _, lay := range []string{"2006-01-02 15:04:05", "2006-01-02 15:04:05.999999",
-			"2006/01/02 15:04:05", time.RFC3339Nano, time.RFC3339, "2006-01-02T15:04:05Z07:00", "2006-01-02"} {
+			"2006/01/02 15:04:05", "2006/01/02 15:04", time.RFC3339Nano, time.RFC3339,
+			"2006-01-02T15:04:05Z07:00", "2006-01-02"} {
 			if t, err := time.ParseInLocation(lay, s, time.Local); err == nil {
 				return t
 			}
@@ -214,27 +232,56 @@ func vinchinTimeOne(v any) time.Time {
 
 // vinchinParseRun: строка /jobs/history → запуск (не restore/verify/…).
 // vinchinField — первое непустое значение строки истории по списку имён
-// (версии консоли называют поля по-разному).
+// (версии консоли называют поля по-разному). Несколько сборок 8.x кладут
+// сведения о задании во вложенный job/task/result объект.
 func vinchinField(row map[string]any, keys ...string) string {
 	for _, k := range keys {
 		if s := vinchinStr(row, k); s != "" {
 			return s
 		}
 	}
+	for _, container := range []string{"job", "task", "detail", "details", "result", "data"} {
+		if child, ok := row[container].(map[string]any); ok {
+			for _, k := range keys {
+				if s := vinchinStr(child, k); s != "" {
+					return s
+				}
+			}
+		}
+	}
 	return ""
 }
 
+func vinchinTimeFields(row map[string]any, keys ...string) time.Time {
+	var vals []any
+	for _, k := range keys {
+		if v, ok := row[k]; ok {
+			vals = append(vals, v)
+		}
+	}
+	for _, container := range []string{"job", "task", "detail", "details", "result", "data"} {
+		if child, ok := row[container].(map[string]any); ok {
+			for _, k := range keys {
+				if v, exists := child[k]; exists {
+					vals = append(vals, v)
+				}
+			}
+		}
+	}
+	return vinchinTime(vals...)
+}
+
 func vinchinParseRun(row map[string]any) (vinchinRun, bool) {
-	typ := vinchinField(row, "job_type", "jobType", "job_type_name", "jobTypeName", "type", "task_type", "taskType")
-	job := strings.TrimSpace(vinchinField(row, "job_name", "jobName", "jobname", "task_name", "taskName", "backup_job_name", "backupJobName", "project_name", "projectName", "name"))
+	typ := vinchinField(row, "job_type", "jobType", "job_type_name", "jobTypeName", "backup_type", "backupType", "operation_type", "operationType", "task_type", "taskType", "job_category", "jobCategory", "module", "type")
+	job := strings.TrimSpace(vinchinField(row, "job_name", "jobName", "jobname", "task_name", "taskName", "backup_job_name", "backupJobName", "project_name", "projectName", "displayName", "title", "name"))
 	if job == "" || reVinSkip.MatchString(typ) {
 		return vinchinRun{}, false
 	}
-	status := vinchinField(row, "job_status", "jobStatus", "backup_status", "backupStatus", "run_status", "runStatus", "status", "state", "result")
+	status := vinchinField(row, "job_status", "jobStatus", "job_state", "jobState", "backup_status", "backupStatus", "run_status", "runStatus", "execute_status", "executeStatus", "executionStatus", "status_name", "statusName", "result_status", "resultStatus", "status", "state", "result", "message", "resultMessage", "error", "reason")
 	r := vinchinRun{
-		Job:    job,
-		Start:  vinchinTime(row["start_time"], row["startTime"], row["begin_time"], row["beginTime"], row["start"]),
-		Finish: vinchinTime(row["finish_time"], row["finishTime"], row["end_time"], row["endTime"], row["complete_time"], row["completeTime"], row["finish"]),
+		Job: job,
+		Start: vinchinTimeFields(row, "start_time", "startTime", "start_date", "startDate", "begin_time", "beginTime", "begin_date", "beginDate", "run_start_time", "runStartTime", "job_start_time", "jobStartTime", "execute_time", "executeTime", "create_time", "createTime", "start"),
+		Finish: vinchinTimeFields(row, "finish_time", "finishTime", "finish_date", "finishDate", "end_time", "endTime", "end_date", "endDate", "complete_time", "completeTime", "complete_date", "completeDate", "completion_time", "completionTime", "run_end_time", "runEndTime", "job_end_time", "jobEndTime", "stop_time", "stopTime", "finish", "end"),
 		Result: vinchinStatus(status),
 		Status: trimStr(reVinSpaces.ReplaceAllString(strings.TrimSpace(status), " "), 200),
 	}
@@ -314,6 +361,11 @@ type vinchinClient struct {
 	hc    *http.Client
 	token string
 	csrf  string
+
+	// historyDiag is deliberately shape-only: it helps identify a Vinchin
+	// 8.3 pagination/envelope change without putting credentials or job data in
+	// the agent report.
+	historyDiag string
 }
 
 func newVinchinClient(addr, user, pass string) *vinchinClient {
@@ -437,16 +489,35 @@ func vinchinStr(row map[string]any, key string) string {
 	if !ok || v == nil {
 		return ""
 	}
+	return vinchinValueString(v)
+}
+
+func vinchinValueString(v any) string {
 	switch x := v.(type) {
 	case string:
 		return x
 	case float64:
 		return strconv.FormatFloat(x, 'f', -1, 64)
+	case json.Number:
+		return string(x)
+	case int:
+		return strconv.Itoa(x)
+	case int64:
+		return strconv.FormatInt(x, 10)
+	case uint64:
+		return strconv.FormatUint(x, 10)
 	case bool:
 		return strconv.FormatBool(x)
-	default:
-		return fmt.Sprint(x)
+	case map[string]any:
+		// Result/status values in Vinchin 8.x are sometimes objects such as
+		// {"status":"Success","message":"..."}.
+		for _, k := range []string{"status", "state", "result", "name", "text", "label", "message", "value", "code"} {
+			if s := vinchinValueString(x[k]); s != "" {
+				return s
+			}
+		}
 	}
+	return ""
 }
 
 // call: один запрос (с повторами при 910087); возвращает data успешного ответа.
@@ -680,83 +751,96 @@ func (c *vinchinClient) login() error {
 	return errors.New("консоль Vinchin: вход не выполнен — проверьте логин и пароль")
 }
 
-// history: последние запуски заданий (несколько страниц, до limit строк).
-// Основной маршрут — POST /jobs/history (v7 OpenAPI, offset/limit); у части
-// версий консоли его нет (WEB_ROUTE_ERROR) — тогда GET /users/history, как
-// историю запрашивает собственный веб-интерфейс этой консоли: без параметров,
-// в query только timestamp и подпись (по дампу браузера, декабрь 2026).
+// history: последние запуски заданий (несколько совместимых вариантов
+// пагинации, до limit строк). В 8.3 веб-консоль может вернуть HTTP 200 с
+// пустым массивом, если ей переданы параметры другой версии API, поэтому
+// после пустого ответа пробуем следующий контракт. Если маршрут явно не
+// существует (WEB_ROUTE_ERROR), тот же URL другими методами не дёргаем.
 func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 	if err := c.login(); err != nil {
 		return nil, err
 	}
-	rows, err := c.historyJobs(limit)
-	if err == nil {
-		return rows, nil
+	if limit <= 0 {
+		limit = 200
 	}
-	users, err2 := c.historyUsers(limit)
-	if err2 != nil {
-		return nil, err // ошибка основного маршрута
+	queries := []struct {
+		method string
+		path   string
+		params map[string]any
+		label  string
+	}{
+		{http.MethodPost, "/jobs/history", map[string]any{"offset": 0, "limit": limit}, "POST /jobs/history offset/limit"},
+		{http.MethodPost, "/jobs/history", map[string]any{"page": 1, "pageSize": limit}, "POST /jobs/history page/pageSize"},
+		{http.MethodPost, "/jobs/history", map[string]any{"pageNo": 1, "pageSize": limit}, "POST /jobs/history pageNo/pageSize"},
+		{http.MethodPost, "/jobs/history", map[string]any{"current": 1, "pageSize": limit}, "POST /jobs/history current/pageSize"},
+		{http.MethodGet, "/jobs/history", nil, "GET /jobs/history"},
+		{http.MethodGet, "/users/history", nil, "GET /users/history"},
+		{http.MethodPost, "/users/history", map[string]any{"offset": 0, "limit": limit}, "POST /users/history"},
 	}
-	return users, nil
-}
-
-// historyJobs: страницы POST /jobs/history {offset, limit} → data {rows|list, total}.
-func (c *vinchinClient) historyJobs(limit int) ([]map[string]any, error) {
-	var rows []map[string]any
-	off := 0
-	for page := 0; page < 5 && len(rows) < limit; page++ {
-		data, err := c.call(http.MethodPost, "/jobs/history", map[string]any{"offset": off, "limit": 100})
+	var lastErr error
+	var empty string
+	jobsRouteMissing := false
+	for _, q := range queries {
+		if jobsRouteMissing && q.path == "/jobs/history" {
+			continue
+		}
+		data, err := c.call(q.method, q.path, q.params)
 		if err != nil {
-			return nil, err
+			lastErr = err
+			if q.path == "/jobs/history" && strings.Contains(strings.ToUpper(err.Error()), "WEB_ROUTE_ERROR") {
+				jobsRouteMissing = true
+			}
+			continue
 		}
 		batch, total := vinchinBatch(data)
-		for _, r := range batch {
-			if rm, ok := r.(map[string]any); ok {
-				rows = append(rows, rm)
-			}
+		rows := vinchinMapRows(batch, limit)
+		if len(rows) > 0 {
+			c.historyDiag = ""
+			return rows, nil
 		}
-		if len(batch) == 0 || (total > 0 && off+len(batch) >= total) {
-			break
+		if empty == "" {
+			empty = fmt.Sprintf("консоль Vinchin вернула пустую историю заданий (%s; форма ответа: %s; записей: %d)",
+				q.label, vinchinShape(data), total)
 		}
-		off += len(batch)
 	}
-	return rows, nil
+	if empty != "" {
+		c.historyDiag = empty
+		// Empty is a valid API response, not a transport failure. The caller
+		// renders the diagnostic instead of hiding the source.
+		return nil, nil
+	}
+	return nil, lastErr
 }
 
-// historyUsers: GET /users/history — без offset/limit, одним вызовом; data —
-// список строк либо {rows|list, total}, как у основного маршрута.
-func (c *vinchinClient) historyUsers(limit int) ([]map[string]any, error) {
-	data, err := c.call(http.MethodGet, "/users/history", nil)
-	if err != nil {
-		return nil, err
-	}
-	var rows []map[string]any
-	add := func(batch []any) {
-		for _, r := range batch {
-			if rm, ok := r.(map[string]any); ok && len(rows) < limit {
-				rows = append(rows, rm)
+func (c *vinchinClient) historyDiagnostic() string {
+	return c.historyDiag
+}
+
+func vinchinMapRows(batch []any, limit int) []map[string]any {
+	rows := make([]map[string]any, 0, len(batch))
+	for _, r := range batch {
+		if rm, ok := r.(map[string]any); ok {
+			rows = append(rows, rm)
+			if len(rows) >= limit {
+				break
 			}
 		}
 	}
-	if arr, ok := data.([]any); ok {
-		add(arr)
-		return rows, nil
-	}
-	batch, _ := vinchinBatch(data)
-	add(batch)
-	return rows, nil
+	return rows
 }
 
 // vinchinBatch: data ответа → (строки, всего). Разные сборки консоли
-// оборачивают список в rows/list/records/items/data/result/history/jobs;
-// ищем только ограниченное число уровней, чтобы необычный JSON не сделал
-// агент молча пустым.
+// оборачивают список в rows/list/records/items/data/result/history/jobs,
+// pagination/page/payload и другие контейнеры. Сначала используются имена
+// контейнеров, затем — безопасный поиск массива объектов на небольшой глубине:
+// это позволяет пережить изменение обёртки в 8.3, не принимая любой массив
+// метаданных за историю.
 func vinchinBatch(data any) ([]any, int) {
 	return vinchinBatchDepth(data, 0)
 }
 
 func vinchinBatchDepth(data any, depth int) ([]any, int) {
-	if depth > 4 || data == nil {
+	if depth > 6 || data == nil {
 		return nil, 0
 	}
 	if arr, ok := data.([]any); ok {
@@ -766,24 +850,150 @@ func vinchinBatchDepth(data any, depth int) ([]any, int) {
 	if !ok {
 		return nil, 0
 	}
-	total := 0
-	for _, k := range []string{"total", "count", "totalCount"} {
-		if n, ok := m[k].(float64); ok && n >= 0 {
-			total = int(n)
-			break
+	if vinchinLooksLikeRow(m) {
+		return []any{m}, 1
+	}
+	total := vinchinTotal(m)
+	var empty []any
+	emptyTotal := 0
+	keys := []string{"rows", "list", "records", "items", "history", "historyJobs", "jobHistory", "jobs", "results", "content", "data", "result", "payload", "response", "body", "page", "pagination"}
+	seen := map[string]bool{}
+	for _, k := range keys {
+		seen[k] = true
+		child, exists := m[k]
+		if !exists {
+			continue
+		}
+		rows, childTotal := vinchinBatchDepth(child, depth+1)
+		if len(rows) > 0 {
+			if total == 0 {
+				total = childTotal
+			}
+			return rows, total
+		}
+		if rows != nil && empty == nil {
+			empty, emptyTotal = rows, childTotal
 		}
 	}
-	for _, k := range []string{"rows", "list", "records", "items", "history", "jobs", "data", "result"} {
-		if child, exists := m[k]; exists {
-			if rows, childTotal := vinchinBatchDepth(child, depth+1); rows != nil {
-				if total == 0 {
-					total = childTotal
-				}
-				return rows, total
+	// Some releases rename the list key. Inspect remaining object members in
+	// stable order, but only accept arrays/maps that look like job rows.
+	var rest []string
+	for k := range m {
+		if !seen[k] {
+			rest = append(rest, k)
+		}
+	}
+	sort.Strings(rest)
+	for _, k := range rest {
+		rows, childTotal := vinchinBatchDepth(m[k], depth+1)
+		if len(rows) > 0 && vinchinRowsLookLikeJobs(rows) {
+			if total == 0 {
+				total = childTotal
+			}
+			return rows, total
+		}
+		if rows != nil && empty == nil {
+			empty, emptyTotal = rows, childTotal
+		}
+	}
+	if empty != nil {
+		if total == 0 {
+			total = emptyTotal
+		}
+		return empty, total
+	}
+	return nil, total
+}
+
+func vinchinTotal(m map[string]any) int {
+	for _, k := range []string{"total", "count", "totalCount", "totalRows", "recordsTotal"} {
+		switch n := m[k].(type) {
+		case float64:
+			if n >= 0 {
+				return int(n)
+			}
+		case json.Number:
+			if i, err := strconv.Atoi(string(n)); err == nil && i >= 0 {
+				return i
+			}
+		case string:
+			if i, err := strconv.Atoi(strings.TrimSpace(n)); err == nil && i >= 0 {
+				return i
 			}
 		}
 	}
-	return nil, total
+	return 0
+}
+
+func vinchinLooksLikeRow(m map[string]any) bool {
+	job := false
+	for _, k := range []string{"job_name", "jobName", "jobname", "task_name", "taskName", "backup_job_name", "backupJobName", "project_name", "projectName", "displayName", "title", "name"} {
+		if _, ok := m[k]; ok {
+			job = true
+			break
+		}
+	}
+	if !job {
+		return false
+	}
+	for _, k := range []string{"job_status", "jobStatus", "job_state", "jobState", "backup_status", "backupStatus", "run_status", "runStatus", "execute_status", "executeStatus", "status_name", "statusName", "result_status", "resultStatus", "status", "state", "result", "message", "finish_time", "finishTime", "finish_date", "finishDate", "end_time", "endTime", "complete_time", "completeTime", "completion_time", "completionTime", "start_time", "startTime", "start_date", "startDate", "create_time", "createTime"} {
+		if _, ok := m[k]; ok {
+			return true
+		}
+	}
+	return false
+}
+
+func vinchinRowsLookLikeJobs(rows []any) bool {
+	for _, row := range rows {
+		if m, ok := row.(map[string]any); ok && vinchinLooksLikeRow(m) {
+			return true
+		}
+	}
+	return false
+}
+
+// vinchinShape reports only keys, nesting and array lengths. It is safe to
+// place in the operator-facing error and never includes job names/passwords.
+func vinchinShape(v any) string {
+	var shape func(any, int) string
+	shape = func(x any, depth int) string {
+		if depth > 3 {
+			return "…"
+		}
+		switch y := x.(type) {
+		case []any:
+			if len(y) == 0 {
+				return "[]"
+			}
+			if m, ok := y[0].(map[string]any); ok {
+				return fmt.Sprintf("[%d]row{%s}", len(y), strings.Join(vinchinKeys(m), ","))
+			}
+			return fmt.Sprintf("[%d]", len(y))
+		case map[string]any:
+			parts := make([]string, 0, len(y))
+			for _, k := range vinchinKeys(y) {
+				parts = append(parts, k+":"+shape(y[k], depth+1))
+				if len(parts) >= 12 {
+					parts = append(parts, "…")
+					break
+				}
+			}
+			return "{" + strings.Join(parts, ",") + "}"
+		default:
+			return fmt.Sprintf("%T", x)
+		}
+	}
+	return shape(v, 0)
+}
+
+func vinchinKeys(m map[string]any) []string {
+	keys := make([]string, 0, len(m))
+	for k := range m {
+		keys = append(keys, k)
+	}
+	sort.Strings(keys)
+	return keys
 }
 
 // vinchinSelfTest — встроенная проверка протокола (для тестов и отладки):
