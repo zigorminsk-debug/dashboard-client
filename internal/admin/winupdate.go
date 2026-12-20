@@ -62,6 +62,9 @@ func (a *App) analyzeWULocked(rec *AgentRec, s Settings, raise func(kind, sev, t
 	if w == nil {
 		return
 	}
+	if strings.Contains(strings.ToLower(rec.Report.OS), "linux") {
+		return // Linux-агент 1.0.202 и старше прикладывал ошибку заглушки Windows Update (1.0.203: агент заглушку больше не запускает)
+	}
 	if days := wuSinceDays(w, now); w.Pending > 0 && days >= 0 && days >= wuDays(s) && wuDays(s) < 1000 {
 		msg := fmt.Sprintf("Ожидают установки: %d", w.Pending)
 		if w.Security > 0 {

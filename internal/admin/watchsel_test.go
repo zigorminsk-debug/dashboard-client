@@ -181,3 +181,30 @@ func TestSvcChoicesAlphabetical(t *testing.T) {
 		t.Fatalf("desc not passed through: %+v", ch[1])
 	}
 }
+
+// TestCheckCatsForLinux — у Linux-агента в «⚙ Что мониторить» не показываются
+// Windows-only группы (1.0.203: «службы Windows, 1С и прочая ерунда от винды»
+// на Vinchin и других Linux-серверах). Универсальные группы остаются: диски,
+// загрузка, резервные копии, качество интернета, связь агента.
+func TestCheckCatsForLinux(t *testing.T) {
+	full := checkCatsFor("Microsoft Windows Server 2022")
+	if len(full) != len(checkCats) {
+		t.Fatalf("у Windows-агента все группы: %d из %d", len(full), len(checkCats))
+	}
+	lin := checkCatsFor("Rocky Linux 9.2 (Blue Onyx)")
+	for _, c := range lin {
+		if c.WinOnly {
+			t.Errorf("у Linux-агента Windows-only группа %q", c.ID)
+		}
+	}
+	need := map[string]bool{"disks": false, "load": false, "backups": false, "isp": false, "offline": false}
+	for _, c := range lin {
+		delete(need, c.ID)
+	}
+	for id := range need {
+		t.Errorf("у Linux-агента нет универсальной группы %q", id)
+	}
+	if len(lin) >= len(checkCats) {
+		t.Fatalf("фильтр ничего не убрал: %d из %d", len(lin), len(checkCats))
+	}
+}

@@ -7,6 +7,9 @@ import (
 	"time"
 )
 
+// wuSupported: см. winupdate_other.go.
+const wuSupported = true
+
 // psWUPrelude: output in UTF-8, one record per line (as in psScript).
 const psWUPrelude = `
 $ErrorActionPreference = 'Stop'

@@ -2760,6 +2760,7 @@ const AG_OPEN = new Set(JSON.parse(localStorage.getItem('agOpen') || '[]'));
 const SESS_ST = { active: 'активен', disconnected: 'отключён', idle: 'простаивает', connected: 'подключён', listen: 'ожидает', reset: 'сброшен', down: 'ошибка', init: 'инициализация', shadow: 'теневой', connectquery: 'подключается' };
 function sessCard(r, a, sm) {
   if (a.source) return '';
+  if (/linux/i.test(r.os || '')) return ''; // сеансы Windows (1.0.203): на Linux карточка вводила в заблуждение («агент старше 1.0.47»)
   const ss = r.sessions || [];
   const where = x => /^console$/i.test(x.station || '') ? 'за компьютером' : /^rdp/i.test(x.station || '') ? 'удалённый рабочий стол' + (x.client ? ' с ' + x.client : '') : (x.station || '');
   const idle = sec => !sec ? '—' : sec < 60 ? '< 1 мин' : sec < 3600 ? Math.round(sec / 60) + ' мин' : dur(sec);
@@ -5859,6 +5860,9 @@ function agentExtras(a, r, verdicts, brEdit) {
   // и проверяется только на ПК (1.0.163); на серверах его убирают при
   // обновлении агента
   const isPc = a.kind === 'pc' || (a.kind !== 'server' && !/server/i.test(r.os || ''));
+  // Linux-агент (1.0.203): Windows-only карточки и действия не показываются —
+  // на Vinchin и других Linux-серверах у них не было данных и они только путали
+  const isLinux = /linux/i.test(r.os || '');
   const fc = Object.fromEntries((a.forecasts || []).map(f => [f.mount, f]));
   const backups = (r.backups || []).map(b => backupRow(b, verdicts?.[b.name], s)).join('');
   const memTotalMB = (r.memTotal || 0) / 1048576;
@@ -5890,9 +5894,9 @@ function agentExtras(a, r, verdicts, brEdit) {
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
     ${a.source ? '' : `<div class="card"><h2>Удалённые действия</h2>
       ${r.commandsEnabled ? `<div class="row">
-        <button class="btn sm" data-cmd="refresh" title="Агент сразу соберёт полные данные (диски, службы, бэкапы, обновления) и пришлёт их со следующим отчётом">⟳ Обновить данные</button><button class="btn sm" data-cmd="flush-dns" title="Очистить кэш DNS на сервере (ipconfig /flushdns) — если сервер «не видит» сайт или компьютер после смены адреса">Сброс DNS</button>
+        <button class="btn sm" data-cmd="refresh" title="Агент сразу соберёт полные данные (диски, службы, бэкапы, обновления) и пришлёт их со следующим отчётом">⟳ Обновить данные</button>${isLinux ? '' : '<button class="btn sm" data-cmd="flush-dns" title="Очистить кэш DNS на сервере (ipconfig /flushdns) — если сервер «не видит» сайт или компьютер после смены адреса">Сброс DNS</button>'}
         ${verLess(r.agentVersion || '', '1.0.12') ? '' : `<button class="btn sm${agentOld(r.agentVersion) ? ' primary' : ''}" data-cmd="update-agent" title="Агент сразу проверит GitHub и, если есть новая версия, обновится и перезапустится">⬆ Обновить агент${agentOld(r.agentVersion) ? ' до ' + esc(S.st.version) : ''}</button>`}
-        <button class="btn sm" data-cmd="clean-temp" title="Удалить временные файлы старше суток из папок TEMP Windows и пользователей — освобождает место на диске C:">🧹 Очистить TEMP (старше суток)</button>
+        ${isLinux ? '' : '<button class="btn sm" data-cmd="clean-temp" title="Удалить временные файлы старше суток из папок TEMP Windows и пользователей — освобождает место на диске C:">🧹 Очистить TEMP (старше суток)</button>'}
         ${r.rdp ? (r.rdp.enabled
           ? `<button class="btn sm" data-cmd="rdp-off" title="Выключить удалённый рабочий стол: fDenyTSConnections=1 и правила брандмауэра «Удалённый рабочий стол». Сейчас: RDP включён (порт ${r.rdp.port || 3389}${r.rdp.nla ? ', NLA ✓' : ', без NLA ⚠'})">🔴 RDP включён — выключить</button>`
           : `<button class="btn sm primary" data-cmd="rdp-on" title="Включить удалённый рабочий стол (fDenyTSConnections=0) и правила брандмауэра «Удалённый рабочий стол». Сейчас: RDP выключен">🟢 RDP выключен — включить</button>`) : ''}
@@ -5904,7 +5908,7 @@ function agentExtras(a, r, verdicts, brEdit) {
         ${r.amsi ? (r.amsi.enabled
           ? `<button class="btn sm primary" data-cmd="amsi-off" title="Выключить AMSI: переименовать ключ провайдеров HKLM\\SOFTWARE\\Microsoft\\AMSI\\Providers в Providers.disabled — новые процессы (PowerShell и другие) сканирование не получат. Сейчас: AMSI включён (провайдеров: ${r.amsi.providers}). Защита от подделки может запретить — причина будет в выводе. Нужен агент 1.0.169+">🟢 AMSI включён — выключить</button>`
           : `<button class="btn sm" data-cmd="amsi-on" title="Включить AMSI обратно: переименовать Providers.disabled на место, а если его нет — восстановить провайдер Microsoft Defender. Сейчас: AMSI ВЫКЛЮЧЕН${r.amsi.providers === 0 ? ' (ключ провайдеров пуст)' : ' (ключ провайдеров отсутствует)'}. Нужен агент 1.0.169+">🔴 AMSI выключен — включить</button>`) : ''}
-        ${(() => {
+        ${isLinux ? '' : (() => {
           const w = r.winUpdate, scanning = !!(w && w.scanning);
           const pend = w && w.pending != null ? w.pending : -1;
           const checked = w && w.checkedAt && !String(w.checkedAt).startsWith('0001') ? new Date(w.checkedAt) : null;
@@ -5917,17 +5921,17 @@ function agentExtras(a, r, verdicts, brEdit) {
           const col = scanning || (pend >= 0 && pend === 0 && !stale) ? 'muted' : 'style="color:var(--warn)"';
           return `<button class="btn sm${hot}" data-cmd="wu-scan" title="Проверить обновления Windows (Microsoft.Update.Session): агент найдёт ожидающие установки и пришлёт их в раздел «Обновления Windows». Сейчас: ${esc(hint)}">🔄 Проверить обновления Windows</button> <span class="small ${col === 'muted' ? 'muted' : ''}" ${col === 'muted' ? '' : col}>${hint}</span>`;
         })()}
-        ${r.commandsEnabled ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>
+        ${r.commandsEnabled && !isLinux ? `<button class="btn sm" data-cmd="msg" title="Показать окно с текстом всем вошедшим пользователям этого компьютера (за компьютером и в RDP)">💬 Сообщение пользователям</button>
         <button class="btn sm primary" id="ag-ask" title="Запросить согласие пользователя на удалённое управление: на его экране появится окно «Разрешить?» (1.0.73). После «Да» откроется панель управления">🔓 Запросить доступ</button>` : ''}
-        <button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>
-        <button class="btn sm" data-cmd="spooler-clean" title="Если печать встала: остановить диспетчер печати, удалить файлы из C:\Windows\System32\spool\PRINTERS и запустить службу заново. В выводе команды — сколько файлов удалено и состояние Spooler (нужен агент 1.0.90+)">🖨 Очистить очередь печати</button>
-        <button class="btn sm" data-cmd="ps-as" title="Консоль PowerShell на этом компьютере: вводите команды и видите результат под каждой. Выполняются от имени введённой вами учётной записи — свои права, профиль, сетевые ресурсы домена; логин и пароль живут только в открытом окне и никуда не сохраняются (нужен агент 1.0.113+)">⌨ PowerShell-консоль</button>
+        ${isLinux ? '' : '<button class="btn sm" data-cmd="service-restart" data-ask="1" title="Перезапустить любую службу Windows на этом сервере: откроется окно, где службу можно выбрать из списка или ввести её имя">⟳ Перезапустить службу (выбрать)</button>'}
+        ${isLinux ? '' : '<button class="btn sm" data-cmd="spooler-clean" title="Если печать встала: остановить диспетчер печати, удалить файлы из C:\Windows\System32\spool\PRINTERS и запустить службу заново. В выводе команды — сколько файлов удалено и состояние Spooler (нужен агент 1.0.90+)">🖨 Очистить очередь печати</button>'}
+        ${isLinux ? '' : '<button class="btn sm" data-cmd="ps-as" title="Консоль PowerShell на этом компьютере: вводите команды и видите результат под каждой. Выполняются от имени введённой вами учётной записи — свои права, профиль, сетевые ресурсы домена; логин и пароль живут только в открытом окне и никуда не сохраняются (нужен агент 1.0.113+)">⌨ PowerShell-консоль</button>'}
         ${isPc ? `<button class="btn sm" data-cmd="rustdesk-install" title="Скачать MSI RustDesk (официальный с сайта разработчика, или свой — ссылка в Настройках) и установить молча. Если заданы адрес сервера и ключ (Настройки → «Подключение агентов»), запишет их в конфиг RustDesk и перезапустит службу. После установки ID появится в карточке «Система». При обновлении агента на этом ПК сервер запрашивает установку RustDesk автоматически, если он не установлен (агент 1.0.90+). Ставится только на рабочие ПК">⬇ Установить RustDesk</button>` : (r.rustdeskId ? `<span class="small muted" title="RustDesk ставится и проверяется только на рабочих ПК (1.0.163)">RustDesk на сервере не нужен — будет удалён при следующем обновлении агента</span>` : '')}
         ${r.rustdeskId ? `<span class="rd-open"><a class="btn sm" href="rustdesk://connection/new/${esc(r.rustdeskId)}" data-rd="${esc(r.rustdeskId)}" title="Открыть RustDesk и подставить ID ${esc(r.rustdeskId)} в окно подключения (программа должна быть установлена на этом компьютере). Если протокол не настроен и программа не откроется — ID автоматически скопируется">🟩 RustDesk</a><span class="small muted">ID: <span class="mono copy" data-copy="${esc(r.rustdeskId)}" title="Нажмите, чтобы скопировать ID клиента">${esc(r.rustdeskId)}</span></span></span>` : ''}
-        <span class="grow"></span><button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button></div>
+        <span class="grow"></span>${isLinux ? '' : '<button class="btn sm danger" data-cmd="reboot" title="Перезагрузить сервер через 2 минуты (пользователи увидят предупреждение); потребуется ввести имя сервера">⏻ Перезагрузить</button><button class="btn sm" data-cmd="reboot-cancel" title="Отменить назначенную перезагрузку, пока не прошли 2 минуты">Отменить перезагрузку</button>'}</div>
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше Zentrix CSL ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
-        <p class="small muted">Фиксированный набор безопасных действий; произвольные команды агент не выполняет — исключение: «⌨ PowerShell-консоль» (команды, логин и пароль вводите вы в открытом окне; учётные данные уходят с каждой командой и нигде не сохраняются). Команда выполняется при следующем отчёте агента.</p>`
+        <p class="small muted">${isLinux ? 'Linux-сервер: доступны «⟳ Обновить данные» и «⬆ Обновить агент», остальные действия — Windows-only.' : 'Фиксированный набор безопасных действий; произвольные команды агент не выполняет — исключение: «⌨ PowerShell-консоль» (команды, логин и пароль вводите вы в открытом окне; учётные данные уходят с каждой командой и нигде не сохраняются).'} Команда выполняется при следующем отчёте агента.</p>`
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
       ${cmds ? `<h3>Последние команды</h3><div class="tw"><table>${moreBlock(cmds, 'команды', 4)}</table></div>` : ''}</div>`}`
   };
@@ -6550,7 +6554,7 @@ function backupRulesEditor(list) {
     <label class="f" title="Тип источника: папка с копиями на сервере — агент смотрит свежесть последнего файла; Vinchin — агент на сервере Vinchin опрашивает API его консоли и проверяет каждый проект резервного копирования"><span>Тип</span><select data-b="kind">${isV ? '<option value="folder">Папка</option><option value="vinchin" selected>Vinchin</option>' : '<option value="folder" selected>Папка</option><option value="vinchin">Vinchin</option>'}</select></label>
     <label class="f"><span>Название</span><input data-b="name" value="${esc(b.name || '')}" placeholder="${isV ? 'Vinchin' : 'Бэкап 1С'}"></label>
     <label class="f"><span>Сервер (имя ПК, пусто — все)</span><input data-b="agent" value="${esc(b.agent || '')}" placeholder="SRV-1C"></label>
-    <label class="f" title="Консоль Vinchin на той же машине — укажите https://localhost (по умолчанию); для удалённой консоли трафик идёт по TLS с самоподписанным сертификатом консоли — доверяйте только в изолированной сети"><span>Адрес консоли Vinchin</span><input data-b="path" value="${esc(b.path || '')}" placeholder="${isV ? 'https://localhost' : 'D:\\\\Backup\\\\1C'}"></label>
+    <label class="f" title="Консоль Vinchin на той же машине — укажите https://localhost (по умолчанию): тот же адрес, по которому веб-консоль открывается в браузере (с портом, если он нестандартный). Для удалённой консоли трафик идёт по TLS с самоподписанным сертификатом консоли — доверяйте только в изолированной сети"><span>Адрес консоли Vinchin</span><input data-b="path" value="${esc(b.path || '')}" placeholder="${isV ? 'https://localhost' : 'D:\\\\Backup\\\\1C'}"></label>
     ${isV ? `<label class="f"><span>Логин консоли</span><input data-b="user" value="${esc(b.user || '')}" placeholder="admin"></label>
     <label class="f"><span>Пароль консоли</span><input data-b="pass" type="password" value="${esc(b.pass || '')}"></label>
     <label class="f" title="Срок считается по последней успешной копии задания"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>`

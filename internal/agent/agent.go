@@ -201,9 +201,13 @@ func Run(stop <-chan struct{}) error {
 		sec.threat.logonBefore = lg.before // «кто остановил службы» → последний вход
 	}
 	go sec.Loop(stop)
-	wu := newWUMonitor(Dir()) // Windows Update (winupdate.go)
-	wuMon = wu
-	go wu.Loop(stop)
+	var wu *wuMonitor // Windows Update (winupdate.go); на Linux не запускается (wuSupported=false) —
+	// иначе заглушка скана падала в отчёт и сервер звал «Центр обновления Windows не работает»
+	if wuSupported {
+		wu = newWUMonitor(Dir())
+		wuMon = wu
+		go wu.Loop(stop)
+	}
 	sw := newSWMonitor(Dir()) // installed programs and activation (software.go)
 	swMon = sw
 	go sw.Loop(stop)
@@ -301,7 +305,9 @@ func Run(stop <-chan struct{}) error {
 		cands.attach(rep)
 		meter.attach(rep, time.Now())
 		sec.attach(rep)
-		wu.attach(rep)
+		if wu != nil {
+			wu.attach(rep)
+		}
 		sw.attach(rep)
 		lg.attach(rep)
 		as.attach(rep)

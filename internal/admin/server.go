@@ -1837,7 +1837,7 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 		"security": a.secViewLocked(r, a.data.Settings, time.Now()),
 		"osLife":   agentOSLife(r, time.Now()),
 		"swBanned": a.swBannedLocked(r), "activation": activationState(softwareOf(r)),
-		"checkCats": checkCats, "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings),
+		"checkCats": checkCatsFor(r.reportOS()), "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings),
 		"autoPc": autoIsPC(r), "pcStaleDays": a.data.Settings.PCStaleDays})
 }
 

@@ -147,3 +147,24 @@ func TestNextWindowStart(t *testing.T) {
 		t.Error("no windows")
 	}
 }
+
+// TestWinUpdateSkipLinux — Linux-агент 1.0.202 и старше прикладывал к отчёту
+// ошибку заглушки Windows Update («проверка не завершилась…»), и сервер звал
+// «Центр обновления Windows не работает» на Linux-сервере (Vinchin и др.).
+// Теперь для Linux-агентов WU-тревоги не поднимаются вовсе (агент 1.0.203
+// заглушку не запускает; сервер — вторая линия защиты).
+func TestWinUpdateSkipLinux(t *testing.T) {
+	now := time.Now()
+	a, id := wuApp(t, &report.WinUpdate{CheckedAt: now.Add(-10 * 24 * time.Hour), Error: "проверка не завершилась (нет ответа от Центра обновления Windows)"})
+	if activeAlert(a, "agent:"+id+":wuerr") == nil {
+		t.Fatal("на Windows wuerr поднимается")
+	}
+	rep := sampleReport()
+	rep.StoppedSvcs, rep.Backups, rep.Apps, rep.Databases = nil, nil, nil, nil
+	rep.OS = "Rocky Linux 9.2 (Blue Onyx)"
+	rep.WinUpdate = &report.WinUpdate{CheckedAt: now.Add(-10 * 24 * time.Hour), Error: "проверка не завершилась (нет ответа от Центра обновления Windows)"}
+	a.handleReport("k1", "10.0.0.5", rep)
+	if activeAlert(a, "agent:"+id+":wuerr") != nil {
+		t.Fatal("на Linux wuerr подниматься не должен")
+	}
+}

@@ -107,3 +107,26 @@ func TestExeHashRecheck(t *testing.T) {
 		t.Fatal("must be raised when the sums arrive")
 	}
 }
+
+// TestExeHashSkipLinux — у Linux-агента хеш исполняемого файла отсутствует в
+// SHA256SUMS (бинарник лежит внутри tar.gz), поэтому сверка всегда «не
+// совпала»: 1.0.203 Linux-агенты не сверяются (ложная критическая тревога на
+// Vinchin и других Linux-серверах), целостность обеспечивает сумма архива
+// при установке и автообновлении.
+func TestExeHashSkipLinux(t *testing.T) {
+	a := newTestApp(t)
+	a.exeHashes.fetch = func(_ context.Context, ver string) (map[string]string, error) {
+		return map[string]string{strings.Repeat("a", 64): "ZentrixCSL-Agent-1.0.202.exe"}, nil
+	}
+	a.mu.Lock()
+	a.data.Settings.AgentKey = "global-key-000000000000"
+	a.mu.Unlock()
+	r := &report.Report{Hostname: "VINCHIN", MachineID: "m1", AgentVersion: "1.0.202",
+		OS: "Rocky Linux 9.2 (Blue Onyx)", ExeSHA256: strings.Repeat("c", 64)}
+	if _, err := a.handleReport("global-key-000000000000", "10.0.0.9", r); err != nil {
+		t.Fatal(err)
+	}
+	if activeAlert(a, "agent:"+firstAgentID(a)+":exehash") != nil {
+		t.Fatal("на Linux exehash-тревога не должна подниматься")
+	}
+}

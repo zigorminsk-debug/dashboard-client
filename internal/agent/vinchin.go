@@ -434,7 +434,11 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 			Data    json.RawMessage `json:"data"`
 		}
 		if err := json.Unmarshal(raw, &env); err != nil {
-			return nil, fmt.Errorf("консоль Vinchin: ответ не JSON (%s)", hostOf(c.base))
+			// диагностика вместо загадки (1.0.203): видно, ЧТО отвечает по
+			// адресу — страница веб-консоли (адрес верный, API нет), заглушка
+			// nginx (порт не тот) или пустой ответ; адрес в правиле сверяется
+			// с тем, по которому веб-консоль открывается в браузере
+			return nil, fmt.Errorf("консоль Vinchin: ответ не JSON (HTTP %d, %s): %s", resp.StatusCode, hostOf(c.base), vinSnippet(raw))
 		}
 		if env.Success {
 			var data any
@@ -582,4 +586,20 @@ func vinchinSelfTest() error {
 		return errors.New("подпись: " + string(open) + " вместо " + want)
 	}
 	return nil
+}
+
+// vinSnippet — первые печатные байты ответа для диагностической ошибки
+// «ответ не JSON» (по образцу клиента GLPI backupinfo): HTML-страница видна
+// сразу — «<!DOCTYPE html>…» значит адрес ведёт на веб-интерфейс, а не API.
+func vinSnippet(b []byte) string {
+	n := 0
+	for i, c := range b {
+		if c < 0x20 && c != '\t' || c > 0x7e {
+			b[i] = ' '
+		}
+		if n++; n > 100 {
+			return strings.TrimSpace(string(b[:i+1])) + "…"
+		}
+	}
+	return strings.TrimSpace(string(b))
 }

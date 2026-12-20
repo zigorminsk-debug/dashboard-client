@@ -13,6 +13,15 @@ import (
 )
 
 // AgentRec is a client server running Zentrix CSL Agent.
+// reportOS: строка ОС из последнего отчёта агента ("" — отчёта ещё нет);
+// для фильтра «Что мониторить» (checkCatsFor) и Windows-only проверок.
+func (r *AgentRec) reportOS() string {
+	if r == nil || r.Report == nil {
+		return ""
+	}
+	return r.Report.OS
+}
+
 type AgentRec struct {
 	ID           string    `json:"id"`
 	Hostname     string    `json:"hostname"`

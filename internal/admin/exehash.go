@@ -94,6 +94,15 @@ func (a *App) analyzeExeHash(r *report.Report, prefix string, keep map[string]bo
 	if !releaseVer.MatchString(ver) || strings.HasPrefix(ver, "0.0.0") {
 		return // development build
 	}
+	if strings.Contains(strings.ToLower(r.OS), "linux") {
+		// Linux-агент не сверяется с SHA256SUMS: в релизе его бинарник лежит
+		// внутри tar.gz, и хеш исполняемого файла в суммах отсутствует —
+		// сверка всегда «не совпала» (1.0.203: ложная критическая тревога
+		// «файл агента не совпадает» на Vinchin и других Linux-серверах).
+		// Целостность Linux-агента обеспечивают суммы архива при установке и
+		// автообновлении.
+		return
+	}
 	h := strings.ToLower(r.ExeSHA256)
 	if h == "" {
 		keep[prefix+"exehash"] = true
