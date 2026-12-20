@@ -329,6 +329,12 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 		if d.SMB || agentKnowsSMB(rec) {
 			x.SMB = d.SMB // older agents do not check port 445: keep what a newer one found
 		}
+		if d.SSH || agentKnowsSSH(rec) {
+			// 1.0.198: сканер проверяет порт 22 (SSH-установка агента на
+			// Linux), но сервер флаг терял — бейджа «SSH» не было ни у одного
+			// устройства, и «⬇ Агент» всегда предлагал установку через WMI
+			x.SSH = d.SSH // older agents do not check port 22: keep what a newer one found
+		}
 		x.Orphan = nil
 		if !containsStr(x.SeenBy, rec.ID) {
 			x.SeenBy = append(x.SeenBy, rec.ID)

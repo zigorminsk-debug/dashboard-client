@@ -25,6 +25,13 @@ func agentCanInstallLinux(ver string) bool {
 	return ver != "" && (strings.HasPrefix(ver, "0.0.0") || !updater.Newer(minInstallAgentLinux, ver))
 }
 
+// agentKnowsSSH: the agent checks port 22 when it scans the network — the
+// same version that installs over SSH (1.0.197). Older scans do not look at
+// port 22: mergeLanLocked keeps what a newer scan has found.
+func agentKnowsSSH(rec *AgentRec) bool {
+	return rec != nil && rec.Report != nil && agentCanInstallLinux(rec.Report.AgentVersion)
+}
+
 // installLinuxMainLocked: the main agent of the client that understands
 // install-agent-linux, or why there is none (a clone of installMainLocked
 // with the SSH version gate).
