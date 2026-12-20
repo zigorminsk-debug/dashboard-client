@@ -1371,7 +1371,9 @@ func validateParents(c *Client) {
 func cleanBackupRules(in []BackupRule) []BackupRule {
 	var out []BackupRule
 	for _, b := range in {
-		b.Name, b.Path, b.Mask, b.Agent = strings.TrimSpace(b.Name), strings.TrimSpace(b.Path), strings.TrimSpace(b.Mask), strings.TrimSpace(b.Agent)
+		b.Name, b.Path, b.Mask = strings.TrimSpace(b.Name), strings.TrimSpace(b.Path), strings.TrimSpace(b.Mask)
+		b.Kind = strings.ToLower(strings.TrimSpace(b.Kind))
+		b.Agent, b.AgentID = strings.TrimSpace(b.Agent), strings.TrimSpace(b.AgentID)
 		if b.Path == "" {
 			continue
 		}

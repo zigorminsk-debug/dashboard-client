@@ -459,8 +459,19 @@ func Run(stop <-chan struct{}) error {
 			if reply.Interval >= 5 {
 				interval = time.Duration(reply.Interval) * time.Second
 			}
-			if reply.TasksSet && SetBackupTasks(reply.BackupTasks) {
-				col.ForceHeavy() // new backup folders: check them with the next report
+			if reply.TasksSet {
+				changed := SetBackupTasks(reply.BackupTasks)
+				if changed {
+					// Do not log paths, usernames or passwords. The count and kind
+					// are enough to distinguish a routing problem from an API problem
+					// on the Linux/Vinchin host.
+					var kinds []string
+					for _, t := range reply.BackupTasks {
+						kinds = append(kinds, t.Kind+":"+t.Name)
+					}
+					log.Printf("Правила резервных копий получены: %d (%s)", len(reply.BackupTasks), strings.Join(kinds, ", "))
+					col.ForceHeavy() // new backup folders: check them with the next report
+				}
 			}
 			if reply.ServicesSet && SetWatchServices(reply.Services) {
 				col.ForceHeavy()

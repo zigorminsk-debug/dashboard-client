@@ -118,3 +118,15 @@ func TestVinchinTaskFieldsSurvive(t *testing.T) {
 		t.Fatalf("поля Vinchin потерялись: %+v", tasks)
 	}
 }
+
+// A rule edited from the agent page remains attached to that agent even when
+// its display hostname is renamed or differs from the current report name.
+func TestVinchinTaskMatchesStableAgentID(t *testing.T) {
+	c := &Client{ID: "c", Backups: []BackupRule{{Name: "V", Kind: "vinchin", Agent: "old-name", AgentID: "agent-1", Path: "https://localhost", User: "admin", Pass: "pw", MaxAgeHours: 26}}}
+	if got := backupTasksFor(c, "new-name", "agent-1"); len(got) != 1 || got[0].Kind != "vinchin" {
+		t.Fatalf("правило по ID не выдано: %+v", got)
+	}
+	if got := backupTasksFor(c, "old-name", "agent-2"); len(got) != 0 {
+		t.Fatalf("правило ушло не тому агенту: %+v", got)
+	}
+}

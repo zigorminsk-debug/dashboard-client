@@ -371,6 +371,7 @@ type MaintWindow struct {
 type BackupRule struct {
 	Name        string `json:"name"`
 	Agent       string `json:"agent"` // hostname of the agent; empty = all agents of the client
+	AgentID     string `json:"agentId,omitempty"` // stable target agent ID (Vinchin rules, 1.0.214)
 	Path        string `json:"path"`
 	Mask        string `json:"mask"`
 	MaxAgeHours int    `json:"maxAgeHours"`
