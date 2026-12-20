@@ -257,4 +257,8 @@ func TestVinchinNumericMessage(t *testing.T) {
 	if !strings.Contains(e, "код -1") || !strings.Contains(e, "неудачных попыток входа: 2") {
 		t.Fatalf("в ошибке нет кода и счётчика попыток: %s", e)
 	}
+	// фрагмент data и итог двух попыток (RSA + открытый пароль)
+	if !strings.Contains(e, `"user":""`) || !strings.Contains(e, "вход не выполнен") {
+		t.Fatalf("в ошибке нет data и итога попыток: %s", e)
+	}
 }

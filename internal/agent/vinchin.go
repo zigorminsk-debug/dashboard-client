@@ -35,6 +35,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"net/http/cookiejar"
 	"net/url"
 	"regexp"
 	"sort"
@@ -268,11 +269,15 @@ func newVinchinClient(addr, user, pass string) *vinchinClient {
 	if !strings.Contains(addr, "://") {
 		addr = "https://" + addr
 	}
+	jar, _ := cookiejar.New(nil)
 	return &vinchinClient{
 		base: strings.TrimRight(addr, "/") + "/api/v1",
 		user: user, pass: pass,
 		hc: &http.Client{
 			Timeout: 20 * time.Second,
+			// cookiejar: консоль выдаёт сессию вместе с CSRF-токеном и
+			// ожидает её обратно, как у браузера
+			Jar: jar,
 			Transport: &http.Transport{TLSClientConfig: &tls.Config{
 				// консоль Vinchin почти всегда с самоподписанным сертификатом
 				InsecureSkipVerify: true}},
@@ -471,10 +476,18 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 			}
 			detail += "неудачных попыток входа: " + fc
 		}
+		// фрагмент data (user, failCount, lockCount…): видно, что консоль
+		// приняла в запросе и как она оценила попытку входа
+		if d := strings.TrimSpace(string(env.Data)); d != "" && d != "null" {
+			if detail != "" {
+				detail += "; "
+			}
+			detail += "data " + trimStr(d, 100)
+		}
 		if detail == "" {
 			return nil, fmt.Errorf("консоль Vinchin: код %s", code)
 		}
-		return nil, fmt.Errorf("консоль Vinchin: код %s (%s)", code, trimStr(detail, 200))
+		return nil, fmt.Errorf("консоль Vinchin: код %s (%s)", code, trimStr(detail, 260))
 	}
 	return nil, lastErr
 }
@@ -553,10 +566,12 @@ func vinFailCount(data json.RawMessage) string {
 // последней попытки, с кодом и счётчиком неудач консоли.
 func (c *vinchinClient) login() error {
 	var lastErr error
+	attempts := 0
 	for _, pw := range []string{vinchinRSAEncrypt(c.pass), c.pass} {
 		if pw == "" {
 			continue
 		}
+		attempts++
 		data, err := c.call(http.MethodPost, "/login", map[string]any{"username": c.user, "password": pw})
 		if err == nil {
 			if m, ok := data.(map[string]any); ok {
@@ -565,12 +580,17 @@ func (c *vinchinClient) login() error {
 					return nil
 				}
 			}
+			lastErr = errors.New("консоль Vinchin: ответ без access_token")
 			continue
 		}
 		lastErr = err
 	}
 	if lastErr != nil {
-		return lastErr
+		what := "попытки: шифрованный RSA-ключом консоли и открытый пароль"
+		if attempts == 1 {
+			what = "попытка: открытый пароль"
+		}
+		return fmt.Errorf("%v — вход не выполнен (%s)", lastErr, what)
 	}
 	return errors.New("консоль Vinchin: вход не выполнен — проверьте логин и пароль")
 }
