@@ -435,7 +435,7 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 		}
 		target := c.base + path
 		if method == http.MethodGet { // подписанные параметры — в query
-			target += string(body)
+			target += "?" + string(body) // разделитель: без «?» маршрут не распознаётся
 			body = nil
 		}
 		req, err := http.NewRequest(method, target, bytes.NewReader(body))
