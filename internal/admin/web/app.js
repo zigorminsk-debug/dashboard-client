@@ -3560,8 +3560,10 @@ views.agent = {
       if ($('#ai-vmj')) $('#ai-vmj').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['vmj:' + a.id]; if (ans) aiVMModal(a, 'vmj', ans); else aiVMJournalAsk(a.id, false); };
       return;
     }
-    const ex = agentExtras(a, r, d.backupVerdicts, !!(ck && cl));
+    // ck ДО agentExtras: в 1.0.201 порядок был обратный («Cannot access 'ck'
+    // before initialization») — падало открытие любой страницы агента
     const ck = !a.source && cl ? await clientKey(cl.id) : '';
+    const ex = agentExtras(a, r, d.backupVerdicts, !!(ck && cl));
     if (g !== S.gen) return;
     setView(`
       <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><a href="${cl ? '#/client/' + cl.id : '#/'}" class="btn sm" title="${cl ? 'Домой: карточка клиента «' + esc(cl.name) + '»' : 'Домой: Обзор'}">⌂</a><h1>${agDot(sm)} ${esc(a.hostname)}</h1>${agOffBadge(sm)}
