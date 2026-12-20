@@ -189,6 +189,37 @@ func TestVinchinBatchVariants(t *testing.T) {
 	}
 }
 
+// TestVinchinBatchEmbeddedJSON — Vinchin 8.3 может вернуть форму
+// {title:string, values:string}, где values содержит JSON-массив строк
+// истории, иногда ещё раз обёрнутый JSON-строкой.
+func TestVinchinBatchEmbeddedJSON(t *testing.T) {
+	row := map[string]any{
+		"jobName": "DAILY", "jobStatus": "Success",
+		"endTime": "2026-12-20 03:00:00",
+	}
+	encoded, err := json.Marshal([]any{row})
+	if err != nil {
+		t.Fatal(err)
+	}
+	doubleEncoded, err := json.Marshal(string(encoded))
+	if err != nil {
+		t.Fatal(err)
+	}
+	cases := []any{
+		map[string]any{"title": "history", "values": string(encoded)},
+		map[string]any{"title": "history", "values": string(doubleEncoded)},
+	}
+	for i, data := range cases {
+		rows, total := vinchinBatch(data)
+		if len(rows) != 1 || total != 1 {
+			t.Fatalf("case %d: rows=%v total=%d", i, rows, total)
+		}
+		if got, ok := rows[0].(map[string]any); !ok || got["jobName"] != "DAILY" {
+			t.Fatalf("case %d: embedded row=%v", i, rows[0])
+		}
+	}
+}
+
 // TestVinchinNotJSONDiagnostic — «ответ не JSON» теперь содержит статус и
 // первые байты ответа: видно, ЧТО отвечает по адресу (веб-страница консоли,
 // заглушка nginx, пустой ответ) — 1.0.203, по образцу клиента GLPI backupinfo.
@@ -427,5 +458,33 @@ func TestVinchinEmptyHistoryDiagnostic(t *testing.T) {
 	}
 	if !strings.Contains(rows[0].Error, "форма ответа") || !strings.Contains(rows[0].Error, "items") {
 		t.Fatalf("в диагностике нет формы ответа: %s", rows[0].Error)
+	}
+}
+
+// TestVinchinHistoryEmbeddedValues — полный ответ маршрута /users/history
+// с формой {title:string, values:string}: строка values должна превратиться
+// в обычные строки истории, а не в диагностическую пустую историю.
+func TestVinchinHistoryEmbeddedValues(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs/history","data":null}`)
+		case "/api/v1/users/history":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"title":"history","values":"[{\"jobName\":\"DAILY\",\"jobType\":\"backup\",\"jobStatus\":\"Success\",\"endTime\":\"2026-12-20 03:00:00\"}]"}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || rows[0].Error != "" {
+		t.Fatalf("values-string история не разобрана: %+v", rows)
+	}
+	if !strings.Contains(rows[0].Name, "DAILY") || rows[0].Result != "Success" || rows[0].Last.IsZero() {
+		t.Fatalf("строка истории разобрана неверно: %+v", rows[0])
 	}
 }
