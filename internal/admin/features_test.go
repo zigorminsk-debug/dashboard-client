@@ -1157,6 +1157,25 @@ func TestSpoolerCleanPanel(t *testing.T) {
 	}
 }
 
+// Кнопка «📄 Запросить отчёт» в карточке резервных копий использует ту же
+// безопасную команду refresh, что и «Обновить данные», но находится рядом с
+// заданиями: оператору не нужно искать её ниже в «Удалённых действиях».
+func TestBackupReportButton(t *testing.T) {
+	js, err := os.ReadFile("web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, want := range []string{
+		`📄 Запросить отчёт`,
+		`title="Запросить у агента полный отчёт сейчас: задания резервного копирования`,
+		`!a.source && r.commandsEnabled ?`,
+	} {
+		if !strings.Contains(string(js), want) {
+			t.Fatalf("app.js: нет %q", want)
+		}
+	}
+}
+
 // «⬇ Установить RustDesk» (1.0.90): команда в белом списке, сервер собирает
 // arg «url|server|key» из Настроек (url пуст = официальный MSI с сайта
 // разработчика), не-http ссылка — отказ. Кнопка и поля в панели.
