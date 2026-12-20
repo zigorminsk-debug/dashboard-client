@@ -278,7 +278,7 @@ function closeModal() {
   if (S.totpLock) return; // обязательная настройка Google Authenticator — окно не закрывается
   $('#modal').classList.add('hidden');
   const box = $('.modal-box');
-  box.classList.remove('wide', 'help-window', 'help-max');
+  box.classList.remove('wide', 'br-modal', 'help-window', 'help-max');
   // Native resize writes inline width and height. Do not leak them to other dialogs.
   box.style.removeProperty('width');
   box.style.removeProperty('height');
@@ -5889,7 +5889,7 @@ function agentExtras(a, r, verdicts, brEdit) {
     fc,
     html: `
     ${backups || r.backupsChecked || brEdit ? `<div class="card"><div class="row"><h2 style="margin:0">Резервные копии</h2><span class="grow"></span>${brEdit ? `<button class="btn sm" id="ag-brules" title="Правила резервных копий клиента (папки и Vinchin) — редактируются прямо здесь">✏️ Правила копий</button>` : ''}</div>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : `<div class="muted">Заданий нет. ${brEdit ? 'Нажмите «✏️ Правила копий»: правило Vinchin (логин и пароль консоли) задаётся прямо здесь — агент начнёт проверять каждый проект резервного копирования.' : 'Папки с бэкапами и задания Vinchin задаются в карточке клиента (Редактировать → «Резервные копии»);'} Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>`}</div>` : ''}
-    ${apps || dbs || r.dbError ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${moreBlock(apps, 'службы', 8)}</table>` : ''}
+    ${!isLinux && (apps || dbs || r.dbError) ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${moreBlock(apps, 'службы', 8)}</table>` : ''}
       ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${moreBlock(dbs, 'базы', 8)}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}
     ${a.source ? '' : `<div class="card"><h2>Удалённые действия</h2>
@@ -6529,6 +6529,7 @@ async function backupRulesModal(a, after) {
   let c;
   try { c = (await api('GET', 'clients/' + a.clientId)).client; } catch (e) { toast(e.message, 'err'); return; }
   const collect = () => $$('#vm-brules .br').map(el => { const o = {}; $$('[data-b]', el).forEach(x => o[x.dataset.b] = x.type === 'number' ? parseInt(x.value) || 0 : x.value.trim()); return o; });
+  $('.modal-box').classList.add('br-modal'); // ширина и перенос полей (app.css, 1.0.204)
   const render = list => {
     modal(`<h2>💾 Резервные копии клиента «${esc(c.name)}»</h2>
     <p class="small muted">Правила общие для клиента. Тип «Vinchin» выполняет агент, указанный в «Сервер (имя ПК)»: он опрашивает API консоли Vinchin и проверяет каждый проект резервного копирования — последний запуск, ошибку, срок последней успешной копии. Этот агент — «${esc(a.hostname)}»: правило достанется ему, если в поле его имя или поле пусто. Пароль консоли уходит только этому агенту, нигде не сохраняется.</p>

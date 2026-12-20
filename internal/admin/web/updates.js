@@ -22,7 +22,10 @@ function wuSinceHtml(w, warn) {
 // the card of the agent page
 function wuCard(a, r) {
   const w = r.winUpdate;
-  if (a.source || !w) return '';
+  // Linux-агент не проверяет Windows Update (монитор запускается только там,
+  // 1.0.203); карточка от агента 1.0.202 и старше с ошибкой заглушки («какие
+  // обновления Windows на линукс?») не показывается
+  if (a.source || !w || /linux/i.test(r.os || '')) return '';
   const warn = (S.st?.settings?.wuDays || 0) > 0 ? S.st.settings.wuDays : 45;
   const j = w.job, active = j && (j.state === 'scheduled' || j.state === 'rebooting');
   const btns = r.commandsEnabled && wuEdit() ? `<button class="btn sm" data-cmd="wu-scan" title="Агент сразу спросит Центр обновления Windows, каких обновлений не хватает (1–5 минут)">🔍 Проверить сейчас</button>
