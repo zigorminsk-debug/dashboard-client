@@ -197,6 +197,8 @@ func TestRelayAssetNames(t *testing.T) {
 	for n, want := range map[string]bool{
 		// прежние имена (алиасы релиза для копий до 1.0.192)
 		"NetMonitorAgent-1.0.29.exe": true, "NetMonitorAgent-legacy-1.0.29.exe": true, "SHA256SUMS.txt": true, "SHA256SUMS.txt.sig": true,
+		// установка на Linux через главного агента (1.0.198)
+		"install-agent.sh": true,
 		// бренд 1.0.193
 		"ZentrixCSL-Agent-1.0.29.exe": true, "ZentrixCSL-Agent-legacy-1.0.29.exe": true,
 		"ZentrixCSL-Agent-linux-amd64-1.0.29.tar.gz": true, "ZentrixCSL-Agent-linux-arm64-1.0.29.tar.gz": true,
