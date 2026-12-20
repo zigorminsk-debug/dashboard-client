@@ -173,6 +173,22 @@ func TestVinchinTime(t *testing.T) {
 	}
 }
 
+func TestVinchinBatchVariants(t *testing.T) {
+	row := map[string]any{"jobName": "DAILY"}
+	cases := []any{
+		map[string]any{"rows": []any{row}, "total": float64(1)},
+		map[string]any{"records": []any{row}},
+		map[string]any{"data": map[string]any{"result": map[string]any{"items": []any{row}}}},
+		[]any{row},
+	}
+	for i, data := range cases {
+		rows, total := vinchinBatch(data)
+		if len(rows) != 1 || total < 1 {
+			t.Fatalf("case %d: rows=%v total=%d", i, rows, total)
+		}
+	}
+}
+
 // TestVinchinNotJSONDiagnostic — «ответ не JSON» теперь содержит статус и
 // первые байты ответа: видно, ЧТО отвечает по адресу (веб-страница консоли,
 // заглушка nginx, пустой ответ) — 1.0.203, по образцу клиента GLPI backupinfo.

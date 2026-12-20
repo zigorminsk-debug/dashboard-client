@@ -314,7 +314,9 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	if client != nil {
 		reply.Client = client.Name
 		reply.TasksSet = true
-		reply.BackupTasks = backupTasksFor(client, host)
+		// Vinchin rules are targeted by the stable agent ID when the rule was
+		// created from the agent page. Keep the hostname fallback for old rules.
+		reply.BackupTasks = backupTasksFor(client, host, rec.ID)
 		reply.ServicesSet = true
 		reply.Services = watchedServices(client)
 		reply.ProbesSet = true
@@ -342,20 +344,33 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	return reply, nil
 }
 
-// backupTasksFor returns the folder backup checks for an agent.
-func backupTasksFor(c *Client, host string) []report.BackupTask {
+// backupTasksFor returns the backup checks for an agent. agentID is optional
+// for compatibility with older callers/tests; Vinchin rules created from an
+// agent page use it because a display hostname can change or can differ from
+// the name the agent reports. Old rules continue to use the hostname match.
+func backupTasksFor(c *Client, host string, agentID ...string) []report.BackupTask {
 	out := []report.BackupTask{}
+	id := ""
+	if len(agentID) > 0 {
+		id = strings.TrimSpace(agentID[0])
+	}
 	for _, b := range c.Backups {
-		// правило Vinchin (1.0.192) содержит логин и пароль консоли: без
-		// указанного сервера оно не уходит никому — иначе пароль уехал бы
-		// всем агентам клиента (на страницу Vinchin добавляйте конкретный хост)
-		if strings.EqualFold(strings.TrimSpace(b.Kind), "vinchin") && strings.TrimSpace(b.Agent) == "" {
+		isVinchin := strings.EqualFold(strings.TrimSpace(b.Kind), "vinchin")
+		// правило Vinchin содержит логин и пароль консоли: без конкретного
+		// сервера оно не уходит никому — иначе пароль уехал бы всем агентам
+		// клиента. Для новых правил серверная страница сохраняет AgentID, а
+		// старые правила используют точное имя агента.
+		if isVinchin && strings.TrimSpace(b.Agent) == "" && strings.TrimSpace(b.AgentID) == "" {
 			continue
 		}
 		if strings.TrimSpace(b.Path) == "" {
 			continue
 		}
-		if b.Agent != "" && !strings.EqualFold(strings.TrimSpace(b.Agent), host) {
+		if b.AgentID != "" {
+			if id == "" || !strings.EqualFold(strings.TrimSpace(b.AgentID), id) {
+				continue
+			}
+		} else if b.Agent != "" && !strings.EqualFold(strings.TrimSpace(b.Agent), host) {
 			continue
 		}
 		name := b.Name

@@ -3523,9 +3523,9 @@ views.edit = {
     c.contacts = c.contacts.filter(x => Object.values(x).some(v => v));
     // правило Vinchin (1.0.192) содержит пароль консоли: он уходит только
     // указанному серверу — без него правило не сохраняется
-    const badVin = (c.backups || []).find(b => b.kind === 'vinchin' && !String(b.agent || '').trim());
+    const badVin = (c.backups || []).find(b => String(b.kind || '').toLowerCase() === 'vinchin' && !String(b.agent || '').trim() && !String(b.agentId || '').trim());
     if (badVin) {
-      toast('Правило Vinchin «' + (badVin.name || 'без названия') + '»: заполните «Сервер (имя ПК)» — агент опрашивает консоль Vinchin с той же машины, пароль уходит только ему', 'err');
+      toast('Правило Vinchin «' + (badVin.name || 'без названия') + '»: выберите сервер — агент опрашивает консоль Vinchin с той же машины, пароль уходит только ему', 'err');
       return;
     }
     let r;
@@ -6575,20 +6575,38 @@ function maintEditor(list) {
 async function backupRulesModal(a, after) {
   let c;
   try { c = (await api('GET', 'clients/' + a.clientId)).client; } catch (e) { toast(e.message, 'err'); return; }
+  // A hostname is editable/display-only and is not a reliable target key.
+  // Migrate rules opened from this agent to its stable ID so a Vinchin
+  // password is delivered to the intended agent even after a rename.
+  const targetID = String(a.id || '').trim();
+  const targetHost = String(a.hostname || '').trim().toLowerCase();
+  const otherAgentNames = new Set((S.st?.agents || [])
+    .filter(x => x.clientId === a.clientId && x.id !== a.id)
+    .map(x => String(x.hostname || '').trim().toLowerCase()).filter(Boolean));
+  (c.backups || []).forEach(b => {
+    if (String(b.kind || '').toLowerCase() !== 'vinchin' || !targetID || b.agentId) return;
+    const oldHost = String(b.agent || '').trim().toLowerCase();
+    // Migrate an empty/current/unknown hostname. Do not steal a rule that
+    // clearly names another currently known agent of the same client.
+    if (!oldHost || oldHost === targetHost || !otherAgentNames.has(oldHost)) {
+      b.agentId = targetID;
+      b.agent = a.hostname || b.agent || '';
+    }
+  });
   const collect = () => $$('#vm-brules .br').map(el => { const o = {}; $$('[data-b]', el).forEach(x => o[x.dataset.b] = x.type === 'number' ? parseInt(x.value) || 0 : x.value.trim()); return o; });
   $('.modal-box').classList.add('br-modal'); // ширина и перенос полей (app.css, 1.0.204)
   const render = list => {
     modal(`<h2>💾 Резервные копии клиента «${esc(c.name)}»</h2>
-    <p class="small muted">Правила общие для клиента. Тип «Vinchin» выполняет агент, указанный в «Сервер (имя ПК)»: он опрашивает API консоли Vinchin и проверяет каждый проект резервного копирования — последний запуск, ошибку, срок последней успешной копии. Этот агент — «${esc(a.hostname)}»: правило достанется ему, если в поле его имя или поле пусто. Пароль консоли уходит только этому агенту, нигде не сохраняется.</p>
+    <p class="small muted">Правила общие для клиента. Тип «Vinchin» выполняет выбранный агент: он опрашивает API консоли Vinchin и проверяет каждый проект резервного копирования — последний запуск, ошибку, срок последней успешной копии. Для нового правила сохраняется стабильная привязка к этому агенту, а имя ПК остаётся для совместимости со старыми правилами. Пароль консоли уходит только этому агенту, нигде не сохраняется.</p>
     <div id="vm-brules">${backupRulesEditor(list)}</div>
     <div class="row" style="margin-top:10px"><button class="btn sm" id="vm-br-add">＋ Папка или Vinchin</button><span class="grow"></span><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="vm-br-save">💾 Сохранить</button></div>`);
-    $('#vm-br-add').onclick = () => { c.backups = collect(); c.backups.push({ kind: 'vinchin', name: 'Vinchin', agent: a.hostname, path: 'https://localhost', maxAgeHours: 26 }); render(c.backups); };
+    $('#vm-br-add').onclick = () => { c.backups = collect(); c.backups.push({ kind: 'vinchin', name: 'Vinchin', agent: a.hostname, agentId: targetID, path: 'https://localhost', maxAgeHours: 26 }); render(c.backups); };
     $$('#vm-brules select[data-b="kind"]').forEach(sel => sel.onchange = () => { c.backups = collect(); render(c.backups); });
     $$('[data-rm-br]').forEach(b => b.onclick = () => { c.backups = collect(); c.backups.splice(+b.dataset.rmBr, 1); render(c.backups); });
     $('#vm-br-save').onclick = async () => {
       c.backups = collect();
-      const badVin = c.backups.find(b => b.kind === 'vinchin' && !String(b.agent || '').trim());
-      if (badVin) { toast('Правило Vinchin «' + (badVin.name || 'без названия') + '»: заполните «Сервер (имя ПК)» — агент опрашивает консоль Vinchin с той же машины, пароль уходит только ему', 'err'); return; }
+      const badVin = c.backups.find(b => String(b.kind || '').toLowerCase() === 'vinchin' && !String(b.agent || '').trim() && !String(b.agentId || '').trim());
+      if (badVin) { toast('Правило Vinchin «' + (badVin.name || 'без названия') + '»: выберите сервер — агент опрашивает консоль Vinchin с той же машины, пароль уходит только ему', 'err'); return; }
       if (await act(() => api('POST', 'clients', c), 'Сохранено')) { closeModal(); if (after) after(); }
     };
   };
@@ -6597,8 +6615,9 @@ async function backupRulesModal(a, after) {
 
 function backupRulesEditor(list) {
   return (list || []).map((b, i) => {
-    const isV = b.kind === 'vinchin';
+    const isV = String(b.kind || '').toLowerCase() === 'vinchin';
     return `<div class="br grid4" data-i="${i}" style="grid-template-columns:.8fr 1fr 1fr 2fr ${isV ? '1fr 1fr 1fr' : '1fr 1fr .7fr .7fr'} auto;margin-bottom:8px">
+    <input type="hidden" data-b="agentId" value="${esc(b.agentId || '')}">
     <label class="f" title="Тип источника: папка с копиями на сервере — агент смотрит свежесть последнего файла; Vinchin — агент на сервере Vinchin опрашивает API его консоли и проверяет каждый проект резервного копирования"><span>Тип</span><select data-b="kind">${isV ? '<option value="folder">Папка</option><option value="vinchin" selected>Vinchin</option>' : '<option value="folder" selected>Папка</option><option value="vinchin">Vinchin</option>'}</select></label>
     <label class="f"><span>Название</span><input data-b="name" value="${esc(b.name || '')}" placeholder="${isV ? 'Vinchin' : 'Бэкап 1С'}"></label>
     <label class="f"><span>Сервер (имя ПК, пусто — все)</span><input data-b="agent" value="${esc(b.agent || '')}" placeholder="SRV-1C"></label>
