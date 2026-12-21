@@ -833,27 +833,30 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 	if limit <= 0 {
 		limit = 200
 	}
-	queries := []struct {
+	// Стили пагинации истории — от вероятного к запасным. Vinchin 9 (по
+	// рабочему клиенту zabbix-шаблона Template-Vinchin-9) отдаёт историю
+	// GET-ом. Данные клиента показали и другое: часть консолей ИГНОРИРУЕТ
+	// offset/limit и отдаёт только первую страницу — у всех заданий
+	// «последняя копия» оказалась в первых днях после создания задания.
+	// Поэтому у GET-вариантов перебираются альтернативные имена параметров,
+	// а страницы запрашиваются, пока консоль отдаёт новые строки.
+	styles := []struct {
 		method string
 		path   string
-		params map[string]any
+		style  string
 		label  string
 	}{
-		// Vinchin 9 (рабочий клиент zabbix-шаблона Template-Vinchin-9):
-		// история — GET /jobs/history?offset=0&limit=N, отсортирована «от
-		// новых к старым». POST-маршрут у части консолей отвечает списком
-		// ЗАДАНИЙ (create_time, статус последнего запуска), а не запусков —
-		// поэтому GET пробуется первым, а ответ без времени запуска
-		// отбраковывается (ниже).
-		{http.MethodGet, "/jobs/history", map[string]any{"offset": 0, "limit": limit}, "GET /jobs/history offset/limit"},
-		{http.MethodGet, "/jobs/history", nil, "GET /jobs/history"},
-		{http.MethodPost, "/jobs/history", map[string]any{"offset": 0, "limit": limit}, "POST /jobs/history offset/limit"},
-		{http.MethodPost, "/jobs/history", map[string]any{"page": 1, "pageSize": limit}, "POST /jobs/history page/pageSize"},
-		{http.MethodPost, "/jobs/history", map[string]any{"pageNo": 1, "pageSize": limit}, "POST /jobs/history pageNo/pageSize"},
-		{http.MethodPost, "/jobs/history", map[string]any{"current": 1, "pageSize": limit}, "POST /jobs/history current/pageSize"},
+		{http.MethodGet, "/jobs/history", "offset", "GET /jobs/history offset/limit"},
+		{http.MethodGet, "/jobs/history", "page", "GET /jobs/history page/pageSize"},
+		{http.MethodGet, "/jobs/history", "pageIndex", "GET /jobs/history pageIndex/pageSize"},
+		{http.MethodGet, "/jobs/history", "none", "GET /jobs/history"},
+		{http.MethodPost, "/jobs/history", "offset", "POST /jobs/history offset/limit"},
+		{http.MethodPost, "/jobs/history", "page", "POST /jobs/history page/pageSize"},
+		{http.MethodPost, "/jobs/history", "pageNo", "POST /jobs/history pageNo/pageSize"},
+		{http.MethodPost, "/jobs/history", "current", "POST /jobs/history current/pageSize"},
 		// Vinchin 8.x: история в пользовательском маршруте
-		{http.MethodGet, "/users/history", nil, "GET /users/history"},
-		{http.MethodPost, "/users/history", map[string]any{"offset": 0, "limit": limit}, "POST /users/history"},
+		{http.MethodGet, "/users/history", "none", "GET /users/history"},
+		{http.MethodPost, "/users/history", "offset", "POST /users/history"},
 	}
 	var lastErr error
 	var empty string
@@ -862,12 +865,12 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 	// WEB_ROUTE_ERROR означает, что конкретного метода+маршрута нет; другие
 	// методы того же URL продолжаем пробовать (у Vinchin 9 история — GET)
 	missing := map[string]bool{}
-	for _, q := range queries {
+	for _, q := range styles {
 		key := q.method + " " + q.path
 		if missing[key] {
 			continue
 		}
-		data, err := c.call(q.method, q.path, q.params)
+		rows, shape, ignored, err := c.historyPages(q.method, q.path, q.style, limit)
 		if err != nil {
 			lastErr = err
 			if strings.Contains(strings.ToUpper(err.Error()), "WEB_ROUTE_ERROR") {
@@ -875,8 +878,11 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 			}
 			continue
 		}
-		batch, _ := vinchinBatch(data)
-		rows := vinchinMapRows(batch, limit)
+		if ignored {
+			// страница 2 совпала со страницей 1 — параметры пагинации
+			// игнорируются, полной истории этим стилем не получить
+			continue
+		}
 		if len(rows) > 0 && vinchinRowsHaveRunTime(rows) {
 			c.historyDiag = ""
 			return rows, nil
@@ -884,26 +890,21 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 		if len(rows) > 0 && noRunRows == nil {
 			// строки есть, но времени запуска в них нет: похоже на список
 			// заданий (только create_time), а не историю запусков. Пробуем
-			// остальные маршруты; если времени запуска нет нигде, вернём эти
+			// остальные стили; если времени запуска нет нигде, вернём эти
 			// строки — парсер выдаст образец в диагностику вместо ложной
 			// «последней копии» с датой создания задания.
 			sample, _ := vinchinJSON(rows[0])
 			noRunRows = rows
 			noRunDiag = fmt.Sprintf("строки без времени запуска (%s; форма ответа: %s; образец: %s)",
-				q.label, vinchinShape(data), trimStr(string(sample), 160))
+				q.label, shape, trimStr(string(sample), 160))
 			continue
 		}
-		if len(rows) > 0 {
-			continue
-		}
-		if empty == "" {
+		if len(rows) == 0 && empty == "" {
 			// History Jobs and Email Notification are separate features in the
 			// Vinchin console. Make that boundary explicit: a successful empty
-			// history response says nothing about SMTP or report delivery. Also
-			// do not call it semantically empty: a non-empty string field may
-			// simply use an envelope that the parser does not know yet.
+			// history response says nothing about SMTP or report delivery.
 			empty = fmt.Sprintf("консоль Vinchin: 0 распознанных записей истории (пустая или неподдержанный формат; %s; форма ответа: %s; email/SMTP не проверяется)",
-				q.label, vinchinShape(data))
+				q.label, shape)
 		}
 	}
 	if noRunRows != nil {
@@ -920,6 +921,73 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 		return nil, nil
 	}
 	return nil, lastErr
+}
+
+// Число страниц и строк истории: 12 страниц по 200 строк — больше года
+// ежедневных запусков; дальше история обрезается (свежие запуски важнее).
+const (
+	histMaxPages = 12
+	histRowsCap  = 2400
+)
+
+// pageSig — подпись первой строки страницы (задание + время): по совпадению
+// подписи видно, что консоль отдала ту же страницу второй раз, то есть
+// параметры пагинации игнорируются.
+func pageSig(rows []map[string]any) string {
+	if len(rows) == 0 {
+		return ""
+	}
+	r := rows[0]
+	return vinchinField(r, "job_name", "jobName", "task_name", "taskName", "name") + "|" +
+		vinchinField(r, "start_time", "startTime", "finish_time", "finishTime", "end_time", "endTime", "create_time", "createTime")
+}
+
+// historyPages читает историю одним стилем пагинации, страницу за страницей,
+// пока консоль отдаёт строки. ignored — страница 2 совпала со страницей 1
+// (параметры пагинации игнорируются, полную историю этим стилем не собрать).
+// style "none" — запрос без параметров пагинации, берётся одна страница.
+// shape — форма ответа первой страницы (для диагностики).
+func (c *vinchinClient) historyPages(method, path, style string, limit int) (rows []map[string]any, shape string, ignored bool, err error) {
+	var prevSig string
+	for p := 0; p < histMaxPages; p++ {
+		var params map[string]any
+		switch style {
+		case "offset":
+			params = map[string]any{"offset": p * limit, "limit": limit}
+		case "page":
+			params = map[string]any{"page": p + 1, "pageSize": limit}
+		case "pageNo":
+			params = map[string]any{"pageNo": p + 1, "pageSize": limit}
+		case "current":
+			params = map[string]any{"current": p + 1, "pageSize": limit}
+		case "pageIndex":
+			params = map[string]any{"pageIndex": p + 1, "pageSize": limit}
+		default: // none: без параметров пагинации
+			params = nil
+		}
+		data, err := c.call(method, path, params)
+		if err != nil {
+			return rows, shape, false, err
+		}
+		if shape == "" {
+			shape = vinchinShape(data)
+		}
+		batch, _ := vinchinBatch(data)
+		page := vinchinMapRows(batch, histRowsCap)
+		if len(page) == 0 {
+			return rows, shape, false, nil
+		}
+		sig := pageSig(page)
+		if p > 0 && sig != "" && sig == prevSig {
+			return rows, shape, true, nil
+		}
+		rows = append(rows, page...)
+		if style == "none" || len(rows) >= histRowsCap {
+			return rows, shape, false, nil
+		}
+		prevSig = sig
+	}
+	return rows, shape, false, nil
 }
 
 func (c *vinchinClient) historyDiagnostic() string {
