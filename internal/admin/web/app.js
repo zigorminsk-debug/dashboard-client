@@ -2513,7 +2513,8 @@ const AGENT_EXE = 'C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe';
 const psq = v => "'" + String(v == null ? '' : v).replace(/'/g, "''") + "'";
 function agentPS(o) {
   const hex = x => `(-join([Security.Cryptography.SHA256]::Create().ComputeHash(${x})|%{$_.ToString('x2')}))`;
-  const L = [`& {$ErrorActionPreference='Stop'`, `$u=${psq(o.srv)}`, `$k=${psq(o.key)}`, `$fp=${psq(o.fp || '')}`, `$exe=${psq(AGENT_EXE)}`,
+  const L = [`& {$ErrorActionPreference='Stop'`, `if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Запустите PowerShell ОТ ИМЕНИ АДМИНИСТРАТОРА — установщик и настройка агента требуют прав администратора'}`,
+    `$u=${psq(o.srv)}`, `$k=${psq(o.key)}`, `$fp=${psq(o.fp || '')}`, `$exe=${psq(AGENT_EXE)}`,
     `$cfg=@('--server',$u,'--key',$k); if($fp){$cfg+=@('--fp',$fp)}`,
     `$set=@('/VERYSILENT',"/SERVER=$u","/KEY=$k"); if($fp){$set+="/FP=$fp"}`,
     `if(Test-Path $exe){'Агент уже установлен: записываю новые параметры'; & $exe config @cfg} else {[Net.ServicePointManager]::SecurityProtocol=3072`];
@@ -2526,7 +2527,13 @@ function agentPS(o) {
   }
   L.push(`$h=[regex]::Match($sums,'(?im)^([0-9a-f]{64})\\s+\\*?'+[regex]::Escape($n)+'\\s*$').Groups[1].Value`,
     `if(!$h -or ${hex('[IO.File]::ReadAllBytes($f)')} -ne $h){Remove-Item $f; throw "контрольная сумма $n не совпала с SHA256SUMS.txt релиза"}`,
-    `'Устанавливаю агента'; $p=Start-Process $f -ArgumentList $set -Wait -PassThru; Remove-Item $f -ErrorAction SilentlyContinue; if($p.ExitCode){throw "установщик завершился с кодом $($p.ExitCode)"}}`,
+    `'Устанавливаю агента'; $p=Start-Process $f -ArgumentList $set -Wait -PassThru; Remove-Item $f -ErrorAction SilentlyContinue; if($p.ExitCode){throw "установщик завершился с кодом $($p.ExitCode)"}`,
+    // установщик мог вернуться раньше конца установки (запуск не из админской
+    // консоли — Inno перезапускает себя elevated и сразу выходит) или файл
+    // ещё проверяет антивирус: ждём появления exe, иначе ищем через службу
+    `$t=0; while(!(Test-Path $exe) -and $t -lt 90){Start-Sleep 2; $t+=2}`,
+    `if(!(Test-Path $exe)){$sv=Get-CimInstance Win32_Service -Filter "Name='NetMonitorAgent'" | Select-Object -First 1; $m=[regex]::Match($sv.PathName,'^"?([^"]+?NetMonitorAgent\\.exe)'); if($m.Success){$exe=$m.Groups[1].Value}}`,
+    `if(!(Test-Path $exe)){throw 'Установщик завершился, но файла агента нет: PowerShell был без прав администратора (установщик перезапустился через UAC) или установку заблокировал антивирус. Откройте PowerShell «от имени администратора» и выполните команду ещё раз'}`,
     `& $exe check}`);
   return L.join('; ');
 }
@@ -3572,6 +3579,7 @@ views.agent = {
       if ($('#hw-resetpin')) $('#hw-resetpin').onclick = async () => { if (await confirmBox('Забыть сертификат устройства? При следующем опросе будет запомнен тот, что предъявит устройство. Делайте это, только если сертификат обновляли или устройство меняли.')) act(() => api('POST', 'agents/' + a.id + '/hw-resetpin'), 'Сертификат сброшен').then(() => this.refresh()); };
       if ($('#ai-esxi')) $('#ai-esxi').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['esxi:' + a.id]; if (ans) aiEsxiModal(a, ans); else aiVMAsk(a.id, 'esxi', false); };
       if ($('#ai-vmj')) $('#ai-vmj').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['vmj:' + a.id]; if (ans) aiVMModal(a, 'vmj', ans); else aiVMJournalAsk(a.id, false); };
+      bindAgentCommands(a); // ⬆ обновить агента-опылителя прямо из шапки устройства
       return;
     }
     // ck ДО agentExtras: в 1.0.201 порядок был обратный («Cannot access 'ck'
@@ -3579,8 +3587,10 @@ views.agent = {
     const ck = !a.source && cl ? await clientKey(cl.id) : '';
     const ex = agentExtras(a, r, d.backupVerdicts, !!(ck && cl));
     if (g !== S.gen) return;
-    // версия агента (релиз); у устройств «Оборудование» — версия агента-опылителя
-    const pv = a.version || ((S.st?.agents || []).find(x => x.id === a.parent) || {}).version || '';
+    // версия агента (релиз): в отчёте (agentVersion) или в строке списка
+    // (у записи страницы поля version нет — она есть только в списках)
+    const lst = (S.st?.agents || []).find(x => x.id === a.id) || {};
+    const pv = r.agentVersion || lst.version || ((S.st?.agents || []).find(x => x.id === lst.parent) || {}).version || '';
     setView(`
       <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><a href="${cl ? '#/client/' + cl.id : '#/'}" class="btn sm" title="${cl ? 'Домой: карточка клиента «' + esc(cl.name) + '»' : 'Домой: Обзор'}">⌂</a><h1>${agDot(sm)} ${esc(a.hostname)}</h1>${agOffBadge(sm)}${pv ? ` <span class="badge info" title="${a.source === 'hardware' ? 'Версия агента-опылителя, который опрашивает это устройство' : 'Версия агента (релиз)'}">v${esc(String(pv).replace(/^Zabbix /, ''))}</span>` : ''}
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
@@ -3601,7 +3611,7 @@ views.agent = {
       ${agentCharts(a, d.summary)}
       ${hvCard(a, r)}
       ${upsAgentCard(r)}
-      <div class="detail" style="margin-top:14px">
+      <div class="detail eq" style="margin-top:14px">
         <div>
           ${sessCard(r, a, sm)}
           ${logonsCard(r, sm)}
@@ -3610,7 +3620,6 @@ views.agent = {
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
           ${netCard(a)}
-          ${secCard(d.security, a)}
           ${typeof wuCard === 'function' ? wuCard(a, r) : ''}
           ${typeof swCard === 'function' ? swCard(a, r, d) : ''}
           ${relayCard(a, sm, cl, ck)}
@@ -3631,7 +3640,8 @@ views.agent = {
           ${keyEventsCard(d.keyEvents)}
           <div class="card"><h2>Критические события и ошибки за 24 часа</h2>${(r.events || []).length ? `<div class="tw"><table><tr><th style="width:110px">Время</th><th>Источник</th><th>Сообщение</th></tr>${moreBlock(evGroups(r.events), 'события', 12)}</table></div>` : '<div class="muted">Нет событий</div>'}</div>
         </div>
-      </div>`);
+      </div>
+      ${secCard(d.security, a)}`);
     $('main').scrollTop = sc;
     bindAlerts('#view');
     bindAgentCommands(a);
@@ -4881,6 +4891,10 @@ function aiVMJournalAsk(id, force) {
 // the page of a hardware record (Source "hardware", hardware.go)
 function hwAgentPage(d, cl, sm) {
   const a = d.agent, r = a.report || {}, x = r.hardware || {}, s = S.st?.settings || {};
+  // агент-опылитель и его версия — из списков (у записи страницы их нет)
+  const lst = (S.st?.agents || []).find(y => y.id === a.id) || {};
+  const poller = (S.st?.agents || []).find(y => y.id === lst.parent) || null;
+  const pver = poller && poller.version ? poller.version : (r.agentVersion || '');
   const kv = (k, v) => v ? `<div>${k}</div><div>${esc(v)}</div>` : '';
   const size = b => !b ? '—' : b >= 1e12 ? (b / 1e12).toFixed(2) + ' ТБ' : (b / 1e9).toFixed(0) + ' ГБ';
   const bad = l => (l || []).filter(e => e.status === 'critical' || e.status === 'warning').length;
@@ -4926,6 +4940,8 @@ function hwAgentPage(d, cl, sm) {
     <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><a href="${cl ? '#/client/' + cl.id : '#/'}" class="btn sm" title="${cl ? 'Домой: карточка клиента «' + esc(cl.name) + '»' : 'Домой: Обзор'}">⌂</a><h1>${stateDot(sm.online ? 'up' : 'down')} ${esc(a.hostname)}</h1>
       ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : ''}
       <span class="badge info" title="${esc(HW_KINDS[x.source] || '')}">Оборудование · ${esc(HW_SHORT[x.source] || x.source || '')}</span>
+      ${pver ? `<span class="badge info" title="Версия агента-опылителя, который опрашивает это устройство">v${esc(pver)}</span>` : ''}
+      ${poller ? `<button class="btn sm" data-upd="${esc(poller.id)}" title="Обновить агента-опылителя (сейчас v${esc(pver || '?')}) до последней версии: скачает релиз с GitHub, заменит себя и перезапустит службу">⬆ Обновить</button>` : ''}
       <span class="grow"></span><span class="muted small">Данные: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
       <button class="btn sm" id="ag-watch" title="Отключить группы тревог для этого сервера">⚙ Что мониторить${cats.length ? ` <span class="badge">${cats.length} откл.</span>` : ''}</button></div>
     ${a.pollErr ? `<div class="alert warning"><div>⚠</div><div><div class="t">Последний опрос не удался</div><div class="small">${esc(a.pollErr)}${/сертификат/.test(a.pollErr) ? ' <button class="btn sm" id="hw-resetpin" style="margin-left:6px">Сбросить сертификат</button>' : ''}</div></div></div>` : ''}
