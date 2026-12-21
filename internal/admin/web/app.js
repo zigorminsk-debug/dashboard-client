@@ -5890,7 +5890,7 @@ function backupRow(b, v, s, extra) {
   const age = isZeroT(last) ? Infinity : (Date.now() - new Date(last)) / 3600e3;
   const norm = b.noAge ? (isZeroT(b.next) ? '' : 'следующий запуск ' + fmtTime(b.next)) : `норма: не старше ${maxH} ч${b.minMB ? ', не меньше ' + b.minMB + ' МБ' : ''}`;
   return `<tr>${extra || ''}<td><b>${esc(b.name)}</b><div class="small muted">${BK_KIND[b.kind] || esc(b.kind)}${b.path ? ' · ' + esc(b.path) : ''}</div></td>
-    <td>${fmtTime(last)}<div class="small muted">${age < Infinity ? dur(age * 3600) + ' назад' : ''}</div></td>
+    <td>${fmtTime(last)}<div class="small muted">${age < Infinity ? dur(age * 3600) + ' назад' : ''}</div>${b.kind === 'vinchin' && !isZeroT(b.lastRun) && !isZeroT(last) && Math.abs(new Date(b.lastRun) - new Date(last)) > 6e4 ? `<div class="small muted">последний запуск: ${fmtTime(b.lastRun)}</div>` : ''}</td>
     <td>${b.newest ? `<span class="mono small">${esc(b.newest)}</span>` : ''}<div class="small muted">${bkSize(b)}</div></td>
     <td>${bkBadge(v, b, s)}${canMute() ? ` <button class="btn sm" data-bk-ignore="${esc(b.name)}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}${v && v.message ? `<div class="small">${esc(v.message)}</div>` : b.message ? `<div class="small muted">${esc(b.message)}</div>` : ''}<div class="small muted">${norm}</div></td></tr>`;
 }
@@ -6624,7 +6624,7 @@ function backupRulesEditor(list) {
     <label class="f" title="Консоль Vinchin на той же машине — укажите https://localhost (по умолчанию): тот же адрес, по которому веб-консоль открывается в браузере (с портом, если он нестандартный). Для удалённой консоли трафик идёт по TLS с самоподписанным сертификатом консоли — доверяйте только в изолированной сети"><span>Адрес консоли Vinchin</span><input data-b="path" value="${esc(b.path || '')}" placeholder="${isV ? 'https://localhost' : 'D:\\\\Backup\\\\1C'}"></label>
     ${isV ? `<label class="f"><span>Логин консоли</span><input data-b="user" value="${esc(b.user || '')}" placeholder="admin"></label>
     <label class="f"><span>Пароль консоли</span><input data-b="pass" type="password" value="${esc(b.pass || '')}"></label>
-    <label class="f" title="Срок считается по последней успешной копии задания"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>`
+    <label class="f" title="Срок считается по последней успешной копии задания. Vinchin делает копии раз в сутки — ставьте 24–26 ч (при 2 ч задание будет всегда «устарела»)"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>`
       : `<label class="f"><span>Маска файлов</span><input data-b="mask" value="${esc(b.mask || '')}" placeholder="*.zip;*.bak"></label>
     <label class="f"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>
     <label class="f" title="Последний файл меньше — тревога. 0 — не проверять (подозрительно маленькая копия по сравнению с предыдущими определяется автоматически)"><span>Не меньше, МБ</span><input data-b="minMB" type="number" min="0" value="${b.minMB || 0}"></label>`}
