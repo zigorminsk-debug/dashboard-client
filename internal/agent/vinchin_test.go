@@ -778,6 +778,89 @@ func TestVinchinHistoryPageStyleFallback(t *testing.T) {
 	}
 }
 
+// TestVinchinDeletedJobsFiltered — история хранит запуски и УДАЛЁННЫХ
+// заданий: строки заданий, которых нет в GET /jobs, отбрасываются; при
+// недоступном /jobs фильтрации нет (фолбэк на историю как раньше).
+func TestVinchinDeletedJobsFiltered(t *testing.T) {
+	jobsBroken := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs":
+			if jobsBroken {
+				fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs","data":null}`)
+				return
+			}
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[{"job_name":"LIVE","job_type":"backup","job_status":"Pending"}]}}`)
+		case "/api/v1/jobs/history":
+			if r.Method == http.MethodGet && r.URL.Query().Has("offset") {
+				if r.URL.Query().Get("offset") != "0" {
+					fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"rows":[]}}`)
+					return
+				}
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"rows":[`+
+					`{"job_name":"LIVE","job_type":"backup","job_status":"Success","start_time":"2026-12-21 03:00:00","finish_time":"2026-12-21 03:10:00"},`+
+					`{"job_name":"DELETED-OLD","job_type":"backup","job_status":"Failed","start_time":"2026-11-05 20:21:00","finish_time":"2026-11-05 20:40:00"}]}}`)
+				return
+			}
+			fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs/history","data":null}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || !strings.Contains(rows[0].Name, "LIVE") || rows[0].Error != "" {
+		t.Fatalf("удалённое DELETED-OLD не отброшено: %+v", rows)
+	}
+	// /jobs недоступен — фильтрации нет, история как раньше (оба задания)
+	jobsBroken = true
+	rows = vinchinTaskRows(tt)
+	if len(rows) != 2 {
+		t.Fatalf("фолбэк без /jobs: источников %d, надо 2 (LIVE и DELETED-OLD): %+v", len(rows), rows)
+	}
+}
+
+// TestVinchinAllJobsDeleted — вся история от удалённых заданий, в консоли
+// только новые задания без запусков: честное состояние, а не «(API)»-ошибка
+// опроса и не ложные «устарела».
+func TestVinchinAllJobsDeleted(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[{"job_name":"NEW-JOB","job_type":"backup","job_status":"Pending"}]}}`)
+		case "/api/v1/jobs/history":
+			if r.Method == http.MethodGet && r.URL.Query().Has("offset") {
+				if r.URL.Query().Get("offset") != "0" {
+					fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"rows":[]}}`)
+					return
+				}
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"rows":[`+
+					`{"job_name":"OLD","job_type":"backup","job_status":"Success","start_time":"2026-11-05 20:21:00","finish_time":"2026-11-05 20:40:00"}]}}`)
+				return
+			}
+			fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs/history","data":null}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || rows[0].Error == "" {
+		t.Fatalf("нет состояния «все задания удалены»: %+v", rows)
+	}
+	if !strings.Contains(rows[0].Error, "NEW-JOB") || !strings.Contains(rows[0].Error, "успешных копий ещё не было") {
+		t.Fatalf("в сообщении нет текущих заданий и объяснения: %s", rows[0].Error)
+	}
+}
+
 // TestVinchinRunningSkipped — запущенный прямо сейчас запуск ещё не результат:
 // задание не должно показывать «ошибка», пока идёт копирование; статус
 // последнего завершённого запуска даёт предыдущая строка истории.

@@ -119,6 +119,45 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
 			MaxAgeH: t.MaxAgeHours, Error: trimStr(err.Error(), 200)}}
 	}
+	// Текущие задания консоли (GET /jobs): список существующих имён. История
+	// хранит запуски и УДАЛЁННЫХ заданий — без этой сверки панель показывала
+	// бы «устарела» по заданиям, которых в консоли больше нет. Ошибка списка
+	// (или пустой ответ) — фильтрации нет, работаем по истории как раньше.
+	names := c.jobNames()
+	if len(names) > 0 {
+		var kept []map[string]any
+		deleted := map[string]bool{}
+		for _, row := range runs {
+			job := strings.TrimSpace(vinchinField(row, "job_name", "jobName", "task_name", "taskName", "name"))
+			if names[job] {
+				kept = append(kept, row)
+			} else if job != "" {
+				deleted[job] = true
+			}
+		}
+		if len(deleted) > 0 {
+			del := make([]string, 0, len(deleted))
+			for j := range deleted {
+				del = append(del, j)
+			}
+			sort.Strings(del)
+			log.Printf("Vinchin: из истории отброшены запуски удалённых заданий (%d): %s — %s", len(del), strings.Join(del, ", "), hostOf(c.base))
+		}
+		if len(kept) == 0 && len(deleted) > 0 {
+			// вся история — от удалённых заданий: живых копий ещё не было.
+			// Не «(API)»-ошибка опроса, а честное состояние после чистки.
+			cur := make([]string, 0, len(names))
+			for j := range names {
+				cur = append(cur, j)
+			}
+			sort.Strings(cur)
+			detail := fmt.Sprintf("в консоли заданий: %d (%s) — в истории только удалённые задания (%s), успешных копий ещё не было", len(cur), trimStr(strings.Join(cur, ", "), 200), trimStr(strings.Join(del, ", "), 160))
+			log.Printf("Vinchin: %s — %s", trimStr(detail, 240), hostOf(c.base))
+			return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
+				MaxAgeH: t.MaxAgeHours, Error: trimStr(detail, 260)}}
+		}
+		runs = kept
+	}
 	if len(runs) == 0 {
 		// An empty successful response must not make the source disappear. Keep
 		// the route and response shape in the panel: on Vinchin 8.3 this is the
@@ -1001,6 +1040,39 @@ func (c *vinchinClient) historyPages(method, path, style string, limit int) (row
 		prevSig = sig
 	}
 	return rows, shape, false, nil
+}
+
+// jobNames: имена ТЕКУЩИХ заданий консоли (GET /jobs, постранично). nil —
+// список получить не удалось: тогда фильтрации удалённых заданий нет, панель
+// работает по истории как раньше (безопасный фолбэк).
+func (c *vinchinClient) jobNames() map[string]bool {
+	out := map[string]bool{}
+	empty := true
+	for p := 0; p < 3 && len(out) < 1500; p++ {
+		data, err := c.call(http.MethodGet, "/jobs", map[string]any{"offset": p * 500, "limit": 500})
+		if err != nil {
+			if p == 0 {
+				return nil // сам маршрут недоступен — сверки не будет
+			}
+			break
+		}
+		batch, _ := vinchinBatch(data)
+		rows := vinchinMapRows(batch, 500)
+		if len(rows) == 0 {
+			break
+		}
+		for _, r := range rows {
+			if j := strings.TrimSpace(vinchinField(r, "job_name", "jobName", "task_name", "taskName", "name")); j != "" {
+				out[j] = true
+			}
+		}
+		empty = false
+	}
+	if empty && len(out) == 0 {
+		// маршрут ответил, но ни одного имени не распознали: не фильтруем
+		return nil
+	}
+	return out
 }
 
 func (c *vinchinClient) historyDiagnostic() string {
