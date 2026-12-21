@@ -367,6 +367,8 @@ type vinchinClient struct {
 	// 8.3 pagination/envelope change without putting credentials or job data in
 	// the agent report.
 	historyDiag string
+	// relogin: защита от рекурсии «910086 → login → call → 910086 …»
+	relogin bool
 }
 
 func newVinchinClient(addr, user, pass string) *vinchinClient {
@@ -591,10 +593,32 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 			}
 			return data, nil
 		}
+		// Vinchin 9: конверт успеха бывает без success:true —
+		// {"message":1,"data":{"result":1,"access_token":…}} (по клиенту
+		// zabbix-шаблона Template-Vinchin-9); принимаем и его
+		if vinRawStr(env.Message) == "1" {
+			var probe map[string]any
+			if json.Unmarshal(env.Data, &probe) == nil && probe != nil {
+				if r, _ := probe["result"].(float64); r == 1 || probe["access_token"] != nil {
+					return probe, nil
+				}
+			}
+		}
 		code := vinRawStr(env.Code)
 		if code == "910087" {
 			lastErr = fmt.Errorf("CSRF-токен не принят (910087)")
 			continue
+		}
+		if code == "910086" && !c.relogin {
+			// сессия истекла (Vinchin 9): перелогин и повтор той же попытки
+			lastErr = fmt.Errorf("сессия истекла (910086)")
+			c.token = ""
+			c.relogin = true
+			err := c.login()
+			c.relogin = false
+			if err == nil {
+				continue
+			}
 		}
 		var detail string
 		if msg := vinRawStr(env.Message); msg != "" {
@@ -697,10 +721,17 @@ func vinFailCount(data json.RawMessage) string {
 // версий консоли ключ RSA иной. Обе попытки выполняются всегда (v1.0.205
 // выходил после первой — верные учётные данные не проходили вовсе); ошибка —
 // последней попытки, с кодом и счётчиком неудач консоли.
-// warm: разогрев перед входом, как у страницы входа консоли: GET
-// /system/get_time — консоль выдаёт сессию (cookie) и CSRF-токен из
-// заголовка ответа __token__, без которых login отвергается.
+// warm: разогрев перед входом, как у страницы входа консоли: точка входа
+// /login.php выдаёт анонимную сессию (cookie BackupSystem — именно так
+// начинает веб-интерфейс Vinchin 8/9, по клиенту zabbix-шаблона Vinchin 9),
+// затем GET /system/get_time — CSRF-токен из заголовка ответа __token__.
+// Без сессии и токена login отвергается.
 func (c *vinchinClient) warm() {
+	if base := strings.TrimSuffix(strings.TrimSuffix(c.base, "/api/v1"), "/"); base != "" {
+		if resp, err := c.hc.Get(base + "/login.php"); err == nil {
+			resp.Body.Close()
+		}
+	}
 	_, _ = c.call(http.MethodGet, "/system/get_time", nil)
 }
 
@@ -774,22 +805,28 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 		{http.MethodPost, "/jobs/history", map[string]any{"page": 1, "pageSize": limit}, "POST /jobs/history page/pageSize"},
 		{http.MethodPost, "/jobs/history", map[string]any{"pageNo": 1, "pageSize": limit}, "POST /jobs/history pageNo/pageSize"},
 		{http.MethodPost, "/jobs/history", map[string]any{"current": 1, "pageSize": limit}, "POST /jobs/history current/pageSize"},
+		// Vinchin 9 (по zabbix-шаблону Template-Vinchin-9): история читается
+		// GET-ом с offset/limit в query — у части консолей POST-маршрута нет
+		{http.MethodGet, "/jobs/history", map[string]any{"offset": 0, "limit": limit}, "GET /jobs/history offset/limit"},
 		{http.MethodGet, "/jobs/history", nil, "GET /jobs/history"},
 		{http.MethodGet, "/users/history", nil, "GET /users/history"},
 		{http.MethodPost, "/users/history", map[string]any{"offset": 0, "limit": limit}, "POST /users/history"},
 	}
 	var lastErr error
 	var empty string
-	jobsRouteMissing := false
+	// WEB_ROUTE_ERROR означает, что конкретного метода+маршрута нет; другие
+	// методы того же URL продолжаем пробовать (у Vinchin 9 история — GET)
+	missing := map[string]bool{}
 	for _, q := range queries {
-		if jobsRouteMissing && q.path == "/jobs/history" {
+		key := q.method + " " + q.path
+		if missing[key] {
 			continue
 		}
 		data, err := c.call(q.method, q.path, q.params)
 		if err != nil {
 			lastErr = err
-			if q.path == "/jobs/history" && strings.Contains(strings.ToUpper(err.Error()), "WEB_ROUTE_ERROR") {
-				jobsRouteMissing = true
+			if strings.Contains(strings.ToUpper(err.Error()), "WEB_ROUTE_ERROR") {
+				missing[key] = true
 			}
 			continue
 		}
