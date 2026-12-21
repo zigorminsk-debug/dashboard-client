@@ -257,21 +257,19 @@ type esxiHost struct {
 func esxiInt(s string) int {
 	// ParseInt 64, а не Atoi: memorySize и capacity хранилищ приходят как
 	// xsd:long (сотни гигабайт в байтах) — на 32-битных сборках (int = int32)
-	// Atoi вернул бы переполнение вместо числа.
+	// Atoi вернул бы переполнение вместо числа. Кламп по размеру int платформы.
 	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
 	if err != nil {
 		return 0
 	}
-	if n > int64(maxInt32) || n < int64(minInt32) {
-		return maxInt32
+	if n > int64(math.MaxInt) {
+		return math.MaxInt
+	}
+	if n < int64(math.MinInt) {
+		return math.MinInt
 	}
 	return int(n)
 }
-
-const (
-	maxInt32 = 1<<31 - 1
-	minInt32 = -1 << 31
-)
 
 // parseESXiObjects turns RetrieveProperties results into Hardware.
 func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
