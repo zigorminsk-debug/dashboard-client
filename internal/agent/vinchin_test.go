@@ -388,8 +388,8 @@ func TestVinchinHistoryFallback(t *testing.T) {
 	defer srv.Close()
 	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
 	rows := vinchinTaskRows(tt)
-	if jobs != 1 || users != 1 {
-		t.Fatalf("вызовы: jobs=%d users=%d, надо по 1", jobs, users)
+	if jobs < 1 || users != 1 {
+		t.Fatalf("вызовы: jobs=%d users=%d, надо jobs≥1 (POST+GET варианты) users=1", jobs, users)
 	}
 	if len(rows) != 1 {
 		t.Fatalf("источников %d, надо 1 (DAILY): %+v", len(rows), rows)
@@ -528,5 +528,80 @@ func TestVinchinHistoryEmbeddedValues(t *testing.T) {
 	}
 	if !strings.Contains(rows[0].Name, "DAILY") || rows[0].Result != "Success" || rows[0].Last.IsZero() {
 		t.Fatalf("строка истории разобрана неверно: %+v", rows[0])
+	}
+}
+
+// TestVinchinLoginPHPWarm — по клиенту zabbix-шаблона Vinchin 9: входу
+// предшествует GET /login.php (анонимная сессия, cookie BackupSystem), а
+// конверт успеха принимается и без success:true — {message:1,data:{result:1,
+// access_token}}.
+func TestVinchinLoginPHPWarm(t *testing.T) {
+	loginPHP, logins := 0, 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/login.php":
+			loginPHP++
+			w.Header().Set("Set-Cookie", "BackupSystem=anon123; Path=/; HttpOnly")
+			fmt.Fprint(w, "<html>ok</html>")
+		case "/api/v1/login":
+			logins++
+			ck, _ := r.Cookie("BackupSystem")
+			if ck == nil || ck.Value != "anon123" {
+				t.Errorf("login без cookie сессии из /login.php")
+			}
+			fmt.Fprint(w, `{"message":1,"data":{"result":1,"access_token":"tok9"}}`)
+		case "/api/v1/jobs/history":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"rows":[{"jobName":"DAILY","jobType":"backup","jobStatus":"Success","finishTime":"2026-12-20 03:00:00"}]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if loginPHP == 0 {
+		t.Fatal("GET /login.php не выполнен перед входом")
+	}
+	if logins != 1 {
+		t.Fatalf("попыток входа %d, надо 1 (конверт Vinchin 9 принят)", logins)
+	}
+	if len(rows) != 1 {
+		t.Fatalf("источников %d, надо 1: %+v", len(rows), rows)
+	}
+}
+
+// TestVinchinHistoryGetParams — POST /jobs/history отсутствует
+// (WEB_ROUTE_ERROR), но GET с offset/limit в query работает (как у
+// zabbix-клиента Vinchin 9): должен использоваться именно он.
+func TestVinchinHistoryGetParams(t *testing.T) {
+	getOK := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			if r.Method == http.MethodGet && strings.Contains(r.URL.RawQuery, "limit=") && strings.Contains(r.URL.RawQuery, "offset=") {
+				getOK = true
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[{"job_name":"DAILY","job_type":"backup","job_status":"Success","finish_time":"2026-12-20 03:00:00"}]}}`)
+				return
+			}
+			fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs/history","data":null}`)
+		case "/api/v1/users/history":
+			t.Error("users/history не должен вызываться, когда GET /jobs/history работает")
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if !getOK {
+		t.Fatal("GET /jobs/history с offset/limit не выполнен")
+	}
+	if len(rows) != 1 || rows[0].Error != "" || !strings.Contains(rows[0].Name, "DAILY") {
+		t.Fatalf("история через GET не разобрана: %+v", rows)
 	}
 }
