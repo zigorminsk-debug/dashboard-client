@@ -380,6 +380,19 @@ func vinchinJobRows(rows []map[string]any, prefix, addr string, maxAgeH int) []r
 			Last: a.last, LastRun: a.lastRun, Result: a.result, Message: a.msg, MaxAgeH: maxAgeH}
 		out = append(out, b)
 	}
+	// Сравнение с заданным периодом в самом агенте (запрос владельца): в
+	// журнале агента видно, сколько заданий просрочены по своим срокам, не
+	// открывая панель. Тревоги выставляет сервер (у него пороги и журнал
+	// уведомлений), агент только считает по правилу задачи.
+	if len(out) > 0 && t.MaxAgeHours > 0 {
+		overdue := 0
+		for _, b := range out {
+			if !b.Last.IsZero() && time.Since(b.Last) > time.Duration(t.MaxAgeHours)*time.Hour {
+				overdue++
+			}
+		}
+		log.Printf("Vinchin: заданий %d, копий старше срока (%d ч): %d — %s", len(out), t.MaxAgeHours, overdue, hostOf(c.base))
+	}
 	return out
 }
 

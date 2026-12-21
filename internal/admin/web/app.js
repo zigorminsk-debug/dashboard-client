@@ -3640,6 +3640,15 @@ views.agent = {
     if ($('#ag-watch')) $('#ag-watch').onclick = wm;
     if ($('#ag-watch2')) $('#ag-watch2').onclick = wm;
     if ($('#ag-brules')) $('#ag-brules').onclick = () => backupRulesModal(a, () => this.refresh());
+    if ($('#bj-reconcile')) $('#bj-reconcile').onclick = async () => { // 🔄 сверить задания с консолью Vinchin
+      if (!await confirmBox('Сверить задания с консолью Vinchin? Агент переспросит историю сейчас, а тревоги заданий, которых в консоли больше нет (переименованы или удалены), будут закрыты. Действующие проблемы останутся.', 'Сверить')) return;
+      const res = await act(() => api('POST', 'backupjobs/reconcile', { agentId: a.id }), 'Сверка выполнена');
+      if (res) {
+        const n = res.resolved || 0;
+        toast(`Сверка: закрыто тревог исчезнувших заданий: ${n}${res.refreshed ? '. Консоль переспрошена — данные обновятся в следующем отчёте агента' : ''}`, 'ok');
+      }
+      this.refresh();
+    };
     bindDiskRules(a, () => this.refresh());
     $$('#ag-period .chip').forEach(c => c.onclick = () => { agentHist.days = +c.dataset.days; agentHist.at = 0; agentHist.data = null; refreshKeep(this); });
     if ($('#ag-charts-toggle')) $('#ag-charts-toggle').onclick = () => { localStorage.setItem('agChartsOpen', agentChartsOpen() ? '0' : '1'); refreshKeep(this); };
@@ -5948,7 +5957,7 @@ function agentExtras(a, r, verdicts, brEdit) {
   return {
     fc,
     html: `
-    ${backups || r.backupsChecked || brEdit ? `<div class="card"><div class="row"><h2 style="margin:0">Резервные копии</h2><span class="grow"></span>${!a.source && r.commandsEnabled ? `<button class="btn sm primary" data-cmd="refresh" title="Запросить у агента полный отчёт сейчас: задания резервного копирования, состояние сервера, службы и диски. Результат появится после следующего отчёта агента">📄 Запросить отчёт</button>` : ''}${brEdit ? `<button class="btn sm" id="ag-brules" title="Правила резервных копий клиента (папки и Vinchin) — редактируются прямо здесь">✏️ Правила копий</button>` : ''}</div>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : `<div class="muted">Заданий нет. ${brEdit ? 'Нажмите «✏️ Правила копий»: правило Vinchin (логин и пароль консоли) задаётся прямо здесь — агент начнёт проверять каждый проект резервного копирования.' : 'Папки с бэкапами и задания Vinchin задаются в карточке клиента (Редактировать → «Резервные копии»);'} Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>`}</div>` : ''}
+    ${backups || r.backupsChecked || brEdit ? `<div class="card"><div class="row"><h2 style="margin:0">Резервные копии</h2><span class="grow"></span>${!a.source && r.commandsEnabled ? `<button class="btn sm primary" data-cmd="refresh" title="Запросить у агента полный отчёт сейчас: задания резервного копирования, состояние сервера, службы и диски. Результат появится после следующего отчёта агента">📄 Запросить отчёт</button>` : ''}${(r.backups || []).some(b => b.kind === 'vinchin') ? `<button class="btn sm" id="bj-reconcile" title="Сверить задания с консолью Vinchin: агент переспросит историю сейчас, а тревоги заданий, которых в консоли больше нет (переименованы или удалены), будут закрыты">🔄 Сверить задания</button>` : ''}${brEdit ? `<button class="btn sm" id="ag-brules" title="Правила резервных копий клиента (папки и Vinchin) — редактируются прямо здесь">✏️ Правила копий</button>` : ''}</div>${backups ? `<table class="bk"><tr><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${backups}</table>` : `<div class="muted">Заданий нет. ${brEdit ? 'Нажмите «✏️ Правила копий»: правило Vinchin (логин и пароль консоли) задаётся прямо здесь — агент начнёт проверять каждый проект резервного копирования.' : 'Папки с бэкапами и задания Vinchin задаются в карточке клиента (Редактировать → «Резервные копии»);'} Windows Server Backup, Veeam и задания Планировщика с бэкапами определяются автоматически.</div>`}</div>` : ''}
     ${!isLinux && (apps || dbs || r.dbError) ? `<div class="card"><h2>Службы, 1С и базы данных</h2>${apps ? `<table><tr><th>Служба</th><th>Состояние</th><th>Версия</th><th>Память</th><th></th></tr>${moreBlock(apps, 'службы', 8)}</table>` : ''}
       ${dbs ? `<h3>Базы MS SQL</h3><table><tr><th>База</th><th>Состояние</th><th>Данные</th><th>Журнал</th><th>Полная копия</th></tr>${moreBlock(dbs, 'базы', 8)}</table>` : ''}
       ${r.dbError ? `<div class="small" style="color:var(--warn);margin-top:6px">SQL: ${esc(r.dbError)}. Агент работает от имени LocalSystem — дайте ему права на чтение (роль public + VIEW SERVER STATE) или игнорируйте.</div>` : ''}</div>` : ''}

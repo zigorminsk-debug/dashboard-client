@@ -260,6 +260,75 @@ func backupVerdictsLocked(rec *AgentRec, s Settings) map[string]BackupVerdict {
 	return out
 }
 
+// apiBackupReconcile: POST /api/backupjobs/reconcile — «🔄 Сверить задания»
+// на странице агента. Задания Vinchin переименовывают и удаляют в консоли:
+// агент получает новую историю сам (и сервер закрывает их тревоги по следующим
+// отчётам — analyzeBackupsLocked + resolvePrefixLocked), но администратору
+// бывает нужно то же самое прямо сейчас. Команда закрывает активные тревоги
+// заданий, которых нет в последнем УСПЕШНОМ опросе консоли, и ставит команду
+// refresh, чтобы агент переспросил историю немедленно. Вызывается без a.mu.
+func (a *App) apiBackupReconcile(w http.ResponseWriter, r *http.Request) {
+	var req struct {
+		AgentID string `json:"agentId"`
+	}
+	readJSON(r, &req)
+	if req.AgentID == "" {
+		writeErr(w, 400, "не указан агент")
+		return
+	}
+	resolved, refreshed, err := a.reconcileBackups(req.AgentID)
+	if err != nil {
+		writeErr(w, 409, err.Error())
+		return
+	}
+	writeJSON(w, map[string]interface{}{"ok": true, "resolved": len(resolved), "resolvedNames": resolved, "refreshed": refreshed})
+}
+
+// reconcileBackups: закрыть активные тревоги заданий, которых нет в последнем
+// успешном опросе консоли, и переспросить её сейчас. Опрос с ошибкой (все
+// записи Vinchin с Error, включая «(API)») отменяет сверку: иначе пропажа
+// связи с консолью выглядела бы как «все задания удалили».
+func (a *App) reconcileBackups(agentID string) (resolved []string, refreshed bool, err error) {
+	a.mu.Lock()
+	rec := a.agents[agentID]
+	if rec == nil || rec.Report == nil {
+		a.mu.Unlock()
+		return nil, false, fmt.Errorf("агент не найден или ещё не прислал отчёт")
+	}
+	names := map[string]bool{}
+	for _, b := range rec.Report.Backups {
+		if b.Kind == "vinchin" && b.Error == "" && b.Name != "" {
+			names[b.Name] = true
+		}
+	}
+	if len(names) == 0 {
+		a.mu.Unlock()
+		return nil, false, fmt.Errorf("последний опрос консоли Vinchin не удался — сверка отменена; нажмите «📄 Запросить отчёт» и повторите")
+	}
+	prefix := "agent:" + agentID + ":backup:"
+	var gone []string
+	for _, al := range a.alerts {
+		if !al.Active || !strings.HasPrefix(al.Key, prefix) {
+			continue
+		}
+		name := strings.TrimPrefix(al.Key, prefix)
+		if !names[name] {
+			gone = append(gone, name)
+		}
+	}
+	for _, name := range gone {
+		a.resolveLocked(prefix+name, "Сверка заданий: задания «"+name+"» больше нет в консоли Vinchin (переименовано или удалено)", true)
+	}
+	_, _, qerr := a.queueLocked(agentID, "refresh", "", nil)
+	refreshed = qerr == nil
+	if len(gone) > 0 {
+		a.logLocked("info", rec.ClientID, "Сверка заданий Vinchin",
+			fmt.Sprintf("Заданий в последнем опросе: %d, закрыто тревог исчезнувших заданий: %d (%s). Консоль переспрошена сейчас.", len(names), len(gone), strings.Join(gone, ", ")))
+	}
+	a.mu.Unlock()
+	return gone, refreshed, nil
+}
+
 // BackupJob is a row of the "all backups" overview.
 type BackupJob struct {
 	report.Backup
