@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -449,8 +450,12 @@ func TestVinchinHistoryPaginationVariant(t *testing.T) {
 				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":0,"rows":[]}}`)
 				return
 			}
-			if _, ok := body["page"]; ok {
+			if pv, ok := body["page"].(float64); ok {
 				page++
+				if int(pv) > 1 { // страница 2 — история кончилась
+					fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"pagination":{"total":1},"items":[]}}`)
+					return
+				}
 				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"pagination":{"total":1},"items":[{"jobName":"DAILY","jobStatus":"Success","endTime":"2026-12-20 03:00:00"}]}}`)
 				return
 			}
@@ -462,8 +467,8 @@ func TestVinchinHistoryPaginationVariant(t *testing.T) {
 	defer srv.Close()
 	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
 	rows := vinchinTaskRows(tt)
-	if basic != 1 || page != 1 {
-		t.Fatalf("варианты пагинации: basic=%d page=%d", basic, page)
+	if basic != 1 || page < 1 {
+		t.Fatalf("варианты пагинации: basic=%d page=%d (page ≥ 1 — страница 1 и проверка конца)", basic, page)
 	}
 	if len(rows) != 1 || rows[0].Error != "" || !strings.Contains(rows[0].Name, "DAILY") {
 		t.Fatalf("история не разобрана после смены пагинации: %+v", rows)
@@ -583,6 +588,10 @@ func TestVinchinHistoryGetParams(t *testing.T) {
 			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
 		case "/api/v1/jobs/history":
 			if r.Method == http.MethodGet && strings.Contains(r.URL.RawQuery, "limit=") && strings.Contains(r.URL.RawQuery, "offset=") {
+				if r.URL.Query().Get("offset") != "0" { // страница 2 — история кончилась
+					fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[]}}`)
+					return
+				}
 				getOK = true
 				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[{"job_name":"DAILY","job_type":"backup","job_status":"Success","finish_time":"2026-12-20 03:00:00"}]}}`)
 				return
@@ -619,7 +628,11 @@ func TestVinchinJobListNotHistory(t *testing.T) {
 		case "/api/v1/login":
 			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
 		case "/api/v1/jobs/history":
-			if r.Method == http.MethodGet && strings.Contains(r.URL.RawQuery, "offset=") {
+			if r.Method == http.MethodGet && r.URL.Query().Has("offset") {
+				if r.URL.Query().Get("offset") != "0" { // страница 2 — история кончилась
+					fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[]}}`)
+					return
+				}
 				getRuns = true
 				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[`+
 					`{"job_name":"VM Daily","job_type":"backup","job_status":"Success","start_time":"2026-12-21 03:00:00","finish_time":"2026-12-21 03:20:00"}]}}`)
@@ -676,6 +689,92 @@ func TestVinchinCreatedOnlyDiagnostic(t *testing.T) {
 	}
 	if !strings.Contains(rows[0].Error, "строки без времени запуска") {
 		t.Fatalf("нет указания на отсутствие времени запуска: %s", rows[0].Error)
+	}
+}
+
+// TestVinchinHistoryPagedOldestFirst — консоль сортирует историю «от старых
+// к новым» и честно листается offset/limit: агент должен дочитать страницы до
+// свежих запусков, а не остановиться на первых днях жизни задания.
+func TestVinchinHistoryPagedOldestFirst(t *testing.T) {
+	pages := []string{
+		`{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-05-18 05:05:00","finish_time":"2026-05-18 05:40:00"}]}}`,
+		`{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-12-20 03:00:00","finish_time":"2026-12-20 03:15:00"}]}}`,
+	}
+	calls := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			off := r.URL.Query().Get("offset")
+			i, _ := strconv.Atoi(off)
+			i /= 200 // страница 200 строк
+			calls++
+			if i < len(pages) {
+				fmt.Fprint(w, pages[i])
+				return
+			}
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if calls < 3 {
+		t.Fatalf("страниц истории %d, надо ≥ 2 + пустая", calls)
+	}
+	if len(rows) != 1 || rows[0].Error != "" {
+		t.Fatalf("история не разобрана: %+v", rows)
+	}
+	if want := "2026-12-20 03:15:00"; rows[0].Last.Format("2006-01-02 15:04:05") != want {
+		t.Fatalf("последняя копия %s, надо %s — старые страницы перебили свежие", rows[0].Last, want)
+	}
+}
+
+// TestVinchinHistoryPageStyleFallback — консоль игнорирует offset/limit
+// (страница 2 совпадает со страницей 1), но page/pageSize работает: агент
+// должен заметить игнорирование и дочитать историю другим стилем пагинации.
+func TestVinchinHistoryPageStyleFallback(t *testing.T) {
+	offsetCalls := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			if !r.URL.Query().Has("page") {
+				// offset/limit игнорируется: всегда одна и та же первая страница
+				offsetCalls++
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-05-18 05:05:00","finish_time":"2026-05-18 05:40:00"}]}}`)
+				return
+			}
+			if r.URL.Query().Get("page") == "1" {
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-05-18 05:05:00","finish_time":"2026-05-18 05:40:00"}]}}`)
+				return
+			}
+			if r.URL.Query().Get("page") == "2" {
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-12-20 03:00:00","finish_time":"2026-12-20 03:15:00"}]}}`)
+				return
+			}
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if offsetCalls < 2 {
+		t.Fatalf("offset-стиль вызван %d раз — игнорирование не проверялось", offsetCalls)
+	}
+	if len(rows) != 1 || rows[0].Error != "" {
+		t.Fatalf("история не разобрана: %+v", rows)
+	}
+	if want := "2026-12-20 03:15:00"; rows[0].Last.Format("2006-01-02 15:04:05") != want {
+		t.Fatalf("последняя копия %s, надо %s — стиль page/pageSize не применился", rows[0].Last, want)
 	}
 }
 
