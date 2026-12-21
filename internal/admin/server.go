@@ -435,6 +435,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, map[string]bool{"ok": true})
 	case p == "backupjobs" && m == "GET":
 		a.apiBackupJobs(w, r)
+	case p == "backupjobs/reconcile" && m == "POST":
+		// «🔄 Сверить задания»: закрыть тревоги заданий Vinchin, которых
+		// больше нет в консоли, и переспросить консоль сейчас (backups.go)
+		a.apiBackupReconcile(w, r)
 	case p == "backupjobs/ignore" && m == "POST":
 		a.apiBackupIgnore(w, r)
 	case p == "events" && m == "GET":
