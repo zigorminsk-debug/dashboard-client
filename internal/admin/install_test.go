@@ -291,3 +291,82 @@ func TestInstallAgentBatch(t *testing.T) {
 		}
 	}
 }
+
+// «Установить агента на выбранные» с явным выбором системы (1.0.229):
+// method=linux — всё по SSH (Windows-устройства отбрасываются с причиной),
+// без method — авто: SSH-без-SMB → install-agent-linux, остальное → Windows.
+func TestInstallAgentBatchLinux(t *testing.T) {
+	a, dc := installSetup(t)
+	a.mu.Lock()
+	ls := a.lan["c1"]
+	ls.Devices = append(ls.Devices,
+		&LanDevice{Key: "ll", IP: "192.168.0.31", Name: "rocky", SSH: true},
+		&LanDevice{Key: "ww", IP: "192.168.0.32", Name: "win10", SMB: true},
+		&LanDevice{Key: "ll2", IP: "192.168.0.33", Name: "rocky2", SSH: true},
+		&LanDevice{Key: "ww2", IP: "192.168.0.34", Name: "win11", SMB: true})
+	a.mu.Unlock()
+	if v := lanGet(t, a); v.InstallAgentID != dc.ID || v.InstallVia != "SRV-DC01" {
+		t.Fatalf("view: agentId %q via %q", v.InstallAgentID, v.InstallVia)
+	}
+	rep := relayReport("SRV-DC01", "mid-dc")
+	rep.AgentVersion, rep.CommandsEnabled, rep.InstallBatch = "1.0.230", true, true
+	rep.Relay = &report.RelayState{Port: 8767, Listening: true, Fingerprint: "ab12"}
+	a.handleReport("k1", "26.231.82.248", rep)
+
+	// method=linux: все выбранные идут по SSH — явный выбор важнее данных
+	// сканирования (SMB-машина не отфильтровывается)
+	w := lanPost(a, "install-batch", `{"keys":["ll","ww"],"login":"root","password":"`+instSecret+`","method":"linux"}`)
+	var res installBatchResult
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &res) != nil {
+		t.Fatalf("linux batch: %d %s", w.Code, w.Body)
+	}
+	if len(res.Started) != 2 || len(res.Mains) != 1 || len(res.Skipped) != 0 {
+		t.Fatalf("linux started: %s", w.Body)
+	}
+	if strings.Contains(w.Body.String(), instSecret) {
+		t.Fatal("password in the answer")
+	}
+	a.mu.RLock()
+	var cmds []*PendingCommand
+	cmds = append(cmds, a.commands...)
+	a.mu.RUnlock()
+	if len(cmds) != 1 || cmds[0].Action != "install-agent-linux" {
+		t.Fatalf("commands after linux batch: %+v", cmds)
+	}
+	var task report.InstallTask
+	if json.Unmarshal([]byte(cmds[0].Arg), &task) != nil || len(task.Batch) != 2 {
+		t.Fatalf("task: %s", cmds[0].Arg)
+	}
+	// отправка главного агента очищает очередь команд
+	a.handleReport("k1", "26.231.82.248", rep)
+
+	// авто: SSH-без-SMB → install-agent-linux, SMB → install-agent (Windows)
+	w = lanPost(a, "install-batch", `{"keys":["ll2","ww2"],"login":"root","password":"`+instSecret+`"}`)
+	res = installBatchResult{}
+	if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &res) != nil || len(res.Started) != 2 {
+		t.Fatalf("auto batch: %d %s", w.Code, w.Body)
+	}
+	a.mu.RLock()
+	acts := []string{}
+	linuxCnt, winCnt := 0, 0
+	for _, c := range a.commands {
+		switch c.Action {
+		case "install-agent-linux":
+			linuxCnt++
+		case "install-agent":
+			winCnt++
+		}
+		acts = append(acts, c.Action)
+	}
+	a.mu.RUnlock()
+	if linuxCnt != 1 || winCnt != 1 {
+		t.Fatalf("auto commands: %v", acts)
+	}
+	// пароль ушёл только в командах, не в журнале
+	a.mu.RLock()
+	ev, _ := json.Marshal(a.events)
+	a.mu.RUnlock()
+	if bytes.Contains(ev, []byte(instSecret)) {
+		t.Fatal("password in the journal")
+	}
+}

@@ -225,15 +225,31 @@ var smbOpen = func(ip string) bool {
 	return true
 }
 
-// sshOpen reports whether an SSH server (TCP 22) answers: a Linux server —
-// the agent installs on it over SSH (1.0.197). A variable for the tests.
+// sshOpen reports whether a real SSH server (TCP 22) answers: a Linux server
+// — the agent installs on it over SSH (1.0.197). Качество: SSH-сервер сам
+// говорит первым — баннер «SSH-x.y-…»; если подключение приняли, а баннера
+// нет (файрвол/прокси/другая служба), это не SSH — раньше такие устройства
+// получали значок SSH и Windows-установку вместо Linux-установки. A variable
+// for the tests.
 var sshOpen = func(ip string) bool {
-	c, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, "22"), 700*time.Millisecond)
+	c, err := net.DialTimeout("tcp4", net.JoinHostPort(ip, "22"), 1500*time.Millisecond)
 	if err != nil {
 		return false
 	}
-	c.Close()
-	return true
+	defer c.Close()
+	return sshBanner(c)
+}
+
+// sshBanner — сервер SSH сам присылает баннер «SSH-x.y-…» сразу после
+// подключения; читаем начало приветствия.
+func sshBanner(c net.Conn) bool {
+	c.SetReadDeadline(time.Now().Add(1500 * time.Millisecond))
+	var buf [32]byte
+	n, err := c.Read(buf[:])
+	if err != nil && n < 4 {
+		return false
+	}
+	return n >= 4 && string(buf[:4]) == "SSH-"
 }
 
 // lookupName returns the DNS (PTR) or NetBIOS name of an address.
@@ -320,12 +336,16 @@ type Scanner struct {
 	pending  bool // a finished scan not yet delivered
 	running  bool
 	Wake     chan struct{}
+	// ScanNow: «📡 Сканировать сеть» (кнопка панели) — скан по требованию,
+	// работает и при выключенном авто-сканировании. Wake — сигнал «скан
+	// готов, отдай в отчёте», его слушает цикл отчётов, не Loop.
+	ScanNow  chan struct{}
 	scanFunc func(ctx context.Context, nets []*net.IPNet) []report.LanDevice
 }
 
 // NewScanner creates a scanner that does nothing until SetEvery.
 func NewScanner() *Scanner {
-	return &Scanner{Wake: make(chan struct{}, 1), scanFunc: ScanLAN}
+	return &Scanner{Wake: make(chan struct{}, 1), ScanNow: make(chan struct{}, 1), scanFunc: ScanLAN}
 }
 
 // SetEvery sets the scan period (0 disables scanning).
@@ -338,7 +358,7 @@ func (s *Scanner) SetEvery(min int) {
 	s.every = time.Duration(min) * time.Minute
 }
 
-// Loop starts scans when they are due.
+// Loop starts scans when they are due (by period or «Сканировать сеть»).
 func (s *Scanner) Loop(stop <-chan struct{}) {
 	t := time.NewTicker(20 * time.Second)
 	defer t.Stop()
@@ -346,6 +366,18 @@ func (s *Scanner) Loop(stop <-chan struct{}) {
 		select {
 		case <-stop:
 			return
+		case <-s.ScanNow:
+			s.mu.Lock()
+			due := !s.running
+			if due {
+				s.running = true
+			}
+			s.mu.Unlock()
+			if due {
+				log.Printf("Сканирование сети: запуск по требованию (кнопка панели)")
+				s.run()
+			}
+			continue
 		case <-t.C:
 		}
 		s.mu.Lock()

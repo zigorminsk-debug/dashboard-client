@@ -191,6 +191,12 @@ func Run(stop <-chan struct{}) error {
 	prober, scanner := NewProber(), NewScanner()
 	go prober.Loop(stop)
 	go scanner.Loop(stop)
+	lanScanRequest = func() {
+		select {
+		case scanner.ScanNow <- struct{}{}:
+		default:
+		}
+	}
 	meter := newNetMeter()
 	go meter.Loop(stop)
 	lg := newLogonMonitor(Dir()) // the logon history: console and RDP (logons.go)

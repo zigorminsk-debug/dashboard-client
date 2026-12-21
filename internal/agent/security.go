@@ -91,6 +91,11 @@ type canaryState struct {
 // threat state goes under secMonitor.mu.
 var secMon *secMonitor
 
+// lanScanRequest — «📡 Сканировать сеть» (команда lan-scan): устанавливается
+// в Run и отправляет сигнал сканеру сети (lanscan.go ScanNow). nil-safe:
+// команды до запуска сканера просто отвечают «сканер не запущен».
+var lanScanRequest func()
+
 type secMonitor struct {
 	mu       sync.Mutex
 	opts     report.SecSettings

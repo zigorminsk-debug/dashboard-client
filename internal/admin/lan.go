@@ -476,6 +476,9 @@ type lanView struct {
 	// it or why it is not possible, the addresses that already have an agent
 	// and the progress of the installations.
 	InstallVia string         `json:"installVia,omitempty"`
+	// InstallAgentID: главный агент, который ставит агентов и сканирует сеть,
+	// — адресат команды «📡 Сканировать сеть» (lan-scan)
+	InstallAgentID string         `json:"installAgentId,omitempty"`
 	InstallWhy string         `json:"installWhy,omitempty"`
 	AgentIPs   []string       `json:"agentIps"`
 	Installs   []*installView `json:"installs"`
@@ -509,6 +512,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		v := lanView{LanState: *ls, ScanOn: !c.LanScanOff, Alerts: c.LanAlerts, Agents: []string{}, Monitored: []string{}, ZabbixOn: []string{}, HWOn: []string{}, AgentIPs: []string{}}
 		if m, why := a.installMainLocked(c, ""); m != nil {
 			v.InstallVia = m.Hostname
+			v.InstallAgentID = m.ID // «📡 Сканировать сеть» шлёт команду lan-scan этому агенту
 		} else {
 			v.InstallWhy = why
 		}
@@ -569,6 +573,10 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 	var req struct {
 		Key    string   `json:"key"`
 		Keys   []string `json:"keys"` // install-batch
+		// Method of install-batch: "" — авто (по данным сканирования: SSH без
+		// SMB → Linux по SSH, остальное — Windows), "win" — Windows (SMB/WMI),
+		// "linux" — Linux (SSH). Выбор в модалке установки (1.0.229).
+		Method string   `json:"method"`
 		Name   string   `json:"name"`
 		Kind   string   `json:"kind"`
 		Note   string   `json:"note"`
@@ -583,7 +591,9 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 	}
 	if len(seg) == 3 && seg[2] == "install-batch" && r.Method == "POST" {
 		// «Установить агента на выбранные»: one login for all, sent to every
-		// main agent once with the list of its computers (install.go)
+		// main agent once with the list of its computers (install.go). Выбор
+		// Windows/Linux: linux — все по SSH; win — все как Windows; авто —
+		// по данным сканирования (SSH без SMB → Linux).
 		var devs []*LanDevice
 		var missing []installSkip
 		for _, k := range req.Keys {
@@ -593,7 +603,50 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 				missing = append(missing, installSkip{IP: k, Why: "устройство больше не в списке"})
 			}
 		}
-		res, err := a.startInstallBatchLocked(c, devs, req.Login, req.Password)
+		res, err := func() (*installBatchResult, error) {
+			switch {
+			case req.Method == "linux":
+				return a.startInstallBatchLinuxLocked(c, devs, req.Login, req.Password)
+			case req.Method == "win":
+				return a.startInstallBatchLocked(c, devs, req.Login, req.Password)
+			default:
+				var lin, win []*LanDevice
+				for _, d := range devs {
+					if d.SSH && !d.SMB {
+						lin = append(lin, d)
+					} else {
+						win = append(win, d)
+					}
+				}
+				out := &installBatchResult{Started: []*installView{}, Skipped: []installSkip{}, Mains: []string{}}
+				// ошибка одной части (например, главный агент старой версии
+				// без SSH-установки) не отменяет другую часть — устройства
+				// уходят в Skipped с причиной
+				if len(lin) > 0 {
+					if l, err := a.startInstallBatchLinuxLocked(c, lin, req.Login, req.Password); err != nil {
+						for _, d := range lin {
+							out.Skipped = append(out.Skipped, installSkip{IP: d.IP, Name: d.Name, Why: err.Error()})
+						}
+					} else {
+						out.Started = append(out.Started, l.Started...)
+						out.Skipped = append(out.Skipped, l.Skipped...)
+						out.Mains = append(out.Mains, l.Mains...)
+					}
+				}
+				if len(win) > 0 {
+					if wr, err := a.startInstallBatchLocked(c, win, req.Login, req.Password); err != nil {
+						for _, d := range win {
+							out.Skipped = append(out.Skipped, installSkip{IP: d.IP, Name: d.Name, Why: err.Error()})
+						}
+					} else {
+						out.Started = append(out.Started, wr.Started...)
+						out.Skipped = append(out.Skipped, wr.Skipped...)
+						out.Mains = append(out.Mains, wr.Mains...)
+					}
+				}
+				return out, nil
+			}
+		}()
 		req.Password = ""
 		if err != nil {
 			writeErr(w, 400, err.Error())

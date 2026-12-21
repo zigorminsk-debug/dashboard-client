@@ -115,3 +115,77 @@ func (a *App) startInstallLinuxLocked(c *Client, d *LanDevice, user, password st
 		fmt.Sprintf("Выполняет главный агент %s по SSH (учётная запись %s; пароль не сохраняется).", main.Hostname, user))
 	return a.installViewLocked(c, id), nil
 }
+
+// startInstallBatchLinuxLocked — «Установить агента на выбранные» с выбором
+// «Linux (SSH)»: один логин для всех выбранных серверов, по одной команде
+// install-agent-linux на главного агента со списком его серверов (клон
+// startInstallBatchLocked с SSH-проверками installLinuxTargetLocked).
+func (a *App) startInstallBatchLinuxLocked(c *Client, devs []*LanDevice, user, password string) (*installBatchResult, error) {
+	user = strings.TrimSpace(user)
+	if err := a.installLoginErr(user, password); err != nil {
+		return nil, err
+	}
+	if len(devs) == 0 {
+		return nil, fmt.Errorf("не выбрано ни одного сервера")
+	}
+	if len(devs) > installBatchMax {
+		return nil, fmt.Errorf("за один раз можно установить агента не больше чем на %d серверов", installBatchMax)
+	}
+	out := &installBatchResult{Started: []*installView{}, Skipped: []installSkip{}, Mains: []string{}}
+	type group struct {
+		main *AgentRec
+		devs []*LanDevice
+	}
+	groups := map[string]*group{}
+	var order []string
+	seen := map[string]bool{}
+	for _, d := range devs {
+		if seen[d.IP] {
+			continue
+		}
+		seen[d.IP] = true
+		main, err := a.installLinuxTargetLocked(c, d)
+		if err != nil {
+			out.Skipped = append(out.Skipped, installSkip{IP: d.IP, Name: d.Name, Why: err.Error()})
+			continue
+		}
+		g := groups[main.ID]
+		if g == nil {
+			g = &group{main: main}
+			groups[main.ID] = g
+			order = append(order, main.ID)
+		}
+		g.devs = append(g.devs, d)
+	}
+	a.pruneInstallsLocked()
+	for _, mid := range order {
+		g := groups[mid]
+		task := report.InstallTask{}
+		ids := make([]string, len(g.devs))
+		for i, d := range g.devs {
+			ids[i] = newID()
+			task.Batch = append(task.Batch, report.InstallTarget{ID: ids[i], Target: d.IP})
+		}
+		arg, _ := json.Marshal(task)
+		cl, cmd, err := a.queueLocked(g.main.ID, "install-agent-linux", string(arg), &report.Credential{User: user, Password: password})
+		if err != nil {
+			for _, d := range g.devs {
+				out.Skipped = append(out.Skipped, installSkip{IP: d.IP, Name: d.Name, Why: err.Error()})
+			}
+			continue
+		}
+		names := make([]string, len(g.devs))
+		for i, d := range g.devs {
+			a.installs[ids[i]] = &installJob{ID: ids[i], ClientID: c.ID, MainID: g.main.ID, CmdID: cl.ID, Target: d.IP, User: user, Linux: true, Created: cmd.Created}
+			names[i] = devTitle(d)
+			if v := a.installViewLocked(c, ids[i]); v != nil {
+				out.Started = append(out.Started, v)
+			}
+		}
+		out.Mains = append(out.Mains, g.main.Hostname)
+		a.logLocked("info", c.ID, fmt.Sprintf("SSH-установка агента на %d серверов", len(g.devs)),
+			fmt.Sprintf("Выполняет главный агент %s по SSH (учётная запись %s; пароль не сохраняется): %s.", g.main.Hostname, user, trimRunes(strings.Join(names, ", "), 900)))
+	}
+	password = ""
+	return out, nil
+}
