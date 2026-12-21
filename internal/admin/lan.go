@@ -618,6 +618,11 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 						win = append(win, d)
 					}
 				}
+				if len(lin) == 0 && len(win) == 0 {
+					// как и раньше: ни одного найденного устройства — ошибка,
+					// а не пустой успешный ответ (лимит, неизвестные ключи)
+					return nil, fmt.Errorf("не выбрано ни одного компьютера")
+				}
 				out := &installBatchResult{Started: []*installView{}, Skipped: []installSkip{}, Mains: []string{}}
 				// ошибка одной части (например, главный агент старой версии
 				// без SSH-установки) не отменяет другую часть — устройства
