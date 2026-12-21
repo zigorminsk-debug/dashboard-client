@@ -267,7 +267,9 @@ func TestESXiWithoutCIMProvider(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(hw.Disks) != 0 || len(hw.Notes) != 1 || !strings.Contains(hw.Notes[0], "CIM-провайдер") || len(hw.Datastores) != 1 {
+	// заметка про CIM-провайдер обязательна; кроме неё может быть заметка
+	// «Память хостов не получена» (в этой фикстуре memorySize нет)
+	if len(hw.Disks) != 0 || len(hw.Datastores) != 1 || !strings.Contains(strings.Join(hw.Notes, "; "), "CIM-провайдер") {
 		t.Fatalf("no RAID data is explained, datastores still come: %+v", hw)
 	}
 }

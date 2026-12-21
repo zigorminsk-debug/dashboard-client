@@ -255,8 +255,20 @@ type esxiHost struct {
 
 // esxiInt: число из строки узла (пусто или не число — 0).
 func esxiInt(s string) int {
-	n, _ := strconv.Atoi(strings.TrimSpace(s))
-	return n
+	// ParseInt 64, а не Atoi: memorySize и capacity хранилищ приходят как
+	// xsd:long (сотни гигабайт в байтах) — на 32-битных сборках (int = int32)
+	// Atoi вернул бы переполнение вместо числа. Кламп по размеру int платформы.
+	n, err := strconv.ParseInt(strings.TrimSpace(s), 10, 64)
+	if err != nil {
+		return 0
+	}
+	if n > int64(math.MaxInt) {
+		return math.MaxInt
+	}
+	if n < int64(math.MinInt) {
+		return math.MinInt
+	}
+	return int(n)
 }
 
 // parseESXiObjects turns RetrieveProperties results into Hardware.
@@ -434,6 +446,12 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		if len(hostOrder) == 1 {
 			hw.CPUModel, hw.CPUMhz = h.cpuModel, h.cpuMhz
 		}
+	}
+	// Диагностика (данные клиента): процессоры приходят, а память хостов нет —
+	// значит vCenter вернул summary.hardware без memorySize. Без этой заметки
+	// карточка «Память» просто исчезала, и было не понять, где потеря.
+	if hw.MemoryMB == 0 && hw.CPUCores > 0 {
+		hw.Notes = append(hw.Notes, "Память хостов не получена: в ответе vSphere нет поля memorySize у summary.hardware, хотя процессоры и ВМ получены. Нажмите «⭯ Обновить данные»; если заметка останется — обновите агента узла-опылителя (нужна 1.0.212+) и сообщите разработчику версию vCenter.")
 	}
 	for _, v := range vms {
 		if v.template {

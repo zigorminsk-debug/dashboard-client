@@ -406,6 +406,18 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		}
 		a.Approve(req.ID)
 		writeJSON(w, map[string]bool{"ok": true})
+	case p == "alerts/delete" && m == "POST":
+		// «🗑 Удалить»: убрать тревогу из журнала (чистка старых ошибок)
+		var req struct {
+			ID string `json:"id"`
+		}
+		readJSON(r, &req)
+		if req.ID == "" {
+			writeErr(w, 400, "не указана тревога")
+			return
+		}
+		a.DeleteAlert(req.ID)
+		writeJSON(w, map[string]bool{"ok": true})
 	case p == "calls/close" && m == "POST":
 		// «✅ Выполнено» в заявке «позвать администратора» (calls.go)
 		var req struct {
