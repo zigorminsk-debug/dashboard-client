@@ -138,9 +138,12 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 		// первой — по нему видно, как эта версия консоли называет поля
 		sample, _ := vinchinJSON(runs[0])
 		detail := trimStr("формат истории не распознан: "+string(sample), 220)
-		log.Printf("Vinchin: %s (%s)", detail, hostOf(c.base))
+		if d := c.historyDiagnostic(); d != "" {
+			detail = trimStr(detail+"; "+d, 300)
+		}
+		log.Printf("Vinchin: %s (%s)", trimStr(detail, 240), hostOf(c.base))
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
-			MaxAgeH: t.MaxAgeHours, Error: trimStr("формат истории не распознан: "+string(sample), 220)}}
+			MaxAgeH: t.MaxAgeHours, Error: detail}}
 	}
 	return out
 }
@@ -161,7 +164,32 @@ var (
 	reVinFail   = regexp.MustCompile(`(?i)unsucc|incomplet|fail|error|abort|cancel|失败|错误|取消`)
 	reVinOK     = regexp.MustCompile(`(?i)succe|complet|finish|ok|done|成功|完成`)
 	reVinSpaces = regexp.MustCompile(`\s+`)
+	// запущенный/ожидающий запуск ещё не завершился — результата в строке нет;
+	// статус последнего завершённого запуска даст предыдущая строка истории
+	reVinActive = regexp.MustCompile(`(?i)running|progress|pending|queued|waiting|prepar|starting|stopping|pausing|suspend|paused|выполня|запущен|ожидает`)
 )
+
+// Поля времени запуска и времени создания задания. Их нельзя смешивать:
+// create_time в строке списка заданий — это когда ЗАДАНИЕ создано, а не когда
+// сделана копия. Именно так «последняя копия» показывала дату создания
+// задания (у заданий, созданных в один заход, время совпадает до минуты).
+var (
+	vinchinRunStartKeys = []string{"start_time", "startTime", "start_date", "startDate", "begin_time", "beginTime", "begin_date", "beginDate", "run_start_time", "runStartTime", "job_start_time", "jobStartTime", "execute_time", "executeTime", "history_start_time", "historyStartTime", "start"}
+	vinchinRunEndKeys   = []string{"finish_time", "finishTime", "finish_date", "finishDate", "end_time", "endTime", "end_date", "endDate", "complete_time", "completeTime", "complete_date", "completeDate", "completion_time", "completionTime", "run_end_time", "runEndTime", "job_end_time", "jobEndTime", "stop_time", "stopTime", "history_end_time", "historyEndTime", "finish", "end"}
+	vinchinCreatedKeys  = []string{"create_time", "createTime", "created_time", "createdTime", "create_date", "createDate", "created"}
+)
+
+// vinchinRowsHaveRunTime: есть ли в строках время ЗАПУСКА (start/finish) —
+// отличие истории запусков от списка заданий, у которого только create_time.
+func vinchinRowsHaveRunTime(rows []map[string]any) bool {
+	for _, row := range rows {
+		if !vinchinTimeFields(row, vinchinRunStartKeys...).IsZero() ||
+			!vinchinTimeFields(row, vinchinRunEndKeys...).IsZero() {
+			return true
+		}
+	}
+	return false
+}
 
 // vinchinStatus: текст статуса консоли → Success/Warning/Failed. Неизвестный
 // текст — не успех (abnormal), как в открытом клиенте GLPI backupinfo.
@@ -279,18 +307,28 @@ func vinchinParseRun(row map[string]any) (vinchinRun, bool) {
 		return vinchinRun{}, false
 	}
 	status := vinchinField(row, "job_status", "jobStatus", "job_status_value", "jobStatusValue", "job_state", "jobState", "backup_status", "backupStatus", "run_status", "runStatus", "execute_status", "executeStatus", "execution_status", "executionStatus", "status_name", "statusName", "result_status", "resultStatus", "status", "state", "result", "message", "resultMessage", "error", "reason")
+	// запущенный/ожидающий запуск ещё не завершился — результата в строке
+	// нет (иначе задание во время копирования показывало бы «ошибка»);
+	// статус последнего завершённого запуска даст предыдущая строка истории
+	if reVinActive.MatchString(strings.TrimSpace(status)) {
+		return vinchinRun{}, false
+	}
 	r := vinchinRun{
 		Job: job,
-		Start: vinchinTimeFields(row, "start_time", "startTime", "start_date", "startDate", "begin_time", "beginTime", "begin_date", "beginDate", "run_start_time", "runStartTime", "job_start_time", "jobStartTime", "execute_time", "executeTime", "create_time", "createTime", "history_start_time", "historyStartTime", "start"),
-		Finish: vinchinTimeFields(row, "finish_time", "finishTime", "finish_date", "finishDate", "end_time", "endTime", "end_date", "endDate", "complete_time", "completeTime", "complete_date", "completeDate", "completion_time", "completionTime", "run_end_time", "runEndTime", "job_end_time", "jobEndTime", "stop_time", "stopTime", "history_end_time", "historyEndTime", "finish", "end"),
+		Start: vinchinTimeFields(row, vinchinRunStartKeys...),
+		Finish: vinchinTimeFields(row, vinchinRunEndKeys...),
 		Result: vinchinStatus(status),
 		Status: trimStr(reVinSpaces.ReplaceAllString(strings.TrimSpace(status), " "), 200),
 	}
-	if r.Finish.IsZero() {
-		r.Finish = r.Start
+	if r.Start.IsZero() && r.Finish.IsZero() {
+		// времени запуска нет вовсе: это либо строка списка заданий (в ней
+		// есть только create_time — время создания задания, копией оно быть
+		// не может), либо неизвестный формат. Запуском не считать — иначе
+		// «последняя копия» показывала дату создания задания.
+		return vinchinRun{}, false
 	}
 	if r.Finish.IsZero() {
-		return vinchinRun{}, false
+		r.Finish = r.Start
 	}
 	return r, true
 }
@@ -801,19 +839,26 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 		params map[string]any
 		label  string
 	}{
+		// Vinchin 9 (рабочий клиент zabbix-шаблона Template-Vinchin-9):
+		// история — GET /jobs/history?offset=0&limit=N, отсортирована «от
+		// новых к старым». POST-маршрут у части консолей отвечает списком
+		// ЗАДАНИЙ (create_time, статус последнего запуска), а не запусков —
+		// поэтому GET пробуется первым, а ответ без времени запуска
+		// отбраковывается (ниже).
+		{http.MethodGet, "/jobs/history", map[string]any{"offset": 0, "limit": limit}, "GET /jobs/history offset/limit"},
+		{http.MethodGet, "/jobs/history", nil, "GET /jobs/history"},
 		{http.MethodPost, "/jobs/history", map[string]any{"offset": 0, "limit": limit}, "POST /jobs/history offset/limit"},
 		{http.MethodPost, "/jobs/history", map[string]any{"page": 1, "pageSize": limit}, "POST /jobs/history page/pageSize"},
 		{http.MethodPost, "/jobs/history", map[string]any{"pageNo": 1, "pageSize": limit}, "POST /jobs/history pageNo/pageSize"},
 		{http.MethodPost, "/jobs/history", map[string]any{"current": 1, "pageSize": limit}, "POST /jobs/history current/pageSize"},
-		// Vinchin 9 (по zabbix-шаблону Template-Vinchin-9): история читается
-		// GET-ом с offset/limit в query — у части консолей POST-маршрута нет
-		{http.MethodGet, "/jobs/history", map[string]any{"offset": 0, "limit": limit}, "GET /jobs/history offset/limit"},
-		{http.MethodGet, "/jobs/history", nil, "GET /jobs/history"},
+		// Vinchin 8.x: история в пользовательском маршруте
 		{http.MethodGet, "/users/history", nil, "GET /users/history"},
 		{http.MethodPost, "/users/history", map[string]any{"offset": 0, "limit": limit}, "POST /users/history"},
 	}
 	var lastErr error
 	var empty string
+	var noRunRows []map[string]any
+	var noRunDiag string
 	// WEB_ROUTE_ERROR означает, что конкретного метода+маршрута нет; другие
 	// методы того же URL продолжаем пробовать (у Vinchin 9 история — GET)
 	missing := map[string]bool{}
@@ -832,9 +877,24 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 		}
 		batch, _ := vinchinBatch(data)
 		rows := vinchinMapRows(batch, limit)
-		if len(rows) > 0 {
+		if len(rows) > 0 && vinchinRowsHaveRunTime(rows) {
 			c.historyDiag = ""
 			return rows, nil
+		}
+		if len(rows) > 0 && noRunRows == nil {
+			// строки есть, но времени запуска в них нет: похоже на список
+			// заданий (только create_time), а не историю запусков. Пробуем
+			// остальные маршруты; если времени запуска нет нигде, вернём эти
+			// строки — парсер выдаст образец в диагностику вместо ложной
+			// «последней копии» с датой создания задания.
+			sample, _ := vinchinJSON(rows[0])
+			noRunRows = rows
+			noRunDiag = fmt.Sprintf("строки без времени запуска (%s; форма ответа: %s; образец: %s)",
+				q.label, vinchinShape(data), trimStr(string(sample), 160))
+			continue
+		}
+		if len(rows) > 0 {
+			continue
 		}
 		if empty == "" {
 			// History Jobs and Email Notification are separate features in the
@@ -845,6 +905,13 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 			empty = fmt.Sprintf("консоль Vinchin: 0 распознанных записей истории (пустая или неподдержанный формат; %s; форма ответа: %s; email/SMTP не проверяется)",
 				q.label, vinchinShape(data))
 		}
+	}
+	if noRunRows != nil {
+		// Ни один маршрут не дал времени запуска. Вернем строки как есть:
+		// парсер не примет их за запуски и покажет образец вместе с этой
+		// диагностикой — по ней видно, как консоль называет поля.
+		c.historyDiag = "консоль Vinchin: " + noRunDiag
+		return noRunRows, nil
 	}
 	if empty != "" {
 		c.historyDiag = empty

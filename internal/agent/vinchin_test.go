@@ -605,3 +605,96 @@ func TestVinchinHistoryGetParams(t *testing.T) {
 		t.Fatalf("история через GET не разобрана: %+v", rows)
 	}
 }
+
+// TestVinchinJobListNotHistory — консоль отвечает на POST /jobs/history
+// списком ЗАДАНИЙ (create_time, статус последнего запуска), а запуски
+// отдаёт только GET /jobs/history?offset=0&limit=N (рабочий клиент
+// zabbix-шаблона Vinchin 9). Список заданий не должен приниматься за
+// историю: «последняя копия» оказалась бы датой создания задания.
+func TestVinchinJobListNotHistory(t *testing.T) {
+	getRuns := false
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			if r.Method == http.MethodGet && strings.Contains(r.URL.RawQuery, "offset=") {
+				getRuns = true
+				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[`+
+					`{"job_name":"VM Daily","job_type":"backup","job_status":"Success","start_time":"2026-12-21 03:00:00","finish_time":"2026-12-21 03:20:00"}]}}`)
+				return
+			}
+			// POST и GET без параметров: список заданий — только create_time
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[`+
+				`{"job_name":"VM Daily","job_type":"backup","job_status":"Success","create_time":"2026-05-18 05:26:33"}]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if !getRuns {
+		t.Fatal("GET /jobs/history?offset= не выполнен — POST со списком заданий был принят")
+	}
+	if len(rows) != 1 || rows[0].Error != "" || !strings.Contains(rows[0].Name, "VM Daily") {
+		t.Fatalf("запуск не разобран: %+v", rows)
+	}
+	if rows[0].Last.Month() != time.December || rows[0].Last.Day() != 21 {
+		t.Fatalf("последняя копия — из create_time задания, а не из истории запусков: %+v", rows[0])
+	}
+	if rows[0].LastRun.Before(rows[0].Last) {
+		t.Fatalf("последний запуск раньше последней успешной: %+v", rows[0])
+	}
+}
+
+// TestVinchinCreatedOnlyDiagnostic — все маршруты отвечают списком заданий
+// (create_time, времени запуска нет нигде): источник с ошибкой-образцом,
+// а не ложная «последняя копия» с датой создания задания.
+func TestVinchinCreatedOnlyDiagnostic(t *testing.T) {
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[`+
+				`{"job_name":"VM Daily","job_type":"backup","job_status":"Success","create_time":"2026-05-18 05:26:33"}]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || rows[0].Error == "" {
+		t.Fatalf("нет диагностики: %+v", rows)
+	}
+	if !strings.Contains(rows[0].Error, "формат истории не распознан") || !strings.Contains(rows[0].Error, "create_time") {
+		t.Fatalf("в ошибке нет образца с create_time: %s", rows[0].Error)
+	}
+	if !strings.Contains(rows[0].Error, "строки без времени запуска") {
+		t.Fatalf("нет указания на отсутствие времени запуска: %s", rows[0].Error)
+	}
+}
+
+// TestVinchinRunningSkipped — запущенный прямо сейчас запуск ещё не результат:
+// задание не должно показывать «ошибка», пока идёт копирование; статус
+// последнего завершённого запуска даёт предыдущая строка истории.
+func TestVinchinRunningSkipped(t *testing.T) {
+	rows := []map[string]any{
+		{"job_name": "DAILY", "job_type": "backup", "job_status": "Running", "start_time": "2026-12-21 05:00:00"},
+		{"job_name": "DAILY", "job_type": "backup", "job_status": "Success", "start_time": "2026-12-20 03:00:00", "finish_time": "2026-12-20 03:15:00"},
+	}
+	out := vinchinJobRows(rows, "Vinchin", "https://localhost", 26)
+	if len(out) != 1 {
+		t.Fatalf("источников %d, надо 1: %+v", len(out), out)
+	}
+	if out[0].Result != "Success" {
+		t.Fatalf("запущенный запуск принят за ошибку: %+v", out[0])
+	}
+	if want := "2026-12-20 03:15:00"; out[0].LastRun.Format("2006-01-02 15:04:05") != want {
+		t.Fatalf("последний запуск %s, надо %s", out[0].LastRun, want)
+	}
+}
