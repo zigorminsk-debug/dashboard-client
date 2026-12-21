@@ -3579,9 +3579,12 @@ views.agent = {
     const ck = !a.source && cl ? await clientKey(cl.id) : '';
     const ex = agentExtras(a, r, d.backupVerdicts, !!(ck && cl));
     if (g !== S.gen) return;
+    // версия агента (релиз); у устройств «Оборудование» — версия агента-опылителя
+    const pv = a.version || ((S.st?.agents || []).find(x => x.id === a.parent) || {}).version || '';
     setView(`
-      <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><a href="${cl ? '#/client/' + cl.id : '#/'}" class="btn sm" title="${cl ? 'Домой: карточка клиента «' + esc(cl.name) + '»' : 'Домой: Обзор'}">⌂</a><h1>${agDot(sm)} ${esc(a.hostname)}</h1>${agOffBadge(sm)}
+      <div class="toolbar"><a href="${cl ? '#/client/' + cl.id : '#/agents'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><a href="${cl ? '#/client/' + cl.id : '#/'}" class="btn sm" title="${cl ? 'Домой: карточка клиента «' + esc(cl.name) + '»' : 'Домой: Обзор'}">⌂</a><h1>${agDot(sm)} ${esc(a.hostname)}</h1>${agOffBadge(sm)}${pv ? ` <span class="badge info" title="${a.source === 'hardware' ? 'Версия агента-опылителя, который опрашивает это устройство' : 'Версия агента (релиз)'}">v${esc(String(pv).replace(/^Zabbix /, ''))}</span>` : ''}
         ${cl ? `<a href="#/client/${cl.id}" class="badge">${esc(cl.name)}</a>` : '<span class="badge warn">клиент не назначен</span>'}
+        ${!a.source ? `<button class="btn sm" data-cmd="update-agent" title="Обновить агента до последней версии: скачает релиз с GitHub (нужен доступ к github.com), заменит себя и перезапустит службу — перерыв в мониторинге около минуты">⬆ Обновить</button>` : ''}${a.source === 'hardware' && a.parent ? `<button class="btn sm" data-upd="${esc(a.parent)}" title="Обновить агента-опылителя (родительского агента), который опрашивает это устройство">⬆ Обновить</button>` : ''}
         ${a.source === 'zabbix' ? `<span class="badge info" title="Данные получены от Zabbix-агента сервера${a.via ? ' (опрашивает агент ' + esc(a.via) + ')' : ''}">Zabbix</span>` : ''}
         <span class="grow"></span><span class="muted small">Отчёт: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
         ${a.source === 'zabbix' ? '' : `<button class="btn sm" id="ag-watch" title="Выбрать галочками, какие проверки и службы этого сервера вызывают тревоги">⚙ Что мониторить${(d.checksOff || []).length || (a.svcOff || []).length ? ` <span class="badge">${(d.checksOff || []).length + (a.svcOff || []).length} откл.</span>` : ''}</button>`}</div>
@@ -3850,6 +3853,7 @@ views.vm = {
         const fresh = a.online ? '<span class="badge ok">на связи</span>' : `<span class="badge err">нет связи ${ago(a.lastSeen)}</span>`;
         const poll = a.pollErr ? `<div class="small" style="color:var(--err)">⚠ Опрос: ${esc(a.pollErr)}</div>` : '';
         const pver = pollerVer(a);
+        const updId = a.esxi && a.parent ? a.parent : a.id; // у ESXi-записи команду получает агент-опылитель
         const rows = vms.length ? `<div class="tw"><table><tr><th>ВМ</th><th>Питание</th><th>ЦП</th><th>Память</th><th>${a.esxi ? 'Balloon / Swap' : 'Дин. память'}</th><th>Снимки</th></tr>${vms.map(v => {
           const pw = v.p === 'on' ? '<span class="badge ok">включена</span>' : v.p === 'susp' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>';
           const cpu = v.c ? `<div class="metric"><b>${Math.round(v.c)}%</b>${bar(v.c, 75, 90)}</div>` : '<span class="muted">—</span>';
@@ -3859,12 +3863,18 @@ views.vm = {
           const cons = v.cons ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится">⚠ консолидация</span>' : '';
           return `<tr${v.p !== 'on' ? ' style="opacity:.6"' : ''}><td><b>${esc(v.n)}</b>${v.g ? `<div class="small muted">${esc(v.g)}</div>` : ''}</td><td>${pw}</td><td>${cpu}</td><td class="small">${mem}</td><td class="small">${press}</td><td class="small">${sn}${cons}</td></tr>`;
         }).join('')}</table></div>` : `<div class="muted small">В списке нет виртуальных машин${a.pollErr ? ' — опрос не проходит' : ' (опрос ещё не выполнялся или ВМ не заведены)'}.</div>`;
-        return `<div class="card"><div class="row"><h2 style="margin:0"><a href="#/agent/${a.id}" title="Открыть страницу гипервизора: RAID, датчики, журнал, ИИ">${esc(a.hostname)}</a></h2><span class="badge info">${kind}</span>${fresh}${vms.length ? `<span class="badge ${on < vms.length ? 'warn' : 'info'}" title="Включено из всех зарегистрированных ВМ">ВМ ${on}/${vms.length}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}</div>
+        return `<div class="card"><div class="row"><h2 style="margin:0"><a href="#/agent/${a.id}" title="Открыть страницу гипервизора: RAID, датчики, журнал, ИИ">${esc(a.hostname)}</a></h2><span class="badge info">${kind}</span>${pver ? `<span class="badge info" title="Версия агента-опылителя (релиз)">v${esc(pver)}</span>` : ''}${fresh}${vms.length ? `<span class="badge ${on < vms.length ? 'warn' : 'info'}" title="Включено из всех зарегистрированных ВМ">ВМ ${on}/${vms.length}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${updId ? `<button class="btn sm" data-upd="${esc(updId)}" title="Обновить агента-опылителя до последней версии: скачает релиз с GitHub, заменит себя и перезапустит службу">⬆ Обновить</button>` : ''}</div>
           ${poll}${rows}
           <div class="row" style="margin-top:8px"><a class="btn sm" href="#/agent/${a.id}">📈 Журнал и сверка с гостями →</a><button class="btn sm" data-vmj-ai="${a.id}" title="Отправить журнал за 7 дней в Google ИИ: узкие места, сверка с гостями, рекомендации">🧠 Анализ журнала (ИИ)</button>${pver && verLess(pver, '1.0.183') ? `<span class="small" style="color:var(--warn)">агент-опылитель ${esc(pver)} старее 1.0.183 — журнал ВМ не наполняется</span>` : ''}</div></div>`;
       }).join('');
       return `<h2 style="margin:18px 0 8px">${esc(clName(cid))}</h2>${cards}`;
     }).join('');
+    $$('#vm-list [data-upd]').forEach(b => b.onclick = async () => { // ⬆ обновить агента-опылителя гипервизора
+      if (!await confirmBox('Обновить агента до последней версии? Агент скачает релиз с GitHub (нужен доступ к github.com), заменит себя и перезапустит службу — перерыв в мониторинге около минуты.', 'Обновить')) return;
+      const rr = await act(() => api('POST', `agents/${b.dataset.upd}/command`, { action: 'update-agent' }), 'Команда обновления поставлена в очередь');
+      if (rr && rr.waitSec) toast(`Команда поставлена в очередь — агент выполнит её при следующем отчёте (до ${rr.waitSec} с)`, 'ok');
+      views.vm.refresh();
+    });
     $$('#vm-list [data-vmj-ai]').forEach(b => b.onclick = () => {
       api('POST', 'agents/' + b.dataset.vmjAi + '/ai-journal', { days: 7 })
         .then(() => toast('Журнал за 7 дней отправлен в Google ИИ — отчёт появится на странице гипервизора'))
@@ -4927,7 +4937,7 @@ function hwAgentPage(d, cl, sm) {
       <div class="tile"><b>${disks.length}${bad(disks) ? ` <small class="errc" style="font-size:15px">· проблем ${bad(disks)}</small>` : ''}</b><span>физических дисков</span></div>
       <div class="tile"><b class="${sensBad.length ? 'warnc' : ''}">${sens.length ? (sensBad.length || '✓') : '—'}</b><span>${sens.length ? `датчиков с проблемами из ${sens.length}` : 'датчики не переданы'}</span></div>
     </div>
-    <div class="detail" style="margin-top:14px">
+    <div class="detail eq" style="margin-top:14px">
       <div>
         <div class="card"><h2>Сервер</h2><div class="kv">${kv('Источник', HW_KINDS[x.source])}${kv('Система', x.product)}${kv('Имя хоста', x.host)}${kv('Производитель', x.vendor)}${kv('Модель', x.model)}${kv('Серийный №', x.serial)}${kv('Общее состояние', x.overall ? HWT[x.overall] : '')}
           ${kv('Адрес', a.remoteAddr)}${kv('Опрос', a.via ? 'агентом Zentrix CSL «' + a.via + '»' : 'с этого компьютера')}${kv('Сертификат', a.hwPin ? a.hwPin.slice(0, 24) + '…' : '')}</div>
@@ -6182,6 +6192,12 @@ function agentServiceList(r) {
   return [...m.values()].sort((x, y) => x.display.localeCompare(y.display));
 }
 function bindAgentCommands(a) {
+  $$('#view [data-upd]').forEach(b => b.onclick = async () => { // ⬆ обновить агента-опылителя (страница устройства «Оборудование»)
+    if (!await confirmBox('Обновить агента-опылителя до последней версии? Агент скачает релиз с GitHub (нужен доступ к github.com), заменит себя и перезапустит службу — перерыв в мониторинге около минуты.', 'Обновить')) return;
+    const rr = await act(() => api('POST', `agents/${b.dataset.upd}/command`, { action: 'update-agent' }), 'Команда обновления поставлена в очередь');
+    if (rr && rr.waitSec) toast(`Команда поставлена в очередь — агент выполнит её при следующем отчёте (до ${rr.waitSec} с)`, 'ok');
+    views.agent.refresh();
+  });
   $$('#view [data-cmd]').forEach(b => b.onclick = async () => {
     let arg = b.dataset.arg || '';
     if (b.dataset.ask) {

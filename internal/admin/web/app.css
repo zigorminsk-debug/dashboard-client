@@ -164,6 +164,11 @@ th.ag-srt { cursor: pointer; white-space: nowrap; } th.ag-srt:hover { color: var
 /* 4K и шире: колонки .detail равные — контент занимает всю ширину,
    вместо узкой левой колонки и огромной пустой правой */
 @media (min-width: 1900px) { #view.wide .detail { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+/* страница железа ESXi/BMC: колонки равные — «Сервер» с максимумом
+   полезного не жмётся в 380px, пока правая колонка с почти пустыми
+   карточками RAID занимает всё остальное */
+.detail.eq { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+@media (max-width: 1400px) { .detail.eq { grid-template-columns: 1fr; } }
 .kv { display: grid; grid-template-columns: 130px 1fr; gap: 4px 10px; font-size: 13px; }
 @media (max-width: 520px) { .kv { grid-template-columns: 104px 1fr; } } /* телефон: колонка-подпись не съедает половину */
 .kv > div:nth-child(odd) { color: var(--muted); }
