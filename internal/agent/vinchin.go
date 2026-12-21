@@ -135,15 +135,15 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 				deleted[job] = true
 			}
 		}
-		if len(deleted) > 0 {
-			del := make([]string, 0, len(deleted))
-			for j := range deleted {
-				del = append(del, j)
-			}
-			sort.Strings(del)
+		del := make([]string, 0, len(deleted))
+		for j := range deleted {
+			del = append(del, j)
+		}
+		sort.Strings(del)
+		if len(del) > 0 {
 			log.Printf("Vinchin: из истории отброшены запуски удалённых заданий (%d): %s — %s", len(del), strings.Join(del, ", "), hostOf(c.base))
 		}
-		if len(kept) == 0 && len(deleted) > 0 {
+		if len(kept) == 0 && len(del) > 0 {
 			// вся история — от удалённых заданий: живых копий ещё не было.
 			// Не «(API)»-ошибка опроса, а честное состояние после чистки.
 			cur := make([]string, 0, len(names))
