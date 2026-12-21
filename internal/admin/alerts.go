@@ -391,6 +391,32 @@ func (a *App) Approve(id string) {
 	}
 }
 
+// DeleteAlert — «🗑 Удалить»: убрать тревогу из журнала и закрыть её
+// инцидент (Closed «deleted»). Отличается от «✅ ОК» тем, что запись
+// исчезает совсем — для чистки старых ошибок, которые уже не актуальны.
+// Если проблема ещё существует, при следующей проверке тревога создастся
+// заново. Вызывается без a.mu.
+func (a *App) DeleteAlert(id string) {
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for i, al := range a.alerts {
+		if al.ID != id {
+			continue
+		}
+		if in := a.findIncident(al.IncidentID); in != nil && in.End == nil {
+			now := time.Now()
+			in.End = &now
+			in.Closed = "deleted"
+			a.requestIncSave()
+		}
+		a.logLocked("info", al.ClientID, "🗑 Удалено из журнала: "+al.Title,
+			"Тревогу удалил администратор (чистка старых ошибок). Если проблема ещё существует — при следующей проверке появится заново.")
+		a.alerts = append(a.alerts[:i], a.alerts[i+1:]...)
+		a.updateTrayLocked()
+		return
+	}
+}
+
 func humanDuration(d time.Duration) string {
 	d = d.Round(time.Second)
 	h := int(d.Hours())

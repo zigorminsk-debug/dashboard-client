@@ -2825,10 +2825,11 @@ function agentTable(agents, withClient, foldKey) {
     const tog = kind === 'main' ? `<span class="ag-tog${open ? ' open' : ''}">▸</span>` : '';
     const name = kind === 'main' ? `<a href="#/agent/${a.id}" class="ag-name" title="Открыть страницу агента"><b>${esc(a.hostname)}</b></a>`
       : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.viaRelay ? ' <span class="small muted">через главного агента</span>' : a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
+    const ver = a.version && !a.source ? ` <span class="badge info" title="Версия агента (релиз)">v${esc(String(a.version).replace(/^Zabbix /, ''))}</span>` : '';
     const sum = kind === 'main' ? ` <span class="badge ${nBad ? 'err' : 'muted'} ag-cnt" title="Оборудование и Zabbix-узлы этого клиента, которые показываются под этим агентом. Щёлкните строку, чтобы ${open ? 'свернуть' : 'развернуть'}">${open ? '▾' : '▸'} за ним: ${ks.length}${nBad ? ` · с проблемами: ${nBad}` : ''}</span>` : '';
     const cls = kind === 'main' ? 'clickable ag-main' : kind === 'kid' ? `clickable ag-kid${AG_OPEN.has(a.parent) ? '' : ' ag-hid'}` : 'clickable';
     return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td data-sort="${a.online ? (bad(a) ? 1 : 2) : a.pc ? (a.stale ? 1 : 3) : 0}">${tog}${agDot(a)}</td>
-      <td>${name}${agOffBadge(a)}${sum}<div class="small muted">${esc(a.remoteAddr)}</div>${(a.users || []).length ? `<div class="small" title="Сейчас в системе (вход за компьютером или по удалённому рабочему столу)">👤 ${esc(a.users.join(', '))}</div>` : ''}${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.namesake ? ` <span class="badge warn" title="У этого клиента есть ещё один компьютер с таким же именем (адрес ${esc(a.namesake)}). Обычно один из них — одноимённый сервер другого клиента: назначьте ему правильного клиента в колонке «Клиент». Устройства, которые он нашёл, уйдут из списка «Устройства» этого клиента.">⚠ одноимённый</span>` : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
+      <td>${name}${ver}${agOffBadge(a)}${sum}<div class="small muted">${esc(a.remoteAddr)}</div>${(a.users || []).length ? `<div class="small" title="Сейчас в системе (вход за компьютером или по удалённому рабочему столу)">👤 ${esc(a.users.join(', '))}</div>` : ''}${a.problems ? `<span class="badge err">проблем: ${a.problems}</span>` : ''}${a.pendingReboot ? ' <span class="badge warn">нужна перезагрузка</span>' : ''}${a.checksTodo ? ' <span class="badge info" title="Новый агент: откройте его и выберите галочками, что мониторить">⚙ выбрать проверки</span>' : ''}${a.dup ? ' <span class="badge warn" title="Под этим именем отчёты присылают два разных компьютера — откройте агента">⚠ два компьютера</span>' : ''}${a.namesake ? ` <span class="badge warn" title="У этого клиента есть ещё один компьютер с таким же именем (адрес ${esc(a.namesake)}). Обычно один из них — одноимённый сервер другого клиента: назначьте ему правильного клиента в колонке «Клиент». Устройства, которые он нашёл, уйдут из списка «Устройства» этого клиента.">⚠ одноимённый</span>` : ''}${a.partial ? ' <span class="badge info" title="Агент только что подключился и прислал быстрый первый отчёт. Полные данные (ОС, здоровье дисков, службы, журналы) появятся через 1–3 минуты">сбор данных…</span>' : ''}${a.vms ? ` <span class="badge ${a.vmsUp < a.vms ? 'warn' : 'info'}" title="Хост Hyper-V: работает ${a.vmsUp} из ${a.vms} виртуальных машин">ВМ ${a.vmsUp}/${a.vms}</span>` : ''}${a.hwText ? ' ' + hwB(a.hwState || 'unknown', a.hwText) : ''}${a.runsOn ? ` <span class="badge ${HWB[a.runsOn.state] === 'ok' ? 'info' : HWB[a.runsOn.state] || ''}" title="Виртуальная машина «${esc(a.runsOn.vm)}» на хосте ${esc(a.runsOn.name)}">на ${esc(a.runsOn.name)} · ${esc(a.runsOn.text)}</span>` : ''}</td>
       ${withClient ? `<td>${a.source ? esc((S.st?.clients || []).find(c => c.id === a.clientId)?.name || '') : clientSelect(a)}</td>` : ''}
       <td class="small">${esc(a.os)}</td>
       ${a.source === 'hardware' ? '<td class="muted">—</td><td class="muted">—</td>' : `<td data-sort="${a.cpu ?? ''}"><div class="metric"><b>${pct(a.cpu)}</b>${bar(a.cpu, 75, 90)}</div></td>
@@ -2836,7 +2837,7 @@ function agentTable(agents, withClient, foldKey) {
       <td data-sort="${a.diskMinPct ?? ''}"><div class="metric">${esc(a.diskMin)}<b>${pct(a.diskMinPct)}</b>${bar(a.diskMinPct, 15, 5, true)}</div></td>
       <td class="small" data-sort="${a.uptime || ''}">${a.uptime ? dur(a.uptime) : '—'}</td><td class="small">${a.source === 'zabbix' ? '<span class="badge info">Zabbix</span> ' : ''}${a.source === 'hardware' ? '<span class="badge info" title="Оборудование сервера: RAID, диски, датчики">Оборудование</span>' : ''}${esc(String(a.version || '').replace(/^Zabbix /, ''))}</td>
       <td class="small" data-sort="${a.lastSeen ? -new Date(a.lastSeen) : ''}">${ago(a.lastSeen)}</td>
-      <td>${withClient && !a.source ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`;
+      <td>${!a.source ? `<button class="btn sm" data-upd-agent="${a.id}" title="Обновить агента до последней версии: скачает релиз с GitHub, заменит себя и перезапустит службу (перерыв в мониторинге около минуты)">⬆</button>` : ''}${withClient && !a.source ? `<button class="btn sm danger" data-del-agent="${a.id}" title="Удалить">✕</button>` : ''}</td></tr>`;
   };
   const top = agents.filter(a => !(a.parent && a.parent !== a.id && ids.has(a.parent))).slice().sort(srt);
   const th = (sk, t, ti) => `<th${ti ? ` title="${esc(ti)}"` : ''}${sk ? ` data-sk="${sk}" class="ag-srt clickable"` : ''}>${t}${agSort.k === sk ? (agSort.d > 0 ? ' ▴' : ' ▾') : ''}</th>`;
@@ -2871,6 +2872,12 @@ function bindAgentRows(root) {
   });
   $$(root + ' [data-assign]').forEach(sel => sel.onchange = () => act(() => api('POST', `agents/${sel.dataset.assign}/assign`, { clientId: sel.value }), 'Агент назначен').then(poll));
   $$(root + ' [data-del-agent]').forEach(b => b.onclick = async () => { if (await confirmBox('Удалить агента из списка? Если он продолжит работать — снова появится.')) act(() => api('DELETE', 'agents/' + b.dataset.delAgent), 'Удалено').then(poll); });
+  $$(root + ' [data-upd-agent]').forEach(b => b.onclick = async e => { // ⬆ обновить агента прямо из списка
+    e.stopPropagation();
+    if (!await confirmBox('Обновить агента до последней версии? Агент скачает релиз с GitHub (нужен доступ к github.com), заменит себя и перезапустит службу — перерыв в мониторинге около минуты.', 'Обновить')) return;
+    const r = await act(() => api('POST', `agents/${b.dataset.updAgent}/command`, { action: 'update-agent' }), 'Команда обновления поставлена в очередь');
+    if (r && r.waitSec) toast(`Команда поставлена в очередь — агент выполнит её при следующем отчёте (до ${r.waitSec} с)`, 'ok');
+  });
 }
 
 // alertTarget: where a click on a problem leads — the server with the agent,
@@ -3037,7 +3044,8 @@ function alertBtns(a) {
     ${a.active && a.takenBy ? `<button class="btn sm" data-untake="${a.id}" title="Вы больше не занимаетесь проблемой — тревога снова станет новой, её возьмёт другой администратор">↩ Снять с себя</button>` : ''}
     ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
     ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}
-    ${a.active && !isCall ? `<button class="btn sm" data-approve="${a.id}" title="Одобрить ЭТУ сработку: закрыть её и убрать из списков и счётчиков. «🚫 Не показывать» глушит все будущие с таким заголовком — а здесь одобряется только этот раз: после исчезновения проблемы и нового случая тревога появится снова">✅ ОК</button>` : ''}`;
+    ${a.active && !isCall ? `<button class="btn sm" data-approve="${a.id}" title="Одобрить ЭТУ сработку: закрыть её и убрать из списков и счётчиков. «🚫 Не показывать» глушит все будущие с таким заголовком — а здесь одобряется только этот раз: после исчезновения проблемы и нового случая тревога появится снова">✅ ОК</button>` : ''}
+    ${!isCall ? `<button class="btn sm" data-del-alert="${a.id}" data-dtitle="${esc(a.title)}" title="Удалить тревогу из журнала (чистка старых ошибок). Если проблема ещё существует — при следующей проверке появится заново">🗑</button>` : ''}`;
 }
 function alertHTML(a, opt) {
   opt = opt && typeof opt === 'object' ? opt : {};
@@ -3166,6 +3174,11 @@ function bindAlerts(root, done) {
   const fin = () => { poll(); if (done) done(); };
   $$(root + ' [data-ack]').forEach(b => b.onclick = () => act(() => api('POST', 'ack', { id: b.dataset.ack })).then(fin));
   $$(root + ' [data-approve]').forEach(b => b.onclick = () => act(() => api('POST', 'approve', { id: b.dataset.approve }), 'Сработка одобрена — закрыта, повтор при исчезновении проблемы появится заново').then(fin));
+  $$(root + ' [data-del-alert]').forEach(b => b.onclick = async e => { // 🗑 удалить из журнала (чистка старых ошибок)
+    e.stopPropagation();
+    if (!await confirmBox(`Удалить тревогу «${b.dataset.dtitle || ''}» из журнала? Запись исчезнет совсем — для чистки старых ошибок, которые уже не актуальны. Если проблема ещё существует, при следующей проверке тревога появится заново.`, 'Удалить')) return;
+    act(() => api('POST', 'alerts/delete', { id: b.dataset.delAlert }), 'Тревога удалена из журнала').then(fin);
+  });
   $$(root + ' [data-mute]').forEach(b => b.onclick = async e => { // 🚫 ложное срабатывание
     e.stopPropagation();
     const t = b.dataset.mtitle || '';
@@ -4871,7 +4884,7 @@ function hwAgentPage(d, cl, sm) {
   // память хоста(-ов) и выданная на ВМ (1.0.212); переподписка — как у CPU
   const vmemAll = vms.reduce((s, v) => s + (v.memMB || 0), 0);
   const gbM = mb => (mb / 1024).toFixed(mb >= 10240 ? 0 : 1) + ' ГБ';
-  const memCard = !x.memoryMB ? '' : `<div class="kv" style="margin-top:8px">
+  const memCard = !x.memoryMB ? (x.source === 'esxi' && x.cpuCores ? `<div class="small muted" style="margin-top:8px">Память хостов не получена — vSphere не отдал memorySize (см. заметку в карточке «Сервер»). Нажмите «⭯ Обновить данные»; агент узла-опылителя нужен 1.0.212+.</div>` : '') : `<div class="kv" style="margin-top:8px">
     <div>Память</div><div><b>${gbM(x.memoryMB)}</b>${x.memoryUsageMB ? ' — занято сейчас ' + gbM(x.memoryUsageMB) + ' (' + Math.round(x.memoryUsageMB * 100 / x.memoryMB) + '%)' : ''}</div>
     ${vmemAll ? `<div>Выдано на ВМ</div><div><b>${gbM(vmemAll)}</b> на ${vms.length} ВМ — ${Math.round(vmemAll * 100 / x.memoryMB)}% установленной${vmemAll > x.memoryMB ? ' <span class="badge warn" title="ВМ выделено памяти больше, чем установлено: работает за счёт прозрачного переиспользования страниц (TPS), сжатия и подкачки">переподписка</span>' : ''}</div>` : ''}
   </div>`;
