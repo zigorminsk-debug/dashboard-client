@@ -2113,6 +2113,7 @@ function lanHTML(v, c) {
       <td class="acts">${d.hw && !hon.has(d.ip) ? `<button class="btn sm primary" data-lan-hw="${esc(d.key)}" title="${esc(d.hwProduct || '')} — следить за RAID, дисками и датчиками сервера">Подключить RAID</button> ` : ''}${d.zabbix && isMon && !zon.has(d.ip) ? `<button class="btn sm primary" data-lan-zbx="${esc(d.key)}" title="Найден Zabbix agent — получать с него CPU, память, диски, службы">Подключить Zabbix</button> ` : ''}${isMon ? '' : `<button class="btn sm" data-lan-add="${esc(d.key)}">＋ В мониторинг</button>`}${d.new && !isMon ? ` <button class="btn sm" data-lan-known="${esc(d.key)}">Известное</button>` : ''}${d.mac ? ` <button class="btn sm" data-lan-wol="${esc(d.key)}" title="Включить компьютер по сети (Wake-on-LAN): агент клиента отправит magic-пакет на MAC. Нужно, чтобы Wake-on-LAN был включён в BIOS/UEFI и в свойствах сетевой карты, а какой-нибудь агент этого клиента был на связи">⏻ WOL</button>` : ''} ${canInst ? ` <button class="btn sm" data-lan-inst="${esc(d.key)}" title="${esc(v.installVia ? (d.ssh && !d.smb ? 'Главный агент ' + v.installVia + ' установит на этот сервер агента Zentrix CSL по SSH (нужен root или sudo)' : 'Главный агент ' + v.installVia + ' установит на этот компьютер агента Zentrix CSL (нужен логин администратора компьютера)') : 'Установить агента Zentrix CSL на этот компьютер')}">⬇ Агент</button>` : ''} <button class="btn sm ghost" data-lan-forget="${esc(d.key)}" title="Убрать из списка">✕</button></td></tr>`;
   });
   return head + `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Устройства локальной сети</h2>
+      ${v.installAgentId ? `<button class="btn sm" id="lan-scan" title="Сканировать сеть сейчас: главный агент ${esc(v.installVia || '')} опросит все адреса сети и пришлёт список устройств с ближайшим отчётом (до 5 минут). Работает и при выключенной автоустановке">📡 Сканировать сеть</button>` : ''}
       <button class="btn sm ${v.autoInstall ? 'primary' : ''}" id="lan-auto" title="Автоматически ставить агента на каждый новый компьютер сети: включите, укажите логин и пароль администратора — и появившееся устройство (не сервер Zentrix CSL, не в мониторинге, с открытым SMB) получит агента само">⚙ Автоустановка агентов${v.autoInstall ? ' · вкл' : ''}</button>
       <span class="small muted">${v.nets?.length ? 'Сеть: ' + esc(v.nets.join(', ')) + ' · ' : ''}${v.lastScan && !String(v.lastScan).startsWith('0001') ? 'сканирование: ' + fmtTime(v.lastScan) : ''}${devs.length ? ' · найдено: ' + devs.length : ''}${newN ? ` · <b style="color:var(--err)">новых: ${newN}</b>` : ''}</span></div>
     ${bulk}${devs.length ? `<table style="margin-top:10px"><tr><th></th><th>IP</th><th>Имя</th><th>Производитель</th><th>MAC</th><th>Ping</th><th>Впервые</th><th>Последний раз</th><th></th><th></th></tr>${moreBlock(rows, 'устройства', 12)}</table>` : '<div class="muted" style="margin-top:10px">Устройства ещё не найдены.</div>'}
@@ -2261,8 +2262,9 @@ function bindLan(c, v, reload) {
   const sel = lanSel(c.id), free = lanInstFree(v);
   const redraw = () => { const box = $('#lan-box'); if (box) { setHTML(box, lanHTML(v, c)); bindLan(c, v, reload); } };
   $$('[data-lan-sel]').forEach(b => b.onchange = () => { if (b.checked) sel.add(b.dataset.lanSel); else sel.delete(b.dataset.lanSel); redraw(); });
-  const sa = $('#lan-sel-all'); if (sa) sa.onclick = () => { const w = free.filter(d => d.smb); (w.length ? w : free).slice(0, 50).forEach(d => sel.add(d.key)); redraw(); };
+  const sa = $('#lan-sel-all'); if (sa) sa.onclick = () => { const w = free.filter(d => d.smb || d.ssh); (w.length ? w : free).slice(0, 50).forEach(d => sel.add(d.key)); redraw(); };
   const au = $('#lan-auto'); if (au) au.onclick = () => autoInstallModal(reload);
+  const sc = $('#lan-scan'); if (sc) sc.onclick = () => act(() => api('POST', `agents/${v.installAgentId}/command`, { action: 'lan-scan' }), 'Сканирование сети запущено').then(reload);
   const sn = $('#lan-sel-none'); if (sn) sn.onclick = () => { sel.clear(); redraw(); };
   const instMany = () => {
     const list = free.filter(d => sel.has(d.key));
@@ -2274,14 +2276,19 @@ function bindLan(c, v, reload) {
       return;
     }
     modal(`<h2>⬇ Установить агента на ${list.length} ${list.length === 1 ? 'компьютер' : list.length < 5 ? 'компьютера' : 'компьютеров'}</h2>
-      <div class="small" style="max-height:140px;overflow:auto;margin-bottom:8px">${list.map(d => `<span class="mono">${esc(d.ip)}</span>${d.name ? ' ' + esc(d.name) : ''}`).join('<br>')}</div>
-      <p class="small muted">Главный агент <b>${esc(v.installVia)}</b> один раз скачает установщик (последний релиз, подпись проверяется) и установит агента на компьютеры по очереди — <b>по 3 одновременно</b>: копирует через ADMIN$ и запускает через WMI (если WMI закрыт брандмауэром — через диспетчер служб, как PsExec). Ошибка на одном компьютере не останавливает остальные. Новые агенты передают данные через главного агента.</p>
-      <div class="grid2"><label class="f"><span>Администратор компьютеров</span><input id="li-user" autocomplete="off" placeholder="ДОМЕН\\admin"></label>
+      <div class="small" style="max-height:140px;overflow:auto;margin-bottom:8px">${list.map(d => `<span class="mono">${esc(d.ip)}</span>${d.name ? ' ' + esc(d.name) : ''}${d.ssh && !d.smb ? ' <span class="badge">SSH</span>' : d.smb ? ' <span class="badge">SMB</span>' : ''}`).join('<br>')}</div>
+      <div class="row" style="margin-bottom:8px"><label class="f" style="margin-right:12px"><span>Система</span><select id="li-os">
+        <option value="auto" selected>Авто — по сканированию (SSH → Linux, SMB → Windows)</option>
+        <option value="linux">Linux (по SSH)</option>
+        <option value="win">Windows (SMB/WMI)</option>
+      </select></label><span class="small muted">Сканер видит только порты — способ можно задать вручную</span></div>
+      <p class="small muted">Главный агент <b>${esc(v.installVia)}</b> один раз скачает установщик (последний релиз, подпись проверяется) и установит агента на компьютеры по очереди — <b>по 3 одновременно</b>: на Windows — через ADMIN$ и WMI (если WMI закрыт брандмауэром — через диспетчер служб, как PsExec), на Linux — по SSH. Ошибка на одном компьютере не останавливает остальные. Новые агенты передают данные через главного агента.</p>
+      <div class="grid2"><label class="f"><span>Логин (Windows: ДОМЕН\\admin, Linux: root)</span><input id="li-user" autocomplete="off" placeholder="ДОМЕН\\admin или root"></label>
       <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
-      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль вводятся один раз для всех выбранных компьютеров, уходят главному агенту одной командой по защищённому каналу и <b>нигде не сохраняются</b>; агент забывает их, когда установка на последний компьютер закончится. Нужна учётная запись администратора этих компьютеров (обычно администратор домена), на компьютерах — общий доступ к файлам (порт 445) и WMI.</div>
+      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль вводятся один раз для всех выбранных компьютеров, уходят главному агенту одной командой по защищённому каналу и <b>нигде не сохраняются</b>; агент забывает их, когда установка на последний компьютер закончится. Для Windows — учётная запись администратора (обычно администратор домена), на компьютерах — общий доступ к файлам (порт 445) и WMI; для Linux — root или sudo, вход по паролю разрешён, установлен curl или wget.</div>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить на ${list.length}</button></div>`);
     $('#li-ok').onclick = async () => {
-      const body = { keys: list.map(d => d.key), login: $('#li-user').value.trim(), password: $('#li-pass').value };
+      const body = { keys: list.map(d => d.key), login: $('#li-user').value.trim(), password: $('#li-pass').value, method: $('#li-os') ? $('#li-os').value : 'auto' };
       if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
       $('#li-pass').value = '';
       closeModal();
@@ -2305,31 +2312,47 @@ function bindLan(c, v, reload) {
   };
   $$('[data-lan-inst]').forEach(b => b.onclick = () => {
     const d = dev(b.dataset.lanInst); if (!d) return;
-    const lin = d.ssh && !d.smb;
+    const linAuto = d.ssh && !d.smb;
     if (!v.installVia) {
       modal(`<h2>⬇ Установка агента на ${esc(d.ip)}</h2><div class="alert warning"><div>⚠</div><div class="small">Сейчас установка невозможна: ${esc(v.installWhy || 'нет главного агента')}.</div></div>
         <p class="small muted">Агента устанавливает главный агент клиента изнутри сети — VPN и белый IP компьютеру не нужны. Или установите агента вручную командой с вкладки «Агент мониторинга».</p>
         <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">Понятно</button></div>`);
       return;
     }
-    modal(lin ? `<h2>⬇ Установить агента на ${esc(d.name || d.ip)} (по SSH)</h2>
-      <p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. На сервере отвечает SSH — главный агент <b>${esc(v.installVia)}</b> подключится к нему по SSH (порт 22), запишет скрипт установки и выполнит его: скрипт сам скачает архив агента у главного агента, сверит контрольную сумму и поставит службу systemd — интернет на сервере не нужен. Ключ SSH-хоста запоминается при первой установке (повторное подключение к подменённому серверу невозможно).</p>
+    // выбор Windows/Linux (1.0.229): авто — по данным сканирования (SSH без
+    // SMB → Linux); сканер мог ошибиться — способ можно задать вручную
+    let m = 'auto';
+    const render = () => {
+      const prev = { u: $('#li-user') ? $('#li-user').value : '', p: $('#li-pass') ? $('#li-pass').value : '' };
+      const lin = m === 'linux' || (m === 'auto' && linAuto);
+      const label = m === 'auto' ? 'авто (по сканированию: ' + (linAuto ? 'SSH — Linux)' : 'SMB — Windows)') : m === 'linux' ? 'Linux (SSH)' : 'Windows (SMB/WMI)';
+      modal(`<h2>⬇ Установить агента на ${esc(d.name || d.ip)}</h2>
+      <div class="row" style="margin-bottom:8px"><label class="f" style="margin-right:12px"><span>Система</span><select id="li-os">
+        <option value="auto" ${m === 'auto' ? 'selected' : ''}>Авто — по сканированию (${linAuto ? 'SSH, Linux' : 'SMB, Windows'})</option>
+        <option value="linux" ${m === 'linux' ? 'selected' : ''}>Linux (по SSH)</option>
+        <option value="win" ${m === 'win' ? 'selected' : ''}>Windows (SMB/WMI)</option>
+      </select></label><span class="small muted">Сканер видит только порты: если распознал неверно — задайте способ вручную</span></div>
+      ${lin ? `<p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. Главный агент <b>${esc(v.installVia)}</b> подключится к серверу по SSH (порт 22), запишет скрипт установки и выполнит его: скрипт сам скачает архив агента у главного агента, сверит контрольную сумму и поставит службу systemd — интернет на сервере не нужен. Ключ SSH-хоста запоминается при первой установке (повторное подключение к подменённому серверу невозможно).</p>
       <div class="grid2"><label class="f"><span>Логин (root или sudo)</span><input id="li-user" autocomplete="off" placeholder="root"></label>
       <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
-      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в Zentrix CSL, ни на агенте, ни в журналах. На сервере должен быть разрешён вход по паролю (PasswordAuthentication yes в /etc/ssh/sshd_config) и установлен curl.</div>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить</button></div>` : `<h2>⬇ Установить агента на ${esc(d.name || d.ip)}</h2>
-      <p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. Главный агент <b>${esc(v.installVia)}</b> скопирует установщик агента (последний релиз, подпись проверяется) на компьютер через общий ресурс ADMIN$ и запустит его через WMI, а если WMI закрыт брандмауэром — через диспетчер служб. Новый агент будет передавать данные через главного агента — по локальной сети, без VPN.</p>
+      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в Zentrix CSL, ни на агенте, ни в журналах. На сервере должен быть разрешён вход по паролю (PasswordAuthentication yes в /etc/ssh/sshd_config) и установлен curl или wget.</div>`
+      : `<p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. Главный агент <b>${esc(v.installVia)}</b> скопирует установщик агента (последний релиз, подпись проверяется) на компьютер через общий ресурс ADMIN$ и запустит его через WMI, а если WMI закрыт брандмауэром — через диспетчер служб. Новый агент будет передавать данные через главного агента — по локальной сети, без VPN.</p>
       <div class="grid2"><label class="f"><span>Администратор компьютера</span><input id="li-user" autocomplete="off" placeholder="ДОМЕН\\admin"></label>
       <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
-      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в Zentrix CSL, ни на агенте, ни в журналах. Нужна учётная запись администратора этого компьютера (обычно администратор домена). На компьютере должны быть доступны общий доступ к файлам (порт 445) и WMI — в домене они обычно открыты.</div>
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить</button></div>`);
-    $('#li-ok').onclick = () => {
-      const body = { key: d.key, login: $('#li-user').value.trim(), password: $('#li-pass').value };
-      if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
-      $('#li-pass').value = '';
-      closeModal();
-      act(() => api('POST', `lan/${c.id}/install${lin ? '-linux' : ''}`, body), lin ? 'SSH-установка запущена — главный агент получит команду со следующим отчётом' : 'Установка запущена — главный агент получит команду со следующим отчётом').then(reload, () => { });
+      <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в Zentrix CSL, ни на агенте, ни в журналах. Нужна учётная запись администратора этого компьютера (обычно администратор домена). На компьютере должны быть доступны общий доступ к файлам (порт 445) и WMI — в домене они обычно открыты.</div>`}
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить (${esc(label)})</button></div>`);
+      if (prev.u) $('#li-user').value = prev.u;
+      if (prev.p) $('#li-pass').value = prev.p;
+      $('#li-os').onchange = e => { m = e.target.value; render(); };
+      $('#li-ok').onclick = () => {
+        const body = { key: d.key, login: $('#li-user').value.trim(), password: $('#li-pass').value };
+        if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
+        $('#li-pass').value = '';
+        closeModal();
+        act(() => api('POST', `lan/${c.id}/install${lin ? '-linux' : ''}`, body), lin ? 'SSH-установка запущена — главный агент получит команду со следующим отчётом' : 'Установка запущена — главный агент получит команду со следующим отчётом').then(reload, () => { });
+      };
     };
+    render();
   });
   $$('[data-lan-known]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/known`, { key: b.dataset.lanKnown }), 'Отмечено как известное').then(reload));
   $$('[data-lan-wol]').forEach(b => b.onclick = () => act(() => api('POST', `lan/${c.id}/wol`, { key: b.dataset.lanWol }), 'Magic-пакет отправлен — компьютер просыпается обычно 5–20 секунд').then(reload));
@@ -2556,7 +2579,9 @@ function installCmds(key, srv) {
   // 1.0.197: одна команда — скрипт install-agent.sh из того же релиза, его
   // целостность проверяется суммой, встроенной в команду (agentInfo)
   const lscript = lbase && ai.linuxScriptSha256 ? lbase + 'install-agent.sh' : '';
-  const linuxOne = lscript ? `curl -fsSL -o /tmp/nm-install.sh ${lscript} && echo '${ai.linuxScriptSha256}  /tmp/nm-install.sh' | sha256sum -c - && sudo bash /tmp/nm-install.sh --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''} --file ZentrixCSL-Agent-linux-{arch}-${lver}.tar.gz && rm -f /tmp/nm-install.sh` : '';
+  // curl или wget (1.0.229): минимальные Rocky/RHEL-образы могут не нести curl —
+  // без фолбэка команда падала ещё до скрипта («curl: command not found»)
+  const linuxOne = lscript ? `(command -v curl >/dev/null 2>&1 && curl -fsSL -o /tmp/nm-install.sh ${lscript} || wget -q -O /tmp/nm-install.sh ${lscript}) && echo '${ai.linuxScriptSha256}  /tmp/nm-install.sh' | sha256sum -c - && sudo bash /tmp/nm-install.sh --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''} --file ZentrixCSL-Agent-linux-{arch}-${lver}.tar.gz && rm -f /tmp/nm-install.sh` : '';
   return `<h3>Вариант 1 — установщик (проще всего)</h3>
     <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a> и запустите на сервере клиента — адрес и ключ можно вставить в окне установки или запустить с параметрами (окно откроется уже заполненным):</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
@@ -2645,7 +2670,7 @@ function relayCmds(a, key, ipSel) {
   const lver = ((S.st?.agentInfo?.setupName || '').match(/1\.0\.\d+/) || [])[0] || '';
   const rsha = S.st?.agentInfo?.linuxScriptSha256 || '';
   const relayLinux = lver && rsha && !verLess(rver, '1.0.198')
-    ? `curl -kfsSL -o /tmp/nm-install.sh ${srv}/api/v1/release/asset/install-agent.sh && echo '${rsha}  /tmp/nm-install.sh' | sha256sum -c - && sudo bash /tmp/nm-install.sh --from ${srv} --asset-prefix /api/v1/release/asset/ --fp ${st.fingerprint} --server ${srv} --key ${key} --file ZentrixCSL-Agent-linux-{arch}-${lver}.tar.gz && rm -f /tmp/nm-install.sh` : '';
+    ? `(command -v curl >/dev/null 2>&1 && curl -kfsSL -o /tmp/nm-install.sh ${srv}/api/v1/release/asset/install-agent.sh || wget -q --no-check-certificate -O /tmp/nm-install.sh ${srv}/api/v1/release/asset/install-agent.sh) && echo '${rsha}  /tmp/nm-install.sh' | sha256sum -c - && sudo bash /tmp/nm-install.sh --from ${srv} --asset-prefix /api/v1/release/asset/ --fp ${st.fingerprint} --server ${srv} --key ${key} --file ZentrixCSL-Agent-linux-{arch}-${lver}.tar.gz && rm -f /tmp/nm-install.sh` : '';
   const linuxBlock = relayLinux
     ? `<p class="small muted" style="margin-top:14px">Агент для Linux (Rocky Linux 9.2 и другие, systemd) — одна команда на сервере Linux от root; скрипт и архив релиза скачиваются у «${esc(a.hostname)}», интернет на сервере не нужен:</p>
     <div class="code">${esc(relayLinux)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayLinux)}">Копировать</button>
@@ -5487,7 +5512,7 @@ function osLifeKv(o) {
   return `<div>Поддержка ОС</div><div>${t}${o.action ? `<div class="small muted">${esc(o.action)}</div>` : ''}</div>`;
 }
 // ---------------------------------------------------------------- agent extras
-const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', 'spooler-clean': 'Очистка очереди печати', 'rustdesk-install': 'Установить RustDesk', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента',
+const CMD_TITLES = { 'service-restart': 'Перезапуск службы', 'service-start': 'Запуск службы', 'service-stop': 'Остановка службы', 'clean-temp': 'Очистка временных файлов', 'spooler-clean': 'Очистка очереди печати', 'rustdesk-install': 'Установить RustDesk', reboot: 'Перезагрузка', 'reboot-cancel': 'Отмена перезагрузки', 'flush-dns': 'Сброс кэша DNS', refresh: 'Обновить данные', 'update-agent': 'Обновление агента', 'lan-scan': 'Сканировать сеть',
   'wu-scan': 'Проверка обновлений Windows', 'wu-install': 'Установка обновлений Windows', 'wu-cancel': 'Отмена установки обновлений Windows', 'sw-scan': 'Опись программ', 'sw-uninstall': 'Удаление программы', msg: 'Сообщение пользователям', 'rdp-on': 'Включение RDP', 'rdp-off': 'Выключение RDP', 'rdp-nla-on': 'Включение NLA в RDP', 'av-on': 'Включение защиты', 'av-off': 'Выключение защиты', 'amsi-on': 'Включение AMSI', 'amsi-off': 'Выключение AMSI', 'av-update': 'Обновление баз антивируса', 'av-scan': 'Быстрая проверка', 'rustdesk-uninstall': 'Удаление RustDesk', 'threat-heal': 'Лечение угрозы', 'ps-as': 'PowerShell от имени администратора' };
 // msgArg encodes the message command: «<sec>|<text>» (the agent parses it).
 const msgArg = (sec, text) => sec + '|' + text;

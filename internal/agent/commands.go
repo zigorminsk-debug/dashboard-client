@@ -383,6 +383,12 @@ func execute(c report.Command, col *Collector) (string, error) {
 			col.ForceHeavy()
 		}
 		return "Данные будут обновлены в следующем отчёте", nil
+	case "lan-scan": // «📡 Сканировать сеть» из вкладки «Устройства» (1.0.229)
+		if lanScanRequest == nil {
+			return "", fmt.Errorf("сканер сети ещё не запущен")
+		}
+		lanScanRequest()
+		return "Сканирование сети запущено — устройства появятся в списке после ближайшего отчёта", nil
 	case "wol": // «⏻ Включить (WOL)» из вкладки «Устройства» (1.0.51)
 		return wolSend(c.Arg)
 	}

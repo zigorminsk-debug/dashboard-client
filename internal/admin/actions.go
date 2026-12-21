@@ -333,6 +333,7 @@ var allowedCommands = map[string]string{
 	"flush-dns":        "Сброс кэша DNS",
 	"refresh":          "Обновление данных",
 	"update-agent":     "Обновление агента",
+	"lan-scan":         "Сканирование сети",
 	"install-agent":    "Установка агента на компьютер сети",
 	"install-agent-linux": "Установка агента на Linux-сервер по SSH",
 	"wu-scan":          "Проверка обновлений Windows",

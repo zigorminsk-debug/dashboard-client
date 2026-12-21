@@ -54,7 +54,6 @@ fi
 if [ "$(id -u)" != "0" ]; then
 	echo "Ошибка: запустите от root (sudo)"; exit 1
 fi
-command -v curl >/dev/null 2>&1 || { echo "Ошибка: нужен curl (dnf install curl)"; exit 1; }
 command -v sha256sum >/dev/null 2>&1 || { echo "Ошибка: нужен sha256sum (coreutils)"; exit 1; }
 command -v tar >/dev/null 2>&1 || { echo "Ошибка: нужен tar"; exit 1; }
 
@@ -72,7 +71,9 @@ case "$PREFIX" in "") ;; /*) ;; *) PREFIX="/$PREFIX" ;; esac
 # полный адрес файла релиза: база (GitHub или главный агент) + префикс + имя
 baseURL() { echo "$FROM$PREFIX/$1"; }
 # главный агент: сертификат сверяется с отпечатком до загрузки (self-signed)
-CURL="curl -fsSL"
+# — при проверенном сертификате самоподписанный всё равно не проходит, у
+# curl добавляется -k, у wget --no-check-certificate
+INSECURE=""
 if [ -n "$PREFIX" ] && [ -n "$FP" ]; then
 	command -v openssl >/dev/null 2>&1 || { echo "Ошибка: нужен openssl для проверки сертификата главного агента"; exit 1; }
 	HOSTPORT=${FROM#https://}; HOSTPORT=${HOSTPORT%%/*}
@@ -81,16 +82,31 @@ if [ -n "$PREFIX" ] && [ -n "$FP" ]; then
 		| openssl x509 -fingerprint -sha256 -noout 2>/dev/null | cut -d= -f2 | tr -d ':' | tr '[:upper:]' '[:lower:]') || got=""
 	want=$(echo "$FP" | tr -d ':' | tr '[:upper:]' '[:lower:]')
 	[ "$got" = "$want" ] || { echo "Ошибка: сертификат главного агента не совпал с отпечатком ($got вместо $want) — соединение перехвачено?"; exit 1; }
-	CURL="curl -kfsSL"
+	INSECURE=1
 fi
+# curl или wget: минимальные Rocky/RHEL-образы могут не нести curl или иметь
+# урезанный curl — пробуем curl, при любой его ошибке wget, иначе понятная
+# ошибка (Rocky-совместимость)
+fetch() { # fetch URL DEST
+	local st=1
+	if command -v curl >/dev/null 2>&1; then
+		if [ -n "$INSECURE" ]; then curl -kfsSL "$1" -o "$2" && st=0 || st=$?
+		else curl -fsSL "$1" -o "$2" && st=0 || st=$?; fi
+	fi
+	if [ "$st" != 0 ] && command -v wget >/dev/null 2>&1; then
+		if [ -n "$INSECURE" ]; then wget -q --no-check-certificate -O "$2" "$1" && st=0 || st=$?
+		else wget -q -O "$2" "$1" && st=0 || st=$?; fi
+	fi
+	[ "$st" = 0 ] || { echo "Ошибка: не удалось скачать $1 — нужен работающий curl или wget (dnf install curl)"; exit 1; }
+}
 
 TMP=$(mktemp -d /tmp/nm-install.XXXXXX)
 trap 'rm -rf "$TMP"' EXIT
 
 echo "Скачиваю $SUMSNAME…"
-$CURL "$(baseURL "$SUMSNAME")" -o "$TMP/$SUMSNAME"
+fetch "$(baseURL "$SUMSNAME")" "$TMP/$SUMSNAME"
 echo "Скачиваю $FILE…"
-$CURL "$(baseURL "$FILE")" -o "$TMP/$FILE"
+fetch "$(baseURL "$FILE")" "$TMP/$FILE"
 
 sum=$(grep -E "^[0-9a-f]{64}[[:space:]]+\*?$FILE\$" "$TMP/$SUMSNAME" | awk '{print $1}') || sum=""
 [ -n "$sum" ] || { echo "Ошибка: $FILE нет в $SUMSNAME — версия архива и релиза не совпадают?"; exit 1; }

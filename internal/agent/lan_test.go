@@ -325,3 +325,103 @@ func TestProberHW(t *testing.T) {
 		t.Fatalf("off: %+v", r)
 	}
 }
+
+// TestSSHBanner distinguishes a real SSH server (banner «SSH-x.y-…») from a
+// port that merely accepts the connection — earlier such devices got the SSH
+// badge and Windows install instead of Linux install (1.0.229).
+func TestSSHBanner(t *testing.T) {
+	// настоящий SSH-сервер: баннер первым сообщением
+	ssh := func(c net.Conn) { c.Write([]byte("SSH-2.0-OpenSSH_8.8\r\n")) }
+	// порт принимает соединение, но молчит дольше дедлайна (файрвол/прокси) — не SSH
+	silent := func(c net.Conn) { time.Sleep(500 * time.Millisecond) }
+	// другая служба (HTTP) — не SSH
+	http := func(c net.Conn) { c.Write([]byte("HTTP/1.1 400 Bad Request\r\n\r\n")) }
+	for name, send := range map[string]func(net.Conn){"ssh": ssh, "silent": silent, "http": http} {
+		ln, err := net.Listen("tcp4", "127.0.0.1:0")
+		if err != nil {
+			t.Fatalf("%s: listen: %v", name, err)
+		}
+		go func(send func(net.Conn), ln net.Listener) {
+			for {
+				c, err := ln.Accept()
+				if err != nil {
+					return
+				}
+				go func(c net.Conn) { defer c.Close(); send(c) }(c)
+			}
+		}(send, ln)
+		conn := &deadlineConn{Conn: mustDial(t, ln.Addr().String())}
+		ok := sshBanner(conn)
+		conn.Close()
+		want := name == "ssh"
+		if ok != want {
+			t.Fatalf("%s: sshBanner = %v, нужно %v", name, ok, want)
+		}
+		ln.Close()
+	}
+}
+
+func mustDial(t *testing.T, addr string) net.Conn {
+	t.Helper()
+	c, err := net.Dial("tcp4", addr)
+	if err != nil {
+		t.Fatalf("dial: %v", err)
+	}
+	return c
+}
+
+// deadlineConn отменяет select{} отправителя молчащего «сервера»: тест
+// закрывает соединение по дедлайну, а не ждёт вечно.
+type deadlineConn struct {
+	net.Conn
+}
+
+func (c *deadlineConn) Read(b []byte) (int, error) {
+	c.SetReadDeadline(time.Now().Add(300 * time.Millisecond))
+	return c.Conn.Read(b)
+}
+
+// TestScannerScanNow — сигнал ScanNow запускает скан без включённого
+// авто-сканирования (SetEvery не вызван): «📡 Сканировать сеть» (1.0.229).
+func TestScannerScanNow(t *testing.T) {
+	s := NewScanner()
+	s.scanFunc = func(ctx context.Context, nets []*net.IPNet) []report.LanDevice {
+		return []report.LanDevice{{IP: "10.9.9.1", Ms: 1}}
+	}
+	stop := make(chan struct{})
+	defer close(stop)
+	go s.Loop(stop)
+	select {
+	case s.ScanNow <- struct{}{}:
+	case <-time.After(time.Second):
+		t.Fatal("буфер ScanNow переполнен")
+	}
+	deadline := time.Now().Add(2 * time.Second)
+	for time.Now().Before(deadline) {
+		s.mu.Lock()
+		last, pending, running := s.last, s.pending, s.running
+		s.mu.Unlock()
+		if !last.IsZero() && pending && !running {
+			return // скан выполнен, результат ждёт доставки
+		}
+		time.Sleep(20 * time.Millisecond)
+	}
+	t.Fatal("скан по требованию не выполнен за 2 с")
+}
+
+// TestLanScanCommand — команда lan-scan вызывает lanScanRequest и отвечает
+// текстом для журнала.
+func TestLanScanCommand(t *testing.T) {
+	old := lanScanRequest
+	defer func() { lanScanRequest = old }()
+	var called atomic.Bool
+	lanScanRequest = func() { called.Store(true) }
+	res := Execute(report.Command{Action: "lan-scan"}, nil)
+	if !res.OK || res.Output == "" || !called.Load() {
+		t.Fatalf("res %+v called %v", res, called.Load())
+	}
+	lanScanRequest = nil
+	if r := Execute(report.Command{Action: "lan-scan"}, nil); r.OK {
+		t.Fatalf("при незапущенном сканере нужна ошибка, а не %+v", r)
+	}
+}
