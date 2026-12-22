@@ -1,0 +1,503 @@
+zabbix_export:
+  version: '8.0'
+  template_groups:
+    - uuid: 8d7f4c2a6b314e95a2c71d8f3b6a904e
+      name: Templates/Applications
+  templates:
+    - uuid: 444fefed48ad472f961840b86205058c
+      template: 'Vinchin Backup and Recovery v9'
+      name: 'Vinchin Backup and Recovery v9'
+      description: 'Мониторинг Vinchin Backup & Recovery v9 через Zabbix Agent/Agent2 и внешний скрипт /etc/zabbix/scripts/vinchin_collect.py. Используется API v9: /api/v1/login и /api/v1/homepage/info. Подходит для Vinchin с дефолтным HTTPS-сертификатом без CN/SAN, так как TLS-проверка отключается в Python-скрипте.'
+      groups:
+        - name: Templates/Applications
+      items:
+        - uuid: f963d4c373db4d568ea8f9044badaea5
+          name: 'Vinchin: Authorization'
+          type: DEPENDENT
+          key: vinchin.auth
+          valuemap:
+            name: 'Vinchin online'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.auth_status
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          triggers:
+            - uuid: 85bcd67f5ab148b8aef5597e0420b3b8
+              expression: 'last(/Vinchin Backup and Recovery v9/vinchin.auth)=0'
+              name: 'Vinchin: authorization problem'
+              priority: HIGH
+              description: 'Авторизация/лицензия Vinchin не активна.'
+              manual_close: 'YES'
+        - uuid: 3125877aa84c4a61a540f0e7845ce32f
+          name: 'Vinchin: Jobs abnormal'
+          type: DEPENDENT
+          key: vinchin.jobs.abnormal
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.abnormal_num
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: 81566f249b09494ab5c2dca267b0f60d
+          name: 'Vinchin: Jobs failed (24h)'
+          type: DEPENDENT
+          key: vinchin.jobs.failed_24h
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.failed_24h
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          triggers:
+            - uuid: 8e42f08e8af044a18b8084d681055ee7
+              expression: 'last(/Vinchin Backup and Recovery v9/vinchin.jobs.failed_24h)>0'
+              name: 'Vinchin: backup jobs failed in last 24h'
+              priority: AVERAGE
+              description: 'За последние 24 часа были задания, завершившиеся с ошибкой.'
+              manual_close: 'YES'
+        - uuid: 791016cae96c4530ad220171c5ea06fc
+          name: 'Vinchin: Jobs failed (total)'
+          type: DEPENDENT
+          key: vinchin.jobs.failed_total
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.fail_num
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: 84f5a587a1bf4b1ea73c016f9e6c22b5
+          name: 'Vinchin: Jobs running'
+          type: DEPENDENT
+          key: vinchin.jobs.running
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.running_num
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: e6d606d70b8640ea94ee9fa7152cbb1a
+          name: 'Vinchin: Jobs waiting'
+          type: DEPENDENT
+          key: vinchin.jobs.waiting
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.waiting_num
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: da771746bb7f4eb396c02b2595f4b9d5
+          name: 'Vinchin: Jobs JSON'
+          type: ZABBIX_ACTIVE
+          key: 'vinchin.jobs[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          delay: 5m
+          value_type: TEXT
+        - uuid: d1a44b00b0104ea59951d6640c008cf4
+          name: 'Vinchin: Nodes JSON'
+          type: ZABBIX_ACTIVE
+          key: 'vinchin.nodes[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          delay: 5m
+          value_type: TEXT
+        - uuid: 93a66693f61f4376a0516b1b2d0ff587
+          name: 'Vinchin: Storage count'
+          type: DEPENDENT
+          key: vinchin.storage.count
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.storage_num
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: c0e86941ed084543aadb34e383d35660
+          name: 'Vinchin: Storage free'
+          type: DEPENDENT
+          key: vinchin.storage.free
+          units: B
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.remaining_capacity_bytes
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: 6250175401924a3a9a916537abf9c21c
+          name: 'Vinchin: Storage total'
+          type: DEPENDENT
+          key: vinchin.storage.total
+          units: B
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.total_capacity_bytes
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: 4d8cbaff74e041a280c250dcfc34ff72
+          name: 'Vinchin: Storage used'
+          type: DEPENDENT
+          key: vinchin.storage.used
+          units: B
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.used_capacity_bytes
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: c23c6df5403e4ff28d88594c7a1a0451
+          name: 'Vinchin: Storage used, %'
+          type: DEPENDENT
+          key: vinchin.storage.used_pct
+          value_type: FLOAT
+          units: '%'
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.used_pct
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: e7af8d234f56405e9bf5bb435e71af82
+          name: 'Vinchin: Storages JSON'
+          type: ZABBIX_ACTIVE
+          key: 'vinchin.storages[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          delay: 5m
+          value_type: TEXT
+        - uuid: 97b4bba3e1e544e0af266f0809be37e9
+          name: 'Vinchin: Summary JSON'
+          type: ZABBIX_ACTIVE
+          key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          value_type: TEXT
+          triggers:
+            - uuid: f78cd4d7ccc443baa96761d6f5281150
+              expression: 'nodata(/Vinchin Backup and Recovery v9/vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}],5m)=1'
+              name: 'Vinchin: no data collected'
+              priority: WARNING
+              description: 'Данные не поступают 5 минут — проверьте агент, конфиг и доступность API.'
+              manual_close: 'YES'
+        - uuid: e81d90cbecac4fb6bbdfb92ff0c9d704
+          name: 'Vinchin: Current tasks'
+          type: DEPENDENT
+          key: vinchin.tasks.current
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.current_task_num
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: a4f524cf9e8a478da02bffa92becdd4a
+          name: 'Vinchin: History tasks'
+          type: DEPENDENT
+          key: vinchin.tasks.history
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.history_task_num
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+        - uuid: e6d02a7934824474af08d1815575e93d
+          name: 'Vinchin: Uptime (days)'
+          type: DEPENDENT
+          key: vinchin.uptime_days
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.uptime_days
+              error_handler: DISCARD_VALUE
+          master_item:
+            key: 'vinchin.summary[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+      discovery_rules:
+        - uuid: 99fa464e455b494b879cbca6029007b1
+          name: 'Vinchin jobs discovery'
+          type: DEPENDENT
+          key: vinchin.jobs.discovery
+          item_prototypes:
+            - uuid: 29e0e81f47594e1dbd44811bec0b3804
+              name: 'Job {#JOB_NAME}: Last result'
+              type: DEPENDENT
+              key: 'vinchin.job.last_result[{#JOB_UUID}]'
+              history: 30d
+              trends: '0'
+              valuemap:
+                name: 'Vinchin last result'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.job_uuid == "{#JOB_UUID}")].last_result.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.jobs[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+              trigger_prototypes:
+                - uuid: 10c3c5f948474ce6b62763bcb89132f0
+                  expression: 'last(/Vinchin Backup and Recovery v9/vinchin.job.last_result[{#JOB_UUID}])=1'
+                  name: 'Vinchin: Job {#JOB_NAME} last run failed'
+                  priority: HIGH
+                  description: 'Последний запуск задания завершился ошибкой.'
+                  manual_close: 'YES'
+                  dependencies:
+                    - name: 'Vinchin: Node {#NODE_NAME} offline'
+                      expression: 'last(/Vinchin Backup and Recovery v9/vinchin.node.online[{#NODE_UUID}])=0'
+            - uuid: 56a01462dc244cb7b5efadebd2706ead
+              name: 'Job {#JOB_NAME}: Last run start'
+              type: DEPENDENT
+              key: 'vinchin.job.last_start[{#JOB_UUID}]'
+              history: 30d
+              value_type: TEXT
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.job_uuid == "{#JOB_UUID}")].last_start_time.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.jobs[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+            - uuid: 014ca93e641d4e75b1f8e079e21ee699
+              name: 'Job {#JOB_NAME}: Status'
+              type: DEPENDENT
+              key: 'vinchin.job.status[{#JOB_UUID}]'
+              history: 30d
+              trends: '0'
+              valuemap:
+                name: 'Vinchin job status'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.job_uuid == "{#JOB_UUID}")].status.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.jobs[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          master_item:
+            key: 'vinchin.jobs[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          lld_macro_paths:
+            - lld_macro: '{#JOB_NAME}'
+              path: $.job_name
+            - lld_macro: '{#JOB_UUID}'
+              path: $.job_uuid
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rows
+              error_handler: DISCARD_VALUE
+        - uuid: 8b3dde3c105a4988b2159d9064e3a34b
+          name: 'Vinchin nodes discovery'
+          type: DEPENDENT
+          key: vinchin.nodes.discovery
+          item_prototypes:
+            - uuid: 57ac421a78c54973974180599f8d3ff4
+              name: 'Node {#NODE_NAME}: Modules offline'
+              type: DEPENDENT
+              key: 'vinchin.node.modules_offline[{#NODE_UUID}]'
+              history: 30d
+              trends: '0'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.node_uuid == "{#NODE_UUID}")].modules_offline.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.nodes[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+              trigger_prototypes:
+                - uuid: 340200f182d141d284ac129edc9a1677
+                  expression: 'last(/Vinchin Backup and Recovery v9/vinchin.node.modules_offline[{#NODE_UUID}])>0'
+                  name: 'Vinchin: Node {#NODE_NAME} has offline modules'
+                  priority: WARNING
+                  description: 'Часть сервисных модулей узла не в сети.'
+                  manual_close: 'YES'
+            - uuid: 3d423cf080f74ede87eb718f11c0c2ff
+              name: 'Node {#NODE_NAME}: Online'
+              type: DEPENDENT
+              key: 'vinchin.node.online[{#NODE_UUID}]'
+              history: 30d
+              trends: '0'
+              valuemap:
+                name: 'Vinchin online'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.node_uuid == "{#NODE_UUID}")].online.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.nodes[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+              trigger_prototypes:
+                - uuid: b2c6467640944470afa0c067dfb9af6d
+                  expression: 'last(/Vinchin Backup and Recovery v9/vinchin.node.online[{#NODE_UUID}])=0'
+                  name: 'Vinchin: Node {#NODE_NAME} offline'
+                  priority: HIGH
+                  description: 'Узел Vinchin недоступен.'
+                  manual_close: 'YES'
+            - uuid: 626add9b764e43ee8f5069bb93e94d48
+              name: 'Node {#NODE_NAME}: Version'
+              type: DEPENDENT
+              key: 'vinchin.node.version[{#NODE_UUID}]'
+              history: 30d
+              value_type: TEXT
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.node_uuid == "{#NODE_UUID}")].version.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.nodes[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          master_item:
+            key: 'vinchin.nodes[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          lld_macro_paths:
+            - lld_macro: '{#NODE_IP}'
+              path: $.ip
+            - lld_macro: '{#NODE_NAME}'
+              path: $.node_name
+            - lld_macro: '{#NODE_UUID}'
+              path: $.node_uuid
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rows
+              error_handler: DISCARD_VALUE
+        - uuid: 01e89717c2894c489eb4fed49c0b326f
+          name: 'Vinchin storages discovery'
+          type: DEPENDENT
+          key: vinchin.storages.discovery
+          item_prototypes:
+            - uuid: d584ef43588646718f36425a6a868b65
+              name: 'Storage {#STORAGE_NAME}: Free'
+              type: DEPENDENT
+              key: 'vinchin.storage.free[{#STORAGE_UUID}]'
+              history: 30d
+              units: B
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.storage_uuid == "{#STORAGE_UUID}")].free_bytes.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.storages[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+            - uuid: 29b2517d1e4144a98713ab98f0a57971
+              name: 'Storage {#STORAGE_NAME}: Status'
+              type: DEPENDENT
+              key: 'vinchin.storage.status[{#STORAGE_UUID}]'
+              history: 30d
+              trends: '0'
+              valuemap:
+                name: 'Vinchin online'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.storage_uuid == "{#STORAGE_UUID}")].status.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.storages[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+              trigger_prototypes:
+                - uuid: b99ac076761b446b891525f02860f7c1
+                  expression: 'last(/Vinchin Backup and Recovery v9/vinchin.storage.status[{#STORAGE_UUID}])=0'
+                  name: 'Vinchin: Storage {#STORAGE_NAME} offline'
+                  priority: DISASTER
+                  description: 'Хранилище офлайн (не смонтировано/недоступно).'
+                  manual_close: 'YES'
+            - uuid: b93ac9d3470344dfb5fcabe3ba550b11
+              name: 'Storage {#STORAGE_NAME}: Total'
+              type: DEPENDENT
+              key: 'vinchin.storage.total[{#STORAGE_UUID}]'
+              history: 30d
+              units: B
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.storage_uuid == "{#STORAGE_UUID}")].total_bytes.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.storages[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+            - uuid: 9e140a9c0a8e4e5d95b73ae5df1c3018
+              name: 'Storage {#STORAGE_NAME}: Used, %'
+              type: DEPENDENT
+              key: 'vinchin.storage.used_pct[{#STORAGE_UUID}]'
+              history: 30d
+              value_type: FLOAT
+              units: '%'
+              preprocessing:
+                - type: JSONPATH
+                  parameters:
+                    - '$.rows[?(@.storage_uuid == "{#STORAGE_UUID}")].used_pct.first()'
+                  error_handler: DISCARD_VALUE
+              master_item:
+                key: 'vinchin.storages[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+              trigger_prototypes:
+                - uuid: af3ea7b50e554faa8441dde85d23e6d2
+                  expression: 'last(/Vinchin Backup and Recovery v9/vinchin.storage.used_pct[{#STORAGE_UUID}])>={$VINCHIN.STORAGE.USED.HIGH}'
+                  name: 'Vinchin: Storage {#STORAGE_NAME} usage critically high'
+                  priority: HIGH
+                  description: 'Занято >= {$VINCHIN.STORAGE.USED.HIGH}% объёма хранилища.'
+                  manual_close: 'YES'
+                - uuid: 902b8540da4544149412458c586b2ba5
+                  expression: 'last(/Vinchin Backup and Recovery v9/vinchin.storage.used_pct[{#STORAGE_UUID}])>={$VINCHIN.STORAGE.USED.WARN}'
+                  name: 'Vinchin: Storage {#STORAGE_NAME} usage high'
+                  priority: WARNING
+                  description: 'Занято >= {$VINCHIN.STORAGE.USED.WARN}% объёма хранилища.'
+                  manual_close: 'YES'
+          master_item:
+            key: 'vinchin.storages[{$VINCHIN.URL},{$VINCHIN.USERNAME},{$VINCHIN.PASSWORD}]'
+          lld_macro_paths:
+            - lld_macro: '{#STORAGE_NAME}'
+              path: $.storage_name
+            - lld_macro: '{#STORAGE_UUID}'
+              path: $.storage_uuid
+          preprocessing:
+            - type: JSONPATH
+              parameters:
+                - $.rows
+              error_handler: DISCARD_VALUE
+      tags:
+        - tag: class
+          value: backup
+      macros:
+        - macro: '{$VINCHIN.PASSWORD}'
+          type: SECRET_TEXT
+        - macro: '{$VINCHIN.STORAGE.USED.HIGH}'
+          value: '95'
+        - macro: '{$VINCHIN.STORAGE.USED.WARN}'
+          value: '85'
+        - macro: '{$VINCHIN.URL}'
+          value: 'https://127.0.0.1:443'
+        - macro: '{$VINCHIN.USERNAME}'
+          value: admin
+      valuemaps:
+        - uuid: 538aff7412db4ce7ab8428ae8516a99a
+          name: 'Vinchin job status'
+          mappings:
+            - value: '0'
+              newvalue: Completed
+            - value: '1'
+              newvalue: Running
+            - value: '2'
+              newvalue: Pending
+            - value: '3'
+              newvalue: Stopped/Paused
+            - value: '4'
+              newvalue: Failed
+            - value: '5'
+              newvalue: Abnormal
+            - value: '99'
+              newvalue: Unknown
+        - uuid: 3ac29f93bd0c4fee80a0ffd2f44034b2
+          name: 'Vinchin last result'
+          mappings:
+            - value: '0'
+              newvalue: Success
+            - value: '1'
+              newvalue: Failed
+            - value: '2'
+              newvalue: 'No data'
+        - uuid: 7dbdd480ad534fbe8efc7985bdf936bd
+          name: 'Vinchin online'
+          mappings:
+            - value: '0'
+              newvalue: Offline
+            - value: '1'
+              newvalue: Online
