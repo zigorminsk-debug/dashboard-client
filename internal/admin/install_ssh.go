@@ -73,8 +73,12 @@ func (a *App) installLinuxTargetLocked(c *Client, d *LanDevice) (*AgentRec, erro
 	if net.ParseIP(d.IP).To4() == nil {
 		return nil, fmt.Errorf("у устройства нет IPv4-адреса")
 	}
-	if r := a.agentAtLocked(d.IP, time.Now().Add(-agentStale(a.data.Settings))); r != nil {
-		return nil, fmt.Errorf("на %s уже работает агент %s", d.IP, r.Hostname)
+	if r := a.agentAtLocked(c.ID, d.IP, time.Now().Add(-agentStale(a.data.Settings))); r != nil {
+		dom := ""
+		if r.Report != nil && r.Report.Domain != "" {
+			dom = " (домен " + r.Report.Domain + ")"
+		}
+		return nil, fmt.Errorf("на %s уже работает агент этого клиента: %s%s", d.IP, r.Hostname, dom)
 	}
 	for _, j := range a.installs {
 		if j.ClientID == c.ID && j.Target == d.IP && time.Since(j.Created) < 20*time.Minute {

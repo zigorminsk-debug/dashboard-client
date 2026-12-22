@@ -121,11 +121,16 @@ func sameLan(ips []string, target string) bool {
 	return false
 }
 
-// agentAtLocked: an agent reporting from the address (directly or through a
-// main agent) seen after since.
-func (a *App) agentAtLocked(ip string, since time.Time) *AgentRec {
+// agentAtLocked: an agent OF THIS CLIENT reporting from the address (directly
+// or through a main agent) seen after since. Приватные адреса (10.x, 192.168.x,
+// 172.16-31.x) повторяются в сетях разных клиентов: раньше матч шёл по всем
+// агентам всех клиентов — установка на 10.0.1.1 блокировалась «уже работает
+// агент» из ЧУЖОЙ сети, а установка чужого клиента помечалась «online».
+// Личность агента привязана к машине по MachineID (agentid.go); здесь важна
+// только принадлежность сети клиента: блокируют лишь агенты этого клиента.
+func (a *App) agentAtLocked(clientID, ip string, since time.Time) *AgentRec {
 	for _, r := range a.agents {
-		if r.Source != "" || r.LastSeen.Before(since) {
+		if r.Source != "" || r.ClientID != clientID || r.LastSeen.Before(since) {
 			continue
 		}
 		if r.RemoteAddr == ip {
@@ -160,8 +165,12 @@ func (a *App) installTargetLocked(c *Client, d *LanDevice) (*AgentRec, error) {
 	if net.ParseIP(d.IP).To4() == nil {
 		return nil, fmt.Errorf("у устройства нет IPv4-адреса")
 	}
-	if r := a.agentAtLocked(d.IP, time.Now().Add(-agentStale(a.data.Settings))); r != nil {
-		return nil, fmt.Errorf("на %s уже работает агент %s", d.IP, r.Hostname)
+	if r := a.agentAtLocked(c.ID, d.IP, time.Now().Add(-agentStale(a.data.Settings))); r != nil {
+		dom := ""
+		if r.Report != nil && r.Report.Domain != "" {
+			dom = " (домен " + r.Report.Domain + ")"
+		}
+		return nil, fmt.Errorf("на %s уже работает агент этого клиента: %s%s", d.IP, r.Hostname, dom)
 	}
 	for _, j := range a.installs {
 		if j.ClientID == c.ID && j.Target == d.IP && time.Since(j.Created) < 20*time.Minute {
@@ -383,7 +392,7 @@ func (a *App) installViewsLocked(c *Client) []*installView {
 	out := []*installView{}
 	for id, v := range byID {
 		if v.Stage != "error" {
-			if r := a.agentAtLocked(v.Target, since[id]); r != nil {
+			if r := a.agentAtLocked(c.ID, v.Target, since[id]); r != nil {
 				v.Stage, v.AgentID, v.Agent, v.Error, v.Hint = "online", r.ID, r.Hostname, "", ""
 			} else if v.Stage == "installed" && time.Since(v.At) > 10*time.Minute {
 				v.Stage = "error"
