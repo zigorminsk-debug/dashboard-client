@@ -583,7 +583,8 @@ func TestVinchinLoginPHPWarm(t *testing.T) {
 
 // TestVinchinHistoryGetParams — POST /jobs/history отсутствует
 // (WEB_ROUTE_ERROR), но GET с offset/limit в query работает (как у
-// zabbix-клиента Vinchin 9): должен использоваться именно он.
+// zabbix-клиента Vinchin 9): должен использоваться именно он. История
+// свежая — другие стили (users/history) не пробуются вовсе (1.0.233).
 func TestVinchinHistoryGetParams(t *testing.T) {
 	getOK := false
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -598,7 +599,8 @@ func TestVinchinHistoryGetParams(t *testing.T) {
 					return
 				}
 				getOK = true
-				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[{"job_name":"DAILY","job_type":"backup","job_status":"Success","finish_time":"2026-12-20 03:00:00"}]}}`)
+				fresh := time.Now().Add(-time.Hour).Format("2006-01-02 15:04:05")
+				fmt.Fprintf(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[{"job_name":"DAILY","job_type":"backup","job_status":"Success","finish_time":"%s"}]}}`, fresh)
 				return
 			}
 			fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs/history","data":null}`)
