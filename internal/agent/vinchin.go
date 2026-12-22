@@ -208,7 +208,7 @@ var (
 	reVinSpaces = regexp.MustCompile(`\s+`)
 	// запущенный/ожидающий запуск ещё не завершился — результата в строке нет;
 	// статус последнего завершённого запуска даст предыдущая строка истории
-	reVinActive = regexp.MustCompile(`(?i)running|progress|pending|queued|waiting|prepar|starting|stopping|pausing|suspend|paused|выполня|запущен|ожидает`)
+	reVinActive = regexp.MustCompile(`(?i)running|progress|pending|queued|waiting|prepar|creat|starting|stopping|pausing|suspend|paused|выполня|запущен|ожидает`)
 )
 
 // Поля времени запуска и времени создания задания. Их нельзя смешивать:
