@@ -370,3 +370,50 @@ func TestInstallAgentBatchLinux(t *testing.T) {
 		t.Fatal("password in the journal")
 	}
 }
+
+// 1.0.234: приватные адреса повторяются в сетях разных клиентов — агент
+// по адресу матчится строго в пределах клиента. Раньше «на 10.0.1.1 уже
+// работает агент SRV-HV01» блокировало установку в чужой сети, а чужой
+// агент мог пометить установку «online».
+func TestAgentAtClientScope(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	a.agents["aA"] = &AgentRec{ID: "aA", Hostname: "SRV-HV01", ClientID: "cA", LastSeen: now,
+		Report: &report.Report{IPs: []string{"10.0.1.1"}, Domain: "FIRM1"}}
+	a.agents["aB"] = &AgentRec{ID: "aB", Hostname: "DC02", ClientID: "cB", LastSeen: now,
+		Report: &report.Report{IPs: []string{"192.168.5.10"}, Domain: "FIRM2"}}
+	if r := a.agentAtLocked("cB", "10.0.1.1", now.Add(-time.Hour)); r != nil {
+		t.Fatalf("агент чужого клиента не должен находиться по адресу: %+v", r)
+	}
+	if r := a.agentAtLocked("cA", "10.0.1.1", now.Add(-time.Hour)); r == nil || r.Hostname != "SRV-HV01" {
+		t.Fatalf("свой агент не найден: %+v", r)
+	}
+	if r := a.agentAtLocked("cA", "10.0.1.1", now.Add(time.Hour)); r != nil {
+		t.Fatalf("устаревший агент не должен находиться: %+v", r)
+	}
+}
+
+func TestInstallOnlineClientScope(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	now := time.Now()
+	a.agents["aA"] = &AgentRec{ID: "aA", Hostname: "SRV-HV01", ClientID: "cA", LastSeen: now,
+		Report: &report.Report{IPs: []string{"10.0.1.1"}, Domain: "FIRM1"}}
+	a.installs = map[string]*installJob{
+		"j1": {ID: "j1", ClientID: "cB", Target: "10.0.1.1", Created: now.Add(-5 * time.Minute), MainID: "mB", CmdID: "cmd1"},
+	}
+	c := &Client{ID: "cB"}
+	vs := a.installViewsLocked(c)
+	if len(vs) != 1 || vs[0].Stage == "online" {
+		t.Fatalf("чужой агент пометил установку online: %+v", vs)
+	}
+	// агент этого клиента на том же адресе — установка завершена
+	a.agents["aB"] = &AgentRec{ID: "aB", Hostname: "NEW01", ClientID: "cB", LastSeen: now,
+		Report: &report.Report{IPs: []string{"10.0.1.1"}, Domain: "FIRM2"}}
+	if vs = a.installViewsLocked(c); len(vs) != 1 || vs[0].Stage != "online" || vs[0].Agent != "NEW01" {
+		t.Fatalf("свой агент не пометил установку online: %+v", vs)
+	}
+}
