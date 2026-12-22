@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"encoding/json"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -316,5 +318,117 @@ func TestOwnCmdThreats(t *testing.T) {
 	}
 	if got := ownCmdThreats(nil, nil); got != nil {
 		t.Fatalf("nil: %+v", got)
+	}
+}
+
+// 1.0.230: служебные скрипты самой панели (nm-ps-*, nm-psas-*) из
+// temp/tmp/SystemTemp — не тревога: агенты до 1.0.230 присылают их по одному
+// на каждый запуск (имя файла уникально, дедуп по ключу не помогает), и
+// лента тревог засорялась (DC02 у клиента). Запуск считается одной строкой
+// «Скриптов» (own), чужой скрипт в temp — тревога по-прежнему; исторические
+// мусорные строки журнала и тревог не показываются.
+func TestOwnScriptFindingsSilent(t *testing.T) {
+	a := newTestApp(t)
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+	now := time.Now().UTC()
+	send := func(th ...report.ThreatFinding) {
+		t.Helper()
+		rep := sampleReport()
+		rep.AgentVersion = "1.0.229"
+		rep.Security = &report.SecReport{At: now, Shadows: -1, Threats: th,
+			Activity: &report.Activity{At: now, Interval: 300, NetOK: true}}
+		if _, err := a.handleReport("k1", "1.2.3.4", rep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	own1 := report.ThreatFinding{Key: "script:a", Kind: "script", Sev: "critical", Event: true,
+		Title: "запуск скрипта: nm-ps-1797282184027786400.ps1", Script: `C:\Windows\SystemTemp\nm-ps-1797282184027786400.ps1`,
+		Detail: "Скрипт: C:\\Windows\\SystemTemp\\nm-ps-1797282184027786400.ps1, содержимое не прочитано", Time: now}
+	own2 := report.ThreatFinding{Key: "script:b", Kind: "script", Sev: "critical", Event: true,
+		Title: "запуск скрипта: nm-psas-1797282015063696800-run.ps1", Script: `C:\Windows\TEMP\nm-psas-1797282015063696800-run.ps1`,
+		Detail: "Скрипт: C:\\Windows\\TEMP\\nm-psas-1797282015063696800-run.ps1, содержимое не прочитано", Time: now}
+	foreign := report.ThreatFinding{Key: "script:c", Kind: "script", Sev: "critical", Event: true,
+		Title: "запуск скрипта: evil.ps1", Script: `C:\Windows\TEMP\evil.ps1`,
+		Detail: "Скрипт: C:\\Windows\\TEMP\\evil.ps1, содержимое не прочитано", Time: now}
+	send(own1, own2, foreign)
+	if countAlerts(a, "threat:script:") != 1 {
+		t.Fatalf("тревог: %d, ждали 1 (только чужой скрипт)", countAlerts(a, "threat:script:"))
+	}
+	al := activeAlertSub(a, "threat:script:")
+	if al == nil || strings.Contains(al.Title, "nm-ps") || strings.Count(al.Title, "запуск скрипта") != 1 {
+		t.Fatalf("чужой скрипт: %+v (заголовок не должен задваиваться)", al)
+	}
+	st := secRec(a).Sec
+	if s := st.Scripts[ownScriptPath]; s == nil || !s.Own || s.Count != 2 || s.Sev != "ok" {
+		t.Fatalf("ведро своих скриптов: %+v", st.Scripts[ownScriptPath])
+	}
+	for k := range st.Scripts {
+		if k != ownScriptPath && strings.Contains(strings.ToLower(k), "nm-ps") {
+			t.Fatalf("отдельная запись своего скрипта: %q", k)
+		}
+	}
+	for _, n := range st.Journal {
+		if ownScriptNoise(n.Text) {
+			t.Fatalf("мусорная заметка журнала безопасности: %q", n.Text)
+		}
+	}
+}
+
+// compactOwnScriptsLocked: накопленные до 1.0.230 отдельные записи служебных
+// скриптов собираются в одну строку «своя операция», прочие записи не трогаются.
+func TestCompactOwnScripts(t *testing.T) {
+	st := &SecState{Scripts: map[string]*ScriptSeen{
+		`C:\Windows\SystemTemp\nm-ps-111.ps1`: {Path: `C:\Windows\SystemTemp\nm-ps-111.ps1`, Sev: "critical", First: time.Now().Add(-time.Hour), Last: time.Now().Add(-time.Minute), Count: 3},
+		`C:\Windows\Temp\nm-psas-222-run.ps1`: {Path: `C:\Windows\Temp\nm-psas-222-run.ps1`, Sev: "critical", First: time.Now().Add(-2 * time.Hour), Last: time.Now().Add(-time.Hour), Count: 4},
+		`C:\Tasks\backup.cmd`:                  {Path: `C:\Tasks\backup.cmd`, Sev: "warning", First: time.Now().Add(-time.Hour), Last: time.Now(), Count: 1},
+	}}
+	compactOwnScriptsLocked(st, time.Now())
+	if len(st.Scripts) != 2 {
+		t.Fatalf("записей: %d, ждали 2 (ведро + backup.cmd)", len(st.Scripts))
+	}
+	b := st.Scripts[ownScriptPath]
+	if b == nil || !b.Own || b.Count != 7 || b.Sev != "ok" {
+		t.Fatalf("ведро: %+v", b)
+	}
+	if st.Scripts[`C:\Tasks\backup.cmd`] == nil {
+		t.Fatal("запись чужого скрипта удалена")
+	}
+}
+
+// Исторический мусор (строки журнала и тревог о служебных скриптах до
+// 1.0.230) не возвращается в панели.
+func TestOwnScriptEventsHidden(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.events = []LogEvent{
+		{Time: time.Now(), Severity: "critical", Title: "запуск скрипта: запуск скрипта: nm-ps-1797282184027786400.ps1", Message: "Скрипт: C:\\Windows\\SystemTemp\\nm-ps-1797282184027786400.ps1, содержимое не прочитано"},
+		{Time: time.Now(), Severity: "warning", Title: "запуск скрипта: evil.ps1", Message: "Скрипт: C:\\Windows\\TEMP\\evil.ps1, содержимое не прочитано"},
+	}
+	a.mu.Unlock()
+	w := httptest.NewRecorder()
+	a.apiEvents(w, httptest.NewRequest("GET", "/api/events", nil))
+	var out []LogEvent
+	if json.Unmarshal(w.Body.Bytes(), &out) != nil {
+		t.Fatal(w.Body)
+	}
+	if len(out) != 1 || out[0].Title != "запуск скрипта: evil.ps1" {
+		t.Fatalf("events: %+v", out)
+	}
+	// страница клиента — тот же фильтр
+	a.mu.Lock()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+	a.events[0].ClientID = "c1"
+	a.events[1].ClientID = "c1"
+	a.mu.Unlock()
+	w = httptest.NewRecorder()
+	a.apiGetClient(w, "c1", false)
+	var cv struct {
+		Events []LogEvent `json:"events"`
+	}
+	if json.Unmarshal(w.Body.Bytes(), &cv) != nil {
+		t.Fatal(w.Body)
+	}
+	if len(cv.Events) != 1 || cv.Events[0].Title != "запуск скрипта: evil.ps1" {
+		t.Fatalf("client events: %+v", cv.Events)
 	}
 }

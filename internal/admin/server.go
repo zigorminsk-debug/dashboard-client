@@ -1118,6 +1118,9 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 		if a.alerts[i].Approved {
 			continue // одобрённые (✅ ОК) в списки и счётчики не попадают
 		}
+		if ownScriptNoise(a.alerts[i].Title) {
+			continue // служебные скрипты панели: мусорные тревоги до 1.0.230 не показываем
+		}
 		alerts = append(alerts, a.alerts[i])
 	}
 	return map[string]interface{}{
@@ -1335,6 +1338,9 @@ func (a *App) apiGetClient(w http.ResponseWriter, id string, hideSecrets bool) {
 	var events []LogEvent
 	for i := len(a.events) - 1; i >= 0 && len(events) < 200; i-- {
 		if a.events[i].ClientID == id {
+			if ownScriptNoise(a.events[i].Title) {
+				continue // служебные скрипты панели: мусорные тревоги до 1.0.230 не показываем
+			}
 			events = append(events, a.events[i])
 		}
 	}
@@ -1728,6 +1734,9 @@ func (a *App) apiEvents(w http.ResponseWriter, r *http.Request) {
 	var out []LogEvent
 	for i := len(a.events) - 1; i >= 0 && len(out) < limit; i-- {
 		e := a.events[i]
+		if ownScriptNoise(e.Title) {
+			continue // служебные скрипты панели: мусорные тревоги до 1.0.230 не показываем
+		}
 		if sev != "" && e.Severity != sev {
 			continue
 		}

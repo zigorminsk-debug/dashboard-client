@@ -3,6 +3,7 @@ package admin
 import (
 	"fmt"
 	"math"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -498,6 +499,112 @@ func ownCmdHit(queued []time.Time, at time.Time) bool {
 	return false
 }
 
+// ownScriptRe — как ownTempScriptRe на агенте (agent/threat.go): служебные
+// временные скрипты панели. Паттерн повторён здесь нарочно: агенты до
+// 1.0.230 присылают эти находки как тревоги (у них нет фильтра SystemTemp) —
+// сервер гасит их сам при приёме отчёта, не дожидаясь обновления агентов.
+var ownScriptRe = regexp.MustCompile(`^nm-ps-\d+\.ps1$|^nm-psas-\d+(-run)?\.ps1$`)
+
+// ownScriptPathOwn: путь — наш временный скрипт (nm-ps-*, nm-psas-*) из
+// temp/tmp/SystemTemp (SystemTemp — TEMP учётной записи SYSTEM на Windows
+// Server 2022 / Windows 11+, агент-служба работает от SYSTEM).
+func ownScriptPathOwn(sp string) bool {
+	p := strings.ToLower(strings.ReplaceAll(strings.TrimSpace(sp), `\`, "/"))
+	if !strings.Contains(p, "/temp/") && !strings.Contains(p, "/tmp/") && !strings.Contains(p, "/systemtemp/") {
+		return false
+	}
+	return ownScriptRe.MatchString(p[strings.LastIndex(p, "/")+1:])
+}
+
+// ownScriptFinding: находка Kind=script о запуске нашего временного скрипта.
+func ownScriptFinding(t report.ThreatFinding) bool {
+	return t.Kind == "script" && ownScriptPathOwn(t.Script)
+}
+
+// ownScriptPath: строка-«ведро» для запусков служебных скриптов панели в
+// карточке «Скрипты».
+const ownScriptPath = "служебные скрипты панели (nm-ps-*, nm-psas-*)"
+
+// ownScriptSeenLocked: все запуски служебных скриптов панели считаются одной
+// строкой «Скриптов» — имя файла уникально на каждый запуск (nm-ps-
+// <UnixNano>.ps1), отдельные записи заполнили бы список мусором за дни.
+func ownScriptSeenLocked(st *SecState, now time.Time) {
+	if st.Scripts == nil {
+		st.Scripts = map[string]*ScriptSeen{}
+	}
+	s := st.Scripts[ownScriptPath]
+	if s == nil {
+		s = &ScriptSeen{Path: ownScriptPath, First: now, Sev: "ok", Own: true}
+		st.Scripts[ownScriptPath] = s
+	}
+	s.Count++
+	s.Last = now
+}
+
+// compactOwnScriptsLocked: записи отдельных запусков служебных скриптов,
+// накопленные до 1.0.230 (каждый запуск давал свою строку с пометкой
+// «критический»), собираются в одну строку «служебные скрипты панели»;
+// остальные записи не трогаются.
+func compactOwnScriptsLocked(st *SecState, now time.Time) {
+	if len(st.Scripts) == 0 {
+		return
+	}
+	count, first, last := 0, time.Time{}, time.Time{}
+	found := false
+	for k, s := range st.Scripts {
+		if s == nil {
+			delete(st.Scripts, k)
+			continue
+		}
+		if k == ownScriptPath || !ownScriptPathOwn(s.Path) {
+			continue
+		}
+		found = true
+		count += s.Count
+		if first.IsZero() || s.First.Before(first) {
+			first = s.First
+		}
+		if s.Last.After(last) {
+			last = s.Last
+		}
+		delete(st.Scripts, k)
+	}
+	if !found {
+		return
+	}
+	s := st.Scripts[ownScriptPath]
+	if s == nil {
+		if first.IsZero() {
+			first = now
+		}
+		s = &ScriptSeen{Path: ownScriptPath, First: first, Sev: "ok", Own: true}
+		st.Scripts[ownScriptPath] = s
+	}
+	s.Count += count
+	if last.After(s.Last) {
+		s.Last = last
+	}
+}
+
+// ownScriptNoise: строка журнала или тревога о запуске служебного скрипта
+// панели (до 1.0.230 они попадали в журнал на каждый запуск — «запуск
+// скрипта: запуск скрипта: nm-ps-…ps1»). Такие строки не показываются:
+// исторические записи остаются в файле событий для аудита, лента чистая.
+var ownScriptNoiseRe = regexp.MustCompile(`запуск скрипта: (?:[А-Яа-яЁёA-Za-z][^:]{0,40}: )?nm-(?:ps|psas)-\d+(-run)?\.ps1`)
+
+func ownScriptNoise(title string) bool {
+	return ownScriptNoiseRe.MatchString(title)
+}
+
+// threatTitle: заголовок находки без двоения вида находки — названия агента
+// для скриптов уже начинается с «запуск скрипта: ».
+func threatTitle(t report.ThreatFinding) string {
+	if head := threatHead(t.Kind); head != "" && strings.HasPrefix(t.Title, head+": ") {
+		return t.Title
+	}
+	return threatHead(t.Kind) + ": " + t.Title
+}
+
 // analyzeThreatsLocked: an event (a command that was run) gives a one-time
 // alert; a lasting state (a running miner, a flood) an alert that is closed
 // when the agent no longer finds it.
@@ -506,13 +613,27 @@ func (a *App) analyzeThreatsLocked(st *SecState, r *report.SecReport, prefix str
 		st.ThreatSeen = map[string]time.Time{}
 	}
 	r.Threats = limitThreats(r.Threats)
+	compactOwnScriptsLocked(st, now)
 	for _, t := range r.Threats {
 		key := prefix + "threat:" + t.Key
-		title := threatHead(t.Kind) + ": " + t.Title
+		title := threatTitle(t)
 		msg := threatMessage(t)
 		_, seen := st.ThreatSeen[t.Key]
 		if t.Kind == "script" { // контроль исполнения скриптов (1.0.128)
 			t.Script = cleanScriptArg(t.Script) // старые отчёты: флаги перед путём
+			if ownScriptFinding(t) {
+				// Служебный скрипт самой панели (мониторинг служб, «PowerShell
+				// от имени администратора», проверки обновлений и т.д.):
+				// агент 1.0.230+ такие запуски уже не присылает (threat.go
+				// ownTempScript), а старые агенты шлют по одному на каждый
+				// запуск — имя файла уникально (nm-ps-<UnixNano>.ps1), дедуп
+				// по ключу не помогает, и лента тревог засоряется (запрос
+				// владельца после DC02). Запуск учитываем одной строкой в
+				// «Скриптах» (аудит), без тревоги, без заметок журнала.
+				ownScriptSeenLocked(st, now)
+				st.ThreatSeen[t.Key] = now
+				continue
+			}
 			scriptSeenLocked(st, t, now)
 			if _, ok := report.ScriptAllowHit(allow, t.Script, t.Hash); ok {
 				// разрешён списком исключений: учёт есть, тревоги нет
