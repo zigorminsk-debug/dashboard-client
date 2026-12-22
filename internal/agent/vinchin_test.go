@@ -4,6 +4,8 @@ package agent
 // разбор истории заданий в report.Backup.
 
 import (
+	"bytes"
+	"net"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
@@ -1034,8 +1036,10 @@ func TestVinchinManualCookie(t *testing.T) {
 func TestVinchinAPIKey(t *testing.T) {
 	var sawItems, sawLogin, sawHistory int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-API-Key") != "key-123" {
-			t.Errorf("запрос %s без X-API-Key", r.URL.Path)
+		// Go-сервер канонизирует имена заголовков при чтении: регистр на
+		// проводе закреплён отдельным тестом TestVinchinAPIKeyWireCase
+		if r.Header.Get("X-Api-Key") != "key-123" {
+			t.Errorf("запрос %s без ключа API: %v", r.URL.Path, r.Header)
 		}
 		switch r.URL.Path {
 		case "/api/v1/login", "/login.php":
@@ -1102,5 +1106,49 @@ func TestVinchinItemsFallback(t *testing.T) {
 	rows := vinchinTaskRows(tt)
 	if len(rows) != 1 || !strings.Contains(rows[0].Name, "DAILY") || rows[0].Result != "Success" {
 		t.Fatalf("после отказа списка объектов история не разобрана: %+v", rows)
+	}
+}
+
+
+// TestVinchinAPIKeyWireCase — имя заголовка ключа идёт на провод с точным
+// регистром X-API-Key (как в рабочем клиенте backupinfo): Header.Set
+// канонизировал бы в X-Api-Key, а часть консолей сверяет регистр.
+func TestVinchinAPIKeyWireCase(t *testing.T) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	raw := make(chan string, 1)
+	go func() {
+		conn, err := ln.Accept()
+		if err != nil {
+			raw <- ""
+			return
+		}
+		defer conn.Close()
+		var b []byte
+		buf := make([]byte, 4096)
+		for !bytes.Contains(b, []byte("\r\n\r\n")) {
+			n, err := conn.Read(buf)
+			if n > 0 {
+				b = append(b, buf[:n]...)
+			}
+			if err != nil {
+				break
+			}
+		}
+		conn.Write([]byte("HTTP/1.1 200 OK\r\nContent-Type: application/json\r\nContent-Length: 2\r\nConnection: close\r\n\r\n{}"))
+		raw <- string(b)
+	}()
+	c := newVinchinClient("http://"+ln.Addr().String(), "", "", "key-123")
+	_, _ = c.call(http.MethodPost, "/backup_data/items/list", map[string]any{"offset": 0, "limit": 10})
+	select {
+	case req := <-raw:
+		if !strings.Contains(req, "X-API-Key: key-123") {
+			t.Fatalf("в проводе нет заголовка X-API-Key точным регистром: %q", trimStr(req, 400))
+		}
+	case <-time.After(5 * time.Second):
+		t.Fatal("запрос не получен")
 	}
 }

@@ -116,15 +116,17 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 	}
 	prefix := vinchinPrefix(t)
 	c := newVinchinClient(addr, user, t.Pass, t.APIKey)
-	if t.APIKey == "" {
-		// без ключа API нужен вход ДО запроса объектов: сессию и CSRF-токен
-		// выдают /login.php и /login (как в веб-интерфейсе консоли)
+	if t.APIKey != "" {
+		log.Printf("Vinchin: ключ API (X-API-Key) — %s", hostOf(c.base))
+	}
+	if user != "" && t.Pass != "" {
+		// вход ДО запроса объектов: сессию и CSRF-токен выдают /login.php и
+		// /login (как в веб-интерфейсе консоли). С ключом API тоже выполняется,
+		// если задана пара: часть консолей требует сессию даже с ключом
 		c.warm()
 		if err := c.login(); err != nil {
 			log.Printf("Vinchin: вход не удался (%s) — повторит история", trimStr(err.Error(), 180))
 		}
-	} else {
-		log.Printf("Vinchin: вход по ключу API (X-API-Key) — %s", hostOf(c.base))
 	}
 	// Первичный источник — список объектов резервного копирования консоли
 	// (/backup_data/items/list): время последней копии настоящее, а не
@@ -140,9 +142,15 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 	}
 	runs, err := c.history(200)
 	if err != nil {
-		log.Printf("Vinchin: ошибка опроса %s: %s", hostOf(c.base), trimStr(err.Error(), 220))
+		msg := trimStr(err.Error(), 200)
+		if t.APIKey != "" && user == "" {
+			// правило только с ключом: без пары консоль, не принявшая ключ,
+			// отвечает отказом на каждый запрос — подсказываем оба выхода
+			msg += "; ключ API не принят консолью — проверьте его в правиле или укажите логин и пароль консоли"
+		}
+		log.Printf("Vinchin: ошибка опроса %s: %s", hostOf(c.base), trimStr(msg, 260))
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
-			MaxAgeH: t.MaxAgeHours, Error: trimStr(err.Error(), 200)}}
+			MaxAgeH: t.MaxAgeHours, Error: msg}}
 	}
 	// Текущие задания консоли (GET /jobs): список существующих имён. История
 	// хранит запуски и УДАЛЁННЫХ заданий — без этой сверки панель показывала
@@ -719,8 +727,11 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 		req.Header.Set("User-Agent", vinchinUA)
 		if c.apiKey != "" {
 			// официальный вход по ключу REST API: сессия, CSRF и
-			// Authorization не нужны (док Vinchin 9; клиент GLPI backupinfo)
-			req.Header.Set("X-API-Key", c.apiKey)
+			// Authorization не нужны (док Vinchin 9; клиент GLPI backupinfo).
+			// В карту пишем напрямую: точный регистр X-API-Key на проводе,
+			// как в рабочем клиенте (Header.Set канонизирует в X-Api-Key,
+			// а часть консолей сверяет регистр)
+			req.Header["X-API-Key"] = []string{c.apiKey}
 		}
 		if c.cookie != "" {
 			// ручная сессия BackupSystem: jar-куки клиент добавит сам сверху
