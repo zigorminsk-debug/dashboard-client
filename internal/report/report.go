@@ -1025,6 +1025,10 @@ type BackupTask struct {
 	Kind string `json:"kind,omitempty"`
 	User string `json:"user,omitempty"`
 	Pass string `json:"pass,omitempty"`
+	// APIKey (1.0.240): ключ API консоли Vinchin, если он выдан в консоли.
+	// Вход идёт заголовком X-API-Key — без RSA-логина, cookie-сессии и CSRF;
+	// при пустом ключе работает вход по User/Pass, как раньше.
+	APIKey string `json:"apiKey,omitempty"`
 }
 
 // Command is a remote action requested by the administrator.

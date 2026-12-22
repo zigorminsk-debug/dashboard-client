@@ -382,6 +382,7 @@ type BackupRule struct {
 	Kind string `json:"kind,omitempty"`
 	User string `json:"user,omitempty"`
 	Pass string `json:"pass,omitempty"`
+	APIKey string `json:"apiKey,omitempty"` // Vinchin (1.0.240): ключ API вместо входа по паре
 }
 
 // Contact is a client's contact person.

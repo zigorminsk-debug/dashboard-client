@@ -6696,7 +6696,7 @@ async function backupRulesModal(a, after) {
 function backupRulesEditor(list) {
   return (list || []).map((b, i) => {
     const isV = String(b.kind || '').toLowerCase() === 'vinchin';
-    return `<div class="br grid4" data-i="${i}" style="grid-template-columns:.8fr 1fr 1fr 2fr ${isV ? '1fr 1fr 1fr' : '1fr 1fr .7fr .7fr'} auto;margin-bottom:8px">
+    return `<div class="br grid4" data-i="${i}" style="grid-template-columns:.8fr 1fr 1fr 2fr ${isV ? '1fr 1fr 1fr 1.3fr' : '1fr 1fr .7fr .7fr'} auto;margin-bottom:8px">
     <input type="hidden" data-b="agentId" value="${esc(b.agentId || '')}">
     <label class="f" title="Тип источника: папка с копиями на сервере — агент смотрит свежесть последнего файла; Vinchin — агент на сервере Vinchin опрашивает API его консоли и проверяет каждый проект резервного копирования"><span>Тип</span><select data-b="kind">${isV ? '<option value="folder">Папка</option><option value="vinchin" selected>Vinchin</option>' : '<option value="folder" selected>Папка</option><option value="vinchin">Vinchin</option>'}</select></label>
     <label class="f"><span>Название</span><input data-b="name" value="${esc(b.name || '')}" placeholder="${isV ? 'Vinchin' : 'Бэкап 1С'}"></label>
@@ -6704,6 +6704,7 @@ function backupRulesEditor(list) {
     <label class="f" title="Адрес консоли Vinchin — тот же, по которому веб-консоль открывается в браузере, С ПОРТОМ: у Vinchin 9 обычно https://IP:54445. Консоль на той же машине — https://localhost:54445. Для удалённой консоли трафик идёт по TLS с самоподписанным сертификатом консоли — доверяйте только в изолированной сети"><span>Адрес консоли Vinchin</span><input data-b="path" value="${esc(b.path || '')}" placeholder="${isV ? 'https://localhost' : 'D:\\\\Backup\\\\1C'}"></label>
     ${isV ? `<label class="f"><span>Логин консоли</span><input data-b="user" value="${esc(b.user || '')}" placeholder="admin"></label>
     <label class="f"><span>Пароль консоли</span><input data-b="pass" type="password" value="${esc(b.pass || '')}"></label>
+    <label class="f" title="Необязательно. Если в консоли Vinchin выдан ключ API (управление пользователями и интеграции), вход идёт им — заголовок X-API-Key, без логина, пароля и сессии; достаточно ключа и адреса. Ключ, как пароль, уходит только выбранному агенту. Без ключа — вход по логину и паролю"><span>Ключ API (если есть)</span><input data-b="apiKey" type="password" value="${esc(b.apiKey || '')}" placeholder="X-API-Key"></label>
     <label class="f" title="Срок считается по последней успешной копии задания. Ставьте чуть больше интервала копий: раз в сутки — 24–26 ч, раз в неделю — 170–190 ч, два раза в месяц — 360–384 ч, раз в месяц — 745–780 ч. При сроке меньше интервала задание будет всегда «устарела»"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>`
       : `<label class="f"><span>Маска файлов</span><input data-b="mask" value="${esc(b.mask || '')}" placeholder="*.zip;*.bak"></label>
     <label class="f" title="Срок считается по дате последнего файла в папке. Ставьте чуть больше интервала копий: раз в сутки — 24–26 ч, раз в неделю — 170–190 ч, два раза в месяц — 360–384 ч, раз в месяц — 745–780 ч"><span>Не старше, ч</span><input data-b="maxAgeHours" type="number" min="1" value="${b.maxAgeHours || 26}"></label>

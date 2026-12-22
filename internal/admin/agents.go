@@ -378,7 +378,7 @@ func backupTasksFor(c *Client, host string, agentID ...string) []report.BackupTa
 			name = b.Path
 		}
 		out = append(out, report.BackupTask{Name: name, Path: b.Path, Mask: b.Mask, MaxAgeHours: b.MaxAgeHours, MinMB: b.MinMB,
-			Kind: b.Kind, User: b.User, Pass: b.Pass})
+			Kind: b.Kind, User: b.User, Pass: b.Pass, APIKey: b.APIKey})
 	}
 	return out
 }

@@ -306,7 +306,7 @@ func TestVinchinLoginTriesPlaintext(t *testing.T) {
 		}
 	}))
 	defer srv.Close()
-	c := newVinchinClient(srv.URL, "admin", "plainpass")
+	c := newVinchinClient(srv.URL, "admin", "plainpass", "")
 	rows, err := c.history(10)
 	if err != nil {
 		t.Fatalf("история не получена: %v", err)
@@ -1024,5 +1024,83 @@ func TestVinchinManualCookie(t *testing.T) {
 	}
 	if !strings.Contains(gotCookie[len(gotCookie)-1], "BackupSystem=sess123") {
 		t.Fatalf("сессия BackupSystem не дошла до последнего запроса: %v", gotCookie[len(gotCookie)-1])
+	}
+}
+
+
+// TestVinchinAPIKey — правило с ключом API (1.0.240): все запросы идут с
+// заголовком X-API-Key, вход (/login.php, /login) и история заданий не нужны —
+// источники берутся из /backup_data/items/list.
+func TestVinchinAPIKey(t *testing.T) {
+	var sawItems, sawLogin, sawHistory int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("X-API-Key") != "key-123" {
+			t.Errorf("запрос %s без X-API-Key", r.URL.Path)
+		}
+		switch r.URL.Path {
+		case "/api/v1/login", "/login.php":
+			sawLogin++
+			fmt.Fprint(w, `{}`)
+		case "/api/v1/backup_data/items/list":
+			sawItems++
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[`+
+				`{"item_name":"vm-app01","module_type_des":"Virtualization","last_time":"`+time.Now().Add(-30*time.Hour).Format("2006-01-02 15:04:05")+`"},`+
+				`{"item_name":"vm-db01","last_time":"`+time.Now().Add(-2*time.Hour).Format("2006-01-02 15:04:05")+`"}]}}`)
+		case "/api/v1/jobs/history":
+			sawHistory++
+			fmt.Fprint(w, `{}`)
+		default:
+			fmt.Fprint(w, `{}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, APIKey: "key-123", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if sawLogin > 0 || sawHistory > 0 {
+		t.Fatalf("при ключе API вход и история не нужны: login=%d history=%d", sawLogin, sawHistory)
+	}
+	if sawItems == 0 {
+		t.Fatal("список объектов не запрошен")
+	}
+	if len(rows) != 2 {
+		t.Fatalf("источников %d, надо 2: %+v", len(rows), rows)
+	}
+	names := ""
+	for _, b := range rows {
+		names += b.Name + ";"
+		if b.Result != "Success" || b.Last.IsZero() {
+			t.Fatalf("строка объекта не распознана: %+v", b)
+		}
+		if b.Path != strings.TrimPrefix(srv.URL, "http://") {
+			t.Fatalf("в источнике не адрес консоли: %+v", b)
+		}
+	}
+	if !strings.Contains(names, "vm-db01") || !strings.Contains(names, "vm-app01") {
+		t.Fatalf("объекты не в строках: %s", names)
+	}
+}
+
+// TestVinchinItemsFallback — маршрут /backup_data/items/list отсутствует
+// (WEB_ROUTE_ERROR, старая консоль): работа по истории заданий, как в
+// версиях до 1.0.240.
+func TestVinchinItemsFallback(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/v1/backup_data/items/list":
+			fmt.Fprint(w, `{"success":false,"code":"WEB_ROUTE_ERROR","message":"route not found","data":{}}`)
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[`+
+				`{"job_name":"DAILY","job_type":"backup","job_status":"Success","finish_time":"`+time.Now().Add(-time.Hour).Format("2006-01-02 15:04:05")+`"}]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || !strings.Contains(rows[0].Name, "DAILY") || rows[0].Result != "Success" {
+		t.Fatalf("после отказа списка объектов история не разобрана: %+v", rows)
 	}
 }
