@@ -91,9 +91,12 @@ type ScriptSeen struct {
 	Hash   string    `json:"hash,omitempty"`
 	Parent string    `json:"parent,omitempty"`
 	Sev    string    `json:"sev"` // the most severe execution seen
-	First  time.Time `json:"first"`
-	Last   time.Time `json:"last"`
-	Count  int       `json:"count"`
+	// Own: служебные скрипты самой панели (nm-ps-*, nm-psas-*; 1.0.230) —
+	// одна строка «Скриптов», тревоги не поднимают.
+	Own   bool      `json:"own,omitempty"`
+	First time.Time `json:"first"`
+	Last  time.Time `json:"last"`
+	Count int       `json:"count"`
 }
 
 // ScriptView: a seen script with its allowlist state for the card.
@@ -886,7 +889,7 @@ func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
 					continue
 				}
 			}
-			p := threatHead(t.Kind) + ": " + t.Title
+			p := threatTitle(t)
 			if t.Sev == "critical" {
 				bad(p)
 			} else {
@@ -907,8 +910,9 @@ func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
 	// список невозможно было анализировать. Новые (без исключения) сверху,
 	// внутри каждой группы — по алфавиту.
 	sort.SliceStable(v.Scripts, func(i, j int) bool {
-		if v.Scripts[i].Allowed != v.Scripts[j].Allowed {
-			return !v.Scripts[i].Allowed
+		ai, bi := v.Scripts[i].Allowed || v.Scripts[i].Own, v.Scripts[j].Allowed || v.Scripts[j].Own
+		if ai != bi {
+			return !ai // новые — сверху; разрешённые и свои — снизу (1.0.230)
 		}
 		return strings.ToLower(v.Scripts[i].Path) < strings.ToLower(v.Scripts[j].Path)
 	})
@@ -928,6 +932,9 @@ func (a *App) secViewLocked(rec *AgentRec, s Settings, now time.Time) *SecView {
 		n := st.Journal[i]
 		if now.Sub(n.Time) > 7*24*time.Hour || len(v.Journal) >= 50 {
 			break
+		}
+		if n.Kind == "threat" && ownScriptNoise(n.Text) {
+			continue // служебные скрипты панели: мусорные записи до 1.0.230 не показываем
 		}
 		v.Journal = append(v.Journal, n)
 		if n.Sev == "critical" && now.Sub(n.Time) < 24*time.Hour && v.Status != "bad" {

@@ -552,11 +552,16 @@ func (t *threatMonitor) scriptEvent(c rawCmd, parent string, now time.Time) {
 // агента чужим для себя pid). Имя составное (фиксированный префикс +
 // миллиардное UnixNano) — совпадение с чужим файлом маловероятно; чужие
 // скрипты в temp тревогу получают по-прежнему.
+// Каталоги: /tmp (Linux), /temp (C:\Windows\Temp и пользовательский temp) и
+// /systemtemp — TEMP учётной записи SYSTEM на Windows Server 2022 / Windows
+// 11+ (C:\Windows\SystemTemp): агент-служба работает от SYSTEM, и именно
+// SystemTemp не покрыл первый вариант фильтра — на этих серверах мусорные
+// тревоги продолжались даже с 1.0.229 (DC02 у клиента).
 var ownTempScriptRe = regexp.MustCompile(`^nm-ps-\d+\.ps1$|^nm-psas-\d+(-run)?\.ps1$`)
 
 func ownTempScript(sp string) bool {
 	p := strings.ToLower(strings.ReplaceAll(sp, `\`, "/"))
-	if !strings.Contains(p, "/temp/") && !strings.Contains(p, "/tmp/") {
+	if !strings.Contains(p, "/temp/") && !strings.Contains(p, "/tmp/") && !strings.Contains(p, "/systemtemp/") {
 		return false
 	}
 	return ownTempScriptRe.MatchString(p[strings.LastIndex(p, "/")+1:])
@@ -574,8 +579,8 @@ func (t *threatMonitor) scriptFinding(sp string, c rawCmd, parent string, now ti
 	if parent != "" && (exploitDocs[parent] || exploitWeb[parent]) {
 		sev = "critical" // документ/браузер запустил скрипт — контекст эксплойта
 	}
-	if strings.Contains(low, `\temp\`) || strings.Contains(low, "/tmp/") {
-		sev = "critical" // скрипт из временной папки
+	if strings.Contains(low, `\temp\`) || strings.Contains(low, "/tmp/") || strings.Contains(low, `\systemtemp\`) {
+		sev = "critical" // скрипт из временной папки (SystemTemp — temp учётной записи SYSTEM)
 	}
 	detail := "Скрипт: " + sp
 	if hash != "" {

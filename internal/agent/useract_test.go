@@ -224,3 +224,30 @@ func TestScriptFindingOwnTemp(t *testing.T) {
 		t.Fatalf("чужой скрипт в temp: %+v", got)
 	}
 }
+
+// 1.0.230: TEMP учётной записи SYSTEM на Windows Server 2022 / Windows 11+ —
+// C:\Windows\SystemTemp: в пути нет «/temp/», и первый вариант фильтра
+// пропускал такие запуски — на DC02 у клиента мусорные тревоги продолжались
+// и с агентом 1.0.229. SystemTemp — наш каталог, чужие скрипты там по-прежнему
+// критичны.
+func TestScriptFindingOwnSystemTemp(t *testing.T) {
+	tm := newThreatMonitor("")
+	tm.selfPID, tm.sysRoot, tm.selfExe = 1, `C:\Windows`, `c:\program files\netmonitor agent\netmonitoragent.exe`
+	t0 := time.Date(2026, 11, 29, 10, 0, 0, 0, time.UTC)
+	tm.st.Started = t0.Add(-48 * time.Hour)
+	proc := `C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`
+
+	own := `C:\Windows\SystemTemp\nm-ps-1797282184027786400.ps1`
+	tm.scriptFinding(own, rawCmd{Proc: proc, Cmd: `powershell -File "` + own + `"`}, "4688", t0)
+	own2 := `C:\Windows\SystemTemp\nm-psas-1797282015063696800-run.ps1`
+	tm.scriptFinding(own2, rawCmd{Proc: proc, Cmd: `powershell -File "` + own2 + `"`}, "4688", t0)
+	if len(tm.events) != 0 {
+		t.Fatalf("наши скрипты в SystemTemp не должны давать тревогу: %+v", tm.events)
+	}
+
+	foreign := `C:\Windows\SystemTemp\evil.ps1`
+	tm.scriptFinding(foreign, rawCmd{Proc: proc, Cmd: `powershell -File "` + foreign + `"`}, "4688", t0)
+	if len(tm.events) != 1 || tm.events[0].Sev != "critical" {
+		t.Fatalf("чужой скрипт в SystemTemp: %+v", tm.events)
+	}
+}
