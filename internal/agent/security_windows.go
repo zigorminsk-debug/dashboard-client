@@ -186,6 +186,29 @@ foreach ($e in @(Get-WinEvent -FilterHashtable @{LogName='Microsoft-Windows-Wind
   O 'SEV' @{t=(ISO $e.TimeCreated); kind='av'; id=1116; sev=$sv; user=(V $d['Detection User']); detail=((V $d['Threat Name']) + ' ' + (V $d['Path']))}
 }
 
+# Kaspersky Endpoint Security (1.0.231): срабатки. KES пишет события в
+# выделенный журнал приложений и служб «Kaspersky Event Log» и в журнал
+# Application (источник «Kaspersky Endpoint Security…», ключ «Сохранять
+# в журнале событий Windows»). Формат и язык сообщений зависят от версии —
+# отбираем по тексту (обнаружение/действие), в деталь идёт само сообщение
+# (вердикт, объект, действие); журнал может отсутствовать — ошибка глушится.
+foreach ($ln in @('Kaspersky Event Log', 'Application')) {
+  $kq = @{LogName=$ln; StartTime=$d1}
+  if ($ln -eq 'Application') { $kq['ProviderName'] = '*Kaspersky*' }
+  foreach ($e in @(Get-WinEvent -FilterHashtable $kq -MaxEvents 200 -ErrorAction SilentlyContinue)) {
+    if (-not $e) { continue }
+    $km = [string]$e.Message
+    if ($km -notmatch '(?i)(обнаружен|вредонос|карантин|лечени|detected|malicious|quarantin|cured|risktool|not-a-virus|adware)') { continue }
+    if ($km -match '(?i)(не\s*обнаружен|not\s*detected)') { continue }
+    $kt = ($km -replace '\s+', ' ').Trim()
+    if ($kt.Length -gt 300) { $kt = $kt.Substring(0, 300) }
+    $ks = 2
+    if ($kt -match '(?i)(not-a-virus|risktool|adware|рекламн)') { $ks = 1 }
+    if ($kt -match '(?i)(троян|вирус|черв|бэкдор|backdoor|trojan|worm|virus|шифровальщик|ransom|кейлог|keylog|майнер|miner|exploit|rootkit)') { $ks = 3 }
+    O 'SEV' @{t=(ISO $e.TimeCreated); kind='av'; id=$e.Id; sev=$ks; detail=('KES: ' + $kt)}
+  }
+}
+
 $adm = 0
 try {
   $an = (SN 'S-1-5-32-544').Split('\')[-1]

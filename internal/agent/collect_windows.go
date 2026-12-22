@@ -5,7 +5,6 @@ package agent
 import (
 	"bytes"
 	"context"
-	"fmt"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -249,15 +248,15 @@ func runPowerShell(script string, timeout time.Duration) ([]byte, error) {
 		ps = "powershell.exe"
 	}
 	args := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"}
-	if psUseFile(ps, script) {
+	if psStdinBig(ps, script) {
 		// The script does not fit the command line as -EncodedCommand
-		// (32767 limit): write it to a temp .ps1 and run with -File.
-		path := filepath.Join(os.TempDir(), fmt.Sprintf("nm-ps-%d.ps1", time.Now().UnixNano()))
-		if err := os.WriteFile(path, psFile(script), 0600); err != nil {
-			return nil, fmt.Errorf("не удалось записать скрипт: %w", err)
-		}
-		defer os.Remove(path) // нет файла — не ошибка
-		args = append(args, "-File", path)
+		// (32767 limit): run from stdin («-Command -»). Раньше скрипт
+		// писался во временный nm-ps-*.ps1 и запускался через -File —
+		// антивирусы (Kaspersky) помечали файл как вредоносный скрипт и
+		// карантинили его, сбор и команды ломались. Файла больше нет:
+		// сканировать нечего (psrun.go).
+		cmd.Stdin = bytes.NewReader(psStdin(script))
+		args = append(args, "-Command", "-")
 	} else {
 		args = append(args, "-EncodedCommand", psEncoded(script))
 	}

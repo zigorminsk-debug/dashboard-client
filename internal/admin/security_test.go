@@ -395,3 +395,60 @@ func TestSecViewScriptsOrder(t *testing.T) {
 		t.Fatalf("allowed flags: %+v", v.Scripts)
 	}
 }
+
+// 1.0.231: антивирус (Kaspersky) пометил служебный скрипт панели
+// (nm-ps-*.ps1 / nm-psas-*-run.ps1 — уникальные имена) — это операция
+// Zentrix CSL, а не заражение: заметка журнала с готовым исключением
+// вместо тревоги; настоящая находка (Trojan) тревогу поднимает по-прежнему.
+func TestAvOwnScriptSilent(t *testing.T) {
+	newApp := func() *App {
+		a := newTestApp(t)
+		a.data.Clients = []*Client{{ID: "c1", Name: "Альфа", AgentKey: "k1"}}
+		return a
+	}
+	send := func(a *App, evs ...report.SecEvent) {
+		t.Helper()
+		rep := sampleReport()
+		rep.CollectedAt = time.Now()
+		rep.Security = &report.SecReport{At: time.Now(), Shadows: 0, Events: evs}
+		if _, err := a.handleReport("k1", "1.2.3.4", rep); err != nil {
+			t.Fatal(err)
+		}
+	}
+	avAlert := func(a *App) *Alert {
+		a.mu.RLock()
+		defer a.mu.RUnlock()
+		for _, al := range a.alerts {
+			if al.Active && strings.Contains(al.Key, ":avthreat:") {
+				return al
+			}
+		}
+		return nil
+	}
+
+	// свежая находка нашего скрипта — тишина, заметка журнала с решением
+	a := newApp()
+	send(a, report.SecEvent{Time: time.Now().UTC().Add(-10 * time.Minute), Kind: "av", ID: 12, Sev: 3,
+		Detail: `KES: Обнаружен вредоносный объект: PDM:Trojan.Script.Generic. Объект: C:\Windows\SystemTemp\nm-ps-1797282184027786400.ps1. Действие: Заблокировано`})
+	if al := avAlert(a); al != nil {
+		t.Fatalf("own script must not raise an alert: %+v", al)
+	}
+	st := secRec(a).Sec
+	found := false
+	for _, n := range st.Journal {
+		if n.Kind == "av" && n.Sev == "info" && strings.Contains(n.Text, "служебный скрипт") && strings.Contains(n.Text, "nm-ps-") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("нет заметки-подсказки в журнале: %+v", st.Journal)
+	}
+
+	// настоящая находка — тревога как раньше
+	b := newApp()
+	send(b, report.SecEvent{Time: time.Now().UTC().Add(-10 * time.Minute), Kind: "av", ID: 1116, Sev: 4,
+		Detail: `Trojan:Win32/Parite.C C:\x\evil.exe`})
+	if al := avAlert(b); al == nil || !strings.Contains(al.Message, "Parite.C") {
+		t.Fatalf("real detection must raise an alert: %+v", al)
+	}
+}

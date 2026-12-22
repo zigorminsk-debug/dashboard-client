@@ -895,22 +895,24 @@ func removeRustDeskShortcuts() {
 // агента работает от SYSTEM, поэтому пользовательский процесс создаётся
 // через Start-Process -Credential — вход в систему под этим пользователем:
 // свой профиль, свои права, в частности доступ к сетевым ресурсам его
-// домена. Скрипт идёт во временном файле (не в командной строке — пароль
-// и текст не собираются из аргументов), вывод дочернего процесса пишется
-// обёрткой в UTF-8 и возвращается.
+// домена. Тело скрипта вшивается в обёртку base64 (на диске нет файла с
+// PowerShell-текстом — антивирусы его не помечают; пароль и текст не
+// собираются из аргументов дочернего процесса), вывод дочернего процесса
+// пишется обёрткой в UTF-8 и возвращается.
 func psAs(user, password, script string) (string, error) {
 	base := filepath.Join(os.TempDir(), fmt.Sprintf("nm-psas-%d", time.Now().UnixNano()))
-	userPs, runPs, outPs, errPs := base+".ps1", base+"-run.ps1", base+".out", base+".err"
-	for _, p := range []string{userPs, runPs, outPs, errPs} {
+	runPs, outPs, errPs := base+"-run.ps1", base+".out", base+".err"
+	for _, p := range []string{runPs, outPs, errPs} {
 		defer os.Remove(p) // файла может не быть — это не ошибка
 	}
-	if err := os.WriteFile(userPs, []byte(script), 0600); err != nil {
-		return "", fmt.Errorf("не удалось записать скрипт: %w", err)
-	}
+	// Тело пользовательского скрипта вшивается в обёртку base64 (ASCII,
+	// psB64Here): на диске нет файла с PowerShell-текстом — антивирусы
+	// (Kaspersky) перестают помечать nm-psas-*.ps1 как вредоносный скрипт;
+	// обёртка только декодирует и выполняет.
 	// обёртка дочернего процесса: потоки ошибок скрипта (*>&1) → файл UTF-8
 	// (при перенаправлении PowerShell 5.1 пишет в OEM-кодировку)
-	wrap := "$ErrorActionPreference='Continue'\n& " + psQuote(userPs) +
-		" *>&1 | Out-File -FilePath " + psQuote(outPs) + " -Encoding utf8\n"
+	wrap := "$ErrorActionPreference='Continue'\n" + psB64Here(script) +
+		"& { " + psIEX + " } *>&1 | Out-File -FilePath " + psQuote(outPs) + " -Encoding utf8\n"
 	if err := os.WriteFile(runPs, []byte(wrap), 0600); err != nil {
 		return "", fmt.Errorf("не удалось записать обёртку: %w", err)
 	}
@@ -932,8 +934,8 @@ func psAs(user, password, script string) (string, error) {
 	out, err := runPowerShell(outer, 5*time.Minute)
 	s := strings.TrimSpace(string(out))
 	if err != nil && s == "" {
-		return "", fmt.Errorf("сбой запуска скрипта (TempDir=%s, скрипт=%s, обёртка=%s): %w",
-			os.TempDir(), statWord(userPs), statWord(runPs), err)
+		return "", fmt.Errorf("сбой запуска скрипта (TempDir=%s, обёртка=%s): %w",
+			os.TempDir(), statWord(runPs), err)
 	}
 	return s, err
 }

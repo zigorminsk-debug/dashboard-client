@@ -7,6 +7,7 @@ import (
 	"html"
 	"net"
 	"net/http"
+	"regexp"
 	"sort"
 	"strings"
 	"time"
@@ -129,6 +130,18 @@ func avThreatID(detail string) string {
 	sum := sha256.Sum256([]byte(s))
 	return hex.EncodeToString(sum[:8])
 }
+
+// avOwnScriptRe: служебный скрипт самой панели (nm-ps-*/nm-psas-* —
+// уникальные имена с миллиардным UnixNano, совпадение с чужим файлом
+// маловероятно). Касперский помечал такие файлы как вредоносный скрипт,
+// пока панель не перестала писать их на диск (1.0.231: запуск PowerShell
+// по stdin); старые агенты и уже сработавшие политики KES ещё встречаются.
+var avOwnScriptRe = regexp.MustCompile(`(?i)nm-(ps|psas)-\d+(-run)?\.ps1`)
+
+func avOwnScript(detail string) bool {
+	return avOwnScriptRe.MatchString(detail)
+}
+
 
 func secFailThreshold(s Settings) int {
 	if s.SecFailsPerHour <= 0 {
@@ -505,6 +518,15 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 				sev = "critical"
 			}
 			detail := trimRunes(h.detail, 160)
+			if avOwnScript(h.detail) {
+				// Служебный скрипт самой панели — не заражение: тревога и
+				// «разбор угрозы» только пугают. Вместо них — заметка
+				// журнала с готовым решением (одна за сутки на сервер).
+				if fresh {
+					st.note(now, "info", "av", "Антивирус пометил служебный скрипт Zentrix CSL («"+detail+"»). Это операция панели (сбор данных, «PowerShell от имени администратора»), не заражение: в Kaspersky добавьте NetMonitorAgent.exe в доверенные приложения (или исключение nm-ps-*.ps1). С версии 1.0.231 панель не создаёт временные файлы скриптов — срабатка уйдёт после обновления агентов.")
+				}
+				continue
+			}
 			msg := "Антивирус обнаружил угрозы: " + detail
 			if s.N > 1 {
 				msg += fmt.Sprintf(" (повторов за сутки: %d)", s.N)
