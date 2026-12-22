@@ -4,8 +4,10 @@ name: Проверка релиза
 # прикрепляют файлы и нажимают Update/Publish). Защита от ошибок при ручной
 # подписи (A-01, docs/RELEASE-SIGNING.md):
 #  1. удаляет из релиза всё, кроме файлов с номером версии, расширения
-#     ZentrixCSL-Extension-<версия>.zip, SHA256SUMS.txt и SHA256SUMS.txt.sig —
-#     в первую очередь случайно прикреплённый закрытый ключ netmonitor-sign.key;
+#     ZentrixCSL-Extension-<версия>.zip, install-agent.sh (его скачивает
+#     команда «Агент для Linux» из панели, 1.0.197), SHA256SUMS.txt и
+#     SHA256SUMS.txt.sig — в первую очередь случайно прикреплённый закрытый
+#     ключ netmonitor-sign.key;
 #  2. возвращает метку vX.Y.Z, если релиз опубликован с «untagged-…»;
 #  3. у опубликованного релиза проверяет подпись (ключами из программы этой
 #     версии) и контрольные суммы всех exe — ту же проверку, что делают
@@ -53,7 +55,7 @@ jobs:
 
           # 1. только разрешённые файлы: бренд ZentrixCSL (1.0.193) и прежние
           # имена — копии-алиасы релиза для установленных копий до 1.0.192
-          allowed="^((ZentrixCSL|ZentrixCSL-Agent|ZentrixCSL-Agent-legacy|ZentrixCSL-Setup|ZentrixCSL-Agent-Setup|NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|ZentrixCSL-Agent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|NetMonitorAgent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|ZentrixCSL-Extension-${ver//./[.]}[.]zip|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
+          allowed="^((ZentrixCSL|ZentrixCSL-Agent|ZentrixCSL-Agent-legacy|ZentrixCSL-Setup|ZentrixCSL-Agent-Setup|NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|ZentrixCSL-Agent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|NetMonitorAgent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|ZentrixCSL-Extension-${ver//./[.]}[.]zip|install-agent[.]sh|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
           leaked=false
           while IFS=$'\t' read -r id an; do
             [ -n "$id" ] || continue
@@ -64,7 +66,7 @@ jobs:
                 echo "::error title=Закрытый ключ в релизе::Файл $an удалён из релиза $ver. Это закрытый ключ подписи — его нельзя прикреплять. Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с этим файлом, ключ надо сменить (docs/RELEASE-SIGNING.md → Смена ключа)."
                 echo "- ❌ **удалён $an — закрытый ключ подписи!** Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с ним, ключ нужно сменить." >> "$GITHUB_STEP_SUMMARY"
               else
-                echo "::warning title=Лишний файл::Файл $an удалён из релиза $ver: в релизе только файлы с номером версии, ZentrixCSL-Extension-$ver.zip, SHA256SUMS.txt и SHA256SUMS.txt.sig"
+                echo "::warning title=Лишний файл::Файл $an удалён из релиза $ver: в релизе только файлы с номером версии, ZentrixCSL-Extension-$ver.zip, install-agent.sh, SHA256SUMS.txt и SHA256SUMS.txt.sig"
                 echo "- удалён лишний файл $an" >> "$GITHUB_STEP_SUMMARY"
               fi
             fi
