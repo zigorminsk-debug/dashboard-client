@@ -115,7 +115,29 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 		user = "admin"
 	}
 	prefix := vinchinPrefix(t)
-	c := newVinchinClient(addr, user, t.Pass)
+	c := newVinchinClient(addr, user, t.Pass, t.APIKey)
+	if t.APIKey == "" {
+		// без ключа API нужен вход ДО запроса объектов: сессию и CSRF-токен
+		// выдают /login.php и /login (как в веб-интерфейсе консоли)
+		c.warm()
+		if err := c.login(); err != nil {
+			log.Printf("Vinchin: вход не удался (%s) — повторит история", trimStr(err.Error(), 180))
+		}
+	} else {
+		log.Printf("Vinchin: вход по ключу API (X-API-Key) — %s", hostOf(c.base))
+	}
+	// Первичный источник — список объектов резервного копирования консоли
+	// (/backup_data/items/list): время последней копии настоящее, а не
+	// реконструкция по истории заданий. Маршрут есть не во всех консолях —
+	// отказ или пусто = работа по истории, как в версиях до 1.0.240.
+	if objs, err := c.items(200); err == nil && len(objs) > 0 {
+		if out := vinchinItemRows(objs, prefix, addr, t.MaxAgeHours); len(out) > 0 {
+			log.Printf("Vinchin: объектов %d (строк %d) — %s", len(out), len(objs), hostOf(c.base))
+			return out
+		}
+	} else if err != nil {
+		log.Printf("Vinchin: список объектов недоступен (%s) — по истории заданий", trimStr(err.Error(), 160))
+	}
 	runs, err := c.history(200)
 	if err != nil {
 		log.Printf("Vinchin: ошибка опроса %s: %s", hostOf(c.base), trimStr(err.Error(), 220))
@@ -492,9 +514,10 @@ const (
 )
 
 type vinchinClient struct {
-	base  string
-	user  string
-	pass  string
+	base   string
+	user   string
+	pass   string
+	apiKey string // ключ API: заголовок X-API-Key вместо сессии и RSA-логина
 	hc    *http.Client
 	token string
 	csrf  string
@@ -510,16 +533,21 @@ type vinchinClient struct {
 	historyDiag string
 	// relogin: защита от рекурсии «910086 → login → call → 910086 …»
 	relogin bool
+	// loginTried/loginFail: первый неудачный вход не повторяется молча —
+	// повторный вызов login() (из history) возвращает ту же причину, иначе
+	// счётчик неудачных попыток консоли удваивается
+	loginTried bool
+	loginFail  error
 }
 
-func newVinchinClient(addr, user, pass string) *vinchinClient {
+func newVinchinClient(addr, user, pass, apiKey string) *vinchinClient {
 	if !strings.Contains(addr, "://") {
 		addr = "https://" + addr
 	}
 	jar, _ := cookiejar.New(nil)
 	return &vinchinClient{
 		base: strings.TrimRight(addr, "/") + "/api/v1",
-		user: user, pass: pass,
+		user: user, pass: pass, apiKey: apiKey,
 		hc: &http.Client{
 			Timeout: 20 * time.Second,
 			// cookiejar: консоль выдаёт сессию вместе с CSRF-токеном и
@@ -689,6 +717,11 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 		req.Header.Set("Accept", "application/json")
 		// браузерный User-Agent, как в рабочем zabbix-клиенте Vinchin 9
 		req.Header.Set("User-Agent", vinchinUA)
+		if c.apiKey != "" {
+			// официальный вход по ключу REST API: сессия, CSRF и
+			// Authorization не нужны (док Vinchin 9; клиент GLPI backupinfo)
+			req.Header.Set("X-API-Key", c.apiKey)
+		}
 		if c.cookie != "" {
 			// ручная сессия BackupSystem: jar-куки клиент добавит сам сверху
 			req.Header.Set("Cookie", "BackupSystem="+c.cookie)
@@ -761,6 +794,7 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 			// сессия истекла (Vinchin 9): перелогин и повтор той же попытки
 			lastErr = fmt.Errorf("сессия истекла (910086)")
 			c.token = ""
+			c.loginTried = false // перелогин по требованию консоли — заново
 			c.relogin = true
 			err := c.login()
 			c.relogin = false
@@ -906,6 +940,14 @@ func (c *vinchinClient) takeCookie(resp *http.Response) {
 // Для старых консолей (контракт GLPI backupinfo: username открытым) —
 // запасные комбинации; ошибка — последней попытки, с данными консоли.
 func (c *vinchinClient) login() error {
+	if c.apiKey != "" || c.token != "" {
+		// ключ API не требует сессии; повторный вход при уже открытом не нужен
+		return nil
+	}
+	if c.loginTried {
+		return c.loginFail // уже пытались: повтор не меняет результат
+	}
+	c.loginTried = true
 	c.warm()
 	var lastErr error
 	attempts := 0
@@ -941,9 +983,134 @@ func (c *vinchinClient) login() error {
 		if attempts < 4 {
 			what = fmt.Sprintf("%d попытки входа", attempts)
 		}
-		return fmt.Errorf("%v — вход не выполнен (%s)", lastErr, what)
+		c.loginFail = fmt.Errorf("%v — вход не выполнен (%s)", lastErr, what)
+		return c.loginFail
 	}
-	return errors.New("консоль Vinchin: вход не выполнен — проверьте логин и пароль")
+	c.loginFail = errors.New("консоль Vinchin: вход не выполнен — проверьте логин и пароль")
+	return c.loginFail
+}
+
+// items — список объектов резервного копирования консоли (POST
+// /backup_data/items/list; маршрут из REST-документа Vinchin 9, рабочий
+// сторонний клиент — GLPI-плагин backupinfo): один объект = защищённая
+// ВМ/БД/папка с настоящим временем последней копии. Точность выше, чем
+// реконструкция из истории заданий; история остаётся запасным путём для
+// консолей без маршрута. Консоль, игнорирующая offset, отдаёт ту же страницу
+// — останов по отпечатку первой строки страницы.
+func (c *vinchinClient) items(limit int) ([]map[string]any, error) {
+	if limit <= 0 {
+		limit = 200
+	}
+	base := map[string]any{
+		"search": "", "sort": "item_name", "order": "desc",
+		"module_type": []any{}, "storage_uuid": []any{}, "task_type": []any{},
+		"operation_status": []any{}, "status": []any{}, "sub_module_type": []any{},
+	}
+	var rows []map[string]any
+	seen := map[string]bool{}
+	for offset := 0; offset < 3000; {
+		params := map[string]any{}
+		for k, v := range base {
+			params[k] = v
+		}
+		params["offset"], params["limit"] = offset, limit
+		data, err := c.call(http.MethodPost, "/backup_data/items/list", params)
+		if err != nil {
+			return nil, err
+		}
+		page := vinchinRowList(data)
+		if len(page) == 0 {
+			break
+		}
+		fp, _ := json.Marshal(page[0])
+		if seen[string(fp)] {
+			break
+		}
+		seen[string(fp)] = true
+		rows = append(rows, page...)
+		offset += len(page)
+		if len(page) < limit {
+			break
+		}
+	}
+	return rows, nil
+}
+
+// vinchinRowList — массив строк из data: rows/list или сам массив.
+func vinchinRowList(data any) []map[string]any {
+	switch v := data.(type) {
+	case []any:
+		var out []map[string]any
+		for _, x := range v {
+			if m, ok := x.(map[string]any); ok {
+				out = append(out, m)
+			}
+		}
+		return out
+	case map[string]any:
+		for _, k := range []string{"rows", "list"} {
+			if arr, ok := v[k].([]any); ok {
+				var out []map[string]any
+				for _, x := range arr {
+					if m, ok := x.(map[string]any); ok {
+						out = append(out, m)
+					}
+				}
+				return out
+			}
+		}
+	}
+	return nil
+}
+
+// vinchinItemTimeKeys — время последней копии объекта в списке; версии
+// называют поле по-разному (в веб-клиенте встречается опечатка lastest_time).
+var vinchinItemTimeKeys = []string{"last_time", "lastTime", "lastest_time", "lastestTime",
+	"latest_time", "latestTime", "last_backup_time", "lastBackupTime",
+	"last_success_time", "lastSuccessTime", "timepoint_time", "timepointTime",
+	"update_time", "updateTime", "create_time", "createTime"}
+
+// vinchinItemRows — источники из списка объектов консоли: один объект = одна
+// строка с настоящим временем последней копии. Сбой помечает сама консоль
+// (operation_status/status) — не приукрашиваем; активный запуск пропускаем,
+// результата в строке ещё нет (как vinchinParseRun для истории).
+func vinchinItemRows(rows []map[string]any, prefix, addr string, maxAgeH int) []report.Backup {
+	host := addr
+	parseAddr := addr
+	if !strings.Contains(addr, "://") {
+		parseAddr = "https://" + addr
+	}
+	if u, err := url.Parse(parseAddr); err == nil && u.Host != "" {
+		host = u.Host
+	}
+	out := make([]report.Backup, 0, len(rows))
+	for _, row := range rows {
+		name := strings.TrimSpace(vinchinField(row, "item_name", "itemName", "name"))
+		if name == "" {
+			continue
+		}
+		last := vinchinTimeFields(row, vinchinItemTimeKeys...)
+		if last.IsZero() {
+			continue // у объекта нет копий — свежесть не проверить
+		}
+		st := strings.TrimSpace(vinchinField(row, "operation_status", "operationStatus", "status", "state"))
+		b := report.Backup{Name: prefix + ": " + name, Kind: "vinchin", Path: host,
+			Last: last, LastRun: last, MaxAgeH: maxAgeH}
+		switch {
+		case reVinActive.MatchString(st):
+			continue
+		case reVinFail.MatchString(st):
+			b.Result, b.Message = "Failed", trimStr(st, 200)
+		default:
+			b.Result = "Success"
+		}
+		out = append(out, b)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
+	if len(out) > 30 {
+		out = out[:30]
+	}
+	return out
 }
 
 // history: последние запуски заданий (несколько совместимых вариантов
