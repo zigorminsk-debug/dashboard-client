@@ -1,0 +1,57 @@
+name: Файл релиза
+
+# Ручная загрузка install-agent.sh в указанный релиз. Нужно после инцидента
+# 1.0.233: «Проверка релиза» до исправления удаляла этот файл как «лишний»
+# (белый список не знал о нём), поэтому опубликованные релизы выходили без
+# него, а команда «Агент для Linux» в панели падала с curl 404. Файл берётся
+# из КОРНЯ указанного тега — байт-в-байт та же версия, что вшита в панель
+# этого релиза (TestInstallAgentScriptInSync), поэтому контрольная сумма
+# SHA-256 в команде установки сойдётся.
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'тег релиза, например v1.0.233 (пусто — последний опубликованный)'
+        required: false
+
+permissions:
+  contents: write
+
+concurrency:
+  group: release-asset-${{ github.event.inputs.tag || 'latest' }}
+
+jobs:
+  upload:
+    name: install-agent.sh → релиз
+    runs-on: ubuntu-latest
+    env:
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - name: Определить тег
+        id: tag
+        run: |
+          set -euo pipefail
+          t="${{ github.event.inputs.tag }}"
+          if [ -z "$t" ]; then
+            t=$(gh api "repos/$GITHUB_REPOSITORY/releases/latest" --jq .tag_name)
+          fi
+          if ! grep -qE '^v[0-9]+\.[0-9]+\.[0-9]+$' <<<"$t"; then
+            echo "::error::тег $t не вида vX.Y.Z"; exit 1
+          fi
+          echo "tag=$t" >> "$GITHUB_OUTPUT"
+
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ steps.tag.outputs.tag }}
+          fetch-depth: 1
+
+      - name: Загрузить install-agent.sh в релиз
+        run: |
+          set -euo pipefail
+          t="${{ steps.tag.outputs.tag }}"
+          test -f installer/linux/install-agent.sh
+          sha256sum installer/linux/install-agent.sh
+          gh release upload "$t" installer/linux/install-agent.sh --clobber --repo "$GITHUB_REPOSITORY"
+          echo "Ассеты релиза $t:"
+          gh release view "$t" --repo "$GITHUB_REPOSITORY" --json assets --jq '[.assets[].name] | join(", ")'
