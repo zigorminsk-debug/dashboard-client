@@ -533,6 +533,11 @@ type vinchinClient struct {
 	historyDiag string
 	// relogin: защита от рекурсии «910086 → login → call → 910086 …»
 	relogin bool
+	// loginTried/loginFail: первый неудачный вход не повторяется молча —
+	// повторный вызов login() (из history) возвращает ту же причину, иначе
+	// счётчик неудачных попыток консоли удваивается
+	loginTried bool
+	loginFail  error
 }
 
 func newVinchinClient(addr, user, pass, apiKey string) *vinchinClient {
@@ -789,6 +794,7 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 			// сессия истекла (Vinchin 9): перелогин и повтор той же попытки
 			lastErr = fmt.Errorf("сессия истекла (910086)")
 			c.token = ""
+			c.loginTried = false // перелогин по требованию консоли — заново
 			c.relogin = true
 			err := c.login()
 			c.relogin = false
@@ -938,6 +944,10 @@ func (c *vinchinClient) login() error {
 		// ключ API не требует сессии; повторный вход при уже открытом не нужен
 		return nil
 	}
+	if c.loginTried {
+		return c.loginFail // уже пытались: повтор не меняет результат
+	}
+	c.loginTried = true
 	c.warm()
 	var lastErr error
 	attempts := 0
@@ -973,9 +983,11 @@ func (c *vinchinClient) login() error {
 		if attempts < 4 {
 			what = fmt.Sprintf("%d попытки входа", attempts)
 		}
-		return fmt.Errorf("%v — вход не выполнен (%s)", lastErr, what)
+		c.loginFail = fmt.Errorf("%v — вход не выполнен (%s)", lastErr, what)
+		return c.loginFail
 	}
-	return errors.New("консоль Vinchin: вход не выполнен — проверьте логин и пароль")
+	c.loginFail = errors.New("консоль Vinchin: вход не выполнен — проверьте логин и пароль")
+	return c.loginFail
 }
 
 // items — список объектов резервного копирования консоли (POST
