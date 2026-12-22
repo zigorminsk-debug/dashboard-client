@@ -2581,7 +2581,7 @@ function installCmds(key, srv) {
   const lscript = lbase && ai.linuxScriptSha256 ? lbase + 'install-agent.sh' : '';
   // curl или wget (1.0.229): минимальные Rocky/RHEL-образы могут не нести curl —
   // без фолбэка команда падала ещё до скрипта («curl: command not found»)
-  const linuxOne = lscript ? `(command -v curl >/dev/null 2>&1 && curl -fsSL -o /tmp/nm-install.sh ${lscript} || wget -q -O /tmp/nm-install.sh ${lscript}) && echo '${ai.linuxScriptSha256}  /tmp/nm-install.sh' | sha256sum -c - && sudo bash /tmp/nm-install.sh --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''} --file ZentrixCSL-Agent-linux-{arch}-${lver}.tar.gz && rm -f /tmp/nm-install.sh` : '';
+  const linuxOne = lscript ? `(command -v curl >/dev/null 2>&1 && curl -fsSL -o /tmp/nm-install.sh ${lscript} || wget -q -O /tmp/nm-install.sh ${lscript}) && echo '${ai.linuxScriptSha256}  /tmp/nm-install.sh' | sha256sum -c - && sudo bash /tmp/nm-install.sh --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''} --from ${lbase} --file ZentrixCSL-Agent-linux-{arch}-${lver}.tar.gz && rm -f /tmp/nm-install.sh` : '';
   return `<h3>Вариант 1 — установщик (проще всего)</h3>
     <p class="small">Скачайте <a href="${esc(ai.downloadUrl)}" target="_blank">${esc(setup)}</a> и запустите на сервере клиента — адрес и ключ можно вставить в окне установки или запустить с параметрами (окно откроется уже заполненным):</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
