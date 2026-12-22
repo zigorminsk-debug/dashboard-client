@@ -230,6 +230,45 @@ func vinchinRowsHaveRunTime(rows []map[string]any) bool {
 	return false
 }
 
+// vinchinNewestRun: время самого свежего завершённого запуска в строках —
+// по нему выбирается лучший стиль пагинации (vinchinPickHist).
+func vinchinNewestRun(rows []map[string]any) time.Time {
+	var newest time.Time
+	for _, row := range rows {
+		if r, ok := vinchinParseRun(row); ok && r.Finish.After(newest) {
+			newest = r.Finish
+		}
+	}
+	return newest
+}
+
+// vinchinHistCand — история, собранная одним стилем пагинации.
+type vinchinHistCand struct {
+	rows      []map[string]any
+	label     string
+	shape     string
+	truncated bool // остановлены пределом страниц/строк — возможна неполнота
+}
+
+// vinchinPickHist: из кандидатов берём стиль с самым свежим запуском; при
+// равной свежести — без обрезки, затем с большим числом строк.
+func vinchinPickHist(cands []vinchinHistCand) vinchinHistCand {
+	best := cands[0]
+	bestT := vinchinNewestRun(best.rows)
+	for _, c := range cands[1:] {
+		t := vinchinNewestRun(c.rows)
+		switch {
+		case t.After(bestT):
+			best, bestT = c, t
+		case t.Equal(bestT) && best.truncated && !c.truncated:
+			best = c
+		case t.Equal(bestT) && !c.truncated && len(c.rows) > len(best.rows):
+			best = c
+		}
+	}
+	return best
+}
+
 // vinchinStatus: текст статуса консоли → Success/Warning/Failed. Неизвестный
 // текст — не успех (abnormal), как в открытом клиенте GLPI backupinfo.
 func vinchinStatus(text string) string {
@@ -914,6 +953,7 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 	var empty string
 	var noRunRows []map[string]any
 	var noRunDiag string
+	var cands []vinchinHistCand
 	// WEB_ROUTE_ERROR означает, что конкретного метода+маршрута нет; другие
 	// методы того же URL продолжаем пробовать (у Vinchin 9 история — GET)
 	missing := map[string]bool{}
@@ -922,7 +962,7 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 		if missing[key] {
 			continue
 		}
-		rows, shape, ignored, err := c.historyPages(q.method, q.path, q.style, limit)
+		rows, shape, ignored, trunc, err := c.historyPages(q.method, q.path, q.style, limit)
 		if err != nil {
 			lastErr = err
 			if strings.Contains(strings.ToUpper(err.Error()), "WEB_ROUTE_ERROR") {
@@ -936,8 +976,17 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 			continue
 		}
 		if len(rows) > 0 && vinchinRowsHaveRunTime(rows) {
-			c.historyDiag = ""
-			return rows, nil
+			// Первый рабочий стиль со СВЕЖИМ запуском (за последние сутки)
+			// выигрывает сразу: дальше стили не пробуем. Иначе — собираем
+			// всех кандидатов и берём стиль с самым свежим запуском: раньше
+			// побеждал первый рабочий стиль, даже если он отдавал только
+			// старую страницу истории, а более поздний стиль умел свежую.
+			if age := time.Since(vinchinNewestRun(rows)); age <= 26*time.Hour {
+				cands = []vinchinHistCand{{rows: rows, label: q.label, shape: shape, truncated: trunc}}
+				break
+			}
+			cands = append(cands, vinchinHistCand{rows: rows, label: q.label, shape: shape, truncated: trunc})
+			continue
 		}
 		if len(rows) > 0 && noRunRows == nil {
 			// строки есть, но времени запуска в них нет: похоже на список
@@ -959,6 +1008,16 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 				q.label, shape)
 		}
 	}
+	if len(cands) > 0 {
+		best := vinchinPickHist(cands)
+		newest := vinchinNewestRun(best.rows)
+		if best.truncated {
+			log.Printf("Vinchin: история %s обрезана пределом страниц/строк (%s): свежие запуски могут не попасть — %s", best.label, newest.Format("2006-01-02 15:04"), hostOf(c.base))
+		}
+		log.Printf("Vinchin: стиль %s: строк %d, самый свежий запуск %s — %s", best.label, len(best.rows), newest.Format("2006-01-02 15:04"), hostOf(c.base))
+		c.historyDiag = ""
+		return best.rows, nil
+	}
 	if noRunRows != nil {
 		// Ни один маршрут не дал времени запуска. Вернем строки как есть:
 		// парсер не примет их за запуски и покажет образец вместе с этой
@@ -975,11 +1034,15 @@ func (c *vinchinClient) history(limit int) ([]map[string]any, error) {
 	return nil, lastErr
 }
 
-// Число страниц и строк истории: 12 страниц по 200 строк — больше года
-// ежедневных запусков; дальше история обрезается (свежие запуски важнее).
+// Число страниц и строк истории: 60 страниц по 200 строк. Раньше лимит был
+// 12×200 = 2400 строк на ВСЕ задания суммарно — при сортировке консоли «от
+// старых к новым» первыми 2400 строками исчерпывались только старые запуски
+// (у клиента с 9 заданиями по ежедневной копии свежие запуски декабря не
+// попадали в выборку вообще: панель показывала «устарела» по всем заданиям
+// при исправной консоли). Теперь история дочитывается до конца; 1.0.233.
 const (
-	histMaxPages = 12
-	histRowsCap  = 2400
+	histMaxPages = 60
+	histRowsCap  = 12000
 )
 
 // pageSig — подпись первой строки страницы (задание + время): по совпадению
@@ -997,9 +1060,11 @@ func pageSig(rows []map[string]any) string {
 // historyPages читает историю одним стилем пагинации, страницу за страницей,
 // пока консоль отдаёт строки. ignored — страница 2 совпала со страницей 1
 // (параметры пагинации игнорируются, полную историю этим стилем не собрать).
-// style "none" — запрос без параметров пагинации, берётся одна страница.
-// shape — форма ответа первой страницы (для диагностики).
-func (c *vinchinClient) historyPages(method, path, style string, limit int) (rows []map[string]any, shape string, ignored bool, err error) {
+// truncated — остановились пределом страниц/строк при непустой последней
+// странице: история получена не полностью. style "none" — запрос без
+// параметров пагинации, берётся одна страница. shape — форма ответа первой
+// страницы (для диагностики).
+func (c *vinchinClient) historyPages(method, path, style string, limit int) (rows []map[string]any, shape string, ignored, truncated bool, err error) {
 	var prevSig string
 	for p := 0; p < histMaxPages; p++ {
 		var params map[string]any
@@ -1019,27 +1084,33 @@ func (c *vinchinClient) historyPages(method, path, style string, limit int) (row
 		}
 		data, err := c.call(method, path, params)
 		if err != nil {
-			return rows, shape, false, err
+			return rows, shape, false, false, err
 		}
 		if shape == "" {
 			shape = vinchinShape(data)
 		}
-		batch, _ := vinchinBatch(data)
+		batch, total := vinchinBatch(data)
 		page := vinchinMapRows(batch, histRowsCap)
 		if len(page) == 0 {
-			return rows, shape, false, nil
+			return rows, shape, false, false, nil
 		}
 		sig := pageSig(page)
 		if p > 0 && sig != "" && sig == prevSig {
-			return rows, shape, true, nil
+			return rows, shape, true, false, nil
 		}
 		rows = append(rows, page...)
-		if style == "none" || len(rows) >= histRowsCap {
-			return rows, shape, false, nil
+		if style == "none" {
+			return rows, shape, false, false, nil
+		}
+		if total > 0 && len(rows) >= total {
+			return rows, shape, false, false, nil // вся история получена
+		}
+		if len(rows) >= histRowsCap {
+			return rows, shape, false, true, nil
 		}
 		prevSig = sig
 	}
-	return rows, shape, false, nil
+	return rows, shape, false, true, nil // страницы кончились при непустой последней
 }
 
 // jobNames: имена ТЕКУЩИХ заданий консоли (GET /jobs, постранично). nil —
