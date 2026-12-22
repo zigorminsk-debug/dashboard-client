@@ -61,7 +61,7 @@ func TestPSStdin(t *testing.T) {
 		}
 	}
 	if !strings.HasPrefix(b, "$b = @'\n") || !strings.HasSuffix(b, "\n") || !strings.Contains(b, "'@\nIEX ") {
-		t.Fatalf("структура here-строки: %q", b[:minInt(len(b), 120)])
+		t.Fatalf("структура here-строки: %q", b[:120])
 	}
 	// извлекаем base64 между @' … '@ и декодируем
 	re := regexp.MustCompile(`(?s)\$b = @'\n(.*?)\n'@\n`)
@@ -83,11 +83,4 @@ func TestPSStdin(t *testing.T) {
 			t.Fatalf("строка чанка %d байт", len(ln))
 		}
 	}
-}
-
-func minInt(a, b int) int {
-	if a < b {
-		return a
-	}
-	return b
 }

@@ -248,19 +248,22 @@ func runPowerShell(script string, timeout time.Duration) ([]byte, error) {
 		ps = "powershell.exe"
 	}
 	args := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass"}
-	if psStdinBig(ps, script) {
+	byStdin := psStdinBig(ps, script)
+	if byStdin {
 		// The script does not fit the command line as -EncodedCommand
 		// (32767 limit): run from stdin («-Command -»). Раньше скрипт
 		// писался во временный nm-ps-*.ps1 и запускался через -File —
 		// антивирусы (Kaspersky) помечали файл как вредоносный скрипт и
 		// карантинили его, сбор и команды ломались. Файла больше нет:
 		// сканировать нечего (psrun.go).
-		cmd.Stdin = bytes.NewReader(psStdin(script))
 		args = append(args, "-Command", "-")
 	} else {
 		args = append(args, "-EncodedCommand", psEncoded(script))
 	}
 	cmd := exec.CommandContext(ctx, ps, args...)
+	if byStdin {
+		cmd.Stdin = bytes.NewReader(psStdin(script))
+	}
 	// do not hang on pipes held open by child processes after the timeout
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
