@@ -4,6 +4,7 @@ import (
 	"crypto/subtle"
 	"encoding/json"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -356,14 +357,22 @@ func backupTasksFor(c *Client, host string, agentID ...string) []report.BackupTa
 	}
 	for _, b := range c.Backups {
 		isVinchin := strings.EqualFold(strings.TrimSpace(b.Kind), "vinchin")
+		vinName := strings.TrimSpace(b.Name)
+		if vinName == "" {
+			vinName = "без названия (" + strings.TrimSpace(b.Path) + ")"
+		}
 		// правило Vinchin содержит логин и пароль консоли: без конкретного
 		// сервера оно не уходит никому — иначе пароль уехал бы всем агентам
 		// клиента. Для новых правил серверная страница сохраняет AgentID, а
 		// старые правила используют точное имя агента.
 		if isVinchin && strings.TrimSpace(b.Agent) == "" && strings.TrimSpace(b.AgentID) == "" {
+			log.Printf("Vinchin: правило %q клиента %s НЕ доставлено: не выбран сервер-агент (привязка в правиле)", vinName, c.Name)
 			continue
 		}
 		if strings.TrimSpace(b.Path) == "" {
+			if isVinchin {
+				log.Printf("Vinchin: правило %q клиента %s НЕ доставлено: пустой адрес консоли", vinName, c.Name)
+			}
 			continue
 		}
 		if b.AgentID != "" {

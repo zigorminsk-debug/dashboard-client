@@ -3574,6 +3574,11 @@ views.edit = {
       toast('Правило Vinchin «' + (badVin.name || 'без названия') + '»: выберите сервер — агент опрашивает консоль Vinchin с той же машины, пароль уходит только ему', 'err');
       return;
     }
+    const noPath = (c.backups || []).find(b => String(b.kind || '').toLowerCase() === 'vinchin' && !String(b.path || '').trim());
+    if (noPath) {
+      toast('Правило Vinchin «' + (noPath.name || 'без названия') + '»: укажите адрес консоли с портом (например https://192.168.1.34:54445) — по нему агент отличает консоль v8 от v9', 'err');
+      return;
+    }
     let r;
     try { r = await act(() => api('POST', 'clients', c), 'Сохранено'); } catch (e) { return; } // error shown in a toast
     if (!r) return;
@@ -6677,7 +6682,7 @@ async function backupRulesModal(a, after) {
   $('.modal-box').classList.add('br-modal'); // ширина и перенос полей (app.css, 1.0.204)
   const render = list => {
     modal(`<h2>💾 Резервные копии клиента «${esc(c.name)}»</h2>
-    <p class="small muted">Правила общие для клиента. Тип «Vinchin» выполняет выбранный агент: он опрашивает API консоли Vinchin и проверяет каждый проект резервного копирования — последний запуск, ошибку, срок последней успешной копии. Для нового правила сохраняется стабильная привязка к этому агенту, а имя ПК остаётся для совместимости со старыми правилами. Пароль консоли уходит только этому агенту, нигде не сохраняется.</p>
+    <p class="small muted">Правила общие для клиента: один и тот же список виден на страницах всех агентов. Выполняет правило тот агент, к которому оно привязано («Сервер»), а опрашивается консоль по адресу из правила: localhost — консоль на самой машине агента, удалённая консоль — впишите её адрес (https://IP:порт). Тип «Vinchin»: агент проверяет каждый проект резервного копирования — последний запуск, ошибку, срок последней успешной копии. Для нового правила сохраняется стабильная привязка к этому агенту, а имя ПК остаётся для совместимости со старыми правилами. Пароль консоли уходит только этому агенту, нигде не сохраняется.</p>
     <div id="vm-brules">${backupRulesEditor(list)}</div>
     <div class="row" style="margin-top:10px"><button class="btn sm" id="vm-br-add">＋ Папка или Vinchin</button><span class="grow"></span><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="vm-br-save">💾 Сохранить</button></div>`);
     $('#vm-br-add').onclick = () => { c.backups = collect(); c.backups.push({ kind: 'vinchin', name: 'Vinchin', agent: a.hostname, agentId: targetID, path: 'https://localhost:54445', maxAgeHours: 26 }); render(c.backups); };
@@ -6687,6 +6692,8 @@ async function backupRulesModal(a, after) {
       c.backups = collect();
       const badVin = c.backups.find(b => String(b.kind || '').toLowerCase() === 'vinchin' && !String(b.agent || '').trim() && !String(b.agentId || '').trim());
       if (badVin) { toast('Правило Vinchin «' + (badVin.name || 'без названия') + '»: выберите сервер — агент опрашивает консоль Vinchin с той же машины, пароль уходит только ему', 'err'); return; }
+      const noPath = c.backups.find(b => String(b.kind || '').toLowerCase() === 'vinchin' && !String(b.path || '').trim());
+      if (noPath) { toast('Правило Vinchin «' + (noPath.name || 'без названия') + '»: укажите адрес консоли с портом (например https://192.168.1.34:54445) — по нему агент отличает консоль v8 от v9', 'err'); return; }
       if (await act(() => api('POST', 'clients', c), 'Сохранено')) { closeModal(); if (after) after(); }
     };
   };
@@ -6700,7 +6707,7 @@ function backupRulesEditor(list) {
     <input type="hidden" data-b="agentId" value="${esc(b.agentId || '')}">
     <label class="f" title="Тип источника: папка с копиями на сервере — агент смотрит свежесть последнего файла; Vinchin — агент на сервере Vinchin опрашивает API его консоли и проверяет каждый проект резервного копирования"><span>Тип</span><select data-b="kind">${isV ? '<option value="folder">Папка</option><option value="vinchin" selected>Vinchin</option>' : '<option value="folder" selected>Папка</option><option value="vinchin">Vinchin</option>'}</select></label>
     <label class="f"><span>Название</span><input data-b="name" value="${esc(b.name || '')}" placeholder="${isV ? 'Vinchin' : 'Бэкап 1С'}"></label>
-    <label class="f"><span>Сервер (имя ПК, пусто — все)</span><input data-b="agent" value="${esc(b.agent || '')}" placeholder="SRV-1C"></label>
+    <label class="f" title="${isV ? 'Правило выполняет агент, к которому привязано (по ID в правиле; имя — для сведения). Список правил общий для клиента и виден на страницах всех его агентов — привязка при редактировании не меняется' : 'Пусто — задача всем агентам клиента'}"><span>${isV ? 'Сервер (привязка правила)' : 'Сервер (имя ПК, пусто — все)'}</span><input data-b="agent" value="${esc(b.agent || '')}" placeholder="SRV-1C" ${isV && String(b.agentId || '').trim() ? 'readonly' : ''}></label>
     <label class="f" title="Адрес консоли Vinchin — тот же, по которому веб-консоль открывается в браузере, С ПОРТОМ: у Vinchin 9 обычно https://IP:54445. Консоль на той же машине — https://localhost:54445. Для удалённой консоли трафик идёт по TLS с самоподписанным сертификатом консоли — доверяйте только в изолированной сети"><span>Адрес консоли Vinchin</span><input data-b="path" value="${esc(b.path || '')}" placeholder="${isV ? 'https://localhost' : 'D:\\\\Backup\\\\1C'}"></label>
     ${isV ? `<label class="f"><span>Логин консоли</span><input data-b="user" value="${esc(b.user || '')}" placeholder="admin"></label>
     <label class="f"><span>Пароль консоли</span><input data-b="pass" type="password" value="${esc(b.pass || '')}"></label>

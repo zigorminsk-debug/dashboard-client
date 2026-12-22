@@ -1034,8 +1034,8 @@ func TestVinchinManualCookie(t *testing.T) {
 func TestVinchinAPIKey(t *testing.T) {
 	var sawItems, sawLogin, sawHistory int
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if r.Header.Get("X-API-Key") != "key-123" {
-			t.Errorf("запрос %s без X-API-Key", r.URL.Path)
+		if h := r.Header["X-API-Key"]; len(h) == 0 || h[0] != "key-123" {
+			t.Errorf("запрос %s без X-API-Key (точный регистр): %v", r.URL.Path, r.Header)
 		}
 		switch r.URL.Path {
 		case "/api/v1/login", "/login.php":
