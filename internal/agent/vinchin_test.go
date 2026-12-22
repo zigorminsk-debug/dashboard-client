@@ -985,3 +985,43 @@ func TestVinchinPickHist(t *testing.T) {
 		t.Fatalf("выбран %s, надо больше", got.label)
 	}
 }
+
+// TestVinchinManualCookie — консоль по IP выдаёт BackupSystem с атрибутом
+// Domain (стандартный cookiejar его отвергает); рабочая схема zabbix-клиента
+// Vinchin 9: кука выхватывается из Set-Cookie вручную и возвращается заголов-
+// ком на POST /login и историю. Плюс браузерный User-Agent на каждом запросе.
+func TestVinchinManualCookie(t *testing.T) {
+	var gotCookie, gotUA []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotUA = append(gotUA, r.Header.Get("User-Agent"))
+		switch r.URL.Path {
+		case "/login.php":
+			// Domain-атрибут на IP-хосте: cookiejar такой НЕ сохранит
+			w.Header().Add("Set-Cookie", "BackupSystem=sess123; Domain=127.0.0.1; Path=/; HttpOnly")
+			fmt.Fprint(w, "<html>ok</html>")
+		case "/api/v1/login":
+			if c := r.Header.Get("Cookie"); c != "BackupSystem=sess123" {
+				t.Errorf("сессия BackupSystem не дошла до входа: %q", c)
+			}
+			w.Header().Set("__token__", "csrf1")
+			fmt.Fprint(w, `{"message":1,"data":{"result":1,"access_token":"tok1"}}`)
+		case "/api/v1/jobs/history":
+			if c := r.Header.Get("Cookie"); c != "BackupSystem=sess123" {
+				t.Errorf("сессия BackupSystem не дошла до истории: %q", c)
+			}
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[`+
+				`{"jobName":"DAILY","jobType":"backup","jobStatus":"Success","finishTime":"`+time.Now().Add(-time.Hour).Format("2006-01-02 15:04:05")+`"}]}}`)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	rows := vinchinTaskRows(tt)
+	if len(rows) != 1 || rows[0].Error != "" || !strings.Contains(rows[0].Name, "DAILY") {
+		t.Fatalf("история с ручной сессией не разобрана: %+v", rows)
+	}
+	if len(gotUA) == 0 || !strings.Contains(gotUA[0], "Mozilla/5.0") {
+		t.Fatalf("браузерный User-Agent не отправлен: %v", gotUA)
+	}
+}

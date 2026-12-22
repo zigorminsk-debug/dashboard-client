@@ -105,7 +105,10 @@ func vinchinPrefix(t report.BackupTask) string {
 func vinchinTaskRows(t report.BackupTask) []report.Backup {
 	addr := strings.TrimSpace(t.Path)
 	if addr == "" {
-		addr = "https://localhost"
+		// порт 54445 — адрес веб-консоли Vinchin 9 из рабочего zabbix-клиента
+		// (Template-Vinchin-9-for-zabbix-7.4, макрос {$VINCHIN.URL}); раньше
+		// умолчание было без порта — API стучалось в 443, где его нет
+		addr = "https://localhost:54445"
 	}
 	user := strings.TrimSpace(t.User)
 	if user == "" {
@@ -474,6 +477,10 @@ func vinchinJobRows(rows []map[string]any, prefix, addr string, maxAgeH int) []r
 	return out
 }
 
+// vinchinUA — User-Agent запросов к консоли: рабочий zabbix-клиент Vinchin 9
+// шлёт Mozilla-подобную строку; Go-http-client/1.1 часть консолей не пускает.
+const vinchinUA = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) ZentrixCSL-Agent"
+
 // ---- клиент консоли ----
 
 const (
@@ -491,6 +498,11 @@ type vinchinClient struct {
 	hc    *http.Client
 	token string
 	csrf  string
+	// cookie: значение BackupSystem, выхватывается из Set-Cookie и отправляется
+	// заголовком ВРУЧНУЮ — как в рабочем zabbix-клиенте Vinchin 9. Стандартный
+	// cookiejar отвергает Set-Cookie с атрибутом Domain на IP-адресном хосте,
+	// а консоли почти всегда открывают по IP (проверено на 1.0.236).
+	cookie string
 
 	// historyDiag is deliberately shape-only: it helps identify a Vinchin
 	// 8.3 pagination/envelope change without putting credentials or job data in
@@ -675,6 +687,12 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 		req.Header.Set("x-api-version", "1.0-rev0")
 		req.Header.Set("X-Requested-With", "XMLHttpRequest")
 		req.Header.Set("Accept", "application/json")
+		// браузерный User-Agent, как в рабочем zabbix-клиенте Vinchin 9
+		req.Header.Set("User-Agent", vinchinUA)
+		if c.cookie != "" {
+			// ручная сессия BackupSystem: jar-куки клиент добавит сам сверху
+			req.Header.Set("Cookie", "BackupSystem="+c.cookie)
+		}
 		if ct != "" {
 			req.Header.Set("Content-Type", ct)
 		}
@@ -691,6 +709,7 @@ func (c *vinchinClient) call(method, path string, params map[string]any) (any, e
 		if t := resp.Header.Get("__token__"); t != "" {
 			c.csrf = t
 		}
+		c.takeCookie(resp)
 		raw, _ := io.ReadAll(io.LimitReader(resp.Body, 1<<22))
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusOK {
@@ -858,10 +877,21 @@ func vinFailCount(data json.RawMessage) string {
 func (c *vinchinClient) warm() {
 	if base := strings.TrimSuffix(strings.TrimSuffix(c.base, "/api/v1"), "/"); base != "" {
 		if resp, err := c.hc.Get(base + "/login.php"); err == nil {
+			c.takeCookie(resp)
 			resp.Body.Close()
 		}
 	}
 	_, _ = c.call(http.MethodGet, "/system/get_time", nil)
+}
+
+// takeCookie: BackupSystem из Set-Cookie ответа — по рабочему zabbix-клиенту:
+// анонимная сессия выдаётся ДО входа и должна вернуться на POST /login.
+func (c *vinchinClient) takeCookie(resp *http.Response) {
+	for _, ck := range resp.Cookies() {
+		if ck.Name == "BackupSystem" && ck.Value != "" {
+			c.cookie = ck.Value
+		}
+	}
 }
 
 // login: по рабочему запросу браузера (декабрь 2026, дамп DevTools): сначала
