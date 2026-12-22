@@ -365,7 +365,7 @@ func TestVinchinNumericMessage(t *testing.T) {
 // (WEB_ROUTE_ERROR): история берётся GET /users/history, как у веб-интерфейса
 // этой консоли (дамп браузера, декабрь 2026); поля могут быть camelCase.
 func TestVinchinHistoryFallback(t *testing.T) {
-	jobs, users := 0, 0
+	jobs, users, usersGet := 0, 0, 0
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -376,12 +376,17 @@ func TestVinchinHistoryFallback(t *testing.T) {
 			fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs/history","data":null}`)
 		case "/api/v1/users/history":
 			users++
-			if r.Method != http.MethodGet {
-				t.Errorf("users/history должен быть GET, пришёл %s", r.Method)
+			if r.Method == http.MethodGet {
+				usersGet++
 			}
-			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[`+
-				`{"jobName":"DAILY","jobType":"backup","jobStatus":"Success","finishTime":"2026-12-20 03:00:00"},`+
-				`{"jobName":"DAILY","jobType":"backup","jobStatus":"Failed","finishTime":"2026-12-20 04:30:00"}]}}`)
+			// история несвежая (48 ч) — 1.0.233 перебирает ВСЕ стили, а не
+			// останавливается на первом рабочем: POST /users/history тоже
+			// вызывается (и тоже должен быть безопасен)
+			stale := time.Now().Add(-48 * time.Hour).Format("2006-01-02 15:04:05")
+			staleFail := time.Now().Add(-47*time.Hour - 30*time.Minute).Format("2006-01-02 15:04:05")
+			fmt.Fprintf(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[`+
+				`{"jobName":"DAILY","jobType":"backup","jobStatus":"Success","finishTime":"%s"},`+
+				`{"jobName":"DAILY","jobType":"backup","jobStatus":"Failed","finishTime":"%s"}]}}`, stale, staleFail)
 		default:
 			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
 		}
@@ -389,8 +394,8 @@ func TestVinchinHistoryFallback(t *testing.T) {
 	defer srv.Close()
 	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
 	rows := vinchinTaskRows(tt)
-	if jobs < 1 || users != 1 {
-		t.Fatalf("вызовы: jobs=%d users=%d, надо jobs≥1 (POST+GET варианты) users=1", jobs, users)
+	if jobs < 1 || users < 2 || usersGet != 1 {
+		t.Fatalf("вызовы: jobs=%d users=%d (GET %d), надо jobs≥1, users=2 (GET+POST), GET=1", jobs, users, usersGet)
 	}
 	if len(rows) != 1 {
 		t.Fatalf("источников %d, надо 1 (DAILY): %+v", len(rows), rows)
@@ -878,5 +883,102 @@ func TestVinchinRunningSkipped(t *testing.T) {
 	}
 	if want := "2026-12-20 03:15:00"; out[0].LastRun.Format("2006-01-02 15:04:05") != want {
 		t.Fatalf("последний запуск %s, надо %s", out[0].LastRun, want)
+	}
+}
+
+// TestVinchinHistoryAscendingCap — консоль отдаёт историю «от старых к
+// новым» с total в конверте: страница за страницей до конца, свежие запуски
+// доходят до панели. Лимит до 1.0.233 (12 страниц × 200 строк = 2400 строк
+// на ВСЕ задания суммарно) обрезал хвост истории: при сортировке по
+// возрастанию «последняя копия» застревала в начале ноября при исправной
+// консоли (реальный случай у клиента: 9 заданий по ежедневной копии).
+func TestVinchinHistoryAscendingCap(t *testing.T) {
+	const rowsTotal = 3000 // > 2400: старый лимит обязан был обрезать
+	base := time.Now().Add(-time.Hour)
+	rows := make([]map[string]any, 0, rowsTotal)
+	for i := 0; i < rowsTotal; i++ {
+		rows = append(rows, map[string]any{
+			"jobName":    "DAILY",
+			"jobType":    "backup",
+			"jobStatus":  "Success",
+			"finishTime": base.Add(-time.Duration(rowsTotal-i) * time.Minute).Format("2006-01-02 15:04:05"),
+		})
+	}
+	pages := 0
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("Content-Type", "application/json")
+		switch r.URL.Path {
+		case "/api/v1/login":
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"access_token":"tok"}}`)
+		case "/api/v1/jobs/history":
+			pages++
+			off, _ := strconv.Atoi(r.URL.Query().Get("offset"))
+			lim, _ := strconv.Atoi(r.URL.Query().Get("limit"))
+			if lim <= 0 {
+				lim = 200
+			}
+			start := off
+			if start > rowsTotal {
+				start = rowsTotal
+			}
+			end := off + lim
+			if end > rowsTotal {
+				end = rowsTotal
+			}
+			part := rows[start:end]
+			b, _ := json.Marshal(map[string]any{"total": rowsTotal, "rows": part})
+			fmt.Fprintf(w, `{"success":true,"code":0,"message":"","data":%s}`, b)
+		default:
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
+		}
+	}))
+	defer srv.Close()
+	tt := report.BackupTask{Name: "Vinchin", Kind: "vinchin", Path: srv.URL, User: "admin", Pass: "pw", MaxAgeHours: 26}
+	got := vinchinTaskRows(tt)
+	if len(got) != 1 {
+		t.Fatalf("источников %d, надо 1: %+v", len(got), got)
+	}
+	if pages < 16 {
+		t.Fatalf("страниц истории %d — хвост не дочитан", pages)
+	}
+	// последняя копия — самая свежая строка истории (час назад), а не строка
+	// №2400 из середины; сравнение строкой не зависит от часового пояса
+	last := rows[rowsTotal-1]["finishTime"].(string)
+	if f := got[0].Last.Format("2006-01-02 15:04:05"); f != last {
+		t.Fatalf("последняя копия %s, надо %s (хвост истории не дочитан)", f, last)
+	}
+}
+
+// TestVinchinNewestRun — время самого свежего запуска: пустая история → ноль,
+// create_time строки списка заданий за запуск не считается.
+func TestVinchinNewestRun(t *testing.T) {
+	if !vinchinNewestRun(nil).IsZero() {
+		t.Fatal("пустая история — время не нулевое")
+	}
+	rows := []map[string]any{
+		{"jobName": "A", "jobStatus": "Success", "finishTime": "2026-12-01 10:00:00"},
+		{"jobName": "A", "jobStatus": "Failed", "finishTime": "2026-12-20 12:30:00"},
+		{"jobName": "A", "createTime": "2026-12-25 00:00:00"}, // не запуск
+	}
+	if got := vinchinNewestRun(rows); !got.Equal(vinchinTime("2026-12-20 12:30:00")) {
+		t.Fatalf("новейший запуск %v", got)
+	}
+}
+
+// TestVinchinPickHist — выбор лучшего стиля пагинации: свежесть важнее
+// порядка перебора, при равной свежести — без обрезки и с большим числом строк.
+func TestVinchinPickHist(t *testing.T) {
+	old := []map[string]any{{"jobName": "A", "jobStatus": "Success", "finishTime": "2026-11-01 10:00:00"}}
+	fresh := []map[string]any{{"jobName": "A", "jobStatus": "Success", "finishTime": "2026-12-22 06:40:00"}}
+	if got := vinchinPickHist([]vinchinHistCand{{rows: old, label: "старый"}, {rows: fresh, label: "свежий"}}); got.label != "свежий" {
+		t.Fatalf("выбран %s, надо свежий", got.label)
+	}
+	if got := vinchinPickHist([]vinchinHistCand{{rows: fresh, label: "обрезан", truncated: true}, {rows: fresh, label: "полный"}}); got.label != "полный" {
+		t.Fatalf("выбран %s, надо полный", got.label)
+	}
+	many := append([]map[string]any{}, fresh...)
+	many = append(many, map[string]any{"jobName": "B", "jobStatus": "Success", "finishTime": "2026-12-22 06:40:00"})
+	if got := vinchinPickHist([]vinchinHistCand{{rows: fresh, label: "меньше"}, {rows: many, label: "больше"}}); got.label != "больше" {
+		t.Fatalf("выбран %s, надо больше", got.label)
 	}
 }
