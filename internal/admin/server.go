@@ -1121,6 +1121,9 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 		if ownScriptNoise(a.alerts[i].Title) {
 			continue // служебные скрипты панели: мусорные тревоги до 1.0.230 не показываем
 		}
+		if a.ownRustdeskAlert(a.alerts[i], now) {
+			continue // автозагрузка RustDesk после установки командой панели — шум (1.0.232)
+		}
 		alerts = append(alerts, a.alerts[i])
 	}
 	return map[string]interface{}{

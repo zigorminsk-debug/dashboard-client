@@ -305,19 +305,94 @@ func TestOwnCmdThreats(t *testing.T) {
 	fresh := report.ThreatFinding{Key: "av-off:aaa", Kind: "tamper", Time: base.Add(2 * time.Minute)}
 	late := report.ThreatFinding{Key: "av-off:bbb", Kind: "tamper", Time: base.Add(2 * time.Hour)}
 	otherKey := report.ThreatFinding{Key: "stops:ccc", Kind: "tamper", Time: base.Add(2 * time.Minute)}
-	got := ownCmdThreats(mine, []report.ThreatFinding{fresh, late, otherKey})
+	got := ownCmdThreats(mine, []report.ThreatFinding{fresh, late, otherKey}, nil, time.Now())
 	if len(got) != 2 || got[0].Key != "av-off:bbb" || got[1].Key != "stops:ccc" {
 		t.Fatalf("своя команда подавляет только своё и в окне: %+v", got)
 	}
 	pending := &AgentRec{Commands: []*CommandLog{{Action: "av-off", Status: "expired", Created: base}}}
-	if got := ownCmdThreats(pending, []report.ThreatFinding{fresh}); len(got) != 1 {
+	if got := ownCmdThreats(pending, []report.ThreatFinding{fresh}, nil, time.Now()); len(got) != 1 {
 		t.Fatalf("не выполненная команда не подавляет: %+v", got)
 	}
-	if got := ownCmdThreats(&AgentRec{}, []report.ThreatFinding{fresh}); len(got) != 1 {
+	if got := ownCmdThreats(&AgentRec{}, []report.ThreatFinding{fresh}, nil, time.Now()); len(got) != 1 {
 		t.Fatalf("без своей команды av-off — тревога остаётся: %+v", got)
 	}
-	if got := ownCmdThreats(nil, nil); got != nil {
+	if got := ownCmdThreats(nil, nil, nil, time.Now()); got != nil {
 		t.Fatalf("nil: %+v", got)
+	}
+}
+
+// 1.0.232: «🟩 RustDesk» ставится командой панели — записи автозагрузки
+// RustDesk в окне после команды (до 2 ч: скачивание и установка) — не
+// заражение, заметка журнала вместо тревоги; вне окна и без команды панели
+// — тревога остаётся (сторож именно для таких случаев).
+func TestOwnRustdeskPersist(t *testing.T) {
+	base := time.Now().Add(-30 * time.Minute)
+	rec := &AgentRec{Commands: []*CommandLog{{Action: "rustdesk-install", Status: "done", Created: base}}}
+	lnk := report.ThreatFinding{Key: "persist:aaa", Kind: "persist", Event: true, Sev: "warning",
+		Title: "новая запись автозагрузки: C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\RustDesk Tray.lnk",
+		Detail: "Автозагрузка: file:C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\RustDesk Tray.lnk = C:\\ProgramData\\Microsoft\\Windows\\Start Menu\\Programs\\Startup\\RustDesk Tray.lnk. Так вирусы запускаются при каждом входе.",
+		Time:   base.Add(10 * time.Minute)}
+	evil := report.ThreatFinding{Key: "persist:bbb", Kind: "persist", Event: true, Sev: "warning",
+		Title: "новая запись автозагрузки: C:\\Users\\bob\\AppData\\Roaming\\svchost.lnk",
+		Detail: "Автозагрузка: file:C:\\Users\\bob\\AppData\\Roaming\\svchost.lnk = C:\\Users\\bob\\AppData\\Roaming\\svchost.lnk. Так вирусы запускаются при каждом входе.",
+		Time: base.Add(10 * time.Minute)}
+	st := &SecState{}
+	got := ownCmdThreats(rec, []report.ThreatFinding{lnk, evil}, st, time.Now())
+	if len(got) != 1 || got[0].Key != "persist:bbb" {
+		t.Fatalf("автозагрузка RustDesk подавлена, чужая запись осталась: %+v", got)
+	}
+	found := false
+	for _, n := range st.Journal {
+		if n.Kind == "persist" && n.Sev == "info" && strings.Contains(n.Text, "штатная запись RustDesk") {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("нет заметки журнала о RustDesk: %+v", st.Journal)
+	}
+	// вне окна (команда была 3 ч назад) — тревога остаётся
+	late := lnk
+	late.Key, late.Time = "persist:ccc", base.Add(3*time.Hour)
+	if got := ownCmdThreats(rec, []report.ThreatFinding{late}, &SecState{}, time.Now()); len(got) != 1 {
+		t.Fatalf("вне окна подавлять нельзя: %+v", got)
+	}
+	// RustDesk без команды панели — тревога остаётся
+	noCmd := report.ThreatFinding{Key: "persist:ddd", Kind: "persist", Event: true,
+		Title: "новая запись автозагрузки: RustDesk Tray.lnk", Detail: "Автозагрузка: RustDesk Tray.lnk", Time: time.Now()}
+	if got := ownCmdThreats(&AgentRec{}, []report.ThreatFinding{noCmd}, &SecState{}, time.Now()); len(got) != 1 {
+		t.Fatalf("без команды панели подавлять нельзя: %+v", got)
+	}
+}
+
+// ownRustdeskAlert: старая тревога о автозагрузке RustDesk на агенте, где
+// панель ставила RustDesk, в ленте не показывается; без команды — показывается.
+func TestOwnRustdeskAlertFilter(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.agents["a1"] = &AgentRec{ID: "a1", Hostname: "SRV-RDP", Commands: []*CommandLog{
+		{Action: "rustdesk-install", Status: "done", Created: time.Now().Add(-24 * time.Hour)},
+	}}
+	a.agents["a2"] = &AgentRec{ID: "a2", Hostname: "CLEAN"}
+	a.alerts = []*Alert{
+		{ID: "x1", AgentID: "a1", Active: true, Key: "c1:threat:persist:aaa", Title: "автозагрузка: новая запись автозагрузки: C:\\...\\RustDesk Tray.lnk", Message: "Автозагрузка: ... RustDesk Tray.lnk. Так вирусы запускаются при каждом входе."},
+		{ID: "x2", AgentID: "a2", Active: true, Key: "c1:threat:persist:ddd", Title: "автозагрузка: новая запись", Message: "Автозагрузка: RustDesk Tray.lnk"},
+		{ID: "x3", AgentID: "a1", Active: true, Key: "c1:threat:persist:bbb", Title: "автозагрузка: новая запись", Message: "Автозагрузка: svchost.lnk"},
+	}
+	a.mu.Unlock()
+	now := time.Now()
+	a.mu.RLock()
+	own1 := a.ownRustdeskAlert(a.alerts[0], now)
+	own2 := a.ownRustdeskAlert(a.alerts[1], now)
+	own3 := a.ownRustdeskAlert(a.alerts[2], now)
+	a.mu.RUnlock()
+	if !own1 {
+		t.Fatal("RustDesk после своей установки должен скрываться")
+	}
+	if own2 {
+		t.Fatal("RustDesk без команды панели скрывать нельзя")
+	}
+	if own3 {
+		t.Fatal("чужая запись автозагрузки не должна скрываться")
 	}
 }
 
