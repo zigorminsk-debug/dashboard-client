@@ -2538,8 +2538,9 @@ function agentPS(o) {
   const hex = x => `(-join([Security.Cryptography.SHA256]::Create().ComputeHash(${x})|%{$_.ToString('x2')}))`;
   const L = [`& {$ErrorActionPreference='Stop'`, `if(-not ([Security.Principal.WindowsPrincipal][Security.Principal.WindowsIdentity]::GetCurrent()).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)){throw 'Запустите PowerShell ОТ ИМЕНИ АДМИНИСТРАТОРА — установщик и настройка агента требуют прав администратора'}`,
     `$u=${psq(o.srv)}`, `$k=${psq(o.key)}`, `$fp=${psq(o.fp || '')}`, `$exe=${psq(AGENT_EXE)}`,
+    `$log=Join-Path $env:TEMP 'nm-setup.log'`,
     `$cfg=@('--server',$u,'--key',$k); if($fp){$cfg+=@('--fp',$fp)}`,
-    `$set=@('/VERYSILENT',"/SERVER=$u","/KEY=$k"); if($fp){$set+="/FP=$fp"}`,
+    `$set=@('/VERYSILENT',"/SERVER=$u","/KEY=$k",('/LOG="' + $log + '"')); if($fp){$set+="/FP=$fp"}`,
     `if(Test-Path $exe){'Агент уже установлен: записываю новые параметры'; & $exe config @cfg} else {[Net.ServicePointManager]::SecurityProtocol=3072`];
   if (o.relay) {
     L.push(`$b="$u/api/v1/release"`,
@@ -2556,7 +2557,7 @@ function agentPS(o) {
     // ещё проверяет антивирус: ждём появления exe, иначе ищем через службу
     `$t=0; while(!(Test-Path $exe) -and $t -lt 90){Start-Sleep 2; $t+=2}`,
     `if(!(Test-Path $exe)){$sv=Get-CimInstance Win32_Service -Filter "Name='NetMonitorAgent'" | Select-Object -First 1; $m=[regex]::Match($sv.PathName,'^"?([^"]+?NetMonitorAgent\\.exe)'); if($m.Success){$exe=$m.Groups[1].Value}}`,
-    `if(!(Test-Path $exe)){throw 'Установщик завершился, но файла агента нет: PowerShell был без прав администратора (установщик перезапустился через UAC) или установку заблокировал антивирус. Откройте PowerShell «от имени администратора» и выполните команду ещё раз'}`,
+    `if(!(Test-Path $exe)){$why=$(if(Test-Path $log){' Причина — в журнале установки ' + $log + ' (выведен выше).'}else{' Журнала нет — установщик даже не запустился: проверьте, что ' + $n + ' есть в %TEMP%, что PowerShell 64-битный ([Environment]::Is64BitProcess), и нет уже запущенной копии установщика.'}); if(Test-Path $log){'--- журнал установки (последние 25 строк) ---'; Get-Content $log -Tail 25; '--- конец журнала ---'}; throw ('Установщик завершился с кодом ' + $p.ExitCode + ', но файла агента нет и служба NetMonitorAgent не найдена.' + $why + ' Надёжный вариант: скачайте установщик из карточки клиента («Вариант 1») и запустите вручную без /VERYSILENT — окно покажет причину.')}`,
     `& $exe check}`);
   return L.join('; ');
 }
