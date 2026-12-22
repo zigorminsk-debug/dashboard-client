@@ -876,9 +876,13 @@ func vinFailCount(data json.RawMessage) string {
 // Без сессии и токена login отвергается.
 func (c *vinchinClient) warm() {
 	if base := strings.TrimSuffix(strings.TrimSuffix(c.base, "/api/v1"), "/"); base != "" {
-		if resp, err := c.hc.Get(base + "/login.php"); err == nil {
-			c.takeCookie(resp)
-			resp.Body.Close()
+		if req, err := http.NewRequest(http.MethodGet, base+"/login.php", nil); err == nil {
+			// и сюда — браузерный UA: warm-запрос тоже виден в логах консоли
+			req.Header.Set("User-Agent", vinchinUA)
+			if resp, err := c.hc.Do(req); err == nil {
+				c.takeCookie(resp)
+				resp.Body.Close()
+			}
 		}
 	}
 	_, _ = c.call(http.MethodGet, "/system/get_time", nil)
