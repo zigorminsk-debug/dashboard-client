@@ -717,7 +717,7 @@ func (a *App) analyzeSecurityLocked(rec *AgentRec, s Settings, prefix, title str
 
 	// 6. signs of malware found by the agent's rules (threats.go)
 	if !s.SecThreatOff {
-		r.Threats = ownCmdThreats(rec, r.Threats) // av-off из панели — не тревога (1.0.163)
+		r.Threats = ownCmdThreats(rec, r.Threats, st, now) // av-off и RustDesk из панели — не тревога (1.0.163, 1.0.232)
 		a.analyzeThreatsLocked(st, r, prefix, s.ScriptAllow, raise, now)
 	}
 }

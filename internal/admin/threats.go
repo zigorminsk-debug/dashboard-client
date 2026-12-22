@@ -464,22 +464,44 @@ func firstNonEmptyA(a ...string) string {
 // время которой совпадает с командой av-off этого агента из журнала,
 // подавляется. Сама команда остаётся в журнале команд (аудит); сторонние
 // и случайные отключения защиты по-прежнему поднимают тревогу.
-func ownCmdThreats(rec *AgentRec, in []report.ThreatFinding) []report.ThreatFinding {
+// 1.0.232: то же для RustDesk — «🟩 RustDesk» ставится командой панели
+// (rustdesk-install), а сторож автозагрузки видит новую запись
+// «RustDesk Tray.lnk» («так вирусы запускаются при каждом входе») и шумит
+// на каждом установленном компьютере. Записи автозагрузки RustDesk в окне
+// после своей команды подавляются с заметкой журнала; RustDesk, появившийся
+// сам (не через панель), тревогу даёт как раньше — это и есть тот случай,
+// который сторож должен ловить.
+func ownCmdThreats(rec *AgentRec, in []report.ThreatFinding, st *SecState, now time.Time) []report.ThreatFinding {
 	if rec == nil || len(in) == 0 {
 		return in
 	}
 	var queued []time.Time
+	var rdInstall []time.Time
 	for _, cl := range rec.Commands {
-		if cl.Action == "av-off" && (cl.Status == "sent" || cl.Status == "done") {
+		if cl.Status != "sent" && cl.Status != "done" {
+			continue
+		}
+		switch cl.Action {
+		case "av-off":
 			queued = append(queued, cl.Created)
+		case "rustdesk-install":
+			rdInstall = append(rdInstall, cl.Created)
 		}
 	}
-	if len(queued) == 0 {
+	if len(queued) == 0 && len(rdInstall) == 0 {
 		return in
 	}
 	out := make([]report.ThreatFinding, 0, len(in))
 	for _, t := range in {
-		if t.Kind == "tamper" && strings.HasPrefix(t.Key, "av-off:") && ownCmdHit(queued, t.Time) {
+		switch {
+		case t.Kind == "tamper" && strings.HasPrefix(t.Key, "av-off:") && ownCmdHit(queued, t.Time):
+			continue
+		case t.Kind == "persist" && len(rdInstall) > 0 &&
+			strings.Contains(strings.ToLower(t.Detail+t.Title), "rustdesk") &&
+			ownCmdHitWin(rdInstall, t.Time, -2*time.Minute, 2*time.Hour):
+			if st != nil {
+				st.note(now, "info", "persist", "Автозагрузка RustDesk («"+trimRunes(t.Title, 140)+"») — штатная запись RustDesk, установленного командой панели, не заражение. Если RustDesk на этом компьютере никто не ставил — проверьте файл.")
+			}
 			continue
 		}
 		out = append(out, t)
@@ -491,8 +513,38 @@ func ownCmdThreats(rec *AgentRec, in []report.ThreatFinding) []report.ThreatFind
 // выполняет её через секунды после получения (в пределах жизни очереди
 // 15 минут).
 func ownCmdHit(queued []time.Time, at time.Time) bool {
+	return ownCmdHitWin(queued, at, -2*time.Minute, 30*time.Minute)
+}
+
+// ownCmdHitWin: то же с окном (before до постановки команды, after после) —
+// установке RustDesk нужно больше времени (скачивание, тихая установка).
+func ownCmdHitWin(queued []time.Time, at time.Time, before, after time.Duration) bool {
 	for _, c := range queued {
-		if !at.Before(c.Add(-2*time.Minute)) && !at.After(c.Add(30*time.Minute)) {
+		if !at.Before(c.Add(before)) && !at.After(c.Add(after)) {
+			return true
+		}
+	}
+	return false
+}
+
+// ownRustdeskAlert: историческая тревога «новая запись автозагрузки» о
+// RustDesk на агенте, где панель сама ставила RustDesk (команда
+// rustdesk-install за последние 30 дней) — шум установки, не заражение; в
+// ленте тревог не показывается. RustDesk, появившийся без команды панели,
+// остаётся в ленте. Запись хранится в журнале событий (аудит).
+func (a *App) ownRustdeskAlert(al *Alert, now time.Time) bool {
+	if al == nil || !strings.Contains(al.Title, "новая запись") ||
+		!strings.Contains(al.Title, "автозагрузка") ||
+		!strings.Contains(al.Message, "RustDesk") {
+		return false
+	}
+	rec := a.agents[al.AgentID]
+	if rec == nil {
+		return false
+	}
+	for _, cl := range rec.Commands {
+		if cl.Action == "rustdesk-install" && (cl.Status == "sent" || cl.Status == "done") &&
+			now.Sub(cl.Created) <= 30*24*time.Hour && !now.Add(-30*24*time.Hour).After(cl.Created) {
 			return true
 		}
 	}
