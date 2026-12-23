@@ -1152,3 +1152,30 @@ func TestVinchinAPIKeyWireCase(t *testing.T) {
 		t.Fatal("запрос не получен")
 	}
 }
+
+
+// TestVinchinConsoleVersion — версия консоли читается из homepage/info:
+// две консоли в одной сети различаются по версии в журнале и в карточке
+// ошибки. Нет маршрутов — пустая строка, опрос не ломается.
+func TestVinchinConsoleVersion(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/api/v1/homepage/info" {
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"system_version":"9.0.0.90995"}}`)
+			return
+		}
+		fmt.Fprint(w, `{"success":false,"code":"WEB_ROUTE_ERROR","message":"route not found","data":{}}`)
+	}))
+	defer srv.Close()
+	c := newVinchinClient(srv.URL, "", "", "key-123")
+	if v := c.version(); v != "9.0.0.90995" {
+		t.Fatalf("версия не определена: %q", v)
+	}
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		fmt.Fprint(w, `{"success":false,"code":"WEB_ROUTE_ERROR","message":"route not found","data":{}}`)
+	}))
+	defer srv2.Close()
+	c2 := newVinchinClient(srv2.URL, "", "", "")
+	if v := c2.version(); v != "" {
+		t.Fatalf("без маршрутов версия должна быть пустой: %q", v)
+	}
+}
