@@ -703,6 +703,7 @@ func (a *App) applyCheckLocked(c *Client, h Host, res checkResult, s Settings, n
 	st.Checking = false
 	st.LastCheck = now
 	st.Checks = res.checks
+	a.tlsCertAlertLocked(c, h, res.checks, now)
 	st.next = now.Add(time.Duration(interval) * time.Second)
 	if d := res.vpnDown; d != nil {
 		// Local problem: do not blame the client; one alert per VPN.

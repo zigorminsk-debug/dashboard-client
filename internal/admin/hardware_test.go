@@ -354,3 +354,49 @@ func TestHWPollViaAgentVersion(t *testing.T) {
 		}
 	}
 }
+
+// TestTLSCertAlert — срок TLS-сертификата HTTPS-зонда (1.0.252): пороги
+// «Сроков» (умолчание 30/7), свежий сертификат снимает тревогу.
+func TestTLSCertAlert(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	c := &Client{ID: "c1", Name: "Клиент"}
+	a.data.Clients = append(a.data.Clients, c)
+	h := Host{ID: "h1", Name: "site", Address: "example.test"}
+	d10, d5, dExp, d45 := 10, 5, -3, 45
+	mk := func(d *int) []report.Check { return []report.Check{{Name: "http", OK: true, CertDays: d}} }
+
+	a.mu.Lock()
+	a.tlsCertAlertLocked(c, h, mk(&d10), now)
+	a.mu.Unlock()
+	if al := activeAlert(a, "tls:h1"); al == nil || al.Severity != "warning" {
+		t.Fatalf("10 дн: %+v", al)
+	}
+	a.mu.Lock()
+	a.tlsCertAlertLocked(c, h, mk(&d5), now)
+	a.mu.Unlock()
+	if al := activeAlert(a, "tls:h1"); al == nil || al.Severity != "critical" {
+		t.Fatalf("5 дн: %+v", al)
+	}
+	a.mu.Lock()
+	a.tlsCertAlertLocked(c, h, mk(&dExp), now)
+	a.mu.Unlock()
+	al := activeAlert(a, "tls:h1")
+	if al == nil || al.Severity != "critical" || !strings.Contains(al.Message, "истёк") {
+		t.Fatalf("истёкший: %+v", al)
+	}
+	// сертификат обновлён (дней больше порога «Сроков», 30) → тревога снята
+	a.mu.Lock()
+	a.tlsCertAlertLocked(c, h, mk(&d45), now)
+	a.mu.Unlock()
+	if al := activeAlert(a, "tls:h1"); al != nil {
+		t.Fatalf("тревога не снята: %+v", al)
+	}
+	// проверка без данных сертификата (HTTPS убрали) → тоже снята
+	a.mu.Lock()
+	a.tlsCertAlertLocked(c, h, mk(nil), now)
+	a.mu.Unlock()
+	if al := activeAlert(a, "tls:h1"); al != nil {
+		t.Fatalf("тревога без данных: %+v", al)
+	}
+}
