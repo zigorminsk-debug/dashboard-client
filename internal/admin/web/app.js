@@ -2558,7 +2558,12 @@ function agentPS(o) {
     `$t=0; while(!(Test-Path $exe) -and $t -lt 90){Start-Sleep 2; $t+=2}`,
     `if(!(Test-Path $exe)){$sv=Get-CimInstance Win32_Service -Filter "Name='NetMonitorAgent'" | Select-Object -First 1; $m=[regex]::Match($sv.PathName,'^"?([^"]+?NetMonitorAgent\\.exe)'); if($m.Success){$exe=$m.Groups[1].Value}}`,
     `if(!(Test-Path $exe)){$why=$(if(Test-Path $log){' Причина — в журнале установки ' + $log + ' (выведен выше).'}else{' Журнала нет — установщик даже не запустился: проверьте, что ' + $n + ' есть в %TEMP%, что PowerShell 64-битный ([Environment]::Is64BitProcess), и нет уже запущенной копии установщика.'}); if(Test-Path $log){'--- журнал установки (последние 25 строк) ---'; Get-Content $log -Tail 25; '--- конец журнала ---'}; throw ('Установщик завершился с кодом ' + $p.ExitCode + ', но файла агента нет и служба NetMonitorAgent не найдена.' + $why + ' Надёжный вариант: скачайте установщик из карточки клиента («Вариант 1») и запустите вручную без /VERYSILENT — окно покажет причину.')}`,
-    `& $exe check}`);
+    `& $exe check}}`);
+  // ВНИМАНИЕ: последняя строка закрывает ДВА блока — else «агента нет
+  // (скачивание/установка)» и внешний & { … }. Потеря одной скобки
+  // (1.0.243, #254) оставляла команду незакрытой: PowerShell висел
+  // на приглашении продолжения «>>» и установка не начиналась —
+  // на машинах, где агент УЖЕ был, else не открывался и бага не видно.
   return L.join('; ');
 }
 const SETUP_HINT = '<p class="small muted">Команда запускает установщик из папки «Загрузки». Если файл сохранён в другое место, замените путь в кавычках.</p>';
