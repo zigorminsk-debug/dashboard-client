@@ -5,6 +5,7 @@
 package probe
 
 import (
+	"bytes"
 	"context"
 	"crypto/tls"
 	"errors"
@@ -123,6 +124,17 @@ func HTTP(ctx context.Context, rawURL, addr string, src net.IP, timeout time.Dur
 		return r
 	}
 	r.OK = true
+	// Срок TLS-сертификата (1.0.252): даже с InsecureSkipVerify (самоподписанные
+	// сертификаты роутеров) handshake отдаёт цепочку — срок листа виден. Панель
+	// предупреждает об истечении заранее; самоподписанные не тревожим — их срок
+	// не привязан к CA и истечение для владельца обычно не новость.
+	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
+		leaf := resp.TLS.PeerCertificates[0]
+		if !bytes.Equal(leaf.RawSubject, leaf.RawIssuer) {
+			d := int(time.Until(leaf.NotAfter) / (24 * time.Hour))
+			r.CertDays = &d
+		}
+	}
 	return r
 }
 

@@ -1835,7 +1835,15 @@ views.client = {
 function hostTile(h, hosts, nc) {
   const st = h.status || {};
   const down = st.state === 'down';
-  const checks = (st.checks || []).map(ch => `<span class="badge ${ch.ok ? 'ok' : 'err'}" title="${esc(ch.error || (ch.ms + ' мс'))}">${esc(ch.name)}${ch.ok ? ' ' + Math.round(ch.ms) + 'мс' : ''}</span>`).join(' ');
+  const checks = (st.checks || []).map(ch => {
+    // срок TLS-сертификата HTTPS-зонда (1.0.252): бейдж к проверке http
+    let cert = '';
+    if (ch.certDays != null) {
+      const d = ch.certDays;
+      cert = ` <span class="badge ${d <= 7 ? 'err' : d <= 14 ? 'warn' : 'ok'}" title="${d < 0 ? 'TLS-сертификат истёк ' + (-d) + ' дн. назад — обновите немедленно' : 'TLS-сертификат истекает через ' + d + ' дн.'}">🔑 ${d < 0 ? 'истёк' : d + ' дн.'}</span>`;
+    }
+    return `<span class="badge ${ch.ok ? 'ok' : 'err'}" title="${esc(ch.error || (ch.ms + ' мс'))}">${esc(ch.name)}${ch.ok ? ' ' + Math.round(ch.ms) + 'мс' : ''}</span>${cert}`;
+  }).join(' ');
   const via = st.via ? (st.via === 'vpn' ? 'через ' + esc(st.viaLabel || 'VPN') : st.via === 'agent' ? esc(st.viaLabel || 'через агента') : 'напрямую') : '';
   const parent = h.parentId ? (hosts.find(x => x.id === h.parentId) || {}).name : '';
   const right = st.state === 'up' && st.latencyMs ? `<span class="nt-lat">${st.latencyMs < 1 ? '<1' : Math.round(st.latencyMs)} мс</span>`

@@ -1210,6 +1210,10 @@ type Check struct {
 	OK    bool    `json:"ok"`
 	Ms    float64 `json:"ms"`
 	Error string  `json:"error,omitempty"`
+	// CertDays: сколько дней осталось TLS-сертификату HTTPS-зонда (probe.HTTP).
+	// nil — сертификата нет/не проверялось или он самоподписанный (роутеры —
+	// срок не тревожим); 0 — истекает сегодня; отрицательное — уже истёк.
+	CertDays *int `json:"certDays,omitempty"`
 }
 
 // Probe is a device of the client's local network checked by the agent
