@@ -1035,7 +1035,8 @@ func (c *vinchinClient) version() string {
 			if !strings.Contains(strings.ToLower(k), "version") {
 				continue
 			}
-			if s := strings.TrimSpace(vinRawStr(v)); s != "" && s != "{}" {
+			raw, _ := json.Marshal(v)
+			if s := strings.TrimSpace(vinRawStr(raw)); s != "" && s != "{}" {
 				return trimStr(s, 40)
 			}
 		}
