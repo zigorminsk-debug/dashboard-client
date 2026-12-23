@@ -128,6 +128,12 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 			log.Printf("Vinchin: вход не удался (%s) — повторит история", trimStr(err.Error(), 180))
 		}
 	}
+	ver := c.version()
+	if ver != "" {
+		// две консоли в одной сети: по версии видно, чей адрес в правиле —
+		// v8 сообщит 8.x, v9 — 9.0.0.x; не та версия = адрес чужой консоли
+		log.Printf("Vinchin: консоль %s — версия %s (правило %q)", hostOf(c.base), ver, prefix)
+	}
 	// Первичный источник — список объектов резервного копирования консоли
 	// (/backup_data/items/list): время последней копии настоящее, а не
 	// реконструкция по истории заданий. Маршрут есть не во всех консолях —
@@ -147,6 +153,9 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 			// правило только с ключом: без пары консоль, не принявшая ключ,
 			// отвечает отказом на каждый запрос — подсказываем оба выхода
 			msg += "; ключ API не принят консолью — проверьте его в правиле или укажите логин и пароль консоли"
+		}
+		if ver != "" {
+			msg += " (версия консоли " + ver + ")"
 		}
 		log.Printf("Vinchin: ошибка опроса %s: %s", hostOf(c.base), trimStr(msg, 260))
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
@@ -999,6 +1008,40 @@ func (c *vinchinClient) login() error {
 	}
 	c.loginFail = errors.New("консоль Vinchin: вход не выполнен — проверьте логин и пароль")
 	return c.loginFail
+}
+
+// version — версия консоли по адресу правила (GET /homepage/info, запасной
+// /system/version): две консоли Vinchin в одной сети — частая причина пута-
+// ницы, а в журнале и карточке ошибки сразу видно, КАКАЯ из них отвечает.
+// Диагностика-only: сбой маршрута или непонятный ответ — пустая строка.
+func (c *vinchinClient) version() string {
+	for _, path := range []string{"/homepage/info", "/system/version"} {
+		data, err := c.call(http.MethodGet, path, nil)
+		if err != nil {
+			continue
+		}
+		m, ok := data.(map[string]any)
+		if !ok {
+			continue
+		}
+		for _, k := range []string{"system_version", "systemVersion", "version", "version_name",
+			"versionName", "product_version", "productVersion", "vinchin_version", "build"} {
+			if v := strings.TrimSpace(vinchinField(m, k)); v != "" {
+				return trimStr(v, 40)
+			}
+		}
+		// любое поле со словом version (названия меняются между сборками)
+		for k, v := range m {
+			if !strings.Contains(strings.ToLower(k), "version") {
+				continue
+			}
+			raw, _ := json.Marshal(v)
+			if s := strings.TrimSpace(vinRawStr(raw)); s != "" && s != "{}" {
+				return trimStr(s, 40)
+			}
+		}
+	}
+	return ""
 }
 
 // items — список объектов резервного копирования консоли (POST
