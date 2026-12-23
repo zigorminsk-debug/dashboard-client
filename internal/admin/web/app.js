@@ -274,6 +274,56 @@ document.addEventListener('mouseover', e => {
   }
 }, true);
 function modal(html) { $('#modal-body').innerHTML = html; $('#modal').classList.remove('hidden'); }
+
+// searchModal — глобальный поиск (Ctrl+K / ⌘K, 1.0.253): клиенты, узлы,
+// серверы и активные тревоги одним окном. Клиентский запрос владельца
+// («глобальный поиск»): со списками навигация тяжелеет, сквозного поиска
+// не было. Поиск живой (по вводу), Enter открывает первый результат.
+function searchModal() {
+  modal(`<h2>🔎 Поиск</h2><input id="gs-in" class="mono" style="width:100%;margin-top:8px" placeholder="Клиент, узел, сервер, тревога…  (Ctrl+K)" autocomplete="off"><div id="gs-out" style="margin-top:10px;max-height:60vh;overflow:auto"><div class="small muted">Начните печатать — результаты появятся здесь. Клиенты, узлы и серверы; активные тревоги. Enter — открыть первый результат.</div></div>`);
+  const inp = $('#gs-in');
+  const run = () => {
+    const q = inp.value.trim().toLowerCase();
+    const out = $('#gs-out');
+    if (!q) {
+      out.innerHTML = '<div class="small muted">Начните печатать — результаты появятся здесь.</div>';
+      return;
+    }
+    const clName = id => ((S.st?.clients || []).find(c => c.id === id) || {}).name || '';
+    let hits = [];
+    for (const c of S.st?.clients || []) {
+      if ((c.name || '').toLowerCase().includes(q)) hits.push({ g: 'Клиент', t: c.name, s: '', href: '#/client/' + c.id });
+      for (const h of c.hosts || []) {
+        if ((h.name || '').toLowerCase().includes(q) || (h.address || '').toLowerCase().includes(q)) {
+          hits.push({ g: 'Узел', t: h.name || h.address, s: (h.address || '') + ' · ' + c.name, href: '#/client/' + c.id });
+        }
+      }
+    }
+    for (const a of S.st?.agents || []) {
+      if ((a.hostname || '').toLowerCase().includes(q)) {
+        hits.push({ g: 'Сервер', t: a.hostname, s: clName(a.clientId), href: '#/agent/' + a.id });
+      }
+    }
+    for (const al of S.st?.alerts || []) {
+      if (al.active && (al.title || '').toLowerCase().includes(q)) {
+        hits.push({ g: 'Тревога', t: al.title, s: clName(al.clientId), href: al.agentId ? '#/agent/' + al.agentId : '#/client/' + (al.clientId || '') });
+      }
+    }
+    if (hits.length > 40) hits = hits.slice(0, 40);
+    out.innerHTML = hits.length
+      ? hits.map(h => `<div class="hrow go" data-go="${esc(h.href)}" style="padding:6px 8px"><div><b>${esc(h.t)}</b>${h.s ? `<div class="small muted">${esc(h.g)}${h.s ? ' · ' + esc(h.s) : ''}</div>` : `<div class="small muted">${esc(h.g)}</div>`}</div></div>`).join('')
+      : '<div class="small muted">Ничего не найдено.</div>';
+    out.querySelectorAll('.hrow').forEach(r => r.onclick = () => { closeModal(); location.hash = r.dataset.go; });
+    out._first = hits.length ? hits[0] : null;
+  };
+  inp.addEventListener('input', run);
+  inp.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && out._first) { closeModal(); location.hash = out._first.href; }
+    if (e.key === 'Escape') closeModal();
+  });
+  run();
+  inp.focus();
+}
 function closeModal() {
   if (S.totpLock) return; // обязательная настройка Google Authenticator — окно не закрывается
   $('#modal').classList.add('hidden');
@@ -303,6 +353,13 @@ document.addEventListener('click', e => {
   f(el);
 });
 $('#modal').addEventListener('click', e => { if (e.target.id === 'modal') closeModal(); });
+// Глобальный поиск (1.0.253): Ctrl+K / ⌘K из любого места панели
+document.addEventListener('keydown', e => {
+  if ((e.ctrlKey || e.metaKey) && !e.shiftKey && !e.altKey && String(e.key).toLowerCase() === 'k') {
+    e.preventDefault();
+    searchModal();
+  }
+});
 // 🟩 RustDesk (1.0.125): ссылка rustdesk://connection/new/ID открывает
 // программу с подставленным ID клиента. Если протокол на ПК администратора
 // не настроен, браузер ничего не делает и фокус остаётся на странице —
@@ -821,6 +878,7 @@ views.dash = {
     setView(`
       <div class="toolbar"><h1>Обзор</h1><span class="grow"></span>
         <input class="search" id="q" placeholder="Поиск клиента, IP, телефона…" value="${esc(S.q)}">
+        <button class="btn sm" id="gs-btn" title="Глобальный поиск: клиенты, узлы, серверы и тревоги одним окном (Ctrl+K)">🔎 Ctrl+K</button>
         <div class="chips" id="flt">
           <span class="chip" data-f="all">Все</span><span class="chip" data-f="problems">Проблемы</span><span class="chip" data-f="paused">Обслуживание</span>
         </div>
@@ -831,6 +889,7 @@ views.dash = {
         <a class="btn primary" href="#/new">＋ Клиент</a>
       </div><div id="live"></div>`);
     $('#q').oninput = e => { S.q = e.target.value; this.refresh(); };
+    if ($('#gs-btn')) $('#gs-btn').onclick = () => searchModal();
     $$('#flt .chip').forEach(ch => ch.onclick = () => { S.filter = ch.dataset.f; this.refresh(); });
     $('#dsort').onchange = e => { S.dsort = e.target.value; try { localStorage.setItem('nm-dsort', S.dsort); } catch (x) { } this.refresh(); };
     $('#chk-all').onclick = () => act(() => api('POST', 'check', { id: '' }), 'Проверка запущена');
