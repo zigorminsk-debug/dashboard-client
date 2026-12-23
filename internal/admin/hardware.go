@@ -677,6 +677,27 @@ func (a *App) apiHWResetPin(w http.ResponseWriter, id string) {
 	writeJSON(w, map[string]bool{"ok": true})
 }
 
+// apiHWPollNow: «Опросить сейчас» (запрос владельца, 1.0.247) — опросить
+// устройство немедленно, не дожидаясь планового опроса: hwNext сбрасывается
+// в ноль, wake() будит планировщик, и цикл сразу ставит runHW. Результат
+// попадает в карточку по завершении опроса (таймаут 2 мин, обычно секунды).
+// Интервал планового опроса — в редакторе узла, «Опрос раз в, мин» (hwEvery).
+func (a *App) apiHWPollNow(w http.ResponseWriter, id string) {
+	a.mu.Lock()
+	rec := a.agents[id]
+	if rec == nil || !rec.isHW() || rec.HostID == "" {
+		a.mu.Unlock()
+		writeErr(w, 404, "сервер не найден")
+		return
+	}
+	if st := a.status[rec.HostID]; st != nil && !st.hwBusy {
+		st.hwNext = time.Time{}
+	}
+	a.mu.Unlock()
+	a.wake()
+	writeJSON(w, map[string]bool{"ok": true})
+}
+
 // agentKnowsHW: the agent looks for ESXi / iDRAC when scanning (1.0.20+).
 func agentKnowsHW(rec *AgentRec) bool {
 	v := ""

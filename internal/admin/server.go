@@ -489,6 +489,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAgentChecks(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "hw-resetpin" && m == "POST":
 		a.apiHWResetPin(w, seg[1])
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "hw-poll" && m == "POST":
+		a.apiHWPollNow(w, seg[1])
 	case p == "update/check" && m == "POST":
 		a.CheckUpdate()
 		a.mu.RLock()
