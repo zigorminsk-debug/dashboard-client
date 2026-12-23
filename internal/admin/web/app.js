@@ -6679,27 +6679,40 @@ async function backupRulesModal(a, after) {
       b.agent = a.hostname || b.agent || '';
     }
   });
+  // СВОЯ карточка опроса (запрос владельца, 1.0.244): показываем и правим
+  // только правила этого агента. У двух серверов Vinchin имена бывают оди-
+  // наковые (SRV-VINCHIN.local на 192.168.36.111 и на 10.0.1.2) — общий
+  // список выглядел как «одна карточка на всех», и правило уезжало не тому.
+  const appliesHere = b => {
+    const k = String(b.kind || '').toLowerCase();
+    const h = String(b.agent || '').trim().toLowerCase();
+    if (k === 'vinchin') return String(b.agentId || '').trim() === targetID || (!String(b.agentId || '').trim() && h === targetHost);
+    return !h || h === targetHost; // папки без привязки — общие для всех агентов
+  };
   // черновик правок живёт локально: «Отмена» ничего не оставляет в памяти,
   // в клиент он попадает только по «Сохранить»
-  let draft = JSON.parse(JSON.stringify(c.backups || []));
+  let draft = JSON.parse(JSON.stringify((c.backups || []).filter(appliesHere)));
   const collect = () => $$('#vm-brules .br').map(el => { const o = {}; $$('[data-b]', el).forEach(x => o[x.dataset.b] = x.type === 'number' ? parseInt(x.value) || 0 : x.value.trim()); return o; });
   $('.modal-box').classList.add('br-modal'); // ширина и перенос полей (app.css, 1.0.204)
   const render = list => {
-    modal(`<h2>💾 Резервные копии клиента «${esc(c.name)}»</h2>
-    <p class="small muted">Правила общие для клиента: один и тот же список виден на страницах всех агентов. Выполняет правило тот агент, к которому оно привязано («Сервер»), а опрашивается консоль по адресу из правила: localhost — консоль на самой машине агента, удалённая консоль — впишите её адрес (https://IP:порт). Тип «Vinchin»: агент проверяет каждый проект резервного копирования — последний запуск, ошибку, срок последней успешной копии. Для нового правила сохраняется стабильная привязка к этому агенту, а имя ПК остаётся для совместимости со старыми правилами. Пароль консоли уходит только этому агенту, нигде не сохраняется.</p>
-    <div id="vm-brules">${backupRulesEditor(list, clientAgents)}</div>
-    <div class="small muted" style="margin-top:6px">Правила в списке — не «карточка агента», а общий набор клиента: одна консоль Vinchin = одно правило (для v8 и v9 — два правила). Каждое правило выполняет агент из «Выполняет агент» и бьёт по адресу из «Адрес консоли». Чтобы настроить вторую консоль, добавьте правило кнопкой «＋», а не редактируйте существующее.</div>
+    modal(`<h2>💾 Резервные копии агента «${esc(a.hostname)}» — клиент «${esc(c.name)}»</h2>
+    <p class="small muted">Своя карточка опроса этого агента: показаны только правила, которые он выполняет. Правило Vinchin бьёт по адресу из «Адрес консоли» (localhost — консоль на самой машине агента, удалённая — https://IP:порт) и проверяет каждый проект резервного копирования — последний запуск, ошибку, срок последней успешной копии. Одна консоль = одно правило: для второй консоли (другой сервер или подсеть) добавьте отдельное правило кнопкой «＋». Пароль/ключ консоли уходят только этому агенту, нигде не сохраняются. Правила других агентов — на их страницах; полный список клиента — в «Редактировать» карточки клиента.</p>
+    <div id="vm-brules">${backupRulesEditor(list, [a])}</div>
+    <div class="small muted" style="margin-top:6px">Одинаковые имена агентов различаются по IP рядом с именем в списке «Выполняет агент». Если консоль на другой подсети — с сервера агента адрес должен открываться: curl -k https://IP:порт/login.php.</div>
     <div class="row" style="margin-top:10px"><button class="btn sm" id="vm-br-add">＋ Папка или Vinchin</button><span class="grow"></span><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="vm-br-save">💾 Сохранить</button></div>`);
     $('#vm-br-add').onclick = () => { draft = collect(); draft.push({ kind: 'vinchin', name: 'Vinchin', agent: a.hostname, agentId: targetID, path: 'https://localhost:54445', maxAgeHours: 26 }); render(draft); };
     $$('#vm-brules select[data-b="kind"]').forEach(sel => sel.onchange = () => { draft = collect(); render(draft); });
     $$('[data-rm-br]').forEach(b => b.onclick = () => { draft = collect(); draft.splice(+b.dataset.rmBr, 1); render(draft); });
     $$('#vm-brules select[data-b="agentId"]').forEach(sel => sel.onchange = () => {
       const hid = sel.closest('.br') && sel.closest('.br').querySelector('input[data-b="agent"]');
-      if (hid && sel.selectedIndex >= 0) hid.value = (sel.options[sel.selectedIndex] || {}).textContent || '';
+      const opt = sel.selectedIndex >= 0 ? sel.options[sel.selectedIndex] : null;
+      if (hid && opt) hid.value = opt.dataset.host || '';
     });
     $('#vm-br-save').onclick = async () => {
       draft = collect();
-      c.backups = draft;
+      // merge: заменяем только правила ЭТОГО агента — правила других агентов
+      // остаются как были (карточка одного агента не трогает чужие)
+      c.backups = (c.backups || []).filter(b => !appliesHere(b)).concat(draft);
       const badVin = draft.find(b => String(b.kind || '').toLowerCase() === 'vinchin' && !String(b.agent || '').trim() && !String(b.agentId || '').trim());
       if (badVin) { toast('Правило Vinchin «' + (badVin.name || 'без названия') + '»: выберите в «Выполняет агент», кто опрашивает консоль — пароль уходит только ему', 'err'); return; }
       const noPath = draft.find(b => String(b.kind || '').toLowerCase() === 'vinchin' && !String(b.path || '').trim());
@@ -6714,7 +6727,7 @@ function backupRulesEditor(list, agents) {
   return (list || []).map((b, i) => {
     const isV = String(b.kind || '').toLowerCase() === 'vinchin';
     const ags = agents || [];
-    const bindSel = isV && ags.length ? `<label class="f" title="Правило выполняет ВЫБРАННЫЙ агент: он опрашивает консоль по адресу из правила. Список правил общий для клиента и виден на страницах всех агентов — здесь видно и меняется, кто выполняет каждое правило"><span>Выполняет агент</span><select data-b="agentId">${ags.map(x => `<option value="${esc(x.id || '')}" ${String(b.agentId || '') === String(x.id || '') ? 'selected' : ''}>${esc(x.hostname || x.id)}</option>`).join('')}${ags.some(x => String(b.agentId || '') === String(x.id || '')) ? '' : `<option value="${esc(b.agentId || '')}" selected>${esc(b.agentId ? (b.agent || b.agentId) + ' (нет в списке)' : '— не привязано —')}</option>`}</select><input type="hidden" data-b="agent" value="${esc(b.agent || '')}"></label>`
+    const bindSel = isV && ags.length ? `<label class="f" title="Правило выполняет ВЫБРАННЫЙ агент: он опрашивает консоль по адресу из правила. Список правил общий для клиента и виден на страницах всех агентов — здесь видно и меняется, кто выполняет каждое правило"><span>Выполняет агент</span><select data-b="agentId">${ags.map(x => `<option value="${esc(x.id || '')}" data-host="${esc(x.hostname || x.id)}" ${String(b.agentId || '') === String(x.id || '') ? 'selected' : ''}>${esc(x.hostname || x.id)}${((x.report || {}).ips || []).length ? ' — ' + esc(x.report.ips[0]) : ''}</option>`).join('')}${ags.some(x => String(b.agentId || '') === String(x.id || '')) ? '' : `<option value="${esc(b.agentId || '')}" selected>${esc(b.agentId ? (b.agent || b.agentId) + ' (нет в списке)' : '— не привязано —')}</option>`}</select><input type="hidden" data-b="agent" value="${esc(b.agent || '')}"></label>`
       : `<label class="f" title="${isV ? 'Привязка правила по ID агента. Выберите агента в списке «Выполняет агент» — он опрашивает консоль по адресу из правила' : 'Пусто — задача всем агентам клиента'}"><span>${isV ? 'Выполняет агент' : 'Сервер (имя ПК, пусто — все)'}</span><input data-b="agent" value="${esc(b.agent || '')}" placeholder="SRV-1C" ${isV && String(b.agentId || '').trim() ? 'readonly' : ''}></label>`;
     return `<div class="br grid4" data-i="${i}" style="grid-template-columns:.8fr 1fr 1fr 2fr ${isV ? '1fr 1fr 1fr 1.3fr' : '1fr 1fr .7fr .7fr'} auto;margin-bottom:8px">
     ${isV && ags.length ? '' : `<input type="hidden" data-b="agentId" value="${esc(b.agentId || '')}">`}
