@@ -339,7 +339,7 @@ func TestHWPollNowViaAgent(t *testing.T) {
 		t.Fatalf("агент офлайн: %s", w.Body.String())
 	}
 	a.mu.RLock()
-	cmds := a.agents["a1"].Commands
+	cmds = a.agents["a1"].Commands
 	a.mu.RUnlock()
 	if len(cmds) != 1 {
 		t.Fatalf("офлайн-агенту не нужна команда: %+v", cmds)
