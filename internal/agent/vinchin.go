@@ -154,12 +154,20 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 			// отвечает отказом на каждый запрос — подсказываем оба выхода
 			msg += "; ключ API не принят консолью — проверьте его в правиле или укажите логин и пароль консоли"
 		}
+		switch {
+		case strings.Contains(err.Error(), "connection refused"):
+			// на IP:порт никто не ответил — частый случай второй консоли
+			// в другой подсети: порт не тот или firewall
+			msg += "; на этом адресе никто не отвечает — проверьте порт веб-консоли (v9 обычно 54445, бывает 443) и firewall; проверка с сервера агента: curl -k https://IP:порт/login.php"
+		case strings.Contains(err.Error(), "i/o timeout"), strings.Contains(err.Error(), "no route"):
+			msg += "; адрес недоступен с сервера агента (маршрут или firewall между подсетями)"
+		}
 		if ver != "" {
 			msg += " (версия консоли " + ver + ")"
 		}
-		log.Printf("Vinchin: ошибка опроса %s: %s", hostOf(c.base), trimStr(msg, 260))
+		log.Printf("Vinchin: ошибка опроса %s: %s", hostOf(c.base), trimStr(msg, 300))
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
-			MaxAgeH: t.MaxAgeHours, Error: msg}}
+			MaxAgeH: t.MaxAgeHours, Error: trimStr(msg, 320)}}
 	}
 	// Текущие задания консоли (GET /jobs): список существующих имён. История
 	// хранит запуски и УДАЛЁННЫХ заданий — без этой сверки панель показывала
