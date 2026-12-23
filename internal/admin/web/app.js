@@ -3617,10 +3617,11 @@ views.agent = {
         const b = $('#hw-poll');
         b.disabled = true; b.textContent = '⭯ Опрашиваю…';
         try {
-          await api('POST', 'agents/' + a.id + '/hw-poll', {});
-          toast('Опрос запущен — данные обновятся, когда он завершится (обычно до минуты)', 'ok');
+          const rr = await api('POST', 'agents/' + a.id + '/hw-poll', {});
+          toast(rr.busy ? 'Опрос уже выполняется — сразу после него запущу ещё один' : 'Опрос запущен — данные обновятся, когда он завершится (обычно до минуты); если опрос не удастся, причина появится в красной плашке над таблицей', 'ok');
           setTimeout(() => this.refresh(), 12000);
-          setTimeout(() => this.refresh(), 40000);
+          setTimeout(() => this.refresh(), 45000);
+          setTimeout(() => this.refresh(), 100000);
         } catch (e) { toast(e.message, 'err'); b.disabled = false; b.textContent = '⭯ Опросить сейчас'; }
       };
       if ($('#ai-esxi')) $('#ai-esxi').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['esxi:' + a.id]; if (ans) aiEsxiModal(a, ans); else aiVMAsk(a.id, 'esxi', false); };
@@ -4990,6 +4991,7 @@ function hwAgentPage(d, cl, sm) {
       ${poller ? `<button class="btn sm" data-upd="${esc(poller.id)}" title="Обновить агента-опылителя (сейчас v${esc(pver || '?')}) до последней версии: скачает релиз с GitHub, заменит себя и перезапустит службу">⬆ Обновить</button>` : ''}
       <button class="btn sm" id="hw-poll" title="Опросить устройство сейчас, не дожидаясь планового опроса — список ВМ, хранилища, снимки и железо перечитаются заново. Интервал планового опроса — в редакторе узла, поле «Опрос раз в, мин» (по умолчанию 5)">⭯ Опросить сейчас</button>
       <span class="grow"></span><span class="muted small">Данные: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
+      ${(d.hwNext && !isZeroT(d.hwNext)) || d.hwBusy ? `<span class="muted small" title="Время следующего ПЛАНОВОГО опроса узла — интервал задаётся в редакторе узла, поле «Опрос раз в, мин» (по умолчанию 5). Кнопка «⭯ Опросить сейчас» опрашивает немедленно, не дожидаясь расписания">· Опрос: ${d.hwBusy ? 'идёт сейчас' : 'через ' + dur(Math.round((new Date(d.hwNext) - Date.now()) / 1000))}</span>` : ''}
       <button class="btn sm" id="ag-watch" title="Отключить группы тревог для этого сервера">⚙ Что мониторить${cats.length ? ` <span class="badge">${cats.length} откл.</span>` : ''}</button></div>
     ${a.pollErr ? `<div class="alert warning"><div>⚠</div><div><div class="t">Последний опрос не удался</div><div class="small">${esc(a.pollErr)}${/сертификат/.test(a.pollErr) ? ' <button class="btn sm" id="hw-resetpin" style="margin-left:6px">Сбросить сертификат</button>' : ''}</div></div></div>` : ''}
     ${(x.notes || []).map(n => `<div class="alert warning"><div>ℹ</div><div class="small">${esc(n)}</div></div>`).join('')}
