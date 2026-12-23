@@ -221,7 +221,7 @@ func vinchinTaskRows(t report.BackupTask) []report.Backup {
 		return []report.Backup{{Name: prefix + " (API)", Kind: "vinchin", Path: addr,
 			MaxAgeH: t.MaxAgeHours, Error: trimStr(detail, 220)}}
 	}
-	out := vinchinJobRows(runs, prefix, addr, t.MaxAgeHours)
+	out := vinchinHorizon(vinchinJobRows(runs, prefix, addr, t.MaxAgeHours), names, prefix, t.MaxAgeHours, hostOf(c.base))
 	if len(runs) > 0 && len(out) == 0 {
 		// строки истории есть, но ни одна не распознана: показываем образец
 		// первой — по нему видно, как эта версия консоли называет поля
@@ -522,6 +522,43 @@ func vinchinJobRows(rows []map[string]any, prefix, addr string, maxAgeH int) []r
 		log.Printf("Vinchin: заданий %d, копий старше срока (%d ч): %d — %s", len(out), maxAgeH, overdue, host)
 	}
 	return out
+}
+
+// vinchinHorizon: задания без успешных запусков дольше 10 × «Не старше, ч» —
+// мусор истории: задание остановили, переименовали или удалили, а история
+// консоли хранит его запуски навсегда, и таблица копий месяцами показывала
+// красные «устарела» вперемешку с живыми задачами (запрос владельца, 1.0.249).
+//   - список текущих заданий консоли известен и задание в нём есть — строка
+//     остаётся с пометкой Stale (без тревог): оно официально определено
+//     в консоли, просто не запускается;
+//   - список недоступен (или задания в нём нет) — строка скрывается совсем.
+// Скрытые задания пишутся в журнал агента поимённо.
+func vinchinHorizon(out []report.Backup, names map[string]bool, prefix string, maxAgeH int, host string) []report.Backup {
+	hz := maxAgeH
+	if hz <= 0 {
+		hz = 30
+	}
+	limit := time.Duration(10*hz) * time.Hour
+	kept := make([]report.Backup, 0, len(out))
+	var dropped []string
+	now := time.Now()
+	for _, b := range out {
+		job := strings.TrimPrefix(b.Name, prefix+": ")
+		if b.Error == "" && !b.Last.IsZero() && now.Sub(b.Last) > limit {
+			if names != nil && names[job] {
+				b.Stale = true
+				kept = append(kept, b)
+				continue
+			}
+			dropped = append(dropped, fmt.Sprintf("%s — последняя копия %s", job, b.Last.Format("02.01.2006")))
+			continue
+		}
+		kept = append(kept, b)
+	}
+	if len(dropped) > 0 {
+		log.Printf("Vinchin: скрыты задания без успешных запусков дольше %d дн — мусор истории (%s): %s", 10*hz/24, host, strings.Join(dropped, "; "))
+	}
+	return kept
 }
 
 // vinchinUA — User-Agent запросов к консоли: рабочий zabbix-клиент Vinchin 9
@@ -1386,6 +1423,8 @@ func (c *vinchinClient) jobNames() map[string]bool {
 		data, err := c.call(http.MethodGet, "/jobs", map[string]any{"offset": p * 500, "limit": 500})
 		if err != nil {
 			if p == 0 {
+				// раньше молча: владелец не мог понять, работает ли сверка
+				log.Printf("Vinchin: список текущих заданий /jobs недоступен (%s) — фильтрация удалённых заданий отключена — %s", trimStr(err.Error(), 120), hostOf(c.base))
 				return nil // сам маршрут недоступен — сверки не будет
 			}
 			break
@@ -1404,6 +1443,7 @@ func (c *vinchinClient) jobNames() map[string]bool {
 	}
 	if empty && len(out) == 0 {
 		// маршрут ответил, но ни одного имени не распознали: не фильтруем
+		log.Printf("Vinchin: /jobs ответил без распознанных имён заданий — фильтрация удалённых заданий отключена — %s", hostOf(c.base))
 		return nil
 	}
 	return out

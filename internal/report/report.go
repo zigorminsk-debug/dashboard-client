@@ -890,6 +890,11 @@ type Backup struct {
 	MaxAgeH int       `json:"maxAgeHours,omitempty"`
 	Message string    `json:"message,omitempty"`
 	Error   string    `json:"error,omitempty"`
+	// Vinchin: задание числится в консоли, но успешных запусков нет дольше
+	// горизонта (10 × «Не старше, ч», vinchinHorizon): строка показывается
+	// без тревог — задание, скорее всего, остановлено или переименовано
+	// в консоли. Без пометки история консоли давала бы «устарела» месяцами.
+	Stale bool `json:"stale,omitempty"`
 
 	// Folder checks (agent 1.0.6+): the newest file and the usual size of
 	// earlier files with the same name pattern, the free space of the volume.
