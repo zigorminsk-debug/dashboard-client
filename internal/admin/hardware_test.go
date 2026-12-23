@@ -330,7 +330,7 @@ func TestHWPollNowViaAgent(t *testing.T) {
 		t.Fatalf("старый агент: %s", w.Body.String())
 	}
 
-	// агент не на связи → панельный опрос
+	// агент не на связи → панельный опрос, команда агенту не ставится
 	a.agents["a1"].Report.AgentVersion = "1.0.251"
 	a.agents["a1"].LastSeen = now.Add(-time.Hour)
 	w = httptest.NewRecorder()
@@ -338,12 +338,11 @@ func TestHWPollNowViaAgent(t *testing.T) {
 	if !strings.Contains(w.Body.String(), `"via":"panel"`) {
 		t.Fatalf("агент офлайн: %s", w.Body.String())
 	}
-	// панельный путь ставит узел в «опрос идёт» — статус не зависает
 	a.mu.RLock()
-	busy := a.status[h.ID].hwBusy
+	cmds := a.agents["a1"].Commands
 	a.mu.RUnlock()
-	if !busy {
-		t.Fatal("панельный опрос не отмечен hwBusy")
+	if len(cmds) != 1 {
+		t.Fatalf("офлайн-агенту не нужна команда: %+v", cmds)
 	}
 }
 
