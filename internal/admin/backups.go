@@ -62,6 +62,13 @@ func backupVerdict(b report.Backup, s Settings, now time.Time) BackupVerdict {
 			msg += " (" + b.Path + ")"
 		}
 		return BackupVerdict{"warning", "не проверить", "не удаётся проверить резервную копию " + q, msg}
+	case b.Stale:
+		msg := "Задание числится в консоли Vinchin, но успешных запусков давно не было"
+		if !b.Last.IsZero() {
+			msg += ": последняя успешная копия " + fmtTime(b.Last) + " (" + humanDuration(now.Sub(b.Last)) + " назад)"
+		}
+		msg += ". Обычно задание остановлено, переименовано или заменено в консоли — проверьте консоль или нажмите «🔕 Не отслеживать»."
+		return BackupVerdict{"ok", "в консоли, не запускается", "", msg}
 	case strings.EqualFold(b.Result, "Failed"):
 		msg := "Последний запуск " + fmtTime(b.LastRun) + " завершился ошибкой"
 		if b.Message != "" {
