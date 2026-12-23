@@ -524,10 +524,13 @@ func vinchinJobRows(rows []map[string]any, prefix, addr string, maxAgeH int) []r
 	return out
 }
 
-// vinchinHorizon: задания без успешных запусков дольше 10 × «Не старше, ч» —
+// vinchinHorizon: задания без успешных запусков дольше 3 × «Не старше, ч» —
 // мусор истории: задание остановили, переименовали или удалили, а история
 // консоли хранит его запуски навсегда, и таблица копий месяцами показывала
-// красные «устарела» вперемешку с живыми задачами (запрос владельца, 1.0.249).
+// красные «устарела» вперемешку с живыми задачами (запрос владельца, 1.0.249;
+// множитель снижен с 10× до 3× по повторному запросу владельца, 1.0.251:
+// «я просил убрать эти левые ошибки заданий» — красные «устарела» держались
+// ~10 суток, владелец останавливает задания и не хочет тревог неделями).
 //   - список текущих заданий консоли известен и задание в нём есть — строка
 //     остаётся с пометкой Stale (без тревог): оно официально определено
 //     в консоли, просто не запускается;
@@ -538,7 +541,7 @@ func vinchinHorizon(out []report.Backup, names map[string]bool, prefix string, m
 	if hz <= 0 {
 		hz = 30
 	}
-	limit := time.Duration(10*hz) * time.Hour
+	limit := time.Duration(3*hz) * time.Hour
 	kept := make([]report.Backup, 0, len(out))
 	var dropped []string
 	now := time.Now()
@@ -556,7 +559,7 @@ func vinchinHorizon(out []report.Backup, names map[string]bool, prefix string, m
 		kept = append(kept, b)
 	}
 	if len(dropped) > 0 {
-		log.Printf("Vinchin: скрыты задания без успешных запусков дольше %d дн — мусор истории (%s): %s", 10*hz/24, host, strings.Join(dropped, "; "))
+		log.Printf("Vinchin: скрыты задания без успешных запусков дольше %d дн — мусор истории (%s): %s", 3*hz/24, host, strings.Join(dropped, "; "))
 	}
 	return kept
 }

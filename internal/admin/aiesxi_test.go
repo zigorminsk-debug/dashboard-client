@@ -25,22 +25,37 @@ func TestAIEsxiPrompt(t *testing.T) {
 		},
 		Datastores: []report.HWDatastore{{Name: "ds1", Capacity: 1 << 40, Free: 1 << 37}},
 	}
-	p := aiEsxiPrompt(hw, "1.0.179", []string{"хранилище ds1 переполнено"}, nil)
+	// 1.0.251: обезличивание — наружу уходят «ВМ 1», «Хранилище 1», «Хост»
+	// без имён; соответствие номеров именам — в легенде для панели.
+	// «ВМ web01 выключена»: имя выключенной ВМ (в промпт не попадает)
+	// вычищается из тревоги как «(имя скрыто)».
+	p, leg := aiEsxiPrompt(hw, "1.0.179", []string{"хранилище ds1 переполнено", "опрос узла esx01 не проходит (10.0.0.5)", "ВМ web01 выключена"}, nil)
 	for _, want := range []string{"СВОДКА", "ОЦЕНКА", "СВЕРКА С ГОСТЯМИ", "УЗКИЕ МЕСТА", "РЕКОМЕНДАЦИИ", "ПРОГНОЗ",
-		"esx01", "16 ядер/32 потоков", "35.2 ГГц", "18.3 ГГц", "18 vCPU", "переподписка 0.56",
-		" - db01: 8 · 9000 · 16384", "консолидация снимков (зависшие снимки): app01", "свободно 12%", "хранилище ds1 переполнено"} {
+		"Хост: VMware ESXi 7.0.3", "16 ядер/32 потоков", "35.2 ГГц", "18.3 ГГц", "18 vCPU", "переподписка 0.56",
+		" - ВМ 1: 8 · 9000 · 16384", "консолидация снимков (зависшие снимки): ВМ 2", "Хранилище 1: свободно 12%",
+		"Хранилище 1 переполнено", "опрос узла Хост не проходит (внутр.адрес)", "ВМ (имя скрыто) выключена"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("в запросе нет %q:\n%s", want, p)
 		}
 	}
-	if strings.Contains(p, "web01") {
-		t.Fatalf("выключенная ВМ не должна попадать в таблицу работающих:\n%s", p)
+	for _, hidden := range []string{"esx01", "db01", "app01", "ds1", "10.0.0.5", "web01"} {
+		if strings.Contains(p, hidden) {
+			t.Fatalf("имя %q попало в запрос:\n%s", hidden, p)
+		}
+	}
+	for _, want := range []string{"ВМ 1 = db01", "ВМ 2 = app01", "Хранилище 1 = ds1"} {
+		if !strings.Contains(leg, want) {
+			t.Fatalf("в легенде нет %q: %s", want, leg)
+		}
+	}
+	if strings.Contains(leg, "web01") {
+		t.Fatalf("выключенная ВМ не нужна и в легенде: %s", leg)
 	}
 	long := &report.Hardware{Product: "ESXi", CPUCores: 2}
 	for i := 0; i < 200; i++ {
 		long.VMs = append(long.VMs, report.HWVM{Name: strings.Repeat("в", 60), Power: "poweredOn", VCPU: 2})
 	}
-	if got := aiEsxiPrompt(long, "", nil, nil); len([]rune(got)) > 4000 {
+	if got, _ := aiEsxiPrompt(long, "", nil, nil); len([]rune(got)) > 4000 {
 		t.Fatalf("предел 4000 знаков: %d", len([]rune(got)))
 	}
 }

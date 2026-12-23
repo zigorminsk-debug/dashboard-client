@@ -4911,7 +4911,7 @@ function aiVMState(ref) {
   if (ans) return '<span class="small muted">💡 отчёт готов — нажмите кнопку</span>';
   if (st === 'ready') return '<span class="small muted">⏳ в очереди — расширение Zentrix CSL ИИ откроет Chrome</span>';
   if (st === 'sent') return '<span class="small muted">⏳ ждём ответ Google (вкладку не закрывайте)</span>';
-  if (st === 'failed') return '<span class="small" style="color:var(--err)">❌ ответ не пришёл — нажмите кнопку ещё раз</span>';
+  if (st === 'failed') return '<span class="small" style="color:var(--err)">❌ ответ не пришёл (Google отказал или вкладка закрылась, автоповтор не помог) — нажмите кнопку ещё раз</span>';
   return '';
 }
 function aiVMAsk(id, kind, force) {
@@ -4922,7 +4922,12 @@ function aiVMAsk(id, kind, force) {
 }
 function aiVMModal(a, kind, ans) {
   const title = kind === 'hv' ? '🧠 Анализ Hyper-V' : kind === 'vmj' ? '🧠 Анализ журнала' : '🧠 Анализ ESXi';
+  // легенда — расшифровка обезличенных номеров («ВМ 1 = …»): в Google не
+  // отправлялась, хранится только в панели (ainames.go, 1.0.251)
+  const ref = (kind === 'hv' ? 'hv:' : kind === 'vmj' ? 'vmj:' : 'esxi:') + a.id;
+  const leg = S.st?.ai?.legends && S.st.ai.legends[ref];
   modal(`<h2>${title} — ${esc(a.hostname || a.id)}</h2><div style="margin-top:10px;white-space:pre-wrap">${esc(ans)}</div>
+    ${leg ? `<div class="small muted" style="margin-top:8px" title="Названия не отправляются в Google — промпт уходит с номерами («ВМ 1», «Хранилище 2»), расшифровка хранится только в панели">Расшифровка номеров: ${esc(leg)}</div>` : ''}
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="ai-vm-re">Пересобрать</button><button class="btn" data-ui="close">Закрыть</button></div>`);
   $('#ai-vm-re').onclick = () => { if (kind === 'vmj') aiVMJournalAsk(a.id, true); else aiVMAsk(a.id, kind, true); };
 }

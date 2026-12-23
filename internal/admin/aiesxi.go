@@ -22,9 +22,14 @@ import (
 
 // aiEsxiPrompt — текст запроса для Google. Уходит в адресной строке
 // (как kind=report в aipanel.go), поэтому жёстко ограничен 4000 знаков.
+// Наружу уходят только обезличенные обозначения («ВМ 1», «Хранилище 2»,
+// «Хост» — ainames.go, запрос владельца 1.0.251); соответствие номеров
+// реальным именам возвращается легендой для панели, в Google она не идёт.
 // pairs — сверка «хост vs гость» (vmjournal.go): главный источник диагноза
 // «Windows внутри тормозит, а ресурсы ВМ вроде в норме».
-func aiEsxiPrompt(hw *report.Hardware, ver string, alerts []string, pairs []vmPair) string {
+func aiEsxiPrompt(hw *report.Hardware, ver string, alerts []string, pairs []vmPair) (string, string) {
+	an := newAINames()
+	an.setHost(hw.Host)
 	var b strings.Builder
 	// 1.0.191: Google ИИ-режим отклонял запросы в стиле «инструкции боту»
 	// («Ты — эксперт…», «Строго по плану… ровно так») — «Не удается дать
@@ -32,10 +37,8 @@ func aiEsxiPrompt(hw *report.Hardware, ver string, alerts []string, pairs []vmPa
 	// теми же разделами проходит; автоповтор расширения остаётся на случай
 	// спорадических отказов.
 	b.WriteString("По данным мониторинга хоста ESXi проанализируйте распределение вычислительных ресурсов между виртуальными машинами и подскажите оптимальную настройку. Ответьте по-русски, разделами: СВОДКА (2–3 предложения о хосте), ОЦЕНКА (запас, потребление и переподписка с числами), СВЕРКА С ГОСТЯМИ (где хост спокоен, а внутри ВМ тормозит — balloon/swap/молчание агента), УЗКИЕ МЕСТА (список проблем), РЕКОМЕНДАЦИИ (нумерованный список: какую ВМ ужимать или расширять и на сколько), ПРОГНОЗ (что будет при росте нагрузки). Данные мониторинга:\n\n")
+	// 1.0.251: имя хоста наружу не уходит — только продукт и версия агента.
 	meta := "Хост: " + strings.TrimSpace(hw.Product)
-	if hw.Host != "" {
-		meta = "Хост: " + hw.Host + " (" + strings.TrimSpace(hw.Product) + ")"
-	}
 	if ver != "" {
 		meta += ", агент " + ver
 	}
@@ -86,13 +89,13 @@ func aiEsxiPrompt(hw *report.Hardware, ver string, alerts []string, pairs []vmPa
 	if len(on) > 0 {
 		b.WriteString("Работающие ВМ (vCPU · потребление МГц · ОЗУ МБ):\n")
 		for _, v := range on {
-			b.WriteString(fmt.Sprintf(" - %s: %d · %d · %d\n", v.Name, v.VCPU, v.CPUUsageMHz, v.MemMB))
+			b.WriteString(fmt.Sprintf(" - %s: %d · %d · %d\n", an.vm(v.Name), v.VCPU, v.CPUUsageMHz, v.MemMB))
 		}
 	}
 	var cons []string
 	for _, v := range hw.VMs {
 		if v.Consolidate {
-			cons = append(cons, v.Name)
+			cons = append(cons, an.vm(v.Name))
 		}
 	}
 	if len(cons) > 0 {
@@ -102,10 +105,24 @@ func aiEsxiPrompt(hw *report.Hardware, ver string, alerts []string, pairs []vmPa
 		if ds.Capacity > 0 {
 			free := int(ds.Free * 100 / ds.Capacity)
 			if free < 25 {
-				b.WriteString(fmt.Sprintf("Хранилище %s: свободно %d%%\n", ds.Name, free))
+				b.WriteString(fmt.Sprintf("%s: свободно %d%%\n", an.ds(ds.Name), free))
 			}
 		}
 	}
+	// сверка с гостями: номера назначаем ДО тревог, чтобы mask() знал все
+	// имена ВМ (в текстах тревог они тоже бывают)
+	var gb strings.Builder
+	aiGuestsSection(&gb, pairs, an)
+	// ВМ/хранилища, не попавшие в промпт (выключенные, без дефицита места),
+	// всё равно вычищаются из тревог — без имени-номера, «(имя скрыто)»
+	extra := make([]string, 0, len(hw.VMs)+len(hw.Datastores))
+	for _, v := range hw.VMs {
+		extra = append(extra, v.Name)
+	}
+	for _, d := range hw.Datastores {
+		extra = append(extra, d.Name)
+	}
+	an.hideUnknown(extra)
 	if len(alerts) > 0 {
 		n := len(alerts)
 		if n > 4 {
@@ -116,25 +133,26 @@ func aiEsxiPrompt(hw *report.Hardware, ver string, alerts []string, pairs []vmPa
 			if i > 0 {
 				b.WriteString("; ")
 			}
-			b.WriteString(trimRunes(al, 120))
+			b.WriteString(trimRunes(an.mask(al), 120))
 		}
 		b.WriteString("\n")
 	}
-	aiGuestsSection(&b, pairs)
-	return trimRunes(b.String(), 4000)
+	b.WriteString(gb.String())
+	return trimRunes(b.String(), 4000), an.legend()
 }
 
 // aiGuestsSection — блок «Сверка с гостями» для промптов ESXi и Hyper-V:
 // по каждой ВМ с расхождением — показания хоста и гостя, среднее/пик за
-// 3 дня, вердикты (переподписка, balloon/swap, молчание агента).
-func aiGuestsSection(b *strings.Builder, pairs []vmPair) {
+// 3 дня, вердикты (переподписка, balloon/swap, молчание агента). Имена ВМ —
+// через an (обезличивание, ainames.go).
+func aiGuestsSection(b *strings.Builder, pairs []vmPair, an *aiNames) {
 	var rows []string
 	for _, p := range pairs {
 		v := guestVerdicts(p)
 		if len(v) == 0 && p.GuestCPU == 0 {
 			continue // нет расхождений и нет данных гостя — строка не нужна
 		}
-		line := fmt.Sprintf(" - %s: хост ЦП %.0f%% (ср. 3 дн %.0f%%, пик %.0f%%)", p.Name, p.HostCPU, p.AvgCPU, p.MaxCPU)
+		line := fmt.Sprintf(" - %s: хост ЦП %.0f%% (ср. 3 дн %.0f%%, пик %.0f%%)", an.vm(p.Name), p.HostCPU, p.AvgCPU, p.MaxCPU)
 		if p.GuestCPU > 0 {
 			line += fmt.Sprintf(", гость: ЦП %.0f%%, ОЗУ %.0f%%", p.GuestCPU, p.GuestMem)
 		}
@@ -193,18 +211,23 @@ func (a *App) apiAgentAIEsxi(w http.ResponseWriter, r *http.Request, agentID str
 	if rec.Report != nil {
 		ver = rec.Report.AgentVersion
 	}
-	prompt := aiEsxiPrompt(hw, ver, alerts, a.vmGuestPairs(rec, time.Now()))
+	prompt, legend := aiEsxiPrompt(hw, ver, alerts, a.vmGuestPairs(rec, time.Now()))
 	// одна живая задача на ref: повторная кнопка заменяет старую (в любом
 	// состоянии — done/failed в очереди больше не нужны)
-	a.queueAI(w, "esxi:"+rec.ID, prompt, in.Force)
+	a.queueAI(w, "esxi:"+rec.ID, prompt, legend, in.Force)
 }
 
 // aiHVPrompt — текст запроса для Hyper-V хоста: назначение vCPU/памяти,
 // давление динамической памяти, сверка с гостями, тревоги. Ref = «hv:<id>».
-func aiHVPrompt(host, ver string, hv *report.HyperV, alerts []string, pairs []vmPair) string {
+// Имя хоста и имена ВМ наружу не уходят (обезличивание, ainames.go, 1.0.251);
+// легенда с расшифровкой номеров возвращается для панели.
+func aiHVPrompt(host, ver string, hv *report.HyperV, alerts []string, pairs []vmPair) (string, string) {
+	an := newAINames()
+	an.setHost(host)
 	var b strings.Builder
 	b.WriteString("По данным мониторинга хоста Hyper-V проанализируйте распределение вычислительных ресурсов между виртуальными машинами и подскажите оптимальную настройку. Ответьте по-русски, разделами: СВОДКА (2–3 предложения о хосте), ОЦЕНКА (переподписка и память с числами), СВЕРКА С ГОСТЯМИ (где хост спокоен, а внутри ВМ тормозит), УЗКИЕ МЕСТА (список проблем), РЕКОМЕНДАЦИИ (нумерованный список: какую ВМ ужимать или расширять и на сколько), ПРОГНОЗ (что будет при росте нагрузки). Данные мониторинга:\n\n")
-	meta := "Хост: " + host
+	// 1.0.251: имя хоста наружу не уходит.
+	meta := "Хост: Hyper-V"
 	if ver != "" {
 		meta += ", агент " + ver
 	}
@@ -240,13 +263,24 @@ func aiHVPrompt(host, ver string, hv *report.HyperV, alerts []string, pairs []vm
 	if n > 0 {
 		b.WriteString("Виртуальные машины (состояние · ЦП % · vCPU · память ГБ):\n")
 		for _, vm := range hv.VMs[:n] {
-			line := fmt.Sprintf(" - %s: %s · %.0f%% · %d · %.0f", vm.Name, vm.State, vm.CPU, vm.VCPU, float64(vm.MemAssign)/(1<<30))
+			line := fmt.Sprintf(" - %s: %s · %.0f%% · %d · %.0f", an.vm(vm.Name), vm.State, vm.CPU, vm.VCPU, float64(vm.MemAssign)/(1<<30))
 			if vm.MemStatus != "" && vm.MemStatus != "OK" {
 				line += " (память: " + vm.MemStatus + ")"
 			}
 			b.WriteString(trimRunes(line, 160) + "\n")
 		}
 	}
+	// сверка с гостями: номера назначаем ДО тревог — mask() должен знать
+	// все имена ВМ (в текстах тревог они тоже бывают)
+	var gb strings.Builder
+	aiGuestsSection(&gb, pairs, an)
+	// ВМ, не попавшие в список (за пределами первых 12), вычищаются
+	// из тревог без номера — «(имя скрыто)»
+	extra := make([]string, 0, len(hv.VMs))
+	for _, vm := range hv.VMs {
+		extra = append(extra, vm.Name)
+	}
+	an.hideUnknown(extra)
 	if len(alerts) > 0 {
 		m := len(alerts)
 		if m > 4 {
@@ -257,12 +291,12 @@ func aiHVPrompt(host, ver string, hv *report.HyperV, alerts []string, pairs []vm
 			if i > 0 {
 				b.WriteString("; ")
 			}
-			b.WriteString(trimRunes(al, 120))
+			b.WriteString(trimRunes(an.mask(al), 120))
 		}
 		b.WriteString("\n")
 	}
-	aiGuestsSection(&b, pairs)
-	return trimRunes(b.String(), 4000)
+	b.WriteString(gb.String())
+	return trimRunes(b.String(), 4000), an.legend()
 }
 
 // apiAgentAIHV: POST agents/{id}/ai-hv — полная картина Hyper-V в Google ИИ.
@@ -297,13 +331,15 @@ func (a *App) apiAgentAIHV(w http.ResponseWriter, r *http.Request, agentID strin
 			alerts = append(alerts, al.Title)
 		}
 	}
-	prompt := aiHVPrompt(rec.Hostname, ver, hv, alerts, a.vmGuestPairs(rec, time.Now()))
-	a.queueAI(w, "hv:"+rec.ID, prompt, in.Force)
+	prompt, legend := aiHVPrompt(rec.Hostname, ver, hv, alerts, a.vmGuestPairs(rec, time.Now()))
+	a.queueAI(w, "hv:"+rec.ID, prompt, legend, in.Force)
 }
 
 // queueAI — общая постановка отчёта в канал (замена живой задачи на ref,
-// «Пересобрать» стирает прошлый ответ).
-func (a *App) queueAI(w http.ResponseWriter, ref, prompt string, force bool) {
+// «Пересобрать» стирает прошлый ответ). legend — расшифровка обезличенных
+// номеров (ainames.go): хранится в AILegend рядом с ответом и показывается
+// в панели под отчётом, в Google не отправляется.
+func (a *App) queueAI(w http.ResponseWriter, ref, prompt, legend string, force bool) {
 	for i, q := range a.ai {
 		if q.Ref == ref {
 			a.ai = append(a.ai[:i], a.ai[i+1:]...)
@@ -312,8 +348,16 @@ func (a *App) queueAI(w http.ResponseWriter, ref, prompt string, force bool) {
 	}
 	if force && a.data.AIMap != nil {
 		delete(a.data.AIMap, ref)
-		a.requestSave()
 	}
+	if a.data.AILegend == nil {
+		a.data.AILegend = map[string]string{}
+	}
+	if legend != "" {
+		a.data.AILegend[ref] = legend
+	} else {
+		delete(a.data.AILegend, ref)
+	}
+	a.requestSave()
 	q := &AIReq{ID: newID(), Kind: "report", Ref: ref, Text: prompt, State: "ready", Created: time.Now()}
 	a.ai = append(a.ai, q)
 	if len(a.ai) > aiQueueMax {

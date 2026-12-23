@@ -497,6 +497,10 @@ type dataFile struct {
 	// AIMap: рекомендации ИИ по ошибкам (aipanel.go, расширение Chrome) —
 	// ref (id тревоги или «script:<путь>») → ответ, показывается в ошибке.
 	AIMap map[string]string `json:"aiAnswers,omitempty"`
+	// AILegend: расшифровка обезличенных номеров отчётов ИИ (ainames.go,
+	// 1.0.251) — ref «esxi:/hv:/vmj:<id>» → «ВМ 1 = имя; …». В Google не
+	// отправляется, показывается в панели под ответом.
+	AILegend map[string]string `json:"aiLegend,omitempty"`
 }
 
 const dataVersion = 2

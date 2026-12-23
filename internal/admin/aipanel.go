@@ -33,6 +33,7 @@ type AIReq struct {
 	State   string    `json:"state"` // ready | wait-script | sent | done | failed
 	Created time.Time `json:"created"`
 	Picked  time.Time `json:"-"`
+	Tries   int       `json:"tries,omitempty"` // автоповтор после отказа Google (1.0.251)
 }
 
 const aiQueueMax = 50
@@ -321,6 +322,12 @@ func (a *App) apiAIResult(w http.ResponseWriter, r *http.Request) {
 				a.data.AIMap[q.Ref] = trimRunes(strings.TrimSpace(in.Answer), limit)
 				a.requestSave()
 			}
+		} else if q.Kind == "report" && q.Tries < 1 && time.Since(q.Created) < aiTaskTTL {
+			// 1.0.251: Google ИИ-режим отказывает спорадически («Не удается
+			// дать ответ…», владелец: «очень часто выдаёт ошибку») — один
+			// автоматический повтор прежде чем показывать ошибку.
+			q.Tries++
+			q.State, q.Picked = "ready", time.Time{}
 		} else {
 			q.State = "failed"
 		}
@@ -375,7 +382,13 @@ func (a *App) aiStateLocked() map[string]interface{} {
 	if !a.aiExtSeen.IsZero() {
 		ext = a.aiExtSeen.UnixMilli()
 	}
-	return map[string]interface{}{"answers": ans, "queued": n, "states": states, "extSeen": ext}
+	// legends — расшифровка обезличенных номеров отчётов (ainames.go):
+	// показывается в панели под ответом ИИ, в Google не отправлялась.
+	legs := a.data.AILegend
+	if legs == nil {
+		legs = map[string]string{}
+	}
+	return map[string]interface{}{"answers": ans, "queued": n, "states": states, "extSeen": ext, "legends": legs}
 }
 
 // aiStateForLocked: состояние канала для /api/state. Ссылка extLink (адрес
