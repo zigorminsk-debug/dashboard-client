@@ -288,3 +288,70 @@ func TestCleanHostHW(t *testing.T) {
 		t.Fatalf("uuid forms: %v", f)
 	}
 }
+
+// TestHWPollNowViaAgent — «⭯ Опросить сейчас» для узлов «через агента» (1.0.251):
+// панель отправляет агенту-опылителю команду poll-hw (агент достучится из сети
+// клиента, где панель часто не может — esxi.avt.local), вместо прямого опроса
+// из сети панели. Запасной путь (агент не на связи / правило не доставлено /
+// старый агент) — прежний опрос панелью.
+func TestHWPollNowViaAgent(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	h := &Host{ID: "h1", Name: "ESXi", Conn: "agent", Address: "10.255.255.1", HW: true, HWKind: "esxi", Login: "root", Password: "pw", Enabled: true, Agent: "poller"}
+	c := &Client{ID: "c1", Name: "Клиент", Hosts: []*Host{h}}
+	a.data.Clients = append(a.data.Clients, c)
+	a.agents = map[string]*AgentRec{
+		"hw1": {ID: "hw1", ClientID: "c1", Source: "hardware", HostID: "h1", Hostname: "esxi", LastSeen: now},
+		"a1":  {ID: "a1", ClientID: "c1", Hostname: "poller", LastSeen: now,
+			Report: &report.Report{AgentVersion: "1.0.251", CommandsEnabled: true}},
+	}
+	a.status[h.ID] = &HostStatus{State: "up"}
+
+	w := httptest.NewRecorder()
+	a.apiHWPollNow(w, "hw1")
+	if w.Code != 200 {
+		t.Fatalf("код %d: %s", w.Code, w.Body.String())
+	}
+	if !strings.Contains(w.Body.String(), `"via":"agent"`) {
+		t.Fatalf("via: %s", w.Body.String())
+	}
+	a.mu.RLock()
+	cmds := a.agents["a1"].Commands
+	a.mu.RUnlock()
+	if len(cmds) != 1 || cmds[0].Action != "poll-hw" || cmds[0].Arg != "h1" {
+		t.Fatalf("команда не поставлена: %+v", cmds)
+	}
+
+	// старый агент (не понимает poll-hw) → панельный опрос
+	a.agents["a1"].Report.AgentVersion = "1.0.200"
+	w = httptest.NewRecorder()
+	a.apiHWPollNow(w, "hw1")
+	if !strings.Contains(w.Body.String(), `"via":"panel"`) {
+		t.Fatalf("старый агент: %s", w.Body.String())
+	}
+
+	// агент не на связи → панельный опрос
+	a.agents["a1"].Report.AgentVersion = "1.0.251"
+	a.agents["a1"].LastSeen = now.Add(-time.Hour)
+	w = httptest.NewRecorder()
+	a.apiHWPollNow(w, "hw1")
+	if !strings.Contains(w.Body.String(), `"via":"panel"`) {
+		t.Fatalf("агент офлайн: %s", w.Body.String())
+	}
+	// панельный путь ставит узел в «опрос идёт» — статус не зависает
+	a.mu.RLock()
+	busy := a.status[h.ID].hwBusy
+	a.mu.RUnlock()
+	if !busy {
+		t.Fatal("панельный опрос не отмечен hwBusy")
+	}
+}
+
+// hwPollViaAgent: dev-сборки и агенты 1.0.251+ понимают poll-hw.
+func TestHWPollViaAgentVersion(t *testing.T) {
+	for v, want := range map[string]bool{"": true, "dev": true, "0.0.0": true, "1.0.250": false, "1.0.251": true, "1.1.0": true} {
+		if got := hwPollViaAgent(v); got != want {
+			t.Fatalf("hwPollViaAgent(%q) = %v, надо %v", v, got, want)
+		}
+	}
+}

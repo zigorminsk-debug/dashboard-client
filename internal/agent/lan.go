@@ -384,6 +384,26 @@ func (p *Prober) pollHW(it *probeItem) {
 	}
 }
 
+// PollNow — команда «poll-hw» (панель, кнопка «⭯ Опросить сейчас» для узлов
+// «через агента», 1.0.251): опросить устройство немедленно, не дожидаясь
+// расписания. Tick подхватывает сброшенный hwNext в течение секунды; после
+// опроса pollHW дёргает Wake — новый отчёт с свежими данными уходит сразу.
+// Возврат: "ok" — опрос запланирован, "running" — опрос уже выполняется,
+// "none" — узла с таким ID у этого агента нет (правило не доставлено).
+func (p *Prober) PollNow(id string) string {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	it := p.items[id]
+	if it == nil || it.def.HW == nil {
+		return "none"
+	}
+	if it.hwBusy {
+		return "running"
+	}
+	it.hwNext = time.Time{}
+	return "ok"
+}
+
 func pollHW(ctx context.Context, h report.HWProbe) (*report.Hardware, error) {
 	return hw.Collect(ctx, hw.Target{Kind: h.Kind, Address: h.Address, Port: h.Port, User: h.User, Password: h.Password, Pin: h.Pin})
 }

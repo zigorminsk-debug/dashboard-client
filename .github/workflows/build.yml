@@ -157,6 +157,7 @@ jobs:
             cp dist/ZentrixCSL-Agent-linux-$A-$VERSION.tar.gz dist/NetMonitorAgent-linux-$A-$VERSION.tar.gz
           done
           cp installer/linux/install-agent.sh dist/install-agent.sh
+          cp installer/kes-exclusions.ps1 dist/kes-exclusions.ps1
           ls -la dist/*.tar.gz
 
       - name: Установка Inno Setup
@@ -344,6 +345,7 @@ jobs:
             echo "- **ZentrixCSL-$VERSION.exe**, **ZentrixCSL-Agent-$VERSION.exe**, **ZentrixCSL-Agent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
             echo "- **ZentrixCSL-Agent-linux-amd64-$VERSION.tar.gz**, **ZentrixCSL-Agent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
             echo "- **install-agent.sh** — скрипт установки агента на Linux одной командой (его скачивает команда из карточки клиента → «Агент для Linux»; сумму скрипта команда проверяет сама)"
+            echo "- **kes-exclusions.ps1** — исключения антивируса для панели и агента: Defender добавляет автоматически, для Kaspersky выводит список для «Исключений» и «Доверенных приложений» (запуск от администратора: \`powershell -ExecutionPolicy Bypass -File .\\kes-exclusions.ps1\`)"
             echo "- Файлы с прежними именами (NetMonitor…, NetMonitorAgent…) — те же программы для копий до 1.0.192: они обновятся автоматически"
             echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
           echo "- **ZentrixCSL-Extension-$VERSION.zip** — расширение для Chrome (режим ИИ) + инструкция: распакуйте, chrome://extensions → «Режим разработчика» → «Загрузить распакованное» (README.md внутри)"
