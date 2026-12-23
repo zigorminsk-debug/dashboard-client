@@ -708,18 +708,43 @@ func (a *App) apiHWPollNow(w http.ResponseWriter, id string) {
 		writeErr(w, 404, "сервер не найден")
 		return
 	}
+	cl := a.findClient(rec.ClientID)
+	var host *Host
+	if cl != nil {
+		host = a.findHostIn(cl, rec.HostID)
+	}
+	if cl == nil || host == nil {
+		a.mu.Unlock()
+		writeErr(w, 404, "узел устройства не найден")
+		return
+	}
+	// Узлы «через агента» (Conn == "agent") планировщик панели не опрашивает —
+	// hwNext для них никто не читает, и кнопка сброса расписания была пустышкой:
+	// данные менялись, только когда агент сам переспрашивал устройство (раз в
+	// «Опрос раз в, мин», а после отказа авторизации — раз в 30 минут). Теперь
+	// «Опросить сейчас» опрашивает устройство ПАНЕЛЬЮ напрямую — учётные данные
+	// узла есть у панели для обоих типов узлов (1.0.250).
 	busy := false
-	if st := a.status[rec.HostID]; st != nil {
-		if busy = st.hwBusy; busy {
+	if st := a.status[host.ID]; st != nil {
+		if busy = st.hwBusy; busy && host.Conn != "agent" {
 			// опрос уже выполняется: ставим повтор сразу после него —
 			// раньше кнопка в этом случае молча не делала ничего
 			st.hwForce = true
-		} else {
+		} else if !busy {
+			st.hwBusy = true
 			st.hwNext = time.Time{}
 		}
+	} else if !busy {
+		a.status[host.ID] = &HostStatus{State: "unknown", Since: time.Now(), hwBusy: true}
+	}
+	if !busy {
+		cl, h := cl, *host
+		go a.runHW(cl, h) // немедленный опрос, минуя планировщик
 	}
 	a.mu.Unlock()
-	a.wake()
+	if busy {
+		a.wake()
+	}
 	writeJSON(w, map[string]interface{}{"ok": true, "busy": busy})
 }
 
