@@ -1865,10 +1865,19 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 	}
 	// Страница оборудования показывает расписание опроса узла (1.0.247):
 	// hwNext — время следующего планового опроса, hwBusy — опрос идёт сейчас.
+	// Для узлов «через агента» плановый опрос делает сам агент (панель не знает
+	// его внутреннего расписания), поэтому hwNext отдаётся только для узлов,
+	// которые планировщик панели опрашивает сам; hwBusy честно показывается
+	// всегда — в том числе когда «Опросить сейчас» запустил опрос панелью.
 	hwNext, hwBusy := time.Time{}, false
 	if r.isHW() && r.HostID != "" {
 		if st := a.status[r.HostID]; st != nil {
-			hwNext, hwBusy = st.hwNext, st.hwBusy
+			hwBusy = st.hwBusy
+			if cl := a.findClient(r.ClientID); cl != nil {
+				if h := a.findHostIn(cl, r.HostID); h != nil && h.Conn != "agent" {
+					hwNext = st.hwNext
+				}
+			}
 		}
 	}
 	writeJSON(w, map[string]interface{}{"agent": &rec, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
