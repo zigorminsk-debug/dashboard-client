@@ -717,8 +717,8 @@ func TestVinchinHistoryPagedOldestFirst(t *testing.T) {
 	recentS := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05") // горизонт 3× (1.0.251): свежие даты относительно момента теста
 	recentF := time.Now().Add(-110 * time.Minute).Format("2006-01-02 15:04:05")
 	pages := []string{
-		`{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-05-18 05:05:00","finish_time":"2026-05-18 05:40:00"}]}}`,
-		fmt.Sprintf(`{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"%s","finish_time":"%s"}]}}`, recentS, recentF),
+		`{"success":true,"code":0,"message":"","data":{"total":3,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-05-18 05:05:00","finish_time":"2026-05-18 05:40:00"}]}}`,
+		fmt.Sprintf(`{"success":true,"code":0,"message":"","data":{"total":3,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"%s","finish_time":"%s"}]}}`, recentS, recentF),
 	}
 	calls := 0
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -735,7 +735,7 @@ func TestVinchinHistoryPagedOldestFirst(t *testing.T) {
 				fmt.Fprint(w, pages[i])
 				return
 			}
-			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[]}}`)
+			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":3,"rows":[]}}`)
 		default:
 			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
 		}
