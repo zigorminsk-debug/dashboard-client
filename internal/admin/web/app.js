@@ -3625,6 +3625,7 @@ views.agent = {
         } catch (e) { toast(e.message, 'err'); b.disabled = false; b.textContent = '⭯ Опросить сейчас'; }
       };
       if ($('#ai-esxi')) $('#ai-esxi').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['esxi:' + a.id]; if (ans) aiEsxiModal(a, ans); else aiVMAsk(a.id, 'esxi', false); };
+      if ($('#hw-report')) $('#hw-report').onclick = () => hwReportDownload(a, cl, d, r, sm);
       if ($('#ai-vmj')) $('#ai-vmj').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['vmj:' + a.id]; if (ans) aiVMModal(a, 'vmj', ans); else aiVMJournalAsk(a.id, false); };
       bindAgentCommands(a); // ⬆ обновить агента-опылителя прямо из шапки устройства
       return;
@@ -4911,7 +4912,7 @@ function aiVMState(ref) {
   if (ans) return '<span class="small muted">💡 отчёт готов — нажмите кнопку</span>';
   if (st === 'ready') return '<span class="small muted">⏳ в очереди — расширение Zentrix CSL ИИ откроет Chrome</span>';
   if (st === 'sent') return '<span class="small muted">⏳ ждём ответ Google (вкладку не закрывайте)</span>';
-  if (st === 'failed') return '<span class="small" style="color:var(--err)">❌ ответ не пришёл — нажмите кнопку ещё раз</span>';
+  if (st === 'failed') return '<span class="small" style="color:var(--err)">❌ ответ не пришёл (Google отказал или вкладка закрылась, автоповтор не помог) — нажмите кнопку ещё раз</span>';
   return '';
 }
 function aiVMAsk(id, kind, force) {
@@ -4922,7 +4923,12 @@ function aiVMAsk(id, kind, force) {
 }
 function aiVMModal(a, kind, ans) {
   const title = kind === 'hv' ? '🧠 Анализ Hyper-V' : kind === 'vmj' ? '🧠 Анализ журнала' : '🧠 Анализ ESXi';
+  // легенда — расшифровка обезличенных номеров («ВМ 1 = …»): в Google не
+  // отправлялась, хранится только в панели (ainames.go, 1.0.251)
+  const ref = (kind === 'hv' ? 'hv:' : kind === 'vmj' ? 'vmj:' : 'esxi:') + a.id;
+  const leg = S.st?.ai?.legends && S.st.ai.legends[ref];
   modal(`<h2>${title} — ${esc(a.hostname || a.id)}</h2><div style="margin-top:10px;white-space:pre-wrap">${esc(ans)}</div>
+    ${leg ? `<div class="small muted" style="margin-top:8px" title="Названия не отправляются в Google — промпт уходит с номерами («ВМ 1», «Хранилище 2»), расшифровка хранится только в панели">Расшифровка номеров: ${esc(leg)}</div>` : ''}
     <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" id="ai-vm-re">Пересобрать</button><button class="btn" data-ui="close">Закрыть</button></div>`);
   $('#ai-vm-re').onclick = () => { if (kind === 'vmj') aiVMJournalAsk(a.id, true); else aiVMAsk(a.id, kind, true); };
 }
@@ -4990,6 +4996,7 @@ function hwAgentPage(d, cl, sm) {
       ${pver ? `<span class="badge info" title="Версия агента-опылителя, который опрашивает это устройство">v${esc(pver)}</span>` : ''}
       ${poller ? `<button class="btn sm" data-upd="${esc(poller.id)}" title="Обновить агента-опылителя (сейчас v${esc(pver || '?')}) до последней версии: скачает релиз с GitHub, заменит себя и перезапустит службу">⬆ Обновить</button>` : ''}
       <button class="btn sm" id="hw-poll" title="Опросить устройство сейчас, не дожидаясь планового опроса — список ВМ, хранилища, снимки и железо перечитаются заново. Интервал планового опроса — в редакторе узла, поле «Опрос раз в, мин» (по умолчанию 5)">⭯ Опросить сейчас</button>
+      <button class="btn sm" id="hw-report" title="Составить и выгрузить отчёт по узлу (HTML-файл, можно открыть в браузере и распечатать в PDF): сервер, процессор и память, виртуальные машины, хранилища, RAID и диски, датчики, активные тревоги — снимок на момент последнего опроса">⬇ Отчёт</button>
       <span class="grow"></span><span class="muted small">Данные: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
       ${(d.hwNext && !isZeroT(d.hwNext)) || d.hwBusy ? `<span class="muted small" title="Время следующего ПЛАНОВОГО опроса узла — интервал задаётся в редакторе узла, поле «Опрос раз в, мин» (по умолчанию 5). Кнопка «⭯ Опросить сейчас» опрашивает немедленно, не дожидаясь расписания">· Опрос: ${d.hwBusy ? 'идёт сейчас' : 'через ' + dur(Math.round((new Date(d.hwNext) - Date.now()) / 1000))}</span>` : ''}
       <button class="btn sm" id="ag-watch" title="Отключить группы тревог для этого сервера">⚙ Что мониторить${cats.length ? ` <span class="badge">${cats.length} откл.</span>` : ''}</button></div>
@@ -5026,6 +5033,78 @@ function hwAgentPage(d, cl, sm) {
           ${(x.datastores || []).filter(z => !z.ok).map(z => `<div class="small errc">Хранилище «${esc(z.name)}» недоступно</div>`).join('')}</div>` : ''}
       </div>
     </div>`;
+}
+// hwReportDownload / hwReportHTML — «⬇ Отчёт» на странице узла оборудования
+// (запрос владельца, 1.0.251): составить и выгрузить самодостаточный
+// HTML-файл — снимок узла на момент последнего опроса (сервер, CPU/память,
+// ВМ, хранилища, RAID, диски, датчики, активные тревоги). Файл открывается
+// в браузере и печатается в PDF; ничего никуда не отправляется.
+function hwReportDownload(a, cl, d, r, sm) {
+  const html = hwReportHTML(a, cl, d, r, sm);
+  const blob = new Blob(['\ufeff', html], { type: 'text/html;charset=utf-8' });
+  const u = URL.createObjectURL(blob);
+  const dl = document.createElement('a');
+  dl.href = u;
+  dl.download = 'otchet-' + String(a.hostname || a.id).replace(/[^\wа-яА-Я.-]+/g, '_') + '-' + new Date().toISOString().slice(0, 10) + '.html';
+  document.body.appendChild(dl);
+  dl.click();
+  dl.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 5000);
+  toast('Отчёт составлен и выгружен — откройте файл в браузере (печать → PDF, если нужен PDF)', 'ok');
+}
+function hwReportHTML(a, cl, d, r, sm) {
+  const x = r.hardware || {};
+  const dayMs = 864e5;
+  const ghz = m => m ? (m / 1000).toFixed(m >= 10000 ? 1 : 2) + ' ГГц' : '—';
+  const size = b => !b ? '—' : b >= 1e12 ? (b / 1e12).toFixed(2) + ' ТБ' : (b / 1e9).toFixed(0) + ' ГБ';
+  const mb = v => v ? (v / 1024).toFixed(v >= 10240 ? 0 : 1) + ' ГБ' : '—';
+  const tbl = (head, rows) => rows.length ? `<table><tr>${head.map(h => `<th>${esc(h)}</th>`).join('')}</tr>${rows.map(rw => `<tr>${rw.map(c => `<td>${c}</td>`).join('')}</tr>`).join('')}</table>` : '';
+  const sev = s => s === 'critical' ? 'crit' : s === 'warning' ? 'warn' : 'ok';
+  const pw = p => p === 'poweredOn' ? '<span class="ok">включена</span>' : p === 'suspended' ? '<span class="warn">приостановлена</span>' : '<span class="mut">выключена</span>';
+  const vms = x.vms || [], vols = x.volumes || [], disks = x.disks || [], ctl = x.controllers || [], nics = x.nics || [], sens = x.sensors || [];
+  const vcpuAll = vms.reduce((s, v) => s + (v.vcpu || 0), 0);
+  const alerts = (d.alerts || []).filter(al => al.active);
+  alerts.sort((a1, a2) => (a1.severity === 'critical' ? 0 : 1) - (a2.severity === 'critical' ? 0 : 1));
+  const hws = (S.st?.agents || []).find(y => y.id === a.id) || {};
+  const poller = (S.st?.agents || []).find(y => y.id === hws.parent) || null;
+  const pver = poller && poller.version ? poller.version : (r.agentVersion || '');
+  const cpuLine = x.cpuCores ? `${x.cpuSockets > 1 ? x.cpuSockets + ' × ' : ''}${esc(x.cpuModel || '')} — ${x.cpuCores} ядер/${x.cpuThreads || x.cpuCores} потоков${x.cpuMhz ? ' @ ' + ghz(x.cpuMhz) : ''}${x.cpuReserveMhz ? `, суммарный запас ${ghz(x.cpuReserveMhz)}` : ''}` : '';
+  const now = new Date();
+  return `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Отчёт: ${esc(a.hostname || a.id)}</title><style>
+body{font:14px/1.45 Segoe UI,Arial,sans-serif;color:#111;margin:24px;max-width:1000px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:22px 0 8px;border-bottom:2px solid #ddd;padding-bottom:4px}
+table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f2f4f7}
+.kv{display:grid;grid-template-columns:220px 1fr;gap:3px 12px;margin:8px 0}.kv div:nth-child(odd){color:#555}
+.mut{color:#777}.ok{color:#0a7d32;font-weight:600}.warn{color:#a05a00;font-weight:600}.crit{color:#c62828;font-weight:600}
+.hd{color:#555;font-size:13px;margin-bottom:14px}.ft{color:#777;font-size:12px;margin-top:26px;border-top:1px solid #ddd;padding-top:8px}
+.note{background:#fff7e0;border:1px solid #e6d38a;border-radius:6px;padding:8px 12px;margin:10px 0}
+@media print{body{margin:10mm}}
+</style></head><body>
+<h1>Отчёт по узлу: ${esc(a.hostname || a.id)}</h1>
+<div class="hd">${cl ? esc(cl.name) + ' · ' : ''}${esc(HW_KINDS[x.source] || 'Оборудование')}${pver ? ' · агент-опылитель v' + esc(pver) : ''} · данные на ${esc(fmtTime(a.lastSeen, true))} (${esc(ago(a.lastSeen))}) · отчёт составлен ${esc(now.toLocaleString('ru-RU'))}</div>
+${a.pollErr ? `<div class="note"><b>⚠ Последний опрос не удался:</b> ${esc(a.pollErr)} — таблицы ниже показывают данные последнего успешного опроса.</div>` : ''}
+<h2>Сервер</h2>
+<div class="kv">
+<div>Система</div><div>${esc(x.product || '—')}</div>
+<div>Имя хоста</div><div>${esc(x.host || '—')}</div>
+${x.vendor ? `<div>Производитель</div><div>${esc(x.vendor)}${x.model ? ' ' + esc(x.model) : ''}${x.serial ? ' (s/n ' + esc(x.serial) + ')' : ''}</div>` : ''}
+${x.overall ? `<div>Общее состояние</div><div>${esc(HWT[x.overall] || x.overall)}</div>` : ''}
+${cpuLine ? `<div>Процессор</div><div>${cpuLine}</div>` : ''}
+${x.cpuUsageMhz ? `<div>Потребление сейчас</div><div>${ghz(x.cpuUsageMhz)}${x.cpuReserveMhz ? ' (' + Math.round(x.cpuUsageMhz * 100 / x.cpuReserveMhz) + '% запаса)' : ''}${vms.length ? ` · выдано ${vcpuAll} vCPU на ${vms.length} ВМ${x.cpuThreads ? `, переподписка ×${(vcpuAll / x.cpuThreads).toFixed(2)} на поток` : ''}` : ''}</div>` : ''}
+${x.memoryMB ? `<div>Память</div><div>${mb(x.memoryMB)}${x.memoryUsageMB ? ', занято ' + mb(x.memoryUsageMB) + ' (' + Math.round(x.memoryUsageMB * 100 / x.memoryMB) + '%)' : ''}</div>` : ''}
+<div>Опрос</div><div>${a.via ? 'агентом «' + esc(a.via) + '»' : 'с компьютера панели'} · адрес узла ${esc(a.remoteAddr || '—')}</div>
+</div>
+${nics.length ? '<h2>Сетевые карты</h2>' + tbl(['Карта', 'MAC', 'Состояние'], nics.map(n => [`<span class="mono">${esc(n.device)}</span>`, `<span class="mono">${esc(n.mac || '—')}</span>`, n.speed ? `<span class="ok">подключена</span>, ${n.speed >= 1000 ? (n.speed / 1000).toFixed(n.speed % 1000 ? 1 : 0) + ' Гбит/с' : n.speed + ' Мбит/с'}` : '<span class="crit">нет линка</span>'])) : ''}
+${vms.length ? `<h2>Виртуальные машины (${vms.length})</h2>` + tbl(['ВМ', 'Питание', 'vCPU', 'Занято CPU', 'RAM', 'Снимки', 'Снимок'], vms.map(v => { const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return [esc(v.name) + (v.consolidate ? ' <span class="crit">⚠ требуется консолидация снимков</span>' : '') + (v.host ? `<div class="mut">${esc(v.host)}</div>` : ''), pw(v.power), v.vcpu || '—', v.cpuMhz ? ghz(v.cpuMhz) : '—', v.memMB ? mb(v.memMB) : '—', ss.length ? `${ss.length} · старейший ${od} дн.` : '—', v.snapshot && !isZeroT(v.snapshot) ? esc(fmtTime(v.snapshot)) : '—']; })) : ''}
+${(r.disks || []).length ? `<h2>Хранилища</h2>` + tbl(['Хранилище', 'Тип', 'Свободно', 'Заполнение'], (r.disks || []).map(dk => [esc(dk.label || dk.mount), esc(dk.fs || ''), `${gb(dk.free)} из ${gb(dk.total)}`, `${dk.freePct.toFixed(1)}%`])) : ''}
+${(x.datastores || []).filter(z => !z.ok).map(z => `<div class="note">Хранилище «${esc(z.name)}» недоступно</div>`).join('')}
+${ctl.length ? '<h2>RAID-контроллеры</h2>' + tbl(['Контроллер', 'Прошивка и состояние', 'Батарея кэша'], ctl.map(c => [esc(c.name) + (c.model && !c.name.includes(c.model) ? ` <span class="mut">${esc(c.model)}</span>` : ''), esc(c.firmware || '—') + ' · ' + esc(HWT[c.status] || c.status || '—'), c.battery ? esc(c.battery) + ' · ' + esc(HWT[c.batteryStatus] || c.batteryStatus || '') : '—'])) : ''}
+${vols.length ? '<h2>Логические диски (массивы)</h2>' + tbl(['Массив', 'Уровень', 'Размер', 'Состояние'], vols.map(v => [esc(v.name), esc(v.raid || '—'), size(v.size), esc(HWT[v.status] || v.status || '—')])) : ''}
+${disks.length ? '<h2>Физические диски</h2>' + tbl(['Диск', 'Тип', 'Размер', 'Состояние', 'Темп.', 'Ресурс'], disks.map(k => [esc(k.name) + ([k.model, k.serial].filter(Boolean).length ? `<div class="mut">${esc([k.model, k.serial].filter(Boolean).join(' · '))}</div>` : ''), esc(k.media || '—'), size(k.size), esc(HWT[k.status] || k.status || '—') + (k.predicted ? ' <span class="warn">прогноз отказа</span>' : ''), k.tempC ? k.tempC + ' °C' : '—', k.lifeLeft >= 0 ? k.lifeLeft + '%' : '—'])) : ''}
+${sens.length ? '<h2>Датчики</h2>' + tbl(['Датчик', 'Тип', 'Значение', 'Состояние'], sens.map(e => [esc(e.name), esc({ temperature: 'температура', fan: 'вентилятор', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор' }[e.kind] || e.kind || ''), esc(e.value || ''), `<span class="${sev(e.status)}">${esc(HWT[e.status] || e.status || '')}</span>`])) : ''}
+${alerts.length ? `<h2>Активные тревоги (${alerts.length})</h2>` + tbl(['Важность', 'Тревога', 'Подробнее'], alerts.map(al => [`<span class="${sev(al.severity)}">${al.severity === 'critical' ? 'критическая' : 'предупреждение'}</span>`, esc(al.title || ''), esc([al.msg, fmtTime(al.since)].filter(Boolean).join(' · '))])) : '<h2>Активные тревоги</h2><div class="mut">Нет.</div>'}
+<div class="ft">Отчёт составлен панелью Zentrix CSL — снимок состояния узла на момент последнего опроса (${esc(fmtTime(a.lastSeen, true))}). Данные опрашивает ${poller ? 'агент «' + esc(poller.hostname || poller.id) + '»' : 'панель'}; файл отчёта никуда не отправляется.</div>
+</body></html>`;
 }
 function snmpHTML(sn) {
   if (!sn) return '';

@@ -356,3 +356,71 @@ func TestAITaskTTLAndClear(t *testing.T) {
 		t.Fatalf("clear без заголовка: %d", w.Code)
 	}
 }
+
+// TestAIReportRetry — отказ Google (ok:false) не роняет отчёт сразу: один
+// автоповтор (1.0.251: Google ИИ-режим отказывает спорадически, владелец —
+// «очень часто выдаёт ошибку»), и только второй отказ даёт failed. Легенда
+// обезличивания (ainames.go) видна в state.ai.legends и заменяется при
+// повторной постановке (force).
+func TestAIReportRetry(t *testing.T) {
+	a := newTestApp(t)
+	w := httptest.NewRecorder()
+	a.queueAI(w, "esxi:a1", "промпт без имён: ВМ 1, Хранилище 1", "ВМ 1 = db01", false)
+	if w.Code != 200 {
+		t.Fatalf("queueAI: %d %s", w.Code, w.Body.String())
+	}
+	ai := a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})
+	if legs := ai["legends"].(map[string]string); legs["esxi:a1"] != "ВМ 1 = db01" {
+		t.Fatalf("legends: %#v", legs)
+	}
+	pick := func() string {
+		w := httptest.NewRecorder()
+		a.apiAIPending(w, httptest.NewRequest("GET", "/api/ai/pending", nil))
+		var p struct {
+			ID string `json:"id"`
+		}
+		if err := json.Unmarshal(w.Body.Bytes(), &p); err != nil || p.ID == "" {
+			t.Fatalf("pending: %s %v", w.Body.String(), err)
+		}
+		return p.ID
+	}
+	res := func(id string, ok bool) {
+		body := `{"id":"` + id + `","ok":false}`
+		if ok {
+			body = `{"id":"` + id + `","answer":"отчёт","ok":true}`
+		}
+		w := httptest.NewRecorder()
+		r := httptest.NewRequest("POST", "/api/ai/result", bytes.NewBufferString(body))
+		r.Header.Set("X-ZentrixCSL", "1")
+		a.apiAIResult(w, r)
+		if w.Code != 200 {
+			t.Fatalf("result: %d %s", w.Code, w.Body.String())
+		}
+	}
+	state := func() string {
+		ai := a.stateJSONFor(false).(map[string]interface{})["ai"].(map[string]interface{})
+		return ai["states"].(map[string]string)["esxi:a1"]
+	}
+	// 1-й отказ → автоповтор: задача снова ready
+	res(pick(), false)
+	if s := state(); s != "ready" {
+		t.Fatalf("после 1-го отказа state = %q, ждали ready", s)
+	}
+	// 2-й отказ → failed
+	res(pick(), false)
+	if s := state(); s != "failed" {
+		t.Fatalf("после 2-го отказа state = %q, ждали failed", s)
+	}
+	// force при повторной кнопке: задача заменяется, легенда обновляется
+	a.queueAI(w, "esxi:a1", "промпт 2", "ВМ 1 = app01", true)
+	if s := state(); s != "ready" {
+		t.Fatalf("после force state = %q, ждали ready", s)
+	}
+	if legs := a.data.AILegend["esxi:a1"]; legs != "ВМ 1 = app01" {
+		t.Fatalf("легенда не заменена: %q", legs)
+	}
+	res(pick(), true)
+	if got := a.data.AIMap["esxi:a1"]; got != "отчёт" {
+		t.Fatalf("ответ не сохранён: %q", got)
+	}
+}

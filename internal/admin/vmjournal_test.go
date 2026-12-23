@@ -128,15 +128,25 @@ func TestAIHVPrompt(t *testing.T) {
 		{ID: "v1", Name: "app01", State: "Running", CPU: 70, VCPU: 4, MemAssign: 8 << 30, MemDemand: 7 << 30, MemStatus: "Low"},
 		{ID: "v2", Name: "off01", State: "Off", VCPU: 2},
 	}}
-	p := aiHVPrompt("hv01", "1.0.183", hv, []string{"ВМ app01: старая контрольная точка"}, []vmPair{
+	// 1.0.251: имя узла и имена ВМ не уходят — номера + легенда для панели.
+	p, leg := aiHVPrompt("hv01", "1.0.183", hv, []string{"ВМ app01: старая контрольная точка"}, []vmPair{
 		{Name: "app01", HostCPU: 70, GuestCPU: 95, GuestMem: 90, MemStatus: "Low", SilentMin: 30},
 	})
 	for _, want := range []string{"СВОДКА", "СВЕРКА С ГОСТЯМИ", "ПРОГНОЗ",
-		"8 логических", "назначено 4 vCPU", "назначено 8 ГБ, требуется (demand) 7 ГБ", "hv01",
-		" - app01: Running · 70% · 4 · 8", "память: Low", "хост ЦП 70%", "молчит 30 мин"} {
+		"Хост: Hyper-V", "8 логических", "назначено 4 vCPU", "назначено 8 ГБ, требуется (demand) 7 ГБ",
+		" - ВМ 1: Running · 70% · 4 · 8", "память: Low", "хост ЦП 70%", "молчит 30 мин",
+		"ВМ 1: старая контрольная точка"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("в запросе нет %q:\n%s", want, p)
 		}
+	}
+	for _, hidden := range []string{"hv01", "app01", "off01"} {
+		if strings.Contains(p, hidden) {
+			t.Fatalf("имя %q попало в запрос:\n%s", hidden, p)
+		}
+	}
+	if !strings.Contains(leg, "ВМ 1 = app01") || !strings.Contains(leg, "ВМ 2 = off01") {
+		t.Fatalf("легенда Hyper-V без расшифровки: %s", leg)
 	}
 }
 
@@ -155,23 +165,27 @@ func TestAIJournalPrompt(t *testing.T) {
 	a.history.Add("hw:a1:vm:db01:cpu", now.Add(-time.Minute), 80)
 	a.history.Add("hw:a1:vm:db01:balloon", now.Add(-time.Minute), 512)
 	a.mu.RLock()
-	p := a.aiJournalPrompt(a.agents["a1"], 7, "", now)
+	p, leg := a.aiJournalPrompt(a.agents["a1"], 7, "", now)
 	a.mu.RUnlock()
 	for _, want := range []string{"СВОДКА", "СВЕРКА С ГОСТЯМИ", "УЗКИЕ МЕСТА", "ПРОГНОЗ",
-		"за 7 дн.", "esx01", "Журнал за период", " - db01: ЦП ср 60% (пик 80%)", "balloon ср 512 МБ (пик 512)"} {
+		"за 7 дн.", "Журнал за период", " - ВМ 1: ЦП ср 60% (пик 80%)", "balloon ср 512 МБ (пик 512)"} {
 		if !strings.Contains(p, want) {
 			t.Fatalf("в запросе нет %q:\n%s", want, p)
 		}
 	}
-	if strings.Contains(p, " - idle") {
-		t.Fatalf("ВМ без данных попала в запрос:\n%s", p)
+	// 1.0.251: имя узла и имена ВМ наружу не уходят — только номера+легенда
+	if strings.Contains(p, "esx01") || strings.Contains(p, "db01") || strings.Contains(p, "idle") {
+		t.Fatalf("имя попало в запрос:\n%s", p)
+	}
+	if !strings.Contains(leg, "ВМ 1 = db01") {
+		t.Fatalf("в легенде нет ВМ 1 = db01: %s", leg)
 	}
 	// сутки и одна ВМ
 	a.mu.RLock()
-	p = a.aiJournalPrompt(a.agents["a1"], 1, "db01", now)
+	p, _ = a.aiJournalPrompt(a.agents["a1"], 1, "db01", now)
 	a.mu.RUnlock()
-	if !strings.Contains(p, "за сутки") || !strings.Contains(p, "db01") {
-		t.Fatalf("сутки/db01:\n%s", p)
+	if !strings.Contains(p, "за сутки") || strings.Contains(p, "db01") {
+		t.Fatalf("сутки/обезличивание:\n%s", p)
 	}
 	// пустой журнал → пустой промпт (endpoint вернёт 400)
 	w := httptest.NewRecorder()
@@ -180,11 +194,11 @@ func TestAIJournalPrompt(t *testing.T) {
 		t.Fatalf("нет агента: %d", w.Code)
 	}
 	a.mu.RLock()
-	empty := a.aiJournalPrompt(&AgentRec{ID: "x", Source: "hardware", Report: &report.Report{
+	empty, emptyLeg := a.aiJournalPrompt(&AgentRec{ID: "x", Source: "hardware", Report: &report.Report{
 		Hardware: &report.Hardware{Source: "esxi", VMs: []report.HWVM{{Name: "nothing", Power: "poweredOn"}}}}}, 7, "", now)
 	a.mu.RUnlock()
-	if empty != "" {
-		t.Fatalf("пустой журнал дал промпт:\n%s", empty)
+	if empty != "" || emptyLeg != "" {
+		t.Fatalf("пустой журнал дал промпт/легенду:\n%s\n%s", empty, emptyLeg)
 	}
 }
 
@@ -212,7 +226,7 @@ func TestAgentAIJournalAPI(t *testing.T) {
 	if !out.OK || out.Ref != "vmj:a1" {
 		t.Fatalf("ответ: %+v", out)
 	}
-	if len(a.ai) != 1 || a.ai[0].Ref != "vmj:a1" || !strings.Contains(a.ai[0].Text, "за сутки") || !strings.Contains(a.ai[0].Text, "db01") {
+	if len(a.ai) != 1 || a.ai[0].Ref != "vmj:a1" || !strings.Contains(a.ai[0].Text, "за сутки") || !strings.Contains(a.ai[0].Text, "ВМ 1") || strings.Contains(a.ai[0].Text, "db01") {
 		t.Fatalf("очередь: %+v", a.ai)
 	}
 	// пустой журнал — 400

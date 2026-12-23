@@ -229,9 +229,10 @@ func (a *App) apiVMJournal(w http.ResponseWriter, r *http.Request, agentID strin
 // aiJournalPrompt — текст запроса «Анализ журнала (ИИ)»: статистика серий
 // журнала за выбранный период (среднее/пик ЦП каждой ВМ, balloon/swap ESXi,
 // ОЗУ Hyper-V) + текущая сверка с гостями. Ref «vmj:<agentId>». Наружу
-// уходит только техданные узла — без клиентов и контекста. Пустая строка —
-// журнал за период пуст (показываем ошибку, а не пустой запрос).
-func (a *App) aiJournalPrompt(rec *AgentRec, days int, vm string, now time.Time) string {
+// уходят только обезличенные обозначения («ВМ 1», «Хост» — ainames.go,
+// запрос владельца 1.0.251); легенда с расшифровкой номеров остаётся
+// в панели. Пустая строка — журнал за период пуст (ошибка, а не запрос).
+func (a *App) aiJournalPrompt(rec *AgentRec, days int, vm string, now time.Time) (string, string) {
 	r := rec.Report
 	hw := rec.isHW() && r != nil && r.Hardware != nil
 	kind := "Microsoft Hyper-V"
@@ -244,11 +245,13 @@ func (a *App) aiJournalPrompt(rec *AgentRec, days int, vm string, now time.Time)
 	}
 	var b strings.Builder
 	b.WriteString("Проанализируйте журнал нагрузки виртуальных машин хоста " + kind + " за " + period + ": найдите узкие места и подскажите оптимальную настройку. Ответьте по-русски, разделами: СВОДКА (2–3 предложения о нагрузке за период), ОЦЕНКА (по каждой заметной ВМ средние и пики с числами), СВЕРКА С ГОСТЯМИ (где хост спокоен, а внутри тормозит), УЗКИЕ МЕСТА (хронические пики, давление памяти, переподписка), РЕКОМЕНДАЦИИ (нумерованный список: какую ВМ ужимать или расширять и на сколько), ПРОГНОЗ (что будет при росте нагрузки). Журнал:\n\n")
-	meta := "Хост: " + rec.Hostname + " (" + kind + "), журнал за " + period
+	meta := "Хост: " + kind + ", журнал за " + period
 	if r != nil && r.AgentVersion != "" {
 		meta += ", агент " + r.AgentVersion
 	}
 	b.WriteString(meta + "\n")
+	an := newAINames()
+	an.setHost(rec.Hostname)
 	pre := "hw:" + rec.ID + ":vm:"
 	if !hw {
 		pre = "hv:" + rec.ID + ":vm:"
@@ -297,11 +300,11 @@ func (a *App) aiJournalPrompt(rec *AgentRec, days int, vm string, now time.Time)
 		rows = rows[:15]
 	}
 	if len(rows) == 0 {
-		return ""
+		return "", ""
 	}
 	b.WriteString("Журнал за период (среднее и пик):\n")
 	for _, x := range rows {
-		line := fmt.Sprintf(" - %s: ЦП ср %.0f%% (пик %.0f%%)", x.name, x.cpuAvg, x.cpuMax)
+		line := fmt.Sprintf(" - %s: ЦП ср %.0f%% (пик %.0f%%)", an.vm(x.name), x.cpuAvg, x.cpuMax)
 		if hw {
 			if x.balMax > 0 {
 				line += fmt.Sprintf(", balloon ср %.0f МБ (пик %.0f)", x.balAvg, x.balMax)
@@ -324,8 +327,8 @@ func (a *App) aiJournalPrompt(rec *AgentRec, days int, vm string, now time.Time)
 		}
 		pairs = f
 	}
-	aiGuestsSection(&b, pairs)
-	return trimRunes(b.String(), 4000)
+	aiGuestsSection(&b, pairs, an)
+	return trimRunes(b.String(), 4000), an.legend()
 }
 
 // apiAgentAIJournal: POST agents/{id}/ai-journal — журнал нагрузки ВМ за
@@ -360,12 +363,12 @@ func (a *App) apiAgentAIJournal(w http.ResponseWriter, r *http.Request, agentID 
 		writeErr(w, 400, "данных гипервизора пока нет — опрос не выполнялся")
 		return
 	}
-	prompt := a.aiJournalPrompt(rec, in.Days, in.VM, time.Now())
+	prompt, legend := a.aiJournalPrompt(rec, in.Days, in.VM, time.Now())
 	if prompt == "" {
 		writeErr(w, 400, vmJournalEmptyReason(rec, in.Days))
 		return
 	}
-	a.queueAI(w, "vmj:"+rec.ID, prompt, in.Force)
+	a.queueAI(w, "vmj:"+rec.ID, prompt, legend, in.Force)
 }
 
 // vmJournalEmptyReason — почему журнал нагрузки ВМ пуст (1.0.190): раньше
