@@ -723,21 +723,38 @@ func (a *App) apiHWPollNow(w http.ResponseWriter, id string) {
 	// данные менялись, только когда агент сам переспрашивал устройство (раз в
 	// «Опрос раз в, мин», а после отказа авторизации — раз в 30 минут). Теперь
 	// «Опросить сейчас» опрашивает устройство ПАНЕЛЬЮ напрямую — учётные данные
-	// узла есть у панели для обоих типов узлов (1.0.250).
+	// узла есть у панели для обоих типов узлов (1.0.250). НО: панель часто
+	// стоит вне сети клиента, и её прямой опрос узла «через агента» падает
+	// с i/o timeout (esxi.avt.local, 1.0.251). Для таких узлов опрос идёт
+	// КОМАНДОЙ АГЕНТУ-опылителю («poll-hw»): агент достучается из сети
+	// клиента и пришлёт свежие данные с ближайшим отчётом. Панельный опрос —
+	// запасной путь (агент не на связи, правило не доставлено, старый агент).
 	busy := false
+	via := "panel"
 	if st := a.status[host.ID]; st != nil {
 		if busy = st.hwBusy; busy && host.Conn != "agent" {
 			// опрос уже выполняется: ставим повтор сразу после него —
 			// раньше кнопка в этом случае молча не делала ничего
 			st.hwForce = true
-		} else if !busy {
+		} else if !busy && host.Conn != "agent" {
 			st.hwBusy = true
 			st.hwNext = time.Time{}
 		}
 	} else if !busy {
-		a.status[host.ID] = &HostStatus{State: "unknown", Since: time.Now(), hwBusy: true}
+		a.status[host.ID] = &HostStatus{State: "unknown", Since: time.Now(), hwBusy: host.Conn != "agent"}
 	}
-	if !busy {
+	if !busy && host.Conn == "agent" {
+		now := time.Now()
+		ag, online := a.probeAgentLocked(cl, host, a.data.Settings, now)
+		if ag != nil && online && ag.Report != nil && hwPollViaAgent(ag.Report.AgentVersion) &&
+			host.HW && a.data.Settings.AgentTLS && host.Login != "" {
+			if _, err := a.queueCommandLocked(ag.ID, "poll-hw", host.ID); err == nil {
+				via = "agent"
+				log.Printf("Оборудование: %s (%s) — команда poll-hw отправлена агенту %s", host.Name, hwAddr(host), ag.Hostname)
+			}
+		}
+	}
+	if !busy && via == "panel" {
 		cl, h := cl, *host
 		go a.runHW(cl, h) // немедленный опрос, минуя планировщик
 	}
@@ -745,7 +762,13 @@ func (a *App) apiHWPollNow(w http.ResponseWriter, id string) {
 	if busy {
 		a.wake()
 	}
-	writeJSON(w, map[string]interface{}{"ok": true, "busy": busy})
+	writeJSON(w, map[string]interface{}{"ok": true, "busy": busy, "via": via})
+}
+
+// hwPollViaAgent — агент понимает команду «poll-hw» (1.0.251): dev-сборки и
+// всё, что новее.
+func hwPollViaAgent(v string) bool {
+	return v == "" || v == "dev" || strings.HasPrefix(v, "0.0.0") || !versionLess(v, "1.0.251")
 }
 
 // agentKnowsHW: the agent looks for ESXi / iDRAC when scanning (1.0.20+).

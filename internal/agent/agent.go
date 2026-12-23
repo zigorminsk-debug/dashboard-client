@@ -197,6 +197,7 @@ func Run(stop <-chan struct{}) error {
 		default:
 		}
 	}
+	proberPollHW = prober.PollNow
 	meter := newNetMeter()
 	go meter.Loop(stop)
 	lg := newLogonMonitor(Dir()) // the logon history: console and RDP (logons.go)

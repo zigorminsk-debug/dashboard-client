@@ -96,6 +96,10 @@ var secMon *secMonitor
 // команды до запуска сканера просто отвечают «сканер не запущен».
 var lanScanRequest func()
 
+// proberPollHW — «poll-hw» (панель, 1.0.251): опросить устройство сейчас;
+// назначается в Run рядом с lanScanRequest.
+var proberPollHW func(id string) string
+
 type secMonitor struct {
 	mu       sync.Mutex
 	opts     report.SecSettings
