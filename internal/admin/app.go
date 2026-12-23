@@ -64,6 +64,7 @@ type HostStatus struct {
 	zbxBusy   bool
 	hwNext    time.Time
 	hwBusy    bool
+	hwForce   bool // «Опросить сейчас» нажали во время опроса: повторить сразу после него
 	next      time.Time
 	snmpNext  time.Time
 	snmpBusy  bool

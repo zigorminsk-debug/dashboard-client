@@ -3617,10 +3617,11 @@ views.agent = {
         const b = $('#hw-poll');
         b.disabled = true; b.textContent = '⭯ Опрашиваю…';
         try {
-          await api('POST', 'agents/' + a.id + '/hw-poll', {});
-          toast('Опрос запущен — данные обновятся, когда он завершится (обычно до минуты)', 'ok');
+          const rr = await api('POST', 'agents/' + a.id + '/hw-poll', {});
+          toast(rr.busy ? 'Опрос уже выполняется — сразу после него запущу ещё один' : 'Опрос запущен — данные обновятся, когда он завершится (обычно до минуты); если опрос не удастся, причина появится в красной плашке над таблицей', 'ok');
           setTimeout(() => this.refresh(), 12000);
-          setTimeout(() => this.refresh(), 40000);
+          setTimeout(() => this.refresh(), 45000);
+          setTimeout(() => this.refresh(), 100000);
         } catch (e) { toast(e.message, 'err'); b.disabled = false; b.textContent = '⭯ Опросить сейчас'; }
       };
       if ($('#ai-esxi')) $('#ai-esxi').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['esxi:' + a.id]; if (ans) aiEsxiModal(a, ans); else aiVMAsk(a.id, 'esxi', false); };

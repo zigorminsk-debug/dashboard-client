@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"log"
 	"net/http"
 	"strconv"
 	"strings"
@@ -137,10 +138,20 @@ func (a *App) runHW(c *Client, h Host) {
 		pin = a.hwPinLocked(cl, &h)
 	}
 	a.mu.RUnlock()
+	t0 := time.Now()
 	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Minute)
 	res, err := hw.Collect(ctx, hwTarget(&h, pin))
 	cancel()
 	now := time.Now()
+	// Ошибки опроса раньше были видны только плашкой на странице устройства,
+	// в журнале панели — пусто: причину «данные не обновляются» искали
+	// вслепую (1.0.248). Успех пишем, только если опрос был медленным —
+	// иначе спам по каждому узлу каждые несколько минут.
+	if err != nil {
+		log.Printf("Оборудование: %s (%s): опрос не удался за %.1f с: %s", h.Name, hwAddr(&h), time.Since(t0).Seconds(), err.Error())
+	} else if d := time.Since(t0); d > 15*time.Second {
+		log.Printf("Оборудование: %s (%s): опрос успешен, но медленный — %.1f с", h.Name, hwAddr(&h), d.Seconds())
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	st := a.status[h.ID]
@@ -161,6 +172,13 @@ func (a *App) runHW(c *Client, h Host) {
 	if err != nil {
 		msg = err.Error()
 		st.hwNext = now.Add(hwRetry(err, hwEvery(&h)))
+	}
+	if st.hwForce {
+		// «Опросить сейчас» нажали, пока этот опрос выполнялся: повторить
+		// сразу после него (раньше кнопка в этом случае молча не делала
+		// ничего, хотя писала «Опрос запущен»)
+		st.hwForce = false
+		st.hwNext = time.Time{}
 	}
 	a.applyHWLocked(cl, hp, res, msg, "", now)
 }
@@ -690,12 +708,19 @@ func (a *App) apiHWPollNow(w http.ResponseWriter, id string) {
 		writeErr(w, 404, "сервер не найден")
 		return
 	}
-	if st := a.status[rec.HostID]; st != nil && !st.hwBusy {
-		st.hwNext = time.Time{}
+	busy := false
+	if st := a.status[rec.HostID]; st != nil {
+		if busy = st.hwBusy; busy {
+			// опрос уже выполняется: ставим повтор сразу после него —
+			// раньше кнопка в этом случае молча не делала ничего
+			st.hwForce = true
+		} else {
+			st.hwNext = time.Time{}
+		}
 	}
 	a.mu.Unlock()
 	a.wake()
-	writeJSON(w, map[string]bool{"ok": true})
+	writeJSON(w, map[string]interface{}{"ok": true, "busy": busy})
 }
 
 // agentKnowsHW: the agent looks for ESXi / iDRAC when scanning (1.0.20+).
