@@ -1863,7 +1863,16 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 	if len(rec.Logons) > 500 {
 		rec.Logons = append([]report.LogonEvent{}, rec.Logons[len(rec.Logons)-500:]...)
 	}
+	// Страница оборудования показывает расписание опроса узла (1.0.247):
+	// hwNext — время следующего планового опроса, hwBusy — опрос идёт сейчас.
+	hwNext, hwBusy := time.Time{}, false
+	if r.isHW() && r.HostID != "" {
+		if st := a.status[r.HostID]; st != nil {
+			hwNext, hwBusy = st.hwNext, st.hwBusy
+		}
+	}
 	writeJSON(w, map[string]interface{}{"agent": &rec, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
+		"hwNext": hwNext, "hwBusy": hwBusy,
 		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r),
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
 		"security": a.secViewLocked(r, a.data.Settings, time.Now()),
