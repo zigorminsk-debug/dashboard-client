@@ -444,6 +444,10 @@ func TestVinchinHistoryUnrecognized(t *testing.T) {
 // the page/pageSize contract before declaring that history is empty.
 func TestVinchinHistoryPaginationVariant(t *testing.T) {
 	basic, page := 0, 0
+	// 1.0.251: горизонт «мусора истории» 3× «Не старше, ч» — дата запуска
+	// должна быть свежей относительно момента теста, иначе строка честно
+	// уйдёт в скрытые (горизонт при 26 ч — 78 ч)
+	recent := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05")
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -463,7 +467,7 @@ func TestVinchinHistoryPaginationVariant(t *testing.T) {
 					fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"pagination":{"total":1},"items":[]}}`)
 					return
 				}
-				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"pagination":{"total":1},"items":[{"jobName":"DAILY","jobStatus":"Success","endTime":"2026-12-20 03:00:00"}]}}`)
+				fmt.Fprintf(w, `{"success":true,"code":0,"message":"","data":{"pagination":{"total":1},"items":[{"jobName":"DAILY","jobStatus":"Success","endTime":"%s"}]}}`, recent)
 				return
 			}
 			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"rows":[]}}`)
@@ -519,6 +523,7 @@ func TestVinchinEmptyHistoryDiagnostic(t *testing.T) {
 // с формой {title:string, values:string}: строка values должна превратиться
 // в обычные строки истории, а не в диагностическую пустую историю.
 func TestVinchinHistoryEmbeddedValues(t *testing.T) {
+	recent := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05") // горизонт 3× (1.0.251)
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -527,7 +532,7 @@ func TestVinchinHistoryEmbeddedValues(t *testing.T) {
 		case "/api/v1/jobs/history":
 			fmt.Fprint(w, `{"success":false,"code":-1,"message":"WEB_ROUTE_ERROR/api/v1/jobs/history","data":null}`)
 		case "/api/v1/users/history":
-			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"title":"history","values":"[{\"jobName\":\"DAILY\",\"jobType\":\"backup\",\"jobStatus\":\"Success\",\"endTime\":\"2026-12-20 03:00:00\"}]"}}`)
+			fmt.Fprintf(w, `{"success":true,"code":0,"message":"","data":{"title":"history","values":"[{\"jobName\":\"DAILY\",\"jobType\":\"backup\",\"jobStatus\":\"Success\",\"endTime\":\"%s\"}]"}}`, recent)
 		default:
 			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
 		}
@@ -548,6 +553,7 @@ func TestVinchinHistoryEmbeddedValues(t *testing.T) {
 // конверт успеха принимается и без success:true — {message:1,data:{result:1,
 // access_token}}.
 func TestVinchinLoginPHPWarm(t *testing.T) {
+	recent := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05") // горизонт 3× (1.0.251)
 	loginPHP, logins := 0, 0
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
@@ -564,7 +570,7 @@ func TestVinchinLoginPHPWarm(t *testing.T) {
 			}
 			fmt.Fprint(w, `{"message":1,"data":{"result":1,"access_token":"tok9"}}`)
 		case "/api/v1/jobs/history":
-			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"rows":[{"jobName":"DAILY","jobType":"backup","jobStatus":"Success","finishTime":"2026-12-20 03:00:00"}]}}`)
+			fmt.Fprintf(w, `{"success":true,"code":0,"message":"","data":{"rows":[{"jobName":"DAILY","jobType":"backup","jobStatus":"Success","finishTime":"%s"}]}}`, recent)
 		default:
 			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{}}`)
 		}
@@ -631,6 +637,9 @@ func TestVinchinHistoryGetParams(t *testing.T) {
 // историю: «последняя копия» оказалась бы датой создания задания.
 func TestVinchinJobListNotHistory(t *testing.T) {
 	getRuns := false
+	recentS := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05") // горизонт 3× (1.0.251): свежие даты относительно момента теста
+	recentF := time.Now().Add(-110 * time.Minute).Format("2006-01-02 15:04:05")
+
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -643,8 +652,8 @@ func TestVinchinJobListNotHistory(t *testing.T) {
 					return
 				}
 				getRuns = true
-				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[`+
-					`{"job_name":"VM Daily","job_type":"backup","job_status":"Success","start_time":"2026-12-21 03:00:00","finish_time":"2026-12-21 03:20:00"}]}}`)
+				fmt.Fprintf(w, `{"success":true,"code":0,"message":"","data":{"total":1,"rows":[`+
+					`{"job_name":"VM Daily","job_type":"backup","job_status":"Success","start_time":"%s","finish_time":"%s"}]}}`, recentS, recentF)
 				return
 			}
 			// POST и GET без параметров: список заданий — только create_time
@@ -663,8 +672,8 @@ func TestVinchinJobListNotHistory(t *testing.T) {
 	if len(rows) != 1 || rows[0].Error != "" || !strings.Contains(rows[0].Name, "VM Daily") {
 		t.Fatalf("запуск не разобран: %+v", rows)
 	}
-	if rows[0].Last.Month() != time.December || rows[0].Last.Day() != 21 {
-		t.Fatalf("последняя копия — из create_time задания, а не из истории запусков: %+v", rows[0])
+	if want := recentF; rows[0].Last.Format("2006-01-02 15:04:05") != want {
+		t.Fatalf("последняя копия %s, надо %s — из create_time задания, а не из истории запусков", rows[0].Last, want)
 	}
 	if rows[0].LastRun.Before(rows[0].Last) {
 		t.Fatalf("последний запуск раньше последней успешной: %+v", rows[0])
@@ -705,9 +714,11 @@ func TestVinchinCreatedOnlyDiagnostic(t *testing.T) {
 // к новым» и честно листается offset/limit: агент должен дочитать страницы до
 // свежих запусков, а не остановиться на первых днях жизни задания.
 func TestVinchinHistoryPagedOldestFirst(t *testing.T) {
+	recentS := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05") // горизонт 3× (1.0.251): свежие даты относительно момента теста
+	recentF := time.Now().Add(-110 * time.Minute).Format("2006-01-02 15:04:05")
 	pages := []string{
 		`{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-05-18 05:05:00","finish_time":"2026-05-18 05:40:00"}]}}`,
-		`{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-12-20 03:00:00","finish_time":"2026-12-20 03:15:00"}]}}`,
+		fmt.Sprintf(`{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"%s","finish_time":"%s"}]}}`, recentS, recentF),
 	}
 	calls := 0
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -738,7 +749,7 @@ func TestVinchinHistoryPagedOldestFirst(t *testing.T) {
 	if len(rows) != 1 || rows[0].Error != "" {
 		t.Fatalf("история не разобрана: %+v", rows)
 	}
-	if want := "2026-12-20 03:15:00"; rows[0].Last.Format("2006-01-02 15:04:05") != want {
+	if want := recentF; rows[0].Last.Format("2006-01-02 15:04:05") != want {
 		t.Fatalf("последняя копия %s, надо %s — старые страницы перебили свежие", rows[0].Last, want)
 	}
 }
@@ -748,6 +759,9 @@ func TestVinchinHistoryPagedOldestFirst(t *testing.T) {
 // должен заметить игнорирование и дочитать историю другим стилем пагинации.
 func TestVinchinHistoryPageStyleFallback(t *testing.T) {
 	offsetCalls := 0
+	recentS := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05") // горизонт 3× (1.0.251): свежие даты относительно момента теста
+	recentF := time.Now().Add(-110 * time.Minute).Format("2006-01-02 15:04:05")
+
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -765,7 +779,7 @@ func TestVinchinHistoryPageStyleFallback(t *testing.T) {
 				return
 			}
 			if r.URL.Query().Get("page") == "2" {
-				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"2026-12-20 03:00:00","finish_time":"2026-12-20 03:15:00"}]}}`)
+				fmt.Fprintf(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[{"job_name":"JOB","job_type":"backup","job_status":"Success","start_time":"%s","finish_time":"%s"}]}}`, recentS, recentF)
 				return
 			}
 			fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"total":2,"rows":[]}}`)
@@ -782,7 +796,7 @@ func TestVinchinHistoryPageStyleFallback(t *testing.T) {
 	if len(rows) != 1 || rows[0].Error != "" {
 		t.Fatalf("история не разобрана: %+v", rows)
 	}
-	if want := "2026-12-20 03:15:00"; rows[0].Last.Format("2006-01-02 15:04:05") != want {
+	if want := recentF; rows[0].Last.Format("2006-01-02 15:04:05") != want {
 		t.Fatalf("последняя копия %s, надо %s — стиль page/pageSize не применился", rows[0].Last, want)
 	}
 }
@@ -792,6 +806,9 @@ func TestVinchinHistoryPageStyleFallback(t *testing.T) {
 // недоступном /jobs фильтрации нет (фолбэк на историю как раньше).
 func TestVinchinDeletedJobsFiltered(t *testing.T) {
 	jobsBroken := false
+	recentS := time.Now().Add(-2 * time.Hour).Format("2006-01-02 15:04:05") // горизонт 3× (1.0.251): свежие даты относительно момента теста
+	recentF := time.Now().Add(-110 * time.Minute).Format("2006-01-02 15:04:05")
+
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Content-Type", "application/json")
 		switch r.URL.Path {
@@ -810,7 +827,7 @@ func TestVinchinDeletedJobsFiltered(t *testing.T) {
 					return
 				}
 				fmt.Fprint(w, `{"success":true,"code":0,"message":"","data":{"rows":[`+
-					`{"job_name":"LIVE","job_type":"backup","job_status":"Success","start_time":"2026-12-21 03:00:00","finish_time":"2026-12-21 03:10:00"},`+
+					fmt.Sprintf(`{"job_name":"LIVE","job_type":"backup","job_status":"Success","start_time":"%s","finish_time":"%s"},`, recentS, recentF)+
 					`{"job_name":"DELETED-OLD","job_type":"backup","job_status":"Failed","start_time":"2026-11-05 20:21:00","finish_time":"2026-11-05 20:40:00"}]}}`)
 				return
 			}

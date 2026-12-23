@@ -88,10 +88,11 @@ func TestAgentAIEsxi(t *testing.T) {
 	if len(a.ai) != 1 || a.ai[0].Kind != "report" || !strings.Contains(a.ai[0].Text, "35.2 ГГц") {
 		t.Fatalf("очередь: %+v", a.ai[0])
 	}
-	// активная тревога узла попала в текст
+	// активная тревога узла попала в текст (обезличенной: db01 → «ВМ 1»,
+	// дубль «ВМ ВМ 1» сшит в «ВМ 1»)
 	a.alerts = []*Alert{{ID: "al1", Key: "raid:x", AgentID: "a1", Active: true, Title: "старый снимок ВМ db01"}}
 	a.apiAgentAIEsxi(httptest.NewRecorder(), httptest.NewRequest("POST", "/api/agents/a1/ai-esxi", strings.NewReader("{}")), "a1")
-	if len(a.ai) != 1 || !strings.Contains(a.ai[0].Text, "старый снимок ВМ db01") {
+	if len(a.ai) != 1 || !strings.Contains(a.ai[0].Text, "старый снимок ВМ 1") || strings.Contains(a.ai[0].Text, "db01") {
 		t.Fatalf("тревога не попала: %+v", a.ai)
 	}
 	// ответ сохраняется и стирается «Пересобрать»

@@ -226,7 +226,7 @@ func TestAgentAIJournalAPI(t *testing.T) {
 	if !out.OK || out.Ref != "vmj:a1" {
 		t.Fatalf("ответ: %+v", out)
 	}
-	if len(a.ai) != 1 || a.ai[0].Ref != "vmj:a1" || !strings.Contains(a.ai[0].Text, "за сутки") || !strings.Contains(a.ai[0].Text, "db01") {
+	if len(a.ai) != 1 || a.ai[0].Ref != "vmj:a1" || !strings.Contains(a.ai[0].Text, "за сутки") || !strings.Contains(a.ai[0].Text, "ВМ 1") || strings.Contains(a.ai[0].Text, "db01") {
 		t.Fatalf("очередь: %+v", a.ai)
 	}
 	// пустой журнал — 400
