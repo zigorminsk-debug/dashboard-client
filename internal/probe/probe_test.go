@@ -85,7 +85,7 @@ func TestHTTPCertDays(t *testing.T) {
 	// httptest: самоподписанный сертификат — CertDays не выставляется
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {}))
 	defer srv.Close()
-	u := strings.TrimPrefix(srv.URL, "http://")
+	u := strings.TrimPrefix(srv.URL, "https://")
 	r := HTTP(ctx, "https://"+u+"/", srv.URL[strings.LastIndex(srv.URL, ":")+1:], nil, 3*time.Second)
 	if !r.OK {
 		t.Fatalf("https: %+v", r)
@@ -142,7 +142,7 @@ func TestHTTPCertDaysCASigned(t *testing.T) {
 	srv.StartTLS()
 	defer srv.Close()
 	addr := srv.URL[strings.LastIndex(srv.URL, ":")+1:]
-	r := HTTP(ctx, "https://"+strings.TrimPrefix(srv.URL, "http://")+"/", addr, nil, 3*time.Second)
+	r := HTTP(ctx, "https://"+strings.TrimPrefix(srv.URL, "https://")+"/", addr, nil, 3*time.Second)
 	if !r.OK {
 		t.Fatalf("https CA: %+v", r)
 	}
