@@ -3613,6 +3613,16 @@ views.agent = {
       if ($('#ag-watch')) $('#ag-watch').onclick = () => watchModal(a, d, () => this.refresh());
       bindDiskRules(a, () => this.refresh());
       if ($('#hw-resetpin')) $('#hw-resetpin').onclick = async () => { if (await confirmBox('Забыть сертификат устройства? При следующем опросе будет запомнен тот, что предъявит устройство. Делайте это, только если сертификат обновляли или устройство меняли.')) act(() => api('POST', 'agents/' + a.id + '/hw-resetpin'), 'Сертификат сброшен').then(() => this.refresh()); };
+      if ($('#hw-poll')) $('#hw-poll').onclick = async () => { // «Опросить сейчас» (1.0.247): сброс расписания + wake, панель опрашивает устройство сразу
+        const b = $('#hw-poll');
+        b.disabled = true; b.textContent = '⭯ Опрашиваю…';
+        try {
+          await api('POST', 'agents/' + a.id + '/hw-poll', {});
+          toast('Опрос запущен — данные обновятся, когда он завершится (обычно до минуты)', 'ok');
+          setTimeout(() => this.refresh(), 12000);
+          setTimeout(() => this.refresh(), 40000);
+        } catch (e) { toast(e.message, 'err'); b.disabled = false; b.textContent = '⭯ Опросить сейчас'; }
+      };
       if ($('#ai-esxi')) $('#ai-esxi').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['esxi:' + a.id]; if (ans) aiEsxiModal(a, ans); else aiVMAsk(a.id, 'esxi', false); };
       if ($('#ai-vmj')) $('#ai-vmj').onclick = () => { const ans = S.st?.ai?.answers && S.st.ai.answers['vmj:' + a.id]; if (ans) aiVMModal(a, 'vmj', ans); else aiVMJournalAsk(a.id, false); };
       bindAgentCommands(a); // ⬆ обновить агента-опылителя прямо из шапки устройства
@@ -4978,6 +4988,7 @@ function hwAgentPage(d, cl, sm) {
       <span class="badge info" title="${esc(HW_KINDS[x.source] || '')}">Оборудование · ${esc(HW_SHORT[x.source] || x.source || '')}</span>
       ${pver ? `<span class="badge info" title="Версия агента-опылителя, который опрашивает это устройство">v${esc(pver)}</span>` : ''}
       ${poller ? `<button class="btn sm" data-upd="${esc(poller.id)}" title="Обновить агента-опылителя (сейчас v${esc(pver || '?')}) до последней версии: скачает релиз с GitHub, заменит себя и перезапустит службу">⬆ Обновить</button>` : ''}
+      <button class="btn sm" id="hw-poll" title="Опросить устройство сейчас, не дожидаясь планового опроса — список ВМ, хранилища, снимки и железо перечитаются заново. Интервал планового опроса — в редакторе узла, поле «Опрос раз в, мин» (по умолчанию 5)">⭯ Опросить сейчас</button>
       <span class="grow"></span><span class="muted small">Данные: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
       <button class="btn sm" id="ag-watch" title="Отключить группы тревог для этого сервера">⚙ Что мониторить${cats.length ? ` <span class="badge">${cats.length} откл.</span>` : ''}</button></div>
     ${a.pollErr ? `<div class="alert warning"><div>⚠</div><div><div class="t">Последний опрос не удался</div><div class="small">${esc(a.pollErr)}${/сертификат/.test(a.pollErr) ? ' <button class="btn sm" id="hw-resetpin" style="margin-left:6px">Сбросить сертификат</button>' : ''}</div></div></div>` : ''}
