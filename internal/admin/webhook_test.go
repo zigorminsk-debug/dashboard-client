@@ -13,6 +13,7 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestWebhookURLs(t *testing.T) {
@@ -42,7 +43,7 @@ func TestWebhookSendAndSign(t *testing.T) {
 	a.data.Settings.WebhookURL = srv.URL
 	a.data.Settings.WebhookSecret = "секрет123"
 	al := &Alert{Key: "agent:ag1:disk:C:", ID: "al1", ClientID: "c1", AgentID: "ag1",
-		Severity: "critical", Title: "тревога", Message: "мало места", Since: a.lastDaily}
+		Severity: "critical", Title: "тревога", Message: "мало места", Since: time.Now().Add(-time.Hour)}
 	a.webhookSendLocked(al, false)
 	a.mu.Unlock()
 
