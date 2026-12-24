@@ -24,7 +24,7 @@ func TestSelfDiagLine(t *testing.T) {
 
 	// мало места на диске
 	a.mu.Lock()
-	a.dataFreeOverride, a.dataFreeKnown = uint64(1.2*(1<<30)), true
+	a.dataFreeOverride, a.dataFreeKnown = uint64(1288490189), true // 1.2 ГБ
 	line = a.selfDiagLineLocked(now)
 	a.mu.Unlock()
 	if !strings.Contains(line, "мало места") || !strings.Contains(line, "⚠") {
