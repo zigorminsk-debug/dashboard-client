@@ -241,6 +241,12 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAIResult(w, r)
 	case p == "ai/clear" && m == "POST":
 		a.apiAIClear(w, r)
+	case p == "clienttpls" && m == "GET":
+		a.apiClientTpls(w, r)
+	case p == "clienttpls" && m == "POST":
+		a.apiClientTplSave(w, r)
+	case len(seg) == 2 && seg[0] == "clienttpls" && m == "DELETE":
+		a.apiClientTplDel(w, r, seg[1])
 	case p == "clients" && m == "POST":
 		a.apiSaveClient(w, r)
 	case seg[0] == "local":
