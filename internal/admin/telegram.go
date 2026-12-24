@@ -571,6 +571,11 @@ func (a *App) statusText(daily bool) string {
 		if a.soundOff {
 			b.WriteString("\n🔇 Звук на ПК выключен")
 		}
+		// самодиагностика панели (selfcheck.go, 1.0.262): место на диске
+		// данных, ошибки data.json, возраст копии данных
+		if line := a.selfDiagLineLocked(now); line != "" {
+			b.WriteString("\n🩺 Панель: " + line)
+		}
 	}
 	return b.String()
 }

@@ -199,6 +199,14 @@ type App struct {
 	lastBackupErr string
 	backupBusy    bool
 
+	// самодиагностика панели (selfcheck.go, 1.0.262): ошибки записи
+	// data.json — счётчик и время последней, строка ежедневной сводки
+	saveErrs    int
+	lastSaveErr time.Time
+	// подмена места на диске в тестах (selfcheck_test.go)
+	dataFreeOverride uint64
+	dataFreeKnown    bool
+
 	netMu      sync.Mutex
 	netOK      bool
 	netChecked time.Time
@@ -357,6 +365,10 @@ func (a *App) saver() {
 			a.mu.RUnlock()
 			if err != nil {
 				log.Printf("save: %v", err)
+				a.mu.Lock()
+				a.saveErrs++
+				a.lastSaveErr = time.Now()
+				a.mu.Unlock()
 			}
 		case <-a.agentSave:
 			a.saveAgents()

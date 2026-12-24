@@ -440,6 +440,7 @@ func (a *App) notifyLocked(al *Alert, recovered bool) {
 	}
 	s := a.data.Settings
 	defer a.updateTrayLocked()
+	a.webhookSendLocked(al, recovered) // исходящие webhooks (webhook.go)
 	quiet := a.quietForLocked(al.ClientID)
 	sound := a.soundAllowedLocked(al.ClientID)
 	if recovered {
