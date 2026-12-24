@@ -39,7 +39,9 @@ func TestKESExeURL(t *testing.T) {
 		"https://github.com/"+version.Repo+"/releases/download/v1.0.261/ZentrixCSL-KES-1.0.261.exe"; got != want {
 		t.Fatalf("kesExeURL: %s, want %s", got, want)
 	}
-	if kesExeURL("") != "" { // нет известной версии — ссылки нет, UI отдаст .ps1
-		t.Fatalf("kesExeURL без версии: %s", kesExeURL(""))
+	// dev-сборка без известной версии — ссылки нет, UI отдаст вшитый .ps1
+	version.Version = "0.0.0-dev"
+	if kesExeURL("") != "" {
+		t.Fatalf("kesExeURL dev без версии: %s", kesExeURL(""))
 	}
 }
