@@ -501,6 +501,9 @@ type dataFile struct {
 	// 1.0.251) — ref «esxi:/hv:/vmj:<id>» → «ВМ 1 = имя; …». В Google не
 	// отправляется, показывается в панели под ответом.
 	AILegend map[string]string `json:"aiLegend,omitempty"`
+	// ClientTemplates: шаблоны клиентов (templates.go, 1.0.255) —
+	// обезличенные копии для быстрого создания однотипных клиентов.
+	ClientTemplates []*ClientTemplate `json:"clientTemplates,omitempty"`
 }
 
 const dataVersion = 2

@@ -1588,6 +1588,121 @@ function trRepModal(ip) {
     .catch(err => { const box = $('#rep-body'); if (box) { box.className = ''; box.textContent = err.message; } });
 }
 
+// tplPickModal / tplSaveModal — шаблоны клиентов (templates.go, 1.0.255):
+// «Шаблон» в редакторе нового клиента заполняет форму (узлы без адресов
+// и паролей, службы, «что мониторить», окна обслуживания, правила копий
+// без учётных данных консоли); «💾 Как шаблон» у существующего клиента
+// создаёт шаблон из сохранённых данных.
+async function tplPickModal() {
+  let tpls = [];
+  try { tpls = (await api('GET', 'clienttpls')).tpls || []; } catch (e) { toast(e.message, 'err'); return; }
+  if (!tpls.length) {
+    modal(`<h2>Шаблоны</h2><div class="small muted" style="margin-top:8px">Шаблонов пока нет. Откройте готовый клиента → «💾 Как шаблон» — и новые однотипные клиенты будут заводиться одним выбором.</div><div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Закрыть</button></div>`);
+    return;
+  }
+  modal(`<h2>Шаблон нового клиента</h2><div class="small muted" style="margin-top:6px">Форма заполнится узлами, службами, «что мониторить», окнами обслуживания и правилами копий. Адреса и пароли впишете сами — в шаблоне их нет.</div>
+    <div style="margin-top:10px">${tpls.map(t => `<div class="hrow go" data-tpl="${esc(t.id)}" style="padding:8px"><div><b>${esc(t.name)}</b><div class="small muted">создан ${new Date(t.created).toLocaleDateString('ru-RU')} <button class="btn sm" data-tpl-del="${esc(t.id)}" title="Удалить шаблон">🗑</button></div></div></div>`).join('')}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button></div>`);
+  $$('#modal-body [data-tpl]').forEach(r => r.onclick = async e => {
+    if (e.target.closest('[data-tpl-del]')) return;
+    const t = tpls.find(x => x.id === r.dataset.tpl);
+    if (!t) return;
+    closeModal();
+    views.edit.tplPending = t.data || t;
+    views.edit.tplApplied = t.name;
+    S.gen++;
+    await views.edit.mount('');
+  });
+  $$('#modal-body [data-tpl-del]').forEach(b => b.onclick = async () => {
+    if (!await confirmBox('Удалить шаблон? Клиенты, созданные из него, не затрагиваются.')) return;
+    try { await api('DELETE', 'clienttpls/' + b.dataset.tplDel); toast('Шаблон удалён', 'ok'); } catch (e) { toast(e.message, 'err'); return; }
+    closeModal();
+    tplPickModal();
+  });
+}
+function tplSaveModal(clientId) {
+  modal(`<h2>💾 Шаблон из клиента</h2><div class="small muted" style="margin-top:6px">В шаблон уходят узлы (без адресов и паролей), службы, «что мониторить», окна обслуживания и правила копий (без учётных данных консоли Vinchin). Контакты, секреты, сроки и журнал работ не переносятся.</div>
+    <label class="f" style="margin-top:10px"><span>Название шаблона</span><input id="tpl-name" value="Типовой клиент"></label>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="tpl-save">💾 Сохранить шаблон</button></div>`);
+  $('#tpl-save').onclick = async () => {
+    const name = $('#tpl-name').value.trim();
+    if (!name) { toast('Укажите название шаблона', 'err'); return; }
+    try { await api('POST', 'clienttpls', { name, clientId }); } catch (e) { toast(e.message, 'err'); return; }
+    closeModal();
+    toast('Шаблон «' + name + '» сохранён — «Шаблон» в редакторе нового клиента', 'ok');
+  };
+}
+
+// clientReportDownload — «⬇ Выгрузить» на карточке клиента (1.0.255):
+// HTML-отчёт — снимок состояния клиента на текущий момент (контакты/SLA,
+// узлы с состоянием и ошибками, серверы с агентом, активные тревоги).
+// Открывается в браузере и печатается в PDF; никуда не отправляется.
+function clientReportDownload(c, d) {
+  const escd = esc;
+  const kinds = k => (KINDS[k] || KINDS.other)[1];
+  const sev = s => s === 'critical' ? 'crit' : 'warn';
+  const pct = v => v ? Math.round(v) + '%' : '—';
+  const now = new Date();
+  const hosts = (d?.hosts || []);
+  const agents = (d?.agents || []);
+  const alerts = (S.st?.alerts || []).filter(a => a.active && a.clientId === c.id);
+  alerts.sort((x, y) => (x.severity === 'critical' ? 0 : 1) - (y.severity === 'critical' ? 0 : 1));
+  const tbl = (head, rows) => rows.length ? `<table><tr>${head.map(h => `<th>${escd(h)}</th>`).join('')}</tr>${rows.map(rw => `<tr>${rw.map(x => `<td>${x}</td>`).join('')}</tr>`).join('')}</table>` : `<div class="mut">—</div>`;
+  const stCls = s => s === 'down' ? 'crit' : s === 'up' ? 'ok' : 'mut';
+  const contacts = (c.contacts || []).filter(x => x.name || x.phone || x.email)
+    .map(x => [escd(x.name || ''), escd([x.phone, x.email].filter(Boolean).join(' · ')), escd(x.role || '')]).filter(r => r[0] || r[1]);
+  const html = `<!doctype html><html lang="ru"><head><meta charset="utf-8"><title>Отчёт: ${escd(c.name)}</title><style>
+body{font:14px/1.45 Segoe UI,Arial,sans-serif;color:#111;margin:24px;max-width:1000px}
+h1{font-size:22px;margin:0 0 4px}h2{font-size:17px;margin:22px 0 8px;border-bottom:2px solid #ddd;padding-bottom:4px}
+table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #ccc;padding:5px 8px;text-align:left;vertical-align:top}th{background:#f2f4f7}
+.kv{display:grid;grid-template-columns:200px 1fr;gap:3px 12px;margin:8px 0}.kv div:nth-child(odd){color:#555}
+.mut{color:#777}.ok{color:#0a7d32;font-weight:600}.warn{color:#a05a00;font-weight:600}.crit{color:#c62828;font-weight:600}
+.hd{color:#555;font-size:13px;margin-bottom:14px}.ft{color:#777;font-size:12px;margin-top:26px;border-top:1px solid #ddd;padding-top:8px}
+@media print{body{margin:10mm}}
+</style></head><body>
+<h1>Отчёт по клиенту: ${escd(c.name)}</h1>
+<div class="hd">Составлен ${escd(now.toLocaleString('ru-RU'))} · панель Zentrix CSL · снимок текущего состояния</div>
+<div class="kv">
+<div>Юр. лицо</div><div>${escd(c.legalName || '—')}</div>
+<div>Адрес</div><div>${escd(c.address || '—')}</div>
+<div>Режим работы</div><div>${escd(c.workHours || '—')}</div>
+<div>Договор / SLA</div><div>${escd([c.contract, c.sla].filter(Boolean).join(' · ') || '—')}</div>
+${c.isp ? `<div>Интернет-провайдер</div><div>${escd(c.isp)}${c.ispPhone ? ' · ' + escd(c.ispPhone) : ''}</div>` : ''}
+${c.externalIp ? `<div>Внешний IP</div><div>${escd(c.externalIp)}</div>` : ''}
+${c.remoteAccess ? `<div>Удалённый доступ</div><div>${escd(c.remoteAccess)}</div>` : ''}
+</div>
+${contacts.length ? '<h2>Контакты</h2>' + tbl(['Кто', 'Связь', 'Роль'], contacts) : ''}
+<h2>Узлы мониторинга (${hosts.length})</h2>
+${tbl(['Узел', 'Тип', 'Адрес', 'Состояние', 'Задержка', 'Доступность 180 проверок'], hosts.map(h => {
+    const st = h.status || {};
+    return [escd(h.name || ''), kinds(h.kind), escd(h.address || ''),
+      `<span class="${stCls(st.state)}">${escd(STATE[st.state] || st.state || '—')}</span>${st.lastError ? `<div class="crit">${escd(st.lastError)}</div>` : ''}`,
+      st.state === 'up' && st.latencyMs ? Math.round(st.latencyMs) + ' мс' : '—',
+      st.uptime != null ? Math.round(st.uptime) + '%' : '—'];
+  }))}
+<h2>Серверы с агентом (${agents.length})</h2>
+${tbl(['Сервер', 'ОС', 'Версия агента', 'ЦП / ОЗУ', 'Диск', 'На связи'], agents.map(a => [
+    escd(a.hostname || ''), escd(a.os || ''), a.version ? 'v' + escd(a.version) : '—',
+    `${pct(a.cpu)} / ${pct(a.mem)}`,
+    a.diskMin ? `${escd(a.diskMin)} ${pct(a.diskMinPct)}` : '—',
+    `<span class="${a.online ? 'ok' : 'crit'}">${a.online ? 'онлайн' : 'нет связи с ' + escd(fmtTime(a.lastSeen))}</span>`]))
+  }
+<h2>Активные тревоги (${alerts.length})</h2>
+${alerts.length ? tbl(['Важность', 'Тревога', 'С'], alerts.map(al => [`<span class="${sev(al.severity)}">${al.severity === 'critical' ? 'критическая' : 'предупреждение'}</span>`, escd(al.title || ''), escd(fmtTime(al.since))])) : '<div class="ok">Нет.</div>'}
+<div class="ft">Отчёт составлен панелью Zentrix CSL по данным мониторинга. Состояние узлов — на момент составления отчёта; история и журналы — в панели. Файл отчёта никуда не отправляется.</div>
+</body></html>`;
+  const blob = new Blob(['\ufeff', html], { type: 'text/html;charset=utf-8' });
+  const u = URL.createObjectURL(blob);
+  const dl = document.createElement('a');
+  dl.href = u;
+  dl.download = 'otchet-' + String(c.name || 'client').replace(/[^\wа-яА-Я.-]+/g, '_') + '-' + now.toISOString().slice(0, 10) + '.html';
+  document.body.appendChild(dl);
+  dl.click();
+  dl.remove();
+  setTimeout(() => URL.revokeObjectURL(u), 5000);
+  toast('Отчёт составлен и выгружен — откройте файл в браузере (печать → PDF, если нужен PDF)', 'ok');
+}
+
 views.client = {
   tab: 'main',
   worksMonth: '',
@@ -1654,6 +1769,7 @@ views.client = {
         <button class="btn" id="cl-check">⟳ Проверить</button>
         <button class="btn" id="cl-msg" title="Показать окно с текстом на всех компьютерах клиента, где есть агент">💬 Сообщение</button>
         <button class="btn" id="cl-report" title="Ежемесячный отчёт для клиента (печать / PDF)">📄 Отчёт</button>
+        <button class="btn" id="cl-report-dl" title="Составить и выгрузить HTML-отчёт по клиенту: узлы с состоянием, серверы с агентом, активные тревоги. Открывается в браузере, печатается в PDF">⬇ Выгрузить</button>
         <button class="btn" id="cl-pause"></button>
         <a class="btn primary" href="#/edit/${c.id}">✎ Редактировать</a>
         <button class="btn danger" id="cl-del">Удалить</button></div>
@@ -1664,6 +1780,7 @@ views.client = {
       <div id="cl-live"></div>`);
     $('#cl-check').onclick = () => act(() => api('POST', 'check', { id: c.id }), 'Проверка запущена').then(() => setTimeout(() => this.refresh(), 2500));
     $('#cl-msg').onclick = () => msgModalClient(c);
+    if ($('#cl-report-dl')) $('#cl-report-dl').onclick = () => clientReportDownload(c, this.d);
     $('#cl-del').onclick = async () => { if (await confirmBox(`Удалить клиента «${c.name}» со всеми узлами?`)) { await act(() => api('DELETE', 'clients/' + c.id), 'Клиент удалён'); location.hash = '#/'; } };
     $('#cl-pause').onclick = () => this.pauseMenu();
     $('#cl-report').onclick = () => { const n = new Date(), d = new Date(n.getFullYear(), n.getMonth() - (n.getDate() < 5 ? 1 : 0), 1); window.open(`/api/report?client=${c.id}&month=${d.getFullYear()}-${pad(d.getMonth() + 1)}`, '_blank'); };
@@ -3363,7 +3480,19 @@ views.edit = {
   async mount(id) {
     S.editing = true;
     let c = { name: '', priority: 'normal', contacts: [{}], hosts: [], maintenance: [], backups: [] };
-    if (id) {
+    let tplName = '';
+    if (this.tplPending) {
+      // применение шаблона (templates.go): данные без секретов уже на клиенте
+      c = this.tplPending; this.tplPending = null;
+      tplName = this.tplApplied || '';
+      this.tplApplied = '';
+      c.name = '';
+      c.contacts = c.contacts && c.contacts.length ? c.contacts : [{}];
+      // свежие ID узлов + переназначение связи «родитель» (ids глобальны)
+      const map = {};
+      (c.hosts || []).forEach(h => { map[h.id] = rid(); h.id = map[h.id]; });
+      (c.hosts || []).forEach(h => { if (h.parentId && map[h.parentId]) h.parentId = map[h.parentId]; });
+    } else if (id) {
       const g = S.gen;
       try { c = (await api('GET', 'clients/' + id)).client; } catch (e) { setView(esc(e.message)); return; }
       if (g !== S.gen) return;
@@ -3377,7 +3506,8 @@ views.edit = {
     const f = (k, label, ph = '', type = 'text') => `<label class="f"><span>${label}</span><input data-k="${k}" type="${type}" value="${esc(c[k] ?? '')}" placeholder="${esc(ph)}"></label>`;
     const ta = (k, label, ph = '') => `<label class="f"><span>${label}</span><textarea data-k="${k}" placeholder="${esc(ph)}">${esc(c[k] ?? '')}</textarea></label>`;
     setView(`
-      <div class="toolbar"><a href="${id ? '#/client/' + id : '#/'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><h1>${id ? 'Редактирование: ' + esc(c.name) : 'Новый клиент'}</h1><span class="grow"></span>
+      <div class="toolbar"><a href="${id ? '#/client/' + id : '#/'}" class="btn sm" data-back title="Назад — на страницу, с которой вы пришли">←</a><h1>${id ? 'Редактирование: ' + esc(c.name) : tplName ? 'Новый клиент — из шаблона «' + esc(tplName) + '»' : 'Новый клиент'}</h1><span class="grow"></span>
+        ${!id ? '<button class="btn" id="tpl-pick" title="Заполнить форму из шаблона: узлы, службы, «что мониторить», окна обслуживания и правила копий. Адреса и пароли в шаблон не входят — впишете сами">Шаблон</button>' : '<button class="btn" id="save-tpl" title="Сохранить этого клиента как шаблон: узлы (без адресов и паролей), службы, «что мониторить», окна обслуживания и правила копий (без учётных данных консоли)">💾 Как шаблон</button>'}
         <a class="btn" href="${id ? '#/client/' + id : '#/'}">Отмена</a><button class="btn primary" id="save">💾 Сохранить</button></div>
       <div class="card section"><h2>Клиент</h2>
         <div class="grid3">${f('name', 'Название *', 'ООО «Ромашка», офис на Ленина')}${f('legalName', 'Юридическое лицо')}
@@ -3438,6 +3568,9 @@ views.edit = {
       this.renderHosts();
     };
     $('#save').onclick = $('#save2').onclick = () => this.save();
+    // шаблоны клиентов (templates.go, 1.0.255)
+    if ($('#tpl-pick')) $('#tpl-pick').onclick = () => tplPickModal();
+    if ($('#save-tpl')) $('#save-tpl').onclick = () => tplSaveModal(id);
     watchDirty(() => this.save());
   },
   renderExtra() {
