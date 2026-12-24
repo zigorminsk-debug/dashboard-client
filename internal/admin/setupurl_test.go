@@ -25,3 +25,21 @@ func TestAgentSetupURLVersioned(t *testing.T) {
 		}
 	}
 }
+
+// ZentrixCSL-KES-<ver>.exe — exe-обёртка скрипта исключений антивируса
+// (1.0.261): кнопка «⬇ Скрипт антивируса (EXE)» в «Безопасности».
+func TestKESExeURL(t *testing.T) {
+	old := version.Version
+	defer func() { version.Version = old }()
+	version.Version = "1.0.261"
+	if got, want := kesExeName("1.0.261"), "ZentrixCSL-KES-1.0.261.exe"; got != want {
+		t.Fatalf("kesExeName: %s, want %s", got, want)
+	}
+	if got, want := kesExeURL("1.0.261"),
+		"https://github.com/"+version.Repo+"/releases/download/v1.0.261/ZentrixCSL-KES-1.0.261.exe"; got != want {
+		t.Fatalf("kesExeURL: %s, want %s", got, want)
+	}
+	if kesExeURL("") != "" { // нет известной версии — ссылки нет, UI отдаст .ps1
+		t.Fatalf("kesExeURL без версии: %s", kesExeURL(""))
+	}
+}

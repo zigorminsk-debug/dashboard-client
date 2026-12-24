@@ -176,6 +176,26 @@ func agentSetupName(latest string) string {
 	return "ZentrixCSL-Agent-Setup.exe"
 }
 
+// kesExeName — exe-обёртка скрипта исключений антивируса этой версии
+// (ZentrixCSL-KES-1.0.261.exe): кнопка «⬇ Скрипт антивируса» в разделе
+// «Безопасность» качает её из релиза (запрос владельца: «загружался в
+// формате exe и стартовал без проблем» — двойной клик, UAC, готово).
+func kesExeName(latest string) string {
+	if v := agentSetupVersion(latest); v != "" {
+		return updater.VersionedName("ZentrixCSL-KES.exe", v)
+	}
+	return "ZentrixCSL-KES.exe"
+}
+
+// kesExeURL — ссылка на ZentrixCSL-KES-<версия>.exe из релиза.
+func kesExeURL(latest string) string {
+	v := agentSetupVersion(latest)
+	if v == "" {
+		return ""
+	}
+	return "https://github.com/" + version.Repo + "/releases/download/v" + v + "/" + kesExeName(latest)
+}
+
 // agentSetupURL: the agent installer of the same version as this Zentrix CSL
 // (a newer agent is installed by the agent's own auto-update). Without a
 // known version (a development build before the first update check) — the

@@ -112,6 +112,10 @@ jobs:
           LD="-s -w -X $PKG.Version=$VERSION -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuildDate=$(date -u +%Y-%m-%dT%H:%MZ)"
           go build -trimpath -ldflags "$LD -H windowsgui" -o dist/NetMonitor.exe ./cmd/netmonitor
           go build -trimpath -ldflags "$LD" -o dist/NetMonitorAgent.exe ./cmd/netmonitor-agent
+          # exe-обёртка скрипта исключений антивируса (1.0.261): двойной клик —
+          # UAC, вшитый kes-exclusions.ps1 через powershell -ExecutionPolicy
+          # Bypass; кнопка «⬇ Скрипт антивируса (EXE)» в «Безопасности».
+          go build -trimpath -ldflags "$LD" -o dist/ZentrixCSL-KES-$VERSION.exe ./cmd/kes-excl
 
       # Go 1.21+ не поддерживает Windows 7/8.1/Server 2008 R2/2012, поэтому
       # для старых серверов агент собирается Go 1.20.
@@ -346,6 +350,7 @@ jobs:
             echo "- **ZentrixCSL-Agent-linux-amd64-$VERSION.tar.gz**, **ZentrixCSL-Agent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
             echo "- **install-agent.sh** — скрипт установки агента на Linux одной командой (его скачивает команда из карточки клиента → «Агент для Linux»; сумму скрипта команда проверяет сама)"
             echo "- **kes-exclusions.ps1** — исключения антивируса для панели и агента: Defender добавляет автоматически, Kaspersky пробует применить сам (экспорт/импорт конфигурации avp.com, с проверкой) и при неудаче даёт пошаговую инструкцию и список в буфер обмена (запуск от администратора: \`powershell -ExecutionPolicy Bypass -File .\\kes-exclusions.ps1\`)"
+            echo "- **ZentrixCSL-KES-$VERSION.exe** — то же самое одним файлом: скачал, запустил двойным кликом — сам запросит права администратора и всё сделает (внутри тот же kes-exclusions.ps1, без execution policy и ошибок разбора)"
             echo "- Файлы с прежними именами (NetMonitor…, NetMonitorAgent…) — те же программы для копий до 1.0.192: они обновятся автоматически"
             echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
           echo "- **ZentrixCSL-Extension-$VERSION.zip** — расширение для Chrome (режим ИИ) + инструкция: распакуйте, chrome://extensions → «Режим разработчика» → «Загрузить распакованное» (README.md внутри)"

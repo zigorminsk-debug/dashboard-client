@@ -161,7 +161,10 @@ function Add-KesExclusions {
                 if (-not $mask) { continue }
                 $mask.InnerText = $d
             } else {
-                $it = $doc.CreateElement(($n.ChildNodes.Count -gt 0 ? $n.ChildNodes[0].Name : 'Item'))
+                # Тернарный оператор из PowerShell 7 тут нельзя: в Windows PowerShell 5.1 он даёт ошибку разбора
+                $tag = 'Item'
+                if ($n.ChildNodes.Count -gt 0) { $tag = $n.ChildNodes[0].Name }
+                $it = $doc.CreateElement($tag)
                 $mask = $doc.CreateElement('Mask')
                 $mask.InnerText = $d
                 [void]$it.AppendChild($mask)
