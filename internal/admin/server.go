@@ -241,6 +241,13 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAIResult(w, r)
 	case p == "ai/clear" && m == "POST":
 		a.apiAIClear(w, r)
+	case p == "kes-exclusions.ps1" && m == "GET":
+		// ⬇ kes-exclusions.ps1 из самой панели (1.0.259): кнопка в разделе
+		// «Безопасность» скачивает скрипт исключений антивируса без похода
+		// на GitHub. Копия — kes_script.go (тест не даёт ей разойтись).
+		w.Header().Set("Content-Type", "application/octet-stream")
+		w.Header().Set("Content-Disposition", `attachment; filename="kes-exclusions.ps1"`)
+		_, _ = w.Write([]byte(kesExclusionsScript))
 	case p == "clienttpls" && m == "GET":
 		a.apiClientTpls(w, r)
 	case p == "clienttpls" && m == "POST":
