@@ -8,7 +8,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
-	"time"
 )
 
 func TestTemplateFromClient(t *testing.T) {
@@ -53,7 +52,6 @@ func TestTemplateFromClient(t *testing.T) {
 
 func TestClientTplsAPI(t *testing.T) {
 	a := newTestApp(t)
-	now := time.Now()
 	c := &Client{ID: "c1", Name: "Ромашка", Priority: "vip", Hosts: []*Host{
 		{ID: "h1", Name: "ESXi", Kind: "server", Conn: "agent", Address: "10.0.0.2", HW: true, HWKind: "esxi", Login: "root", Password: "pw", Enabled: true},
 	}}
