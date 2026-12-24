@@ -69,6 +69,18 @@ func backupVerdict(b report.Backup, s Settings, now time.Time) BackupVerdict {
 		}
 		msg += ". Обычно задание остановлено, переименовано или заменено в консоли — проверьте консоль или нажмите «🔕 Не отслеживать»."
 		return BackupVerdict{"ok", "в консоли, не запускается", "", msg}
+	// Панельный «горизонт» для заданий Vinchin (1.0.256) — то же правило,
+	// что vinchinHorizon агента (1.0.249/251): последняя успешная копия
+	// старше 3 × «Не старше, ч» — задание остановлено, переименовано или
+	// удалено, а консоль хранит его запуски навсегда. Старые агенты (до
+	// 1.0.249) всё ещё присылают такие строки, и «Все бэкапы» и тревоги
+	// месяцами висели красными «устарела» («я просил убрать эти левые
+	// ошибки заданий»). Вердикт ok → тревога не поднимается, а существующая
+	// закрывается на следующем отчёте (raise не в keep → resolvePrefixLocked).
+	case b.Kind == "vinchin" && b.Error == "" && !b.Last.IsZero() && now.Sub(b.Last) > 3*limit:
+		msg := fmt.Sprintf("Последняя копия: %s (%s назад) — старше 3 × «Не старше, ч» (%d ч). Задание остановлено, переименовано или удалено: тревоги по нему больше нет. Проверьте консоль или нажмите «🔕 Не отслеживать».",
+			fmtTime(b.Last), humanDuration(now.Sub(b.Last)), maxAge)
+		return BackupVerdict{"ok", "давно не запускалось", "", msg}
 	case strings.EqualFold(b.Result, "Failed"):
 		msg := "Последний запуск " + fmtTime(b.LastRun) + " завершился ошибкой"
 		if b.Message != "" {
@@ -240,7 +252,7 @@ func (a *App) apiBackupIgnore(w http.ResponseWriter, r *http.Request) {
 
 func (a *App) analyzeBackupsLocked(rec *AgentRec, s Settings, raise func(kind, sev, t, msg string)) {
 	now := time.Now()
-	for _, b := range rec.Report.Backups {
+	for _, b := range report.DedupBackups(rec.Report.Backups) {
 		if backupIgnored(b, s) {
 			continue
 		}
@@ -257,7 +269,7 @@ func backupVerdictsLocked(rec *AgentRec, s Settings) map[string]BackupVerdict {
 		return out
 	}
 	now := time.Now()
-	for _, b := range rec.Report.Backups {
+	for _, b := range report.DedupBackups(rec.Report.Backups) {
 		v := backupVerdict(b, s, now)
 		if backupIgnored(b, s) {
 			v = BackupVerdict{Sev: "ok", Status: "не отслеживается"}
@@ -366,7 +378,7 @@ func (a *App) backupJobsLocked() []BackupJob {
 			continue
 		}
 		online := now.Sub(rec.LastSeen) < agentStale(s)
-		for _, b := range rec.Report.Backups {
+		for _, b := range report.DedupBackups(rec.Report.Backups) {
 			j := BackupJob{Backup: b, Verdict: backupVerdict(b, s, now), MaxAge: backupMaxAge(b, s),
 				ClientID: rec.ClientID, Client: clients[rec.ClientID], AgentID: rec.ID, Agent: rec.Hostname, Online: online, Seen: rec.LastSeen}
 			if backupIgnored(b, s) {
