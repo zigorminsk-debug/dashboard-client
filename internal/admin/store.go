@@ -96,6 +96,13 @@ type Settings struct {
 	TelegramToken   string `json:"telegramToken"`
 	TelegramChat    string `json:"telegramChat"`
 
+	// WebhookURL: исходящие webhooks на тревоги (webhook.go, 1.0.262) —
+	// один или несколько адресов (запятая или перенос строки); на каждое
+	// появление и закрытие тревоги POST JSON. WebhookSecret — HMAC-SHA256
+	// тела в X-Zentrix-Signature (приёмник проверяет подлинность).
+	WebhookURL    string `json:"webhookUrl,omitempty"`
+	WebhookSecret string `json:"webhookSecret,omitempty"`
+
 	// NoNotifyCritical — «Всплывающие уведомления о критических сбоях»
 	// (по умолчанию показывать; локальная галка этого компьютера — remote.go).
 	NoNotifyCritical bool `json:"noNotifyCritical,omitempty"`

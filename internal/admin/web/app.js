@@ -4282,6 +4282,8 @@ const SETTINGS = [
     ['noNotifyCritical', 'Всплывающие уведомления о критических сбоях (снимите — ничего не будет всплывать; звонок заявки «позвать администратора» приходит всегда)', 'boolinv'],
     ['notifyRecovery', 'Уведомлять о восстановлении', 'bool'],
     ['noInvestAuto', 'Автооткрывать окно расследования при новой сетевой тревоге', 'boolinv'],
+    ['webhookUrl', 'Webhook URL — исходящие события тревог (JSON POST; несколько адресов — через запятую или с новой строки)', 'text'],
+    ['webhookSecret', 'Webhook секрет — HMAC-SHA256 тела в X-Zentrix-Signature (необязательно)', 'password'],
   ]],
   ['Тихие часы', [
     ['quietEnabled', 'Включить тихие часы (ночью без звука, Telegram — беззвучно)', 'bool'],
@@ -4426,7 +4428,7 @@ views.settings = {
       ${sections.map(([title, fields, hint]) => `<div class="card section" id="set-${SETTINGS.findIndex(x => x[0] === title)}"><h2>${title}${here(title)}</h2>${hint ? `<p class="small muted set-hint">ℹ ${esc(hint)}</p>` : ''}<div class="grid2">${fields.map(([k, label, t]) => t === 'bool' || t === 'boolinv'
         ? `<label class="chk"><input type="checkbox" data-s="${k}" ${t === 'boolinv' ? 'data-inv="1"' : ''} ${(t === 'boolinv' ? !s[k] : s[k]) ? 'checked' : ''}> ${label}</label>`
         : `<label class="f"><span>${label}</span><input data-s="${k}" type="${t === 'number' ? 'number' : t === 'password' ? 'password' : t === 'time' ? 'time' : 'text'}" value="${esc(s[k] ?? '')}" ${t === 'password' ? 'autocomplete="new-password"' : ''}></label>`).join('')}</div>
-        ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" data-snd="call" title="Сигнал новой заявки «Позвать администратора» (вкладка Help me please)">▶ Заявка</button><button class="btn sm" id="t-notify">Проверить уведомление</button></div>` : ''}
+        ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" data-snd="call" title="Сигнал новой заявки «Позвать администратора» (вкладка Help me please)">▶ Заявка</button><button class="btn sm" id="t-notify">Проверить уведомление</button><button class="btn sm" id="t-webhook" title="Отправить тестовое событие на Webhook URL (сохраните настройки перед проверкой). Ответ покажет результат по каждому адресу">Проверить webhook</button></div>` : ''}
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
         ${title === 'Почта (SMTP)' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-mail">Отправить тестовое письмо</button><span class="small muted">Сохраните настройки перед проверкой. Письмо придёт на адрес из «Получателей по умолчанию».</span></div>` : ''}
         ${title === 'Резервная копия базы Zentrix CSL' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
@@ -4450,6 +4452,13 @@ views.settings = {
     const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
     $$('[data-snd]').forEach(b => b.onclick = () => api('POST', 'test/sound', { kind: b.dataset.snd }));
     on('#t-notify', () => act(() => api('POST', 'test/notify'), 'Уведомление отправлено'));
+    on('#t-webhook', async () => {
+      try {
+        const r = await api('POST', 'test/webhook', {});
+        const rows = (r.results || []).map(x => `${x.url} — ${x.ok ? '✅ доставлен' : '❌ ' + (x.err || 'ошибка')}`);
+        toast(rows.join(' · ') || 'Нет адресов', r.results?.some(x => !x.ok) ? 'err' : 'ok');
+      } catch (e) { toast(e.message, 'err'); }
+    });
     on('#t-tg', () => act(() => api('POST', 'test/telegram'), 'Сообщение отправлено в Telegram'));
     on('#t-mail', () => act(() => api('POST', 'test/mail'), 'Письмо отправлено'));
     on('#fw', () => act(() => api('POST', 'firewall'), 'Подтвердите запрос прав администратора'));
