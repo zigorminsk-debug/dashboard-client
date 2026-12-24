@@ -105,7 +105,11 @@ jobs:
           VER: ${{ steps.rel.outputs.ver }}
           TAG: ${{ steps.rel.outputs.tag }}
         run: |
-          if [ -f "ZentrixCSL-Extension-$VER.zip" ]; then exit 0; fi
+          # файл есть в релизе — пересборка не нужна (проверяем список
+          # ассетов релиза, не рабочую папку: раньше шаг искал zip локально,
+          # не находил, пересобирал и падал на «already exists» — проверка
+          # релиза падала при каждой публикации)
+          if gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name' | grep -qx "ZentrixCSL-Extension-$VER.zip"; then exit 0; fi
           if [ ! -f extension/manifest.json ]; then
             echo "::notice title=Расширение пропущено::в релизе $VER нет папки extension (старая версия)"
             exit 0
@@ -114,7 +118,7 @@ jobs:
           # chrome://extensions виден номер релиза, из которого файлы
           python3 -c "import json,sys; p='extension/manifest.json'; m=json.load(open(p,encoding='utf-8')); m['version']=sys.argv[1]; json.dump(m,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2); open(p,'a',encoding='utf-8').write('\n')" "$VER"
           zip -qr "ZentrixCSL-Extension-$VER.zip" extension
-          gh release upload "$TAG" "ZentrixCSL-Extension-$VER.zip"
+          gh release upload "$TAG" "ZentrixCSL-Extension-$VER.zip" --clobber
           echo "::notice title=Расширение добавлено::ZentrixCSL-Extension-$VER.zip прикреплён к релизу $VER"
           echo "- ✅ добавлен ZentrixCSL-Extension-$VER.zip" >> "$GITHUB_STEP_SUMMARY"
 
