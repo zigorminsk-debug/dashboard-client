@@ -118,6 +118,25 @@ jobs:
           echo "::notice title=Расширение добавлено::ZentrixCSL-Extension-$VER.zip прикреплён к релизу $VER"
           echo "- ✅ добавлен ZentrixCSL-Extension-$VER.zip" >> "$GITHUB_STEP_SUMMARY"
 
+      # kes-exclusions.ps1: сборка кладёт его в черновик, но если релиз
+      # создан/опубликован без него (старая сборка, ручная правка) —
+      # возвращаем из кода этой же версии: скрипт нужен владельцу для
+      # исключений антивируса (1.0.252, скачивается из релиза).
+      - name: kes-exclusions.ps1 в релизе
+        if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
+        shell: bash
+        env:
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          if gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name' | grep -qx 'kes-exclusions.ps1'; then exit 0; fi
+          if [ ! -f installer/kes-exclusions.ps1 ]; then
+            echo "::notice title=kes-exclusions.ps1 пропущен::в релизе нет kes-exclusions.ps1, а в этой версии нет installer/kes-exclusions.ps1"
+            exit 0
+          fi
+          gh release upload "$TAG" "installer/kes-exclusions.ps1" -R "$REPO"
+          echo "::notice title=kes-exclusions.ps1 добавлен::файл возвращён в релиз $TAG из кода этой версии"
+          echo "- ✅ добавлен kes-exclusions.ps1 (не было в релизе)" >> "$GITHUB_STEP_SUMMARY"
+
       # проверяющая программа берётся из той же версии, что и этот файл проверки
       # (в старых релизах её нет); доверенные ключи — из версии релиза, как у
       # установленных копий
