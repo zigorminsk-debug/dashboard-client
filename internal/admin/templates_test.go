@@ -95,14 +95,22 @@ func TestClientTplsAPI(t *testing.T) {
 	if w.Code != 403 {
 		t.Fatalf("viewer save: %d", w.Code)
 	}
+	// viewer не может удалять
+	r2 := httptest.NewRequest("DELETE", "/api/clienttpls/"+saved.ID, nil)
+	r2.Header.Set("X-NM-Role", "view")
+	w = httptest.NewRecorder()
+	a.apiClientTplDel(w, r2, saved.ID)
+	if w.Code != 403 {
+		t.Fatalf("viewer delete: %d", w.Code)
+	}
 	// удаление
 	w = httptest.NewRecorder()
-	a.apiClientTplDel(w, saved.ID)
+	a.apiClientTplDel(w, httptest.NewRequest("DELETE", "/api/clienttpls/"+saved.ID, nil), saved.ID)
 	if w.Code != 200 || len(a.data.ClientTemplates) != 0 {
 		t.Fatalf("delete: %d %+v", w.Code, a.data.ClientTemplates)
 	}
 	w = httptest.NewRecorder()
-	a.apiClientTplDel(w, saved.ID)
+	a.apiClientTplDel(w, httptest.NewRequest("DELETE", "/api/clienttpls/"+saved.ID, nil), saved.ID)
 	if w.Code != 404 {
 		t.Fatalf("повторное удаление: %d", w.Code)
 	}

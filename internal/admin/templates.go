@@ -134,6 +134,10 @@ func (a *App) apiClientTpls(w http.ResponseWriter, r *http.Request) {
 
 // apiClientTplSave: POST — создать шаблон из клиента {name, clientId}.
 func (a *App) apiClientTplSave(w http.ResponseWriter, r *http.Request) {
+	if r.Header.Get("X-NM-Role") == "view" { // рабочее место «только просмотр»
+		writeErr(w, 403, "недостаточно прав")
+		return
+	}
 	var in struct {
 		Name     string `json:"name"`
 		ClientID string `json:"clientId"`
@@ -168,7 +172,11 @@ func (a *App) apiClientTplSave(w http.ResponseWriter, r *http.Request) {
 }
 
 // apiClientTplDel: DELETE clienttpls/<id>.
-func (a *App) apiClientTplDel(w http.ResponseWriter, id string) {
+func (a *App) apiClientTplDel(w http.ResponseWriter, r *http.Request, id string) {
+	if r.Header.Get("X-NM-Role") == "view" { // рабочее место «только просмотр»
+		writeErr(w, 403, "недостаточно прав")
+		return
+	}
 	a.mu.Lock()
 	defer a.mu.Unlock()
 	for i, t := range a.data.ClientTemplates {

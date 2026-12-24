@@ -244,17 +244,9 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	case p == "clienttpls" && m == "GET":
 		a.apiClientTpls(w, r)
 	case p == "clienttpls" && m == "POST":
-		if r.Header.Get("X-NM-Role") == "view" {
-			writeErr(w, 403, "недостаточно прав")
-			return
-		}
 		a.apiClientTplSave(w, r)
 	case len(seg) == 2 && seg[0] == "clienttpls" && m == "DELETE":
-		if r.Header.Get("X-NM-Role") == "view" {
-			writeErr(w, 403, "недостаточно прав")
-			return
-		}
-		a.apiClientTplDel(w, seg[1])
+		a.apiClientTplDel(w, r, seg[1])
 	case p == "clients" && m == "POST":
 		a.apiSaveClient(w, r)
 	case seg[0] == "local":
