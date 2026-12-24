@@ -33,6 +33,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/assets"
 	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
 	"github.com/zigorminsk-debug/dashboard-client/internal/jsonlimit"
+	"github.com/zigorminsk-debug/dashboard-client/internal/kes"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
@@ -242,12 +243,13 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	case p == "ai/clear" && m == "POST":
 		a.apiAIClear(w, r)
 	case p == "kes-exclusions.ps1" && m == "GET":
-		// ⬇ kes-exclusions.ps1 из самой панели (1.0.259): кнопка в разделе
-		// «Безопасность» скачивает скрипт исключений антивируса без похода
-		// на GitHub. Копия — kes_script.go (тест не даёт ей разойтись).
+		// ⬇ kes-exclusions.ps1 из самой панели (1.0.259): запасной вариант
+		// кнопки «⬇ Скрипт антивируса» в разделе «Безопасность» (основной —
+		// exe из релиза). Текст — internal/kes (тест не даёт разойтись с
+		// installer/); BOM — чтобы Windows PowerShell 5.1 читал кириллицу.
 		w.Header().Set("Content-Type", "application/octet-stream")
 		w.Header().Set("Content-Disposition", `attachment; filename="kes-exclusions.ps1"`)
-		_, _ = w.Write([]byte(kesExclusionsScript))
+		_, _ = w.Write([]byte("\ufeff" + kes.Script))
 	case p == "clienttpls" && m == "GET":
 		a.apiClientTpls(w, r)
 	case p == "clienttpls" && m == "POST":
@@ -1229,6 +1231,7 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 		"globalKey":   s.AgentKey,
 		"localIPs":    ips,
 		"downloadUrl": agentSetupURL(a.update.Latest),
+		"kesExeUrl":   kesExeURL(a.update.Latest),
 		"rejected":    a.rejectedListLocked(time.Now()),
 		"setupName":   agentSetupName(a.update.Latest),
 		"addresses":   agentAddresses(s.PublicAddress, ips),

@@ -1,14 +1,11 @@
-package admin
+// Package kes держит текст kes-exclusions.ps1: одну копию используют
+// панель (GET /api/kes-exclusions.ps1) и exe-обёртка cmd/kes-excl.
+// Источник правды — installer/kes-exclusions.ps1; тест не даёт копии
+// разойтись и не пускает синтаксис PowerShell 7 (в Windows PowerShell
+// 5.1 он ломает разбор: тернарный оператор, цепочки && и ||).
+package kes
 
-// kesExclusionsScript — копия installer/kes-exclusions.ps1 (генерируется
-// вручную из файла; тест TestKESExclusionsScriptInSync не даёт им разойтись).
-// Отдаётся панелью по GET /api/kes-exclusions.ps1 (server.go): кнопка
-// «⬇ Скрипт антивируса» в разделе «Безопасность» скачивает файл прямо
-// из панели — без похода на GitHub (запрос владельца, 1.0.259; принцип
-// установки клиента — «нажал и получил»). Тот же файл лежит в релизе
-// (build.yml копирует installer/kes-exclusions.ps1 в dist).
-
-const kesExclusionsScript = `# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.255)
+const Script = `# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.255)
 #
 # Зачем: Kaspersky Endpoint Security (KES) и другие антивирусы иногда
 # удаляют или блокируют файлы панели и агента (вмешательство в процессы,
@@ -171,7 +168,10 @@ function Add-KesExclusions {
                 if (-not $mask) { continue }
                 $mask.InnerText = $d
             } else {
-                $it = $doc.CreateElement(($n.ChildNodes.Count -gt 0 ? $n.ChildNodes[0].Name : 'Item'))
+                # Тернарный оператор из PowerShell 7 тут нельзя: в Windows PowerShell 5.1 он даёт ошибку разбора
+                $tag = 'Item'
+                if ($n.ChildNodes.Count -gt 0) { $tag = $n.ChildNodes[0].Name }
+                $it = $doc.CreateElement($tag)
                 $mask = $doc.CreateElement('Mask')
                 $mask.InnerText = $d
                 [void]$it.AppendChild($mask)

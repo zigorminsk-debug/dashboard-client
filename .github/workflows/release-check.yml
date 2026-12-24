@@ -57,7 +57,7 @@ jobs:
           # имена — копии-алиасы релиза для установленных копий до 1.0.192;
           # kes-exclusions.ps1 (1.0.252) — скрипт исключений антивируса,
           # его скачивают из релиза по инструкции из панели
-          allowed="^((ZentrixCSL|ZentrixCSL-Agent|ZentrixCSL-Agent-legacy|ZentrixCSL-Setup|ZentrixCSL-Agent-Setup|NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|ZentrixCSL-Agent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|NetMonitorAgent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|ZentrixCSL-Extension-${ver//./[.]}[.]zip|install-agent[.]sh|kes-exclusions[.]ps1|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
+          allowed="^((ZentrixCSL|ZentrixCSL-KES|ZentrixCSL-Agent|ZentrixCSL-Agent-legacy|ZentrixCSL-Setup|ZentrixCSL-Agent-Setup|NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|ZentrixCSL-Agent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|NetMonitorAgent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|ZentrixCSL-Extension-${ver//./[.]}[.]zip|install-agent[.]sh|kes-exclusions[.]ps1|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
           leaked=false
           while IFS=$'\t' read -r id an; do
             [ -n "$id" ] || continue
