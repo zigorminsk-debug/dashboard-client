@@ -116,7 +116,7 @@ document.addEventListener('click', e => {
 views.security = {
   mount(arg) {
     const cl = S.st?.clients || [];
-    setView(`<div class="toolbar"><h1>🛡 Безопасность</h1><span class="grow"></span><button class="btn" data-ui="cucard" title="Логины и пароли локальной консоли главных агентов">🔑 Вход в консоль агентов</button><a class="btn" href="#/guide/security">? Как это работает</a></div>
+    setView(`<div class="toolbar"><h1>🛡 Безопасность</h1><span class="grow"></span><button class="btn" data-ui="cucard" title="Логины и пароли локальной консоли главных агентов">🔑 Вход в консоль агентов</button><a class="btn" href="/api/kes-exclusions.ps1" download="kes-exclusions.ps1" title="Скрипт исключений антивируса для машины панели и агентов: Defender добавляет исключения сам, Kaspersky применяет через avp.com (экспорт/импорт конфигурации, с проверкой), при неудаче — ручная инструкция и список в буфер. Запускать от администратора: powershell -ExecutionPolicy Bypass -File .\\kes-exclusions.ps1">⬇ Скрипт антивируса</a><a class="btn" href="#/guide/security">? Как это работает</a></div>
       <div id="sec-alerts"></div>
       <div class="card section sec-main" id="secm-card"><h2>Главные настройки</h2><div id="secm" class="muted small">Загрузка…</div></div>
       <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">🔑 Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>

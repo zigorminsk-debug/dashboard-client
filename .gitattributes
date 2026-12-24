@@ -1,3 +1,4 @@
 # Сценарии установки идут в релиз и на Linux-машины — только LF
 # (иначе чекаут на Windows-раннере даёт CRLF и bash/суммы ломаются)
 installer/linux/*.sh text eol=lf
+installer/*.ps1 text eol=lf
