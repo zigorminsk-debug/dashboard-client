@@ -42,6 +42,7 @@ func TestSelfDiagLine(t *testing.T) {
 
 	// копия просрочена (60 ч при сроке 26 ч) и ошибка копии
 	a.mu.Lock()
+	a.data.Settings.DataBackupHours = 26
 	a.lastBackup, a.lastBackupErr = now.Add(-60*time.Hour), "диск переполнен"
 	line = a.selfDiagLineLocked(now)
 	a.mu.Unlock()
