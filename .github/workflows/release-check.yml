@@ -54,8 +54,10 @@ jobs:
           echo "## Релиз Zentrix CSL $ver (id $RID, $( [ "$draft" = true ] && echo черновик || echo опубликован ))" >> "$GITHUB_STEP_SUMMARY"
 
           # 1. только разрешённые файлы: бренд ZentrixCSL (1.0.193) и прежние
-          # имена — копии-алиасы релиза для установленных копий до 1.0.192
-          allowed="^((ZentrixCSL|ZentrixCSL-Agent|ZentrixCSL-Agent-legacy|ZentrixCSL-Setup|ZentrixCSL-Agent-Setup|NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|ZentrixCSL-Agent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|NetMonitorAgent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|ZentrixCSL-Extension-${ver//./[.]}[.]zip|install-agent[.]sh|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
+          # имена — копии-алиасы релиза для установленных копий до 1.0.192;
+          # kes-exclusions.ps1 (1.0.252) — скрипт исключений антивируса,
+          # его скачивают из релиза по инструкции из панели
+          allowed="^((ZentrixCSL|ZentrixCSL-Agent|ZentrixCSL-Agent-legacy|ZentrixCSL-Setup|ZentrixCSL-Agent-Setup|NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|ZentrixCSL-Agent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|NetMonitorAgent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|ZentrixCSL-Extension-${ver//./[.]}[.]zip|install-agent[.]sh|kes-exclusions[.]ps1|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
           leaked=false
           while IFS=$'\t' read -r id an; do
             [ -n "$id" ] || continue
@@ -66,7 +68,7 @@ jobs:
                 echo "::error title=Закрытый ключ в релизе::Файл $an удалён из релиза $ver. Это закрытый ключ подписи — его нельзя прикреплять. Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с этим файлом, ключ надо сменить (docs/RELEASE-SIGNING.md → Смена ключа)."
                 echo "- ❌ **удалён $an — закрытый ключ подписи!** Прикрепляется только SHA256SUMS.txt.sig. Если релиз был опубликован с ним, ключ нужно сменить." >> "$GITHUB_STEP_SUMMARY"
               else
-                echo "::warning title=Лишний файл::Файл $an удалён из релиза $ver: в релизе только файлы с номером версии, ZentrixCSL-Extension-$ver.zip, install-agent.sh, SHA256SUMS.txt и SHA256SUMS.txt.sig"
+                echo "::warning title=Лишний файл::Файл $an удалён из релиза $ver: в релизе только файлы с номером версии, ZentrixCSL-Extension-$ver.zip, install-agent.sh, kes-exclusions.ps1, SHA256SUMS.txt и SHA256SUMS.txt.sig"
                 echo "- удалён лишний файл $an" >> "$GITHUB_STEP_SUMMARY"
               fi
             fi
