@@ -45,7 +45,7 @@ func TestSelfDiagLine(t *testing.T) {
 	a.lastBackup, a.lastBackupErr = now.Add(-60*time.Hour), "диск переполнен"
 	line = a.selfDiagLineLocked(now)
 	a.mu.Unlock()
-	for _, want := range []string{"60 ч назад", "26 ч", "ошибка создания копии"} {
+	for _, want := range []string{"2 д 12 ч назад", "26 ч", "ошибка создания копии"} {
 		if !strings.Contains(line, want) {
 			t.Fatalf("нет %q: %q", want, line)
 		}
