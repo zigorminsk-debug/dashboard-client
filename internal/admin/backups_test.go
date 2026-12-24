@@ -35,6 +35,23 @@ func TestBackupVerdict(t *testing.T) {
 		{"warning result", func(b *report.Backup) { b.Result = "Warning" }, "warning", "предупреждение"},
 		{"won't fit", func(b *report.Backup) { b.Free = 50 << 20 }, "warning", "мало места"},
 		{"task: no age check", func(b *report.Backup) { b.Kind, b.NoAge, b.Last, b.Sized = "task", true, time.Time{}, false }, "ok", "в норме"},
+		// панельный «горизонт» Vinchin (1.0.256): задание без успешных
+		// запусков дольше 3 × «Не старше, ч» — без тревог, как у агента
+		// (vinchinHorizon); старые агенты всё ещё присылают такие строки
+		{"vinchin: beyond horizon", func(b *report.Backup) { b.Kind = "vinchin"; b.Last = now.Add(-178 * 24 * time.Hour) }, "ok", "давно не запускалось"},
+		{"vinchin: 79h beyond horizon", func(b *report.Backup) { b.Kind = "vinchin"; b.Last = now.Add(-79 * time.Hour) }, "ok", "давно не запускалось"},
+		{"vinchin: within horizon stale", func(b *report.Backup) { b.Kind = "vinchin"; b.Last = now.Add(-60 * time.Hour) }, "critical", "устарела"},
+		{"vinchin: fresh", func(b *report.Backup) { b.Kind = "vinchin"; b.Last = now.Add(-2 * time.Hour) }, "ok", "в норме"},
+		{"vinchin: horizon silences failed run", func(b *report.Backup) {
+			b.Kind = "vinchin"
+			b.Last, b.LastRun, b.Result, b.Message = now.Add(-100 * time.Hour), now.Add(-2*time.Hour), "Failed", "task failed"
+		}, "ok", "давно не запускалось"},
+		{"vinchin: failed run with fresh success", func(b *report.Backup) {
+			b.Kind = "vinchin"
+			b.Last, b.LastRun, b.Result, b.Message = now.Add(-50 * time.Hour), now.Add(-2*time.Hour), "Failed", "task failed"
+		}, "critical", "ошибка"},
+		{"vinchin: beyond horizon with poll error", func(b *report.Backup) { b.Kind = "vinchin"; b.Error = "(API) denied"; b.Last = now.Add(-178 * 24 * time.Hour) }, "warning", "не проверить"},
+		{"folder: old stays stale", func(b *report.Backup) { b.Last = now.Add(-178 * 24 * time.Hour) }, "critical", "устарела"},
 	}
 	for _, c := range cases {
 		b := fresh
@@ -85,5 +102,72 @@ func TestBackupJobsAndTelegram(t *testing.T) {
 		if !strings.Contains(txt, want) {
 			t.Fatalf("telegram text lacks %q:\n%s", want, txt)
 		}
+	}
+}
+
+func TestDedupBackups(t *testing.T) {
+	now := time.Now()
+	rows := []report.Backup{
+		// дубликаты задания консоли: разные ID, одно имя; свежее — второе
+		{Name: "Vinchin-office: buh_8_09.01.25(192.168.36.9)", Kind: "vinchin", Last: now.Add(-6 * time.Minute)},
+		{Name: "Vinchin-office: buh_8_09.01.25(192.168.36.9)", Kind: "vinchin", Last: now.Add(-time.Minute)},
+		// равные времена: без ошибки опроса wins
+		{Name: "Vinchin: SRV-DC01", Kind: "vinchin", Last: now.Add(-time.Hour), Error: "(API) timeout"},
+		{Name: "Vinchin: SRV-DC01", Kind: "vinchin", Last: now.Add(-time.Hour)},
+		// старое с копией против нового без копий: остаётся с копией
+		{Name: "Vinchin: zup-rf", Kind: "vinchin"},
+		{Name: "Vinchin: zup-rf", Kind: "vinchin", Last: now.Add(-2 * time.Hour)},
+		// разные имена и безымянные не склеиваются
+		{Name: "Vinchin: другой", Kind: "vinchin", Last: now.Add(-3 * time.Hour)},
+		{Kind: "folder", Last: now.Add(-4 * time.Hour)},
+	}
+	out := report.DedupBackups(rows)
+	if len(out) != 5 {
+		t.Fatalf("строк: %d, want 5: %+v", len(out), out)
+	}
+	get := func(name string) report.Backup {
+		for _, b := range out {
+			if b.Name == name {
+				return b
+			}
+		}
+		t.Fatalf("нет %q", name)
+		return report.Backup{}
+	}
+	if !get("Vinchin-office: buh_8_09.01.25(192.168.36.9)").Last.Equal(now.Add(-time.Minute)) {
+		t.Fatalf("дубликат: осталась не самая свежая копия")
+	}
+	if get("Vinchin: SRV-DC01").Error != "" {
+		t.Fatalf("равные времена: осталась строка с ошибкой")
+	}
+	if !get("Vinchin: zup-rf").Last.Equal(now.Add(-2 * time.Hour)) {
+		t.Fatalf("без копий затёрла строку с копией")
+	}
+}
+
+// Портянка старых «устарела» (запрос владельца, 1.0.256): задание Vinchin
+// за горизонтом не должно поднимать тревогу, а существующая тревога
+// закрывается на следующем отчёте (ключ не в keep → resolvePrefixLocked).
+func TestVinchinHorizonNoAlert(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now()
+	rec := &AgentRec{ID: "ag1", Hostname: "SRV-VINCHIN", ClientID: "", LastSeen: now,
+		Report: &report.Report{Backups: []report.Backup{
+			{Name: "Vinchin: OLD-JOB", Kind: "vinchin", Last: now.Add(-267 * 24 * time.Hour), MaxAgeH: 26},
+			{Name: "Vinchin: LIVE-JOB", Kind: "vinchin", Last: now.Add(-5 * time.Hour), MaxAgeH: 26},
+		}}}
+	var raised []string
+	a.mu.Lock()
+	a.analyzeBackupsLocked(rec, a.data.Settings, func(kind, sev, t2, msg string) { raised = append(raised, kind) })
+	a.mu.Unlock()
+	if len(raised) != 0 {
+		t.Fatalf("тревоги по заданиям за горизонтом: %v", raised)
+	}
+	vs := backupVerdictsLocked(rec, a.data.Settings)
+	if vs["Vinchin: OLD-JOB"].Sev != "ok" || vs["Vinchin: OLD-JOB"].Status != "давно не запускалось" {
+		t.Fatalf("вердикт OLD-JOB: %+v", vs["Vinchin: OLD-JOB"])
+	}
+	if vs["Vinchin: LIVE-JOB"].Sev != "ok" {
+		t.Fatalf("вердикт LIVE-JOB: %+v", vs["Vinchin: LIVE-JOB"])
 	}
 }

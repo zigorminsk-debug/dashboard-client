@@ -508,6 +508,11 @@ func vinchinJobRows(rows []map[string]any, prefix, addr string, maxAgeH int) []r
 			Last: a.last, LastRun: a.lastRun, Result: a.result, Message: a.msg, MaxAgeH: maxAgeH}
 		out = append(out, b)
 	}
+	// Одно имя задания — одна строка (1.0.256): в консоли бывают задания-
+	// дубликаты с одинаковым именем (старое и новое с тем же названием),
+	// у них разные ID, и таблица показывала обе строки с разными временами
+	// копий («я просил убрать эти левые ошибки заданий»).
+	out = report.DedupBackups(out)
 	// Сравнение с заданным периодом в самом агенте (запрос владельца): в
 	// журнале агента видно, сколько заданий просрочены по своим срокам, не
 	// открывая панель. Тревоги выставляет сервер (у него пороги и журнал
@@ -1208,6 +1213,9 @@ func vinchinItemRows(rows []map[string]any, prefix, addr string, maxAgeH int) []
 		}
 		out = append(out, b)
 	}
+	// Одно имя объекта — одна строка (1.0.256): в консоли бывают объекты-
+	// дубликаты с одинаковым именем; остаётся самая свежая копия.
+	out = report.DedupBackups(out)
 	sort.Slice(out, func(i, j int) bool { return out[i].Name < out[j].Name })
 	if len(out) > 30 {
 		out = out[:30]

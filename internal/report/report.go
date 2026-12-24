@@ -1514,3 +1514,33 @@ type StoreCert struct {
 	NotAfter time.Time `json:"notAfter,omitempty"`
 	Self     bool      `json:"self,omitempty"` // self-signed
 }
+
+// DedupBackups: одно имя источника — одна строка (1.0.256). В консоли Vinchin
+// бывают задания-дубликаты с одинаковым именем (старое и новое с тем же
+// названием): у них разные ID, и таблицы показывали обе строки с разными
+// временами копий, а тревога всё равно одна (ключ — имя). Остаётся строка
+// с самой свежей последней успешной копией; при равенстве — без ошибки
+// опроса. Безымянные строки не трогаются.
+func DedupBackups(rows []Backup) []Backup {
+	idx := map[string]int{}
+	out := make([]Backup, 0, len(rows))
+	for _, b := range rows {
+		if b.Name == "" {
+			out = append(out, b)
+			continue
+		}
+		if i, ok := idx[b.Name]; ok {
+			cur := out[i]
+			better := cur.Last.IsZero() && !b.Last.IsZero() ||
+				b.Last.After(cur.Last) ||
+				b.Last.Equal(cur.Last) && cur.Error != "" && b.Error == ""
+			if better {
+				out[i] = b
+			}
+			continue
+		}
+		idx[b.Name] = len(out)
+		out = append(out, b)
+	}
+	return out
+}
