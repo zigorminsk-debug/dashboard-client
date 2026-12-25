@@ -302,6 +302,9 @@ func (a *App) restorePayload(p *backupPayload, remote bool) {
 	if d.Settings.DataBackupPassword == "" && d.Settings.DataBackupPasswordEnc != "" {
 		d.Settings.DataBackupPassword = unprotect(d.Settings.DataBackupPasswordEnc)
 	}
+	if d.Settings.IdecoPass == "" && d.Settings.IdecoPassEnc != "" {
+		d.Settings.IdecoPass = unprotect(d.Settings.IdecoPassEnc)
+	}
 	if d.Version < dataVersion {
 		d.Version = dataVersion
 	}

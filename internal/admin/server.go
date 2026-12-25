@@ -546,6 +546,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiMailTest(w, r)
 	case p == "test/webhook" && m == "POST":
 		a.apiWebhookTest(w, r)
+	case p == "ideco/check" && m == "POST":
+		a.apiIdecoCheck(w, r)
 	case p == "incidents" && m == "GET":
 		a.apiIncidents(w, r)
 	case len(seg) == 3 && seg[0] == "incidents" && seg[2] == "comment" && m == "POST":

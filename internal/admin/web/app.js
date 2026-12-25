@@ -4285,6 +4285,11 @@ const SETTINGS = [
     ['webhookUrl', 'Webhook URL — исходящие события тревог (JSON POST; несколько адресов — через запятую или с новой строки)', 'text'],
     ['webhookSecret', 'Webhook секрет — HMAC-SHA256 тела в X-Zentrix-Signature (необязательно)', 'password'],
   ]],
+  ['Ideco UTM', [
+    ['idecoUrl', 'Адрес Ideco (например https://ideco.local:8443 — веб-интерфейсу соответствует тот же адрес)', 'text'],
+    ['idecoUser', 'Логин администратора (учётная запись без 2FA — с двухфакторной API не работает)', 'text'],
+    ['idecoPass', 'Пароль администратора', 'password'],
+  ], 'Интеграция с Ideco UTM / NGFW Novum: панель проверяет вход по официальному REST API (вход, права, разделы API этой версии из спецификации OpenAPI) и показывает, какие операции автоматизации доступны. Инструкция «чтобы Ideco не блокировал программу» — docs/ideco.md и кнопка «? Как это работает» в «Безопасности». Сертификат Ideco самоподписанный — принимается без проверки.'],
   ['Тихие часы', [
     ['quietEnabled', 'Включить тихие часы (ночью без звука, Telegram — беззвучно)', 'bool'],
     ['quietVipSound', 'VIP-клиенты будят всегда (звук и уведомление со звуком)', 'bool'],
@@ -4429,6 +4434,7 @@ views.settings = {
         ? `<label class="chk"><input type="checkbox" data-s="${k}" ${t === 'boolinv' ? 'data-inv="1"' : ''} ${(t === 'boolinv' ? !s[k] : s[k]) ? 'checked' : ''}> ${label}</label>`
         : `<label class="f"><span>${label}</span><input data-s="${k}" type="${t === 'number' ? 'number' : t === 'password' ? 'password' : t === 'time' ? 'time' : 'text'}" value="${esc(s[k] ?? '')}" ${t === 'password' ? 'autocomplete="new-password"' : ''}></label>`).join('')}</div>
         ${title === 'Уведомления и звук' ? `<div class="row" style="margin-top:12px"><button class="btn sm" data-snd="alarm">▶ Сигнал сбоя</button><button class="btn sm" data-snd="warning">▶ Предупреждение</button><button class="btn sm" data-snd="recovery">▶ Восстановление</button><button class="btn sm" data-snd="call" title="Сигнал новой заявки «Позвать администратора» (вкладка Help me please)">▶ Заявка</button><button class="btn sm" id="t-notify">Проверить уведомление</button><button class="btn sm" id="t-webhook" title="Отправить тестовое событие на Webhook URL (сохраните настройки перед проверкой). Ответ покажет результат по каждому адресу">Проверить webhook</button></div>` : ''}
+        ${title === 'Ideco UTM' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-ideco" title="Проверить вход в Ideco: логин/пароль, права администратора и разделы REST API этой версии (сохраните настройки перед проверкой)">Проверить Ideco</button><span class="small muted">Пароль хранится шифрованным. Для работы с API у администратора Ideco должна быть отключена двухфакторная аутентификация.</span></div>` : ''}
         ${title === 'Telegram' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-tg">Отправить тестовое сообщение</button><span class="small muted">Сохраните настройки перед проверкой. Команды бота: /status, /alerts, /ack, /pause клиент 2ч, /resume, /check, /client, /mute. Ответ на сообщение о сбое — комментарий к инциденту.</span></div>` : ''}
         ${title === 'Почта (SMTP)' ? `<div class="row" style="margin-top:12px"><button class="btn sm" id="t-mail">Отправить тестовое письмо</button><span class="small muted">Сохраните настройки перед проверкой. Письмо придёт на адрес из «Получателей по умолчанию».</span></div>` : ''}
         ${title === 'Резервная копия базы Zentrix CSL' ? `<div id="bk-block" style="margin-top:12px"></div>` : ''}
@@ -4452,6 +4458,18 @@ views.settings = {
     const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
     $$('[data-snd]').forEach(b => b.onclick = () => api('POST', 'test/sound', { kind: b.dataset.snd }));
     on('#t-notify', () => act(() => api('POST', 'test/notify'), 'Уведомление отправлено'));
+    on('#t-ideco', async () => {
+      try {
+        const r = await api('POST', 'ideco/check', {});
+        if (!r.ok) { modal(`<h2>Ideco: ошибка</h2><div class="small" style="margin-top:8px">${esc(r.err || 'неизвестная ошибка')}</div><div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Закрыть</button></div>`); return; }
+        const lis = (r.sections || []).map(x => `<div class="mono small">${esc(x)}</div>`).join('');
+        modal(`<h2>Ideco: вход выполнен</h2>
+          <div class="small" style="margin-top:8px">Администратор: <b>${esc(r.user || '—')}</b>${r.rights?.length ? ' · права: ' + esc(r.rights.join(', ')) : ''}</div>
+          ${r.note ? `<div class="small muted" style="margin-top:8px">${esc(r.note)}</div>` : ''}
+          ${lis ? `<div style="margin-top:8px;max-height:40vh;overflow:auto;border:1px solid var(--bd);padding:6px">${lis}</div>` : '<div class="small muted" style="margin-top:8px">Спецификация API недоступна (старая версия Ideco) — разделы показать нельзя, но вход и права проверены.</div>'}
+          <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Закрыть</button></div>`);
+      } catch (e) { toast(e.message, 'err'); }
+    });
     on('#t-webhook', async () => {
       try {
         const r = await api('POST', 'test/webhook', {});
