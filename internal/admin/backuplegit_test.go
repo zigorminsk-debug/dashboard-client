@@ -1,6 +1,8 @@
 package admin
 
 import (
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -10,7 +12,7 @@ import (
 // «Подтвердить» на тревоге копии (1.0.264): сработка легитимна для ВСЕХ
 // клиентов — источник заносится в LegitBackups, тревоги этого источника у
 // всех агентов закрываются, вердикт дальше «подтверждено» (тревоги нет).
-// «Подтвердить все» (id == "") источники не легитимирует.
+// «Подтвердить все» (id == "") и Telegram (Ack) источники не легитимируют.
 func TestBackupLegitByAck(t *testing.T) {
 	a := newTestApp(t)
 	a.mu.Lock()
@@ -35,7 +37,17 @@ func TestBackupLegitByAck(t *testing.T) {
 		t.Fatalf("массовое подтверждение легитимировало: %q", a.Settings().LegitBackups)
 	}
 
+	// Telegram-кнопка «Подтвердить» вызывает Ack(id) — без занесения в базу
 	a.Ack(id)
+	if a.Settings().LegitBackups != "" {
+		t.Fatalf("Ack из Telegram легитимировал: %q", a.Settings().LegitBackups)
+	}
+	// кнопка «Подтвердить» в панели
+	rw := httptest.NewRecorder()
+	a.apiRouter(rw, httptest.NewRequest("POST", "/api/ack", strings.NewReader(`{"id":"`+id+`"}`)))
+	if rw.Code != 200 {
+		t.Fatalf("ack: %d %s", rw.Code, rw.Body)
+	}
 	if got := a.Settings().LegitBackups; got != "Vinchin: SRV-1C" {
 		t.Fatalf("LegitBackups = %q", got)
 	}

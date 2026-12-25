@@ -3240,7 +3240,7 @@ function alertsHTML(list, opt) {
 // (инцидент маппится в incidentRow: id тревоги, incidentId, acked…).
 function alertBtns(a) {
   const isCall = (a.key || '').startsWith('call:');
-  const isBk = !!bkAlertName(a); // сработка копии: подтверждение легитимирует источник глобально (1.0.264), отдельные кнопки заглушек — дубли
+  // «Подтвердить» (1.0.266) — сработка легитимна для всех клиентов и заносится в базу; «🚫 Не показывать», «🔕» и «✅ ОК» убраны как дубли
   const cag = isCall ? callAgent(a) : null; // агент заявки: свой или подобранный (1.0.77)
   // ID для ссылки 🔗: из заявки (заморожен при создании) или живой у агента,
   // как только отчёт его принёс (1.0.111)
@@ -3251,7 +3251,6 @@ function alertBtns(a) {
     ${a.message ? `<button class="btn sm aichrome" data-aichrome="${esc(a.id)}" data-aichrome-text="${esc(a.message)}" title="Отправить ТОЛЬКО текст этой ошибки в Chrome (режим ИИ Google) и получить рекомендации прямо сюда">🧩 В Chrome</button>` : ''}
     ${aiScriptBtn(a.message, a.agentId)}${vtBtn(a.message, a.agentId)}
     ${investBtn(a)}
-    ${a.active && !isCall && !isBk ? `<button class="btn sm" data-mute="${esc(a.id)}" data-mtitle="${esc(a.title)}" data-mclient="${esc(a.clientId || '')}" title="Ложное срабатывание: убрать эту тревогу и больше не показывать уведомления с таким заголовком у этого клиента">🚫 Не показывать</button>` : ''}
     ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
     ${a.active && !isCall && rdId ? `<a class="btn sm" href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID ${esc(rdId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a>` : ''}
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
@@ -3266,8 +3265,7 @@ function alertBtns(a) {
     ${a.active ? `<button class="btn sm" data-snooze="${a.id}" title="Отложить: до выбранного времени без сирены и эскалации, потом тревога снова станет новой">⏰</button>` : ''}
     ${a.active && a.takenBy ? `<button class="btn sm" data-untake="${a.id}" title="Вы больше не занимаетесь проблемой — тревога снова станет новой, её возьмёт другой администратор">↩ Снять с себя</button>` : ''}
     ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
-    ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}" ${isBk ? 'title="Подтвердить сработку копии: она станет легитимной для ВСЕХ клиентов — тревоги этого источника закроются и больше не появятся (источник заносится в базу «Подтверждённые копии»)"' : ''}>Подтвердить</button>` : ''}
-    ${a.active && !isCall && !isBk ? `<button class="btn sm" data-approve="${a.id}" title="Одобрить ЭТУ сработку: закрыть её и убрать из списков и счётчиков. «🚫 Не показывать» глушит все будущие с таким заголовком — а здесь одобряется только этот раз: после исчезновения проблемы и нового случая тревога появится снова">✅ ОК</button>` : ''}
+    ${a.active && (!a.acked || !isCall) ? `<button class="btn sm" data-ack="${a.id}" title="${isCall ? 'Подтвердить заявку: сирена и эскалация остановятся' : 'Подтвердить сработку: она станет легитимной для ВСЕХ клиентов — такие же тревоги на всех серверах закроются, сработка занесётся в базу и больше не появится. Снять — «Тревоги → ✔ Подтверждённые»'}">Подтвердить</button>` : ''}
     ${!isCall ? `<button class="btn sm" data-del-alert="${a.id}" data-dtitle="${esc(a.title)}" title="Удалить тревогу из журнала (чистка старых ошибок). Если проблема ещё существует — при следующей проверке появится заново">🗑</button>` : ''}`;
 }
 function alertHTML(a, opt) {
@@ -3390,12 +3388,36 @@ async function diagnose(hostId, name) {
     : `<div class="diag big"><div class="diag-v"><b>Вывод:</b> ${esc(d.verdict)}</div>${d.advice ? `<div><b>Что делать:</b> ${esc(d.advice)}</div>` : ''}</div>${diagDetails(d)}`;
   poll();
 }
+// showAlertLegit: база подтверждённых сработок (legit.go, 1.0.266) — список
+// и снятие подтверждения (сработка снова отслеживается у всех клиентов).
+async function showAlertLegit() {
+  let d;
+  try { d = await api('GET', 'alerts/legit'); } catch (e) { toast(e.message, 'err'); return; }
+  const items = d.items || [];
+  const sevOf = sig => sig.endsWith('|critical') ? '<span class="badge err">КРИТИЧНО</span>' : '<span class="badge warn">ВАЖНО</span>';
+  const scope = sig => sig.startsWith('agent:*:') ? 'все серверы всех клиентов' : 'этот узел';
+  modal(`<h2>✔ Подтверждённые сработки (${items.length})</h2>
+    <div class="small muted" style="margin-top:6px">Легитимны и не появляются в уведомлениях. Заносятся кнопкой «Подтвердить» у тревоги. «Снять» — сработка снова отслеживается.</div>
+    <div style="margin-top:10px;max-height:60vh;overflow:auto">${items.length ? `<table class="bk"><tr><th>Сработка</th><th>Действует</th><th>Подтверждено</th><th></th></tr>${items.map(l => `<tr><td>${sevOf(l.sig)} ${esc(l.title)}</td><td class="small">${scope(l.sig)}</td><td class="small muted">${fmtTime(l.at)}${l.client ? '<br>' + esc(l.client) : ''}</td><td><button class="btn sm" data-legit-rm="${esc(l.sig)}" title="Снять подтверждение: такие тревоги снова будут появляться">Снять</button></td></tr>`).join('')}</table>` : '<div class="muted">Подтверждённых сработок нет.</div>'}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Закрыть</button></div>`);
+  $$('[data-legit-rm]').forEach(b => b.onclick = () => act(() => api('POST', 'alerts/legit/remove', { sig: b.dataset.legitRm }), 'Подтверждение снято — сработка снова отслеживается').then(() => { poll(); showAlertLegit(); }));
+}
 // done — дополнительно перерисовать свою страницу после действия: журнал
 // инцидентов poll намеренно не перерисовывает (views.incidents исключён из
 // live-refresh), иначе обновление затирало бы поиск и выделение (1.0.169).
 function bindAlerts(root, done) {
   const fin = () => { poll(); if (done) done(); };
-  $$(root + ' [data-ack]').forEach(b => b.onclick = () => act(() => api('POST', 'ack', { id: b.dataset.ack })).then(fin));
+  $$(root + ' [data-ack]').forEach(b => b.onclick = async e => {
+    e.stopPropagation();
+    // одна тревога (не заявка) — глобальное подтверждение (1.0.266): спрашиваем
+    const al = (S.st?.alerts || []).find(x => x.id === b.dataset.ack);
+    if (al && !isCallA(al)) {
+      if (!await confirmBox(`Подтвердить сработку «${al.title || ''}»? Она станет легитимной для ВСЕХ клиентов: такие же тревоги на всех серверах закроются, сработка занесётся в базу «Подтверждённые» и больше не появится в уведомлениях. Если важность вырастет (ВАЖНО → КРИТИЧНО) — тревога появится снова. Снять подтверждение — «Тревоги → ✔ Подтверждённые».`, 'Подтвердить')) return;
+      act(async () => { const r = await api('POST', 'ack', { id: b.dataset.ack }); toast(`Сработка подтверждена для всех клиентов${r && r.closed ? ' — закрыто тревог: ' + r.closed : ''}`); }).then(fin);
+      return;
+    }
+    act(() => api('POST', 'ack', { id: b.dataset.ack })).then(fin);
+  });
   $$(root + ' [data-approve]').forEach(b => b.onclick = () => act(() => api('POST', 'approve', { id: b.dataset.approve }), 'Сработка одобрена — закрыта, повтор при исчезновении проблемы появится заново').then(fin));
   $$(root + ' [data-del-alert]').forEach(b => b.onclick = async e => { // 🗑 удалить из журнала (чистка старых ошибок)
     e.stopPropagation();
@@ -3954,6 +3976,7 @@ views.alerts = {
         <select id="al-cl" style="width:200px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${c.id}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
         <select id="al-sort" style="width:auto" title="Порядок">${[['rank', 'Сначала важные'], ['new', 'Сначала свежие'], ['old', 'Сначала давние'], ['client', 'По клиенту']].map(([v, t]) => `<option value="${v}" ${this.sort === v ? 'selected' : ''}>${t}</option>`).join('')}</select>
         <label class="chk small"><input type="checkbox" id="al-grp" ${this.group ? 'checked' : ''}> по клиентам</label>
+        <button class="btn" id="al-legit" title="Подтверждённые сработки: легитимны для всех клиентов и не появляются в уведомлениях — здесь можно снять подтверждение">✔ Подтверждённые</button>
         <button class="btn" id="ack-all2">Подтвердить все</button></div>
       <div class="chips" id="al-f" style="margin-bottom:10px"></div>
       <div id="al-bulk"></div><div id="live"></div>`);
@@ -3961,6 +3984,7 @@ views.alerts = {
     $('#al-cl').onchange = e => { this.client = e.target.value; this.refresh(); };
     $('#al-sort').onchange = e => { this.sort = e.target.value; localStorage.setItem('nm-al-sort', this.sort); this.refresh(); };
     $('#al-grp').onchange = e => { this.group = e.target.checked; localStorage.setItem('nm-al-group', this.group ? '1' : ''); this.refresh(); };
+    $('#al-legit').onclick = () => showAlertLegit();
     $('#ack-all2').onclick = async () => {
       const n = (S.st?.alerts || []).filter(a => a.active && !a.acked && !isCallA(a)).length;
       if (!n) { toast('Неподтверждённых тревог нет'); return; }

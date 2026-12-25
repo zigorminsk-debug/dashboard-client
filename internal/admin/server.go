@@ -408,7 +408,20 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		}
 		readJSON(r, &req)
 		a.Ack(req.ID)
-		writeJSON(w, map[string]bool{"ok": true})
+		// «Подтвердить» у одной тревоги в панели — сработка легитимна для
+		// всех клиентов (legit.go, 1.0.266). «Подтвердить все» (id пустой)
+		// и Telegram-кнопка только подтверждают, без занесения в базу.
+		closed := 0
+		if req.ID != "" {
+			a.mu.Lock()
+			closed, _ = a.legitimizeAlertLocked(req.ID)
+			a.mu.Unlock()
+		}
+		writeJSON(w, map[string]interface{}{"ok": true, "closed": closed})
+	case p == "alerts/legit" && m == "GET":
+		a.apiAlertLegit(w, r, false)
+	case p == "alerts/legit/remove" && m == "POST":
+		a.apiAlertLegit(w, r, true)
 	case p == "approve" && m == "POST":
 		// «✅ ОК»: принять и одобрить только эту сработку (alerts.go)
 		var req struct {
@@ -1792,6 +1805,7 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	s.TotpSecret = old.TotpSecret     // changed on /api/security/totp
 	s.ScriptAllow = old.ScriptAllow   // changed on /api/security/scripts
 	s.ConsoleUsers = old.ConsoleUsers // changed on /api/console-users
+	s.AlertLegit = old.AlertLegit     // changed on /api/alerts/legit (legit.go)
 	if r.Header.Get("X-NM-Role") != "" {
 		// audit A-07: the program started by the Winbox button is a setting
 		// of this computer; another administrator's workstation cannot set it
