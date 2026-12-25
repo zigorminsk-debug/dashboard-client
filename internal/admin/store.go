@@ -82,6 +82,11 @@ type Settings struct {
 	// такие тревоги не поднимаются вовсе (server.go, case mute).
 	AlertMuted []string `json:"alertMuted,omitempty"`
 
+	// AlertLegit: подтверждённые сработки (legit.go, 1.0.266) — кнопка
+	// «Подтвердить» у тревоги: легитимна для всех клиентов, больше не
+	// поднимается. Меняется только на alerts/legit (apiSaveSettings хранит).
+	AlertLegit []AlertLegit `json:"alertLegit,omitempty"`
+
 	// NoInvestAuto: не открывать окно расследования автоматически при новой
 	// сетевой тревоге (по умолчанию — открывать; app.js trafficAutoInvestigate).
 	NoInvestAuto bool `json:"noInvestAuto,omitempty"`

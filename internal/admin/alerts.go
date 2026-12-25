@@ -203,6 +203,9 @@ func (a *App) raiseLocked(sp alertSpec) {
 	if a.alertMutedLocked(sp.ClientID, sp.Title) {
 		return // ложное срабатывание, скрыто кнопкой 🚫
 	}
+	if a.alertLegitLocked(sp.Key, sp.Severity) {
+		return // подтверждённая сработка — легитимна для всех клиентов (legit.go)
+	}
 	if sp.ClientID != "" && !sp.IgnorePause {
 		if c := a.findClient(sp.ClientID); c != nil && c.IsPaused(time.Now()) {
 			return
@@ -344,14 +347,6 @@ func (a *App) Ack(id string) {
 		if id == "" || al.ID == id {
 			if !al.Acked && al.TakenBy == "" {
 				a.escNotifyLocked(al, "✅ Подтверждено: "+html.EscapeString(trimRunes(al.Title, 150))+" — эскалация остановлена")
-			}
-			// подтверждение сработки копии легитимирует источник для всех
-			// клиентов (backups.go, 1.0.264): тревоги этого источника
-			// закрываются и больше не поднимаются
-			// (только явное подтверждение одной тревоги — «Подтвердить все»
-			// не должно массово легитимировать все источники)
-			if i := strings.Index(al.Key, ":backup:"); id != "" && i >= 0 && strings.HasPrefix(al.Key, "agent:") {
-				a.legitimizeBackupLocked(al.Key[i+len(":backup:"):])
 			}
 			al.Acked = true
 			if id != "" {
