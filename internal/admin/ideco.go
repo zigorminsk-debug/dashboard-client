@@ -104,7 +104,9 @@ func (a *App) idecoCheck(base, user, pass string) idecoResult {
 	// учётная запись и права
 	res := idecoResult{OK: true}
 	who, err := idecoGet(cl, base, "/web/whoami")
-	if err == nil {
+	if err != nil {
+		res.Note = "Вход выполнен, но /web/whoami недоступен (" + err.Error() + ") — версия Ideco без этого метода; права показать нельзя."
+	} else {
 		var m struct {
 			Login    string   `json:"login"`
 			Username string   `json:"username"`
@@ -124,7 +126,8 @@ func (a *App) idecoCheck(base, user, pass string) idecoResult {
 	// ним видно, какие операции автоматизации поддерживает установка
 	if spec, err := idecoGet(cl, base, "/openapi.yaml"); err == nil {
 		res.Sections = idecoSpecPaths(spec)
-		res.Note = "Спецификация API прочитана. Разделы ниже — какие операции автоматизации есть в этой версии Ideco; создание разрешающих правил контент-фильтра подключим по путям этой спецификации."
+		note := "Спецификация API прочитана. Разделы ниже — какие операции автоматизации есть в этой версии Ideco; создание разрешающих правил контент-фильтра подключим по путям этой спецификации."
+		res.Note = res.Note + note
 	}
 	return res
 }

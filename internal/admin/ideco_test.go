@@ -23,7 +23,8 @@ func newIdecoStub(t *testing.T, pass string) *httptest.Server {
 				w.WriteHeader(401)
 				return
 			}
-			http.SetCookie(w, &http.Cookie{Name: "session", Value: "ok"})
+			// у Ideco cookie сессии задаётся на rest_path (панель шлёт "/")
+			http.SetCookie(w, &http.Cookie{Name: "session", Value: "ok", Path: "/"})
 			w.WriteHeader(200)
 		case "/web/whoami":
 			if _, err := r.Cookie("session"); err != nil {
