@@ -103,6 +103,15 @@ type Settings struct {
 	WebhookURL    string `json:"webhookUrl,omitempty"`
 	WebhookSecret string `json:"webhookSecret,omitempty"`
 
+	// Ideco UTM / NGFW Novum (ideco.go, 1.0.263): адрес (https://…:8443),
+	// логин и пароль администратора без 2FA — для проверки связи и работы
+	// с REST API Ideco. Пароль хранится шифрованным (IdecoPassEnc, DPAPI),
+	// как DataBackupPassword.
+	IdecoURL     string `json:"idecoUrl,omitempty"`
+	IdecoUser    string `json:"idecoUser,omitempty"`
+	IdecoPass    string `json:"idecoPass,omitempty"`
+	IdecoPassEnc string `json:"idecoPassEnc,omitempty"`
+
 	// NoNotifyCritical — «Всплывающие уведомления о критических сбоях»
 	// (по умолчанию показывать; локальная галка этого компьютера — remote.go).
 	NoNotifyCritical bool `json:"noNotifyCritical,omitempty"`
@@ -742,6 +751,8 @@ func saveData(dir string, d *dataFile) error {
 	out.Settings.DataBackupPassword = ""
 	out.Settings.RemoteTokenEnc = protect(d.Settings.RemoteToken)
 	out.Settings.RemoteToken = ""
+	out.Settings.IdecoPassEnc = protect(d.Settings.IdecoPass)
+	out.Settings.IdecoPass = ""
 	for _, c := range d.Clients {
 		cc := *c
 		cc.SecretsEnc = protect(c.Secrets)
