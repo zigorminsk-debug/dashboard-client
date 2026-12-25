@@ -4916,7 +4916,7 @@ function incidentRow(i, withClient) {
   });
   return `<div class="incident ${i.severity} ${i.active ? 'open' : ''}${tg ? ' al-go' : ''}"${tg ? ` data-go="${esc(tg.href)}" title="Открыть: ${esc(tg.label)}"` : ''}>
     <div class="ic">${i.active ? (i.severity === 'critical' ? '🔴' : '🟡') : i.closed === 'silent' ? '⚪' : '✅'}</div>
-    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}${aiAnsHTML(ab.id)}${aiBtn(i.message)}${aiScriptBtn(i.message, i.agentId)}${vtBtn(i.message, i.agentId)}${investBtn(ab)}</div>
+    <div class="grow"><div class="t">${esc(i.title)}</div><div class="small">${esc(i.message || '')}${aiAnsHTML(ab.id)}</div>
       <div class="small muted">${fmtTime(i.start)} — ${i.active ? 'продолжается' : fmtTime(i.end)} · ${dur(d)}${i.ackedAt ? ' · подтверждено через ' + dur((new Date(i.ackedAt) - new Date(i.start)) / 1000) : ''}${i.closed === 'silent' ? ' · закрыт без уведомления (обслуживание/зависимость)' : ''}${withClient && i.client ? ` · <a href="#/client/${i.clientId}">${esc(i.client)}</a>` : ''}</div>
       ${i.takenBy ? `<div class="small"><span class="badge taken">🛠 ${esc(i.takenBy)}</span></div>` : ''}
       ${i.diagnosis ? `<div class="small diag-inc">🔎 ${esc(i.diagnosis)}</div>` : ''}
