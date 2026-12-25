@@ -103,6 +103,12 @@ type Settings struct {
 	WebhookURL    string `json:"webhookUrl,omitempty"`
 	WebhookSecret string `json:"webhookSecret,omitempty"`
 
+	// LegitBackups: подтверждённые сработки копий (backups.go, 1.0.264) —
+	// имя (или префикс с *) источника, у которого владелец нажал
+	// «Подтвердить» на тревоге: сработка считается легитимной для ВСЕХ
+	// клиентов, тревоги больше не поднимаются (строки показываются со
+	// статусом «подтверждено»), активные тревоги закрываются сразу.
+	LegitBackups string `json:"legitBackups,omitempty"`
 	// Ideco UTM / NGFW Novum (ideco.go, 1.0.263): адрес (https://…:8443),
 	// логин и пароль администратора без 2FA — для проверки связи и работы
 	// с REST API Ideco. Пароль хранится шифрованным (IdecoPassEnc, DPAPI),

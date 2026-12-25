@@ -345,6 +345,14 @@ func (a *App) Ack(id string) {
 			if !al.Acked && al.TakenBy == "" {
 				a.escNotifyLocked(al, "✅ Подтверждено: "+html.EscapeString(trimRunes(al.Title, 150))+" — эскалация остановлена")
 			}
+			// подтверждение сработки копии легитимирует источник для всех
+			// клиентов (backups.go, 1.0.264): тревоги этого источника
+			// закрываются и больше не поднимаются
+			// (только явное подтверждение одной тревоги — «Подтвердить все»
+			// не должно массово легитимировать все источники)
+			if i := strings.Index(al.Key, ":backup:"); id != "" && i >= 0 && strings.HasPrefix(al.Key, "agent:") {
+				a.legitimizeBackupLocked(al.Key[i+len(":backup:"):])
+			}
 			al.Acked = true
 			if id != "" {
 				al.SnoozeUntil = nil // an explicit acknowledgement is for good
