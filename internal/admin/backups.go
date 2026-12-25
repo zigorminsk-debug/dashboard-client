@@ -52,6 +52,10 @@ func backupMaxAge(b report.Backup, s Settings) int {
 // backupVerdict checks one backup source. The most important problem wins:
 // error > failed run > no copies > stale > empty / too small > warning > space.
 func backupVerdict(b report.Backup, s Settings, now time.Time) BackupVerdict {
+	if backupLegit(b, s) {
+		msg := "Сработка подтверждена администратором и больше не создаёт уведомлений. Чтобы снова отслеживать, уберите источник из «Подтверждённые копии» в Настройках."
+		return BackupVerdict{"ok", "подтверждено", "", msg}
+	}
 	q := "«" + b.Name + "»"
 	maxAge := backupMaxAge(b, s)
 	limit := time.Duration(maxAge) * time.Hour
@@ -168,6 +172,23 @@ func backupIgnored(b report.Backup, s Settings) bool {
 	return matchIgnored(b.Name, s.IgnoredBackups)
 }
 
+// backupLegit: источник подтверждён («Подтвердить» на тревоге, 1.0.264) —
+// сработка легитимна для всех клиентов: тревоги не поднимаются, строки
+// показываются со статусом «подтверждено» (в отличие от «Не отслеживать»,
+// источник остаётся видимым в списках).
+func backupLegit(b report.Backup, s Settings) bool {
+	if s.LegitBackups == "" {
+		return false
+	}
+	if matchIgnored(b.Name, s.LegitBackups) {
+		return true
+	}
+	if b.Kind == "task" {
+		return matchIgnored(strings.TrimPrefix(b.Name, taskBackupPrefix), s.LegitBackups)
+	}
+	return false
+}
+
 const taskBackupPrefix = "Задание: " // agent/backup.go taskBackup
 
 // notBackupTasks: Task Scheduler jobs of programs that update themselves —
@@ -248,6 +269,42 @@ func (a *App) apiBackupIgnore(w http.ResponseWriter, r *http.Request) {
 	a.mu.Unlock()
 	a.requestSave()
 	writeJSON(w, map[string]interface{}{"ok": true, "pattern": pat, "closed": closed})
+}
+
+// legitimizeBackupLocked: «Подтвердить» на тревоге копии (1.0.264) — сработка
+// становится легитимной для ВСЕХ клиентов: имя источника (или префикс с *)
+// добавляется в Settings.LegitBackups, все активные тревоги этого источника
+// у всех агентов закрываются сразу, новые не поднимаются (backupVerdict →
+// «подтверждено»). Вызывается под a.mu.
+func (a *App) legitimizeBackupLocked(name string) (pattern string, closed int) {
+	pat := ignorePattern(name)
+	if strings.Trim(pat, "* ") == "" {
+		return "", 0
+	}
+	s := &a.data.Settings
+	if !matchIgnored(pat, s.LegitBackups) {
+		if strings.TrimSpace(s.LegitBackups) != "" {
+			s.LegitBackups = strings.TrimRight(strings.TrimSpace(s.LegitBackups), ",") + ", "
+		}
+		s.LegitBackups += pat
+	}
+	for _, al := range a.alerts {
+		if !al.Active || !strings.HasPrefix(al.Key, "agent:") {
+			continue
+		}
+		i := strings.Index(al.Key, ":backup:")
+		if i < 0 {
+			continue
+		}
+		n := al.Key[i+len(":backup:"):]
+		if matchIgnored(n, s.LegitBackups) || matchIgnored(strings.TrimPrefix(n, taskBackupPrefix), s.LegitBackups) {
+			a.resolveLocked(al.Key, "Сработка копии подтверждена администратором: "+n, true)
+			closed++
+		}
+	}
+	a.logLocked("info", "", "Резервные копии: «"+pat+"» подтверждена для всех клиентов", fmt.Sprintf("Добавлено в «Подтверждённые копии»; закрыто тревог: %d", closed))
+	a.requestSave()
+	return pat, closed
 }
 
 func (a *App) analyzeBackupsLocked(rec *AgentRec, s Settings, raise func(kind, sev, t, msg string)) {

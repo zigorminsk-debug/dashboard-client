@@ -3240,6 +3240,7 @@ function alertsHTML(list, opt) {
 // (инцидент маппится в incidentRow: id тревоги, incidentId, acked…).
 function alertBtns(a) {
   const isCall = (a.key || '').startsWith('call:');
+  const isBk = !!bkAlertName(a); // сработка копии: подтверждение легитимирует источник глобально (1.0.264), отдельные кнопки заглушек — дубли
   const cag = isCall ? callAgent(a) : null; // агент заявки: свой или подобранный (1.0.77)
   // ID для ссылки 🔗: из заявки (заморожен при создании) или живой у агента,
   // как только отчёт его принёс (1.0.111)
@@ -3250,7 +3251,7 @@ function alertBtns(a) {
     ${a.message ? `<button class="btn sm aichrome" data-aichrome="${esc(a.id)}" data-aichrome-text="${esc(a.message)}" title="Отправить ТОЛЬКО текст этой ошибки в Chrome (режим ИИ Google) и получить рекомендации прямо сюда">🧩 В Chrome</button>` : ''}
     ${aiScriptBtn(a.message, a.agentId)}${vtBtn(a.message, a.agentId)}
     ${investBtn(a)}
-    ${a.active && !isCall ? `<button class="btn sm" data-mute="${esc(a.id)}" data-mtitle="${esc(a.title)}" data-mclient="${esc(a.clientId || '')}" title="Ложное срабатывание: убрать эту тревогу и больше не показывать уведомления с таким заголовком у этого клиента">🚫 Не показывать</button>` : ''}
+    ${a.active && !isCall && !isBk ? `<button class="btn sm" data-mute="${esc(a.id)}" data-mtitle="${esc(a.title)}" data-mclient="${esc(a.clientId || '')}" title="Ложное срабатывание: убрать эту тревогу и больше не показывать уведомления с таким заголовком у этого клиента">🚫 Не показывать</button>` : ''}
     ${a.active && a.agentId && !isCall ? `<button class="btn sm" data-screen-msg="${esc(a.agentId)}" title="Написать пользователю этого компьютера: на его экране появится окно «Сообщение администратора» (за компьютером и в RDP). Работает и для рабочих машин пользователей (1.0.68)">💬 На экран</button>` : ''}
     ${a.active && !isCall && rdId ? `<a class="btn sm" href="rustdesk://connection/new/${esc(rdId)}" data-rd="${esc(rdId)}" title="Открыть RustDesk и подставить ID ${esc(rdId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a>` : ''}
     ${a.incidentId ? `<button class="btn sm" data-comment="${a.incidentId}" data-title="${esc(a.title)}" title="Комментарий: что сделано (для журнала и «Учёта времени», пользователю не показывается)">💬</button>` : ''}
@@ -3260,13 +3261,13 @@ function alertBtns(a) {
     ${isCall && cag && cag.rustdeskId ? `<span class="rd-open"><a class="btn sm" href="rustdesk://connection/new/${esc(cag.rustdeskId)}" data-rd="${esc(cag.rustdeskId)}" title="Открыть RustDesk и подставить ID ${esc(cag.rustdeskId)} (программа должна быть установлена на этом компьютере). Если протокол не настроен — ID скопируется">🟩 RustDesk</a><span class="small muted">ID: <span class="mono copy" data-copy="${esc(cag.rustdeskId)}" title="Нажмите, чтобы скопировать ID">${esc(cag.rustdeskId)}</span></span></span>` : ''}
     ${isCall && a.active && cag && cag.anydeskId ? `<a class="btn sm" href="anydesk://${esc(cag.anydeskId)}" title="Открыть AnyDesk и подключиться к ${esc(cag.hostname || '')} (ID ${esc(cag.anydeskId)})">🔴 AnyDesk</a>` : ''}
     ${a.active && a.hostId && !a.diag ? `<button class="btn sm" data-diag="${a.hostId}" title="Выяснить причину: интернет, DNS, ping, порты, маршрут, агент клиента">🔎</button>` : ''}
-    ${a.active && bkAlertName(a) && canMute() ? `<button class="btn sm" data-bk-ignore="${esc(bkAlertName(a))}" title="Больше не отслеживать эту резервную копию (навсегда)">🔕</button>` : ''}
+
     ${a.active && a.clientId && cv && !cv.paused && canMute() ? `<button class="btn sm" data-pause1h="${esc(a.clientId)}" data-cname="${esc(cv.name)}" title="Обслуживание клиента «${esc(cv.name)}» на 1 час: проверки и уведомления по нему приостановлены">⏸ 1 ч</button>` : ''}
     ${a.active ? `<button class="btn sm" data-snooze="${a.id}" title="Отложить: до выбранного времени без сирены и эскалации, потом тревога снова станет новой">⏰</button>` : ''}
     ${a.active && a.takenBy ? `<button class="btn sm" data-untake="${a.id}" title="Вы больше не занимаетесь проблемой — тревога снова станет новой, её возьмёт другой администратор">↩ Снять с себя</button>` : ''}
     ${a.active && !a.takenBy ? `<button class="btn sm" data-take="${a.id}" title="Отметить, что вы занимаетесь этой проблемой — другие администраторы увидят">Беру в работу</button>` : ''}
-    ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}">Подтвердить</button>` : ''}
-    ${a.active && !isCall ? `<button class="btn sm" data-approve="${a.id}" title="Одобрить ЭТУ сработку: закрыть её и убрать из списков и счётчиков. «🚫 Не показывать» глушит все будущие с таким заголовком — а здесь одобряется только этот раз: после исчезновения проблемы и нового случая тревога появится снова">✅ ОК</button>` : ''}
+    ${a.active && !a.acked ? `<button class="btn sm" data-ack="${a.id}" ${isBk ? 'title="Подтвердить сработку копии: она станет легитимной для ВСЕХ клиентов — тревоги этого источника закроются и больше не появятся (источник заносится в базу «Подтверждённые копии»)"' : ''}>Подтвердить</button>` : ''}
+    ${a.active && !isCall && !isBk ? `<button class="btn sm" data-approve="${a.id}" title="Одобрить ЭТУ сработку: закрыть её и убрать из списков и счётчиков. «🚫 Не показывать» глушит все будущие с таким заголовком — а здесь одобряется только этот раз: после исчезновения проблемы и нового случая тревога появится снова">✅ ОК</button>` : ''}
     ${!isCall ? `<button class="btn sm" data-del-alert="${a.id}" data-dtitle="${esc(a.title)}" title="Удалить тревогу из журнала (чистка старых ошибок). Если проблема ещё существует — при следующей проверке появится заново">🗑</button>` : ''}`;
 }
 function alertHTML(a, opt) {
@@ -4328,6 +4329,7 @@ const SETTINGS = [
     ['backupMaxAgeHours', 'Windows Server Backup / Veeam: копия должна быть не старше, ч', 'number'],
     ['backupTasksOff', 'Проверять задания Планировщика Windows, похожие на бэкапы (скрипты выгрузки 1С, SQL, архивации): ошибка запуска — тревога', 'boolinv'],
     ['ignoredBackups', 'Не отслеживать резервные копии (названия через запятую, * в конце — начало названия; для заданий Планировщика «Задание: » можно не писать). Быстрее — кнопка 🔕 у тревоги или у копии', 'text'],
+    ['legitBackups', 'Подтверждённые копии — сработки легитимны для всех клиентов, уведомлений нет (заполняется кнопкой «Подтвердить» на тревоге копии; удалите название, чтобы снова отслеживать)', 'text'],
     ['rphostWarnPct', 'Память 1С: все rphost вместе занимают больше N% ОЗУ (0 — 75%, 100 — не проверять)', 'number'],
     ['rphostProcMB', 'Память 1С: один процесс rphost больше N МБ (0 — не проверять)', 'number'],
     ['eventRulesOff', 'Важные события журнала Windows: неожиданная перезагрузка, синий экран, ошибки диска, падения служб и процессов 1С/SQL, ошибки SQL, удаление теневых копий', 'boolinv'],
@@ -5789,7 +5791,7 @@ views.reports = {
 // источник раньше был виден только в карточке конкретного агента.
 views.backups = {
   mount() {
-    setView(`<div class="toolbar"><h1>Бэкапы — серверы Vinchin</h1><span class="grow"></span>
+    setView(`<div class="toolbar"><h1>Бэкапы — серверы Vinchin <span id="bk-cnt" class="bk-cnt" title="Ошибок копий красным, предупреждений жёлтым — подтверждение сработки делает её легитимной для всех клиентов"></span></h1><span class="grow"></span>
       <a class="btn" href="#/reports" title="Резервные копии всех клиентов (не только Vinchin) — на странице «Отчёты»">Резервные копии всех клиентов →</a></div>
       <div id="bk-list" class="muted small">Загрузка…</div>`);
     this.refresh();
@@ -5809,10 +5811,16 @@ views.backups = {
       }
       el.classList.remove('muted', 'small');
       const bad = vin.filter(j => j.verdict && j.verdict.sev !== 'ok');
+      // счётчик в шапке (1.0.264): красным — ошибки (критические), через
+      // дробь жёлтым — предупреждения
+      const crit = bad.filter(j => j.verdict.sev === 'critical').length;
+      const warn = bad.length - crit;
+      const cnt = $('#bk-cnt');
+      if (cnt) cnt.innerHTML = bad.length ? ` <span class="badge err" title="Ошибок копий">${crit}</span><span class="muted">/</span><span class="badge warn" title="Предупреждений">${warn}</span>` : ' <span class="badge ok">0/0</span>';
       const byClient = {};
       vin.forEach(j => (byClient[j.clientId || ''] = byClient[j.clientId || ''] || []).push(j));
       const order = Object.keys(byClient).sort((x, y) => clName(x).localeCompare(clName(y), 'ru'));
-      el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Vinchin-серверов: ${vin.length} из ${clients.length} клиентов, ${bad.length ? `<b style="color:var(--err)">с проблемами: ${bad.length}</b>` : '<b style="color:var(--ok)">все в норме</b>'}. Обновляется по отчётам агентов (Vinchin — раз в 5 минут).</div>` +
+      el.innerHTML = `<div class="small muted" style="margin:4px 0 8px">Vinchin-серверов: ${vin.length} из ${clients.length} клиентов. Обновляется по отчётам агентов (Vinchin — раз в 5 минут). Подтверждение сработки (кнопка «Подтвердить» на тревоге) делает её легитимной для всех клиентов.</div>` +
         order.map(cid => `<h2 style="margin:14px 0 8px"><a href="#/client/${cid}">${esc(clName(cid))}</a></h2><div class="card"><table class="bk"><tr><th>Сервер</th><th>Задание</th><th>Последняя копия</th><th>Файл и размер</th><th>Состояние</th></tr>${byClient[cid].map(j => backupRow(j, j.verdict, s, `<td><a href="#/agent/${j.agentId}" title="Страница агента: правила копий, журнал, действия">${esc(j.agent || '—')}</a>${j.online ? '' : ' <span class="badge warn">не на связи</span>'}</td>`)).join('')}</table></div>`).join('');
     }).catch(e => { el.textContent = e.message; });
   },
