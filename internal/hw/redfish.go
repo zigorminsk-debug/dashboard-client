@@ -250,7 +250,10 @@ func collectRedfish(ctx context.Context, t Target) (*report.Hardware, error) {
 		}
 		if mem := sys.obj("MemorySummary"); mem != nil {
 			if st := health(mem); st == "warning" || st == "critical" {
-				hw.Sensors = append(hw.Sensors, report.HWSensor{Name: "Память (сводка)", Kind: "memory", Status: st})
+				// какой модуль и сколько ошибок ECC (1.0.272); не нашли — сводка
+				if mp := sys.link("Memory"); mp == "" || r.memory(ctx, hw, mp) == 0 {
+					hw.Sensors = append(hw.Sensors, report.HWSensor{Name: "Память (сводка)", Kind: "memory", Status: st})
+				}
 			}
 		}
 		if ps := sys.obj("ProcessorSummary"); ps != nil {
@@ -485,6 +488,10 @@ func (r *redfish) sensors(ctx context.Context, hw *report.Hardware, ch rfObj) {
 					continue
 				}
 				s := report.HWSensor{Name: firstNonEmpty(x.str("Name"), x.str("MemberId")), Kind: "temperature", Status: health(x)}
+				// воздух на входе сервера — температура в серверной (1.0.272)
+				if pc := strings.ToLower(x.str("PhysicalContext")); pc == "intake" || pc == "room" {
+					s.Role = "inlet"
+				}
 				if v, ok := x.num("ReadingCelsius"); ok {
 					s.Value = strconv.FormatFloat(v, 'f', -1, 64) + " °C"
 				}
@@ -512,12 +519,72 @@ func (r *redfish) sensors(ctx context.Context, hw *report.Hardware, ch rfObj) {
 				if absent(x) {
 					continue
 				}
-				s := report.HWSensor{Name: firstNonEmpty(x.str("Name"), x.str("MemberId")), Kind: "power", Status: health(x)}
+				s := report.HWSensor{Name: firstNonEmpty(x.str("Name"), x.str("MemberId")), Kind: "power", Status: health(x), Role: "psu"}
 				if v, ok := x.num("LastPowerOutputWatts"); ok && v > 0 {
 					s.Value = strconv.FormatFloat(v, 'f', -1, 64) + " Вт"
 				}
 				hw.Sensors = append(hw.Sensors, s)
 			}
+			// резервирование блоков питания (1.0.272): Status.Health группы
+			// резервирования; State «Disabled» — резервирование не настроено
+			for _, x := range pw.list("Redundancy") {
+				if absent(x) || strings.EqualFold(x.str("Status", "State"), "Disabled") {
+					continue
+				}
+				s := report.HWSensor{Name: firstNonEmpty(x.str("Name"), x.str("MemberId"), "Резервирование блоков питания"), Kind: "power", Status: health(x), Role: "redundancy"}
+				if m := x.str("Mode"); m != "" {
+					s.Value = "режим " + m
+				}
+				if n, ok := x.num("MinNumNeeded"); ok && n > 0 {
+					s.Value = strings.TrimSpace(s.Value + fmt.Sprintf(" · нужно блоков: %.0f", n))
+				}
+				hw.Sensors = append(hw.Sensors, s)
+			}
 		}
 	}
+}
+
+// memory reads the memory modules (only when the memory summary is not
+// healthy, 1.0.272): which DIMM is failing and its corrected ECC error
+// counters (MemoryMetrics: CurrentPeriod / LifeTime
+// CorrectableECCErrorCount, HealthData.AlarmTrips). Returns the number of
+// modules reported.
+func (r *redfish) memory(ctx context.Context, hw *report.Hardware, path string) int {
+	list, err := r.members(ctx, path)
+	if err != nil {
+		return 0
+	}
+	n := 0
+	for _, m := range list {
+		if absent(m) {
+			continue
+		}
+		st := health(m)
+		var val []string
+		if mp := m.link("Metrics"); mp != "" {
+			if mm, err := r.get(ctx, mp); err == nil {
+				if v, ok := mm.num("CurrentPeriod", "CorrectableECCErrorCount"); ok && v > 0 {
+					val = append(val, fmt.Sprintf("исправленных ошибок ECC за период: %.0f", v))
+				}
+				if v, ok := mm.num("LifeTime", "CorrectableECCErrorCount"); ok && v > 0 {
+					val = append(val, fmt.Sprintf("всего: %.0f", v))
+				}
+				if mm.str("HealthData", "AlarmTrips", "CorrectableECCError") == "true" {
+					val = append(val, "превышен порог исправленных ошибок")
+					st = Worse(st, "warning")
+				}
+				if mm.str("HealthData", "AlarmTrips", "UncorrectableECCError") == "true" {
+					val = append(val, "неисправимая ошибка")
+					st = Worse(st, "critical")
+				}
+			}
+		}
+		if st != "warning" && st != "critical" {
+			continue
+		}
+		hw.Sensors = append(hw.Sensors, report.HWSensor{Name: "Модуль памяти " + firstNonEmpty(m.str("DeviceLocator"), m.str("Name"), m.str("Id")),
+			Kind: "memory", Status: st, Value: strings.Join(val, ", ")})
+		n++
+	}
+	return n
 }

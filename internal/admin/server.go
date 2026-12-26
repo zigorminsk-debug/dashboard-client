@@ -1926,7 +1926,8 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 		"osLife":   agentOSLife(r, time.Now()),
 		"swBanned": a.swBannedLocked(r), "activation": activationState(softwareOf(r)),
 		"checkCats": checkCatsFor(r.reportOS()), "checksOff": a.checksOffLocked(r), "svcChoices": a.svcChoicesLocked(r, a.data.Settings),
-		"autoPc": autoIsPC(r), "pcStaleDays": a.data.Settings.PCStaleDays})
+		"autoPc": autoIsPC(r), "pcStaleDays": a.data.Settings.PCStaleDays,
+		"room": a.roomViewLocked(r, a.data.Settings, time.Now())})
 }
 
 func (a *App) apiDeleteAgent(w http.ResponseWriter, id string) {

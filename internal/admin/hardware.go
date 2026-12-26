@@ -195,6 +195,9 @@ func hwWorst(x *report.Hardware) string {
 		if c.BatteryStatus != "" {
 			w = hw.Worse(w, c.BatteryStatus)
 		}
+		if c.BatReplace || len(c.WriteThrough) > 0 && c.BatLearn != "идёт" {
+			w = hw.Worse(w, "warning")
+		}
 	}
 	for _, v := range x.Volumes {
 		w = hw.Worse(w, v.Status)
@@ -237,8 +240,11 @@ func hwStateText(x *report.Hardware) string {
 		if c.Status == "critical" || c.Status == "warning" {
 			return "RAID: проблема контроллера"
 		}
-		if c.BatteryStatus == "critical" || c.BatteryStatus == "warning" {
+		if c.BatteryStatus == "critical" || c.BatteryStatus == "warning" || c.BatReplace {
 			return "RAID: батарея кэша"
+		}
+		if len(c.WriteThrough) > 0 && c.BatLearn != "идёт" {
+			return "RAID: кэш записи отключён"
 		}
 	}
 	return "RAID: в норме"
@@ -354,10 +360,27 @@ func analyzeHardwareLocked(r *report.Report, s Settings, raise func(kind, sev, t
 			raise(sevKey("raid:ctl", c.Status)+c.ID, c.Status, "проблема RAID-контроллера "+c.Name,
 				fmt.Sprintf("Контроллер %s: состояние «%s»%s.", c.Name, stateOf(c.State, c.Status), where))
 		}
-		if c.BatteryStatus == "critical" || c.BatteryStatus == "warning" {
-			raise("raid:bat:"+c.ID, "warning", "батарея кэша RAID-контроллера",
-				fmt.Sprintf("%s (%s): состояние «%s». Без батареи контроллер отключает кэш записи — диски работают медленнее, при пропадании питания возможна потеря данных из кэша%s.",
-					orDef(c.Battery, "Батарея"), c.Name, stateOf("", c.BatteryStatus), where))
+		learnBad := strings.HasPrefix(c.BatLearn, "ошибка") || c.BatLearn == "таймаут"
+		// «Learning» / «Charging» во время плановой калибровки — штатно
+		batBad := c.BatteryStatus == "critical" || c.BatteryStatus == "warning" && c.BatLearn != "идёт"
+		if batBad || c.BatReplace || learnBad {
+			title, why := "батарея кэша RAID-контроллера", ""
+			switch {
+			case c.BatReplace:
+				title, why = "требуется замена батареи кэша RAID", " Контроллер требует заменить батарею (конденсатор) кэша."
+			case learnBad:
+				title, why = "калибровка батареи кэша RAID не удалась", " Калибровка (learn cycle): "+c.BatLearn+" — батарея, вероятно, не держит заряд."
+			}
+			raise("raid:bat:"+c.ID, "warning", title,
+				fmt.Sprintf("%s (%s): состояние «%s».%s%s Без батареи контроллер отключает кэш записи — диски работают медленнее, при пропадании питания возможна потеря данных из кэша%s.",
+					orDef(c.Battery, "Батарея"), c.Name, stateOf("", orDef(c.BatteryStatus, "unknown")), why, batteryDetails(c), where))
+		}
+		// кэш записи выключен при наличии батареи (во время калибровки это
+		// штатно и ненадолго — не тревожим)
+		if len(c.WriteThrough) > 0 && c.BatLearn != "идёт" {
+			raise("raid:wt:"+c.ID, "warning", "кэш записи RAID отключён (WriteThrough)",
+				fmt.Sprintf("Контроллер %s: логические диски %s пишут без кэша (WriteThrough), хотя батарея кэша установлена (%s). Обычно контроллер сам отключает кэш записи, когда батарея разряжена, неисправна или калибруется: запись на массив становится в разы медленнее — базы 1С и SQL, виртуальные машины тормозят. Проверьте батарею кэша; если WriteThrough выбран намеренно — подтвердите тревогу%s.",
+					c.Name, strings.Join(c.WriteThrough, ", "), orDef(c.Battery, "батарея"), where))
 		}
 	}
 	for _, v := range x.Volumes {
@@ -397,6 +420,16 @@ func analyzeHardwareLocked(r *report.Report, s Settings, raise func(kind, sev, t
 		if sn.Status != "critical" && sn.Status != "warning" {
 			continue
 		}
+		// потеря резервирования блоков питания — своя тревога (hwhealth.go)
+		if isPSURedundancy(sn) {
+			msg := fmt.Sprintf("«%s»: %s", sn.Name, map[string]string{"critical": "авария", "warning": "предупреждение"}[sn.Status])
+			if sn.Value != "" {
+				msg += " (" + sn.Value + ")"
+			}
+			raise(sevKey("psu:redund", sn.Status)+sn.ID, sn.Status, "потеряно резервирование блоков питания",
+				msg+". Сервер работает, но держится на последнем исправном блоке питания (или одной линии питания): следующий отказ — и он выключится. Проверьте индикаторы блоков питания, кабели и обе линии питания / ИБП"+where+".")
+			continue
+		}
 		what := map[string]string{"temperature": "температура", "fan": "вентилятор", "power": "питание", "voltage": "напряжение",
 			"memory": "память", "cpu": "процессор"}[sn.Kind]
 		if what == "" {
@@ -430,6 +463,27 @@ func analyzeHardwareLocked(r *report.Report, s Settings, raise func(kind, sev, t
 					vm.Name, pluralDays(days), vm.Snapshot.Local().Format("02.01.2006")))
 		}
 	}
+}
+
+// batteryDetails — подробности батареи кэша для текста тревоги.
+func batteryDetails(c report.HWController) string {
+	var p []string
+	if c.BatChargePct > 0 {
+		p = append(p, fmt.Sprintf("заряд/ёмкость %d%%", c.BatChargePct))
+	}
+	if c.BatHealthPct > 0 {
+		p = append(p, fmt.Sprintf("полная ёмкость %d%% от новой", c.BatHealthPct))
+	}
+	if c.BatTempC > 0 {
+		p = append(p, fmt.Sprintf("температура %d °C", c.BatTempC))
+	}
+	if c.BatNextLearn != "" {
+		p = append(p, "следующая калибровка "+c.BatNextLearn)
+	}
+	if len(p) == 0 {
+		return ""
+	}
+	return " Батарея: " + strings.Join(p, ", ") + "."
 }
 
 // sevKey: critical and warning states of an element are different alerts —

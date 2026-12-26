@@ -72,6 +72,26 @@ type HWController struct {
 	// Storage Battery); empty = not reported.
 	Battery       string `json:"battery,omitempty"`
 	BatteryStatus string `json:"batteryStatus,omitempty"`
+	// Подробности батареи / конденсатора кэша (storcli / perccli
+	// «/cX/bbu show all», «/cX/cv show all», 1.0.272); нули и пустые
+	// строки — контроллер этого не сообщил.
+	// BatChargePct — заряд BBU (Relative State of Charge) или ёмкость
+	// конденсатора CacheVault (Capacitance), %; BatHealthPct — полная
+	// ёмкость BBU от проектной (Full Charge / Design Capacity), %, — износ;
+	// BatReplace — контроллер требует замену (Replacement required, Pack
+	// is about to fail, Battery Pack Missing); BatLearn — калибровка (learn
+	// cycle): «идёт», «таймаут» или «ошибка: …»; BatNextLearn — следующая
+	// калибровка; BatTempC — температура батареи.
+	BatChargePct int    `json:"batChargePct,omitempty"`
+	BatHealthPct int    `json:"batHealthPct,omitempty"`
+	BatReplace   bool   `json:"batReplace,omitempty"`
+	BatLearn     string `json:"batLearn,omitempty"`
+	BatNextLearn string `json:"batNextLearn,omitempty"`
+	BatTempC     int    `json:"batTempC,omitempty"`
+	// WriteThrough — логические диски этого контроллера, которые сейчас
+	// пишут без кэша (WT в текущей политике storcli «Cache»), хотя батарея
+	// кэша есть: обычно контроллер сам отключил кэш записи из-за батареи.
+	WriteThrough []string `json:"writeThrough,omitempty"`
 }
 
 // HWVolume is a logical drive (RAID array).
@@ -118,6 +138,12 @@ type HWSensor struct {
 	Kind   string `json:"kind"` // temperature | fan | power | voltage | memory | cpu | other
 	Value  string `json:"value,omitempty"`
 	Status string `json:"status"`
+	// Role уточняет назначение датчика, если источник его сообщает
+	// (Redfish, 1.0.272): «inlet» — температура воздуха на входе сервера
+	// (PhysicalContext Intake / Room), «psu» — блок питания,
+	// «redundancy» — резервирование блоков питания (Power.Redundancy).
+	// Пусто — сервер определяет по названию датчика.
+	Role string `json:"role,omitempty"`
 }
 
 // HWDatastore is a VMware datastore (also turned into a disk of the report:

@@ -18,8 +18,11 @@ package admin
 //     журнала Windows (evt:disk:, services.go);
 //   - процессор и память: датчики сервера из опроса оборудования — ESXi,
 //     iDRAC/iLO (Redfish), SSH (hwsensor:, hardware.go): вид «cpu» и
-//     «memory», температура с процессором в названии датчика. Агент Windows
-//     температуру процессора и ошибки памяти не собирает;
+//     «memory», температура с процессором в названии датчика; с 1.0.272 —
+//     ошибки WHEA из журнала Windows (ecc:, hwhealth.go: ecc:cpu* —
+//     процессор, остальные — память) и температура в серверной (room: —
+//     в группу «Процессор: перегрев»). Температуру процессора агент Windows
+//     не собирает;
 //   - ESXi: узел вида «Хост VMware ESXi» или узел с опросом оборудования по
 //     API ESXi не отвечает (host:), нет данных по API ESXi (offline
 //     виртуального агента оборудования);
@@ -45,8 +48,8 @@ type pushCat struct {
 
 var pushServerCats = []pushCat{
 	{"srvdisk", "Диски: отказ и ошибки", "S.M.A.R.T., RAID (деградация, отказ диска, батарея кэша), ошибки диска в журнале Windows, перегрев диска, недоступное хранилище ESXi", true},
-	{"srvcpu", "Процессор: перегрев и ошибки", "датчики сервера (ESXi, iDRAC/iLO, SSH): температура и состояние процессора", true},
-	{"srvram", "Ошибки памяти (RAM)", "датчики памяти сервера (ESXi, iDRAC/iLO, SSH)", true},
+	{"srvcpu", "Процессор: перегрев и ошибки", "датчики сервера (ESXi, iDRAC/iLO, SSH): температура и состояние процессора; жара и рост температуры в серверной; аппаратные ошибки процессора из журнала Windows (WHEA)", true},
+	{"srvram", "Ошибки памяти (RAM)", "датчики памяти сервера (ESXi, iDRAC/iLO, SSH); исправленные и неисправимые ошибки памяти из журнала Windows (WHEA)", true},
 	{"esxidown", "ESXi недоступен", "хост ESXi не отвечает или не отдаёт данные по API", true},
 	{"hvdown", "Hyper-V недоступен", "сервер Hyper-V не отвечает, его агент не выходит на связь, нет данных о виртуальных машинах", true},
 	{"vinchin", "Ошибки копий Vinchin", "задание завершилось с ошибкой, давно не было успешной копии, консоль Vinchin не отвечает", true},
@@ -129,6 +132,10 @@ func (a *App) pushCatOfLocked(al *Alert) string {
 	switch {
 	case strings.HasPrefix(kind, "smart:"), strings.HasPrefix(kind, "raid:"), strings.HasPrefix(kind, "temp:"), strings.HasPrefix(kind, "evt:disk:"):
 		return "srvdisk"
+	case strings.HasPrefix(kind, "ecc:cpu"), strings.HasPrefix(kind, "room:"):
+		return "srvcpu"
+	case strings.HasPrefix(kind, "ecc:"):
+		return "srvram"
 	case strings.HasPrefix(kind, "hwsensor:"):
 		if c := pushSensorCat(rec, strings.TrimPrefix(kind, "hwsensor:"), al.Title); c != "" {
 			return c

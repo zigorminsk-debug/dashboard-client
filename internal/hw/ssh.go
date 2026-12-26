@@ -103,6 +103,17 @@ func collectSSH(ctx context.Context, t Target) (*report.Hardware, error) {
 			if d, _ := run(shq(storcli) + " /call/eall/sall show all J"); d != "" {
 				parseStorcliDrives(hw, d)
 			}
+			// подробности батареи / конденсатора кэша (1.0.272)
+			if strings.Contains(o, `"BBU_Info"`) {
+				if b, _ := run(shq(storcli) + " /call/bbu show all J"); b != "" {
+					parseStorcliBattery(hw, b)
+				}
+			}
+			if strings.Contains(o, `"Cachevault_Info"`) {
+				if b, _ := run(shq(storcli) + " /call/cv show all J"); b != "" {
+					parseStorcliBattery(hw, b)
+				}
+			}
 		}
 		hw.Product = strings.TrimSpace(hw.Product + " · " + path.Base(storcli))
 	}
@@ -221,6 +232,7 @@ func parseStorcli(hw *report.Hardware, out string) error {
 			}
 		}
 		hw.Controllers = append(hw.Controllers, ctl)
+		ci := len(hw.Controllers) - 1
 		n++
 		for _, v := range list("VD LIST") {
 			dgvd := jstr(v, "DG/VD")
@@ -229,6 +241,11 @@ func parseStorcli(hw *report.Hardware, out string) error {
 				Size: parseSize(jstr(v, "Size")), State: storcliState(st), Status: storcliStatus(st)}
 			if name := jstr(v, "Name"); name != "" {
 				vol.Name += " «" + name + "»"
+			}
+			// текущая политика кэша (RWBD, NRWTD, AWB…): WT при установленной
+			// батарее — контроллер отключил кэш записи (1.0.272)
+			if ctl.Battery != "" && strings.Contains(strings.ToUpper(jstr(v, "Cache")), "WT") {
+				hw.Controllers[ci].WriteThrough = append(hw.Controllers[ci].WriteThrough, vol.Name)
 			}
 			hw.Volumes = append(hw.Volumes, vol)
 			n++
@@ -255,6 +272,99 @@ func parseStorcli(hw *report.Hardware, out string) error {
 		return errors.New("контроллеры не найдены")
 	}
 	return nil
+}
+
+var (
+	batPctRe = regexp.MustCompile(`(\d+)\s*%`)
+	batNumRe = regexp.MustCompile(`\d+(?:\.\d+)?`)
+)
+
+// parseStorcliBattery reads «storcli /call/bbu show all J» and «storcli
+// /call/cv show all J» (1.0.272): the answer of every controller is a set of
+// tables of Property / Value pairs (BBU_Info, BBU_Firmware_Status,
+// BBU_Capacity_Info, BBU_Properties; Cachevault_Info, Firmware_Status,
+// GasGaugeStatus, Properties) — the properties are read by name from all
+// tables.
+func parseStorcliBattery(hw *report.Hardware, out string) {
+	var so storcliOut
+	if json.Unmarshal([]byte(jsonStart(out)), &so) != nil {
+		return
+	}
+	for _, c := range so.Controllers {
+		if !strings.EqualFold(jstr(c.CommandStatus, "Status"), "Success") {
+			continue
+		}
+		var ctl *report.HWController
+		for i := range hw.Controllers {
+			if hw.Controllers[i].ID == "c"+jstr(c.CommandStatus, "Controller") {
+				ctl = &hw.Controllers[i]
+			}
+		}
+		if ctl == nil {
+			continue
+		}
+		props := map[string]string{}
+		var temps []string
+		for _, raw := range c.Response {
+			var l []map[string]interface{}
+			if json.Unmarshal(raw, &l) != nil {
+				continue
+			}
+			for _, p := range l {
+				k := strings.ToLower(jstr(p, "Property"))
+				if k == "" {
+					continue
+				}
+				v := jstr(p, "Value")
+				if k == "temperature" {
+					temps = append(temps, v) // «29 C» в одной таблице, «Normal» в другой
+					continue
+				}
+				if _, ok := props[k]; !ok {
+					props[k] = v
+				}
+			}
+		}
+		applyBatteryProps(ctl, props, temps)
+	}
+}
+
+func applyBatteryProps(ctl *report.HWController, props map[string]string, temps []string) {
+	yes := func(k string) bool { return strings.EqualFold(props[k], "Yes") }
+	pct := func(v string) int {
+		if m := batPctRe.FindStringSubmatch(v); m != nil {
+			n, _ := strconv.Atoi(m[1])
+			return n
+		}
+		return 0
+	}
+	num := func(v string) float64 {
+		f, _ := strconv.ParseFloat(batNumRe.FindString(v), 64)
+		return f
+	}
+	ctl.BatReplace = yes("replacement required") || yes("pack is about to fail & should be replaced") || yes("battery pack missing")
+	if v := pct(props["relative state of charge"]); v > 0 {
+		ctl.BatChargePct = v
+	} else if v := pct(props["capacitance"]); v > 0 {
+		ctl.BatChargePct = v
+	}
+	if full, design := num(props["full charge capacity"]), num(props["design capacity"]); full > 0 && design > 0 && full <= design*1.5 {
+		ctl.BatHealthPct = int(full*100/design + 0.5)
+	}
+	switch ls := props["learn cycle status"]; {
+	case yes("learn cycle active"):
+		ctl.BatLearn = "идёт"
+	case yes("learn cycle timeout"):
+		ctl.BatLearn = "таймаут"
+	case ls != "" && !strings.EqualFold(ls, "OK"):
+		ctl.BatLearn = "ошибка: " + ls
+	}
+	ctl.BatNextLearn = firstNonEmpty(props["next learn time"], props["nextlearntime"])
+	for _, t := range temps {
+		if m := tempRe.FindStringSubmatch(t); m != nil {
+			ctl.BatTempC, _ = strconv.Atoi(m[1])
+		}
+	}
 }
 
 var storcliStates = map[string]string{

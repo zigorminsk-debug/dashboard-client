@@ -38,6 +38,8 @@ type heavyData struct {
 	AnyDeskID     string
 	TopProcs      []report.Process
 	Temps         []float64
+	WHEA          []report.WHEACount // события WHEA-Logger по кодам (collect_windows.go, 1.0.272)
+	WHEAChecked   bool
 	Errors        []string
 	Backups       []report.Backup // auto-detected: Windows Server Backup, Veeam
 	Apps          []report.AppService
@@ -240,6 +242,7 @@ func (c *Collector) collect(heavyEvery time.Duration, displayName string, light 
 		r.PhysDisks, r.Events, r.StoppedSvcs, r.AutoSvcs = h.PhysDisks, h.Events, h.StoppedSvcs, h.AutoSvcs
 		r.PendingReboot, r.LastUpdate, r.Antivirus, r.RDP, r.TopProcs, r.Temps = h.PendingReboot, h.LastUpdate, h.Antivirus, h.RDP, h.TopProcs, h.Temps
 		r.AMSI = h.AMSI
+		r.WHEA, r.WHEAChecked = h.WHEA, h.WHEAChecked
 		r.RustDeskID, r.AnyDeskID = h.RustDeskID, h.AnyDeskID
 		r.Errors = h.Errors
 		r.Backups = append(append([]report.Backup(nil), h.folderBackups...), h.Backups...)
