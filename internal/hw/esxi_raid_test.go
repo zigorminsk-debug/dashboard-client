@@ -1,10 +1,15 @@
 package hw
 
 import (
+	"crypto/sha1"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
+	"strconv"
 	"strings"
 	"testing"
 	"time"
@@ -350,5 +355,155 @@ func TestCIMEnumerate(t *testing.T) {
 	var pe *PinError
 	if !errors.As(err, &pe) || gotBody != "" {
 		t.Fatalf("pin: %v (тикет не должен уйти: %q)", err, gotBody)
+	}
+}
+
+// CIM LSI через vCenter (1.0.278): тикет уходит только на сертификат хоста,
+// который сообщил vCenter (config.certificate — SHA-256, иначе SHA-1 из
+// тикета); каждая неудача — понятная заметка вместо тишины.
+func TestCIMLSIViaVCenter(t *testing.T) {
+	const sid = "52 ab-cim-ticket"
+	cimHits := 0
+	cimMode := "ok"
+	cim := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		cimHits++
+		if u, p, ok := r.BasicAuth(); !ok || u != sid || p != sid {
+			w.WriteHeader(401)
+			return
+		}
+		head := `<?xml version="1.0" encoding="utf-8"?><CIM CIMVERSION="2.0" DTDVERSION="2.0"><MESSAGE ID="1" PROTOCOLVERSION="1.0"><SIMPLERSP><IMETHODRESPONSE NAME="EnumerateInstances">`
+		tail := `</IMETHODRESPONSE></SIMPLERSP></MESSAGE></CIM>`
+		switch cimMode {
+		case "nons":
+			io.WriteString(w, head+`<ERROR CODE="3" DESCRIPTION="Invalid namespace"/>`+tail)
+		case "empty":
+			io.WriteString(w, head+`<IRETURNVALUE></IRETURNVALUE>`+tail)
+		default:
+			io.WriteString(w, head+`<IRETURNVALUE><VALUE.NAMEDINSTANCE><INSTANCENAME CLASSNAME="LSIESG_PhysicalDrive"/><INSTANCE CLASSNAME="LSIESG_PhysicalDrive">`+
+				`<PROPERTY NAME="ElementName" TYPE="string"><VALUE>Slot 0</VALUE></PROPERTY>`+
+				`<PROPERTY.ARRAY NAME="OperationalStatus" TYPE="uint16"><VALUE.ARRAY><VALUE>2</VALUE></VALUE.ARRAY></PROPERTY.ARRAY></INSTANCE></VALUE.NAMEDINSTANCE>`+
+				`</IRETURNVALUE>`+tail)
+		}
+	}))
+	defer cim.Close()
+	cimCert := cim.Certificate().Raw
+	pemBytes := func(raw []byte) string {
+		var b strings.Builder
+		for _, c := range pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: raw}) {
+			b.WriteString("<byte>" + strconv.Itoa(int(int8(c))) + "</byte>")
+		}
+		return b.String()
+	}
+	s1 := sha1.Sum(cimCert)
+	var th []string
+	for _, c := range s1 {
+		th = append(th, strings.ToUpper(hex.EncodeToString([]byte{c})))
+	}
+	thumb := strings.Join(th, ":")
+
+	var certVal, ticket string
+	vc := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body := string(b)
+		switch {
+		case strings.Contains(body, "<pathSet>config.certificate</pathSet>"):
+			if !strings.Contains(body, `<obj type="HostSystem">host-10</obj>`) {
+				t.Errorf("config.certificate body: %s", body)
+			}
+			val := ""
+			if certVal != "" {
+				val = `<propSet><name>config.certificate</name><val xsi:type="ArrayOfByte">` + certVal + `</val></propSet>`
+			}
+			io.WriteString(w, soap(`<RetrievePropertiesResponse xmlns="urn:vim25"><returnval><obj type="HostSystem">host-10</obj>`+val+`</returnval></RetrievePropertiesResponse>`))
+		case strings.Contains(body, "<AcquireCimServicesTicket "):
+			io.WriteString(w, soap(`<AcquireCimServicesTicketResponse xmlns="urn:vim25"><returnval>`+ticket+`</returnval></AcquireCimServicesTicketResponse>`))
+		default:
+			t.Errorf("unexpected: %s", body)
+		}
+	}))
+	defer vc.Close()
+
+	oldPort := cimPort
+	defer func() { cimPort = oldPort }()
+	_, cimPort, _ = net.SplitHostPort(addrOf(cim))
+	okTicket := `<host>127.0.0.1</host><port>443</port><service>cim</service><serviceVersion>1.0</serviceVersion><sessionId>` + sid + `</sessionId>`
+
+	run := func(name string) (int, string, *report.Hardware) {
+		t.Helper()
+		resetESXiCache()
+		cimHits = 0
+		e := &esxi{c: newPinClient(Target{}), url: vc.URL + "/sdk", version: "7.0", host: addrOf(vc), pcol: moref{"PropertyCollector", "propertyCollector"}}
+		h := &esxiHost{name: "esx1.local", ref: "host-10", prefix: "esx1: "}
+		out := &report.Hardware{}
+		n, note := e.cimLSI(ctxT(t), "VirtualCenter", h, out)
+		t.Logf("%s: n=%d note=%s", name, n, note)
+		return n, note, out
+	}
+
+	// 1. сертификат хоста из config.certificate совпал — диски получены
+	certVal, ticket, cimMode = pemBytes(cimCert), okTicket, "ok"
+	if n, note, out := run("vc-cert"); n != 1 || note != "" || len(out.Disks) != 1 || cimHits != 1 {
+		t.Fatalf("через vCenter: n=%d note=%q disks=%+v hits=%d", n, note, out.Disks, cimHits)
+	}
+	// 2. vCenter сообщил другой сертификат — тикет не отправлен
+	certVal = pemBytes(vc.Certificate().Raw)
+	if n, note, _ := run("vc-wrong"); n != 0 || !strings.Contains(note, "не совпадает") || !strings.HasPrefix(note, "esx1: ") || cimHits != 0 {
+		t.Fatalf("чужой сертификат: n=%d note=%q hits=%d", n, note, cimHits)
+	}
+	// 3. старый vCenter без config.certificate — SHA-1 из тикета
+	certVal, ticket = "", okTicket+`<sslThumbprint>`+thumb+`</sslThumbprint>`
+	if n, note, _ := run("vc-thumb"); n != 1 || note != "" {
+		t.Fatalf("отпечаток из тикета: n=%d note=%q", n, note)
+	}
+	ticket = okTicket + `<sslThumbprint>` + strings.Repeat("AB:", 19) + `AB</sslThumbprint>`
+	if n, note, _ := run("vc-thumb-wrong"); n != 0 || !strings.Contains(note, "не совпадает") || cimHits != 0 {
+		t.Fatalf("чужой отпечаток: n=%d note=%q hits=%d", n, note, cimHits)
+	}
+	// 4. ни сертификата, ни отпечатка — тикет не отправлен
+	ticket = okTicket
+	if n, note, _ := run("vc-nopin"); n != 0 || !strings.Contains(note, "не сообщил сертификат") || cimHits != 0 {
+		t.Fatalf("без сертификата: n=%d note=%q hits=%d", n, note, cimHits)
+	}
+	// 5. провайдер не найден, пустой ответ, нет тикета, закрытый порт
+	certVal, cimMode = pemBytes(cimCert), "nons"
+	if _, note, _ := run("nons"); !strings.Contains(note, "не нашла провайдер") || !strings.Contains(note, "wbem set") {
+		t.Fatalf("нет провайдера: %q", note)
+	}
+	cimMode = "empty"
+	if _, note, _ := run("empty"); !strings.Contains(note, "ни одного физического диска") {
+		t.Fatalf("пустой ответ: %q", note)
+	}
+	cimMode, ticket = "ok", `<host>127.0.0.1</host>`
+	if _, note, _ := run("noticket"); !strings.Contains(note, "esxcli system wbem get") || cimHits != 0 {
+		t.Fatalf("нет тикета: %q", note)
+	}
+	// заметка запоминается — повторный опрос не дёргает ESXi
+	e := &esxi{c: newPinClient(Target{}), url: vc.URL + "/sdk", version: "7.0", host: addrOf(vc), pcol: moref{"PropertyCollector", "propertyCollector"}}
+	if _, note := e.cimLSI(ctxT(t), "VirtualCenter", &esxiHost{ref: "host-10", prefix: "esx1: "}, &report.Hardware{}); !strings.Contains(note, "esxcli system wbem get") || e.extN != 0 {
+		t.Fatalf("кэш заметки: %q extN=%d", note, e.extN)
+	}
+	ticket = okTicket
+	l, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, cimPort, _ = net.SplitHostPort(l.Addr().String())
+	l.Close()
+	if _, note, _ := run("closed"); !strings.Contains(note, "нет связи") || !strings.Contains(note, "CIMHttpsServer") {
+		t.Fatalf("закрытый порт: %q", note)
+	}
+}
+
+func TestCertPinAndHost(t *testing.T) {
+	if !cimHostOK("esx1.corp.local") || !cimHostOK("10.0.0.5") || !cimHostOK("fe80::1") {
+		t.Fatal("допустимые имена")
+	}
+	for _, bad := range []string{"", "a b", "host/x", "host:5989", "-x", "x@y", strings.Repeat("a", 300)} {
+		if cimHostOK(bad) {
+			t.Fatalf("недопустимое имя прошло: %q", bad)
+		}
+	}
+	if certPin(nil) != "" || certPin(&xnode{Text: "not pem"}) != "" || certPin(&xnode{Kids: []*xnode{{Text: "999"}}}) != "" {
+		t.Fatal("мусор не даёт отпечатка")
 	}
 }
