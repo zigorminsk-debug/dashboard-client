@@ -1,0 +1,26 @@
+:root { color-scheme: dark; --bg: #111318; --card: #1b1e26; --bd: #2a2f3a; --fg: #e6e8ee; --mut: #8b93a5; --err: #e5484d; --warn: #e8a317; --ok: #22b366; --acc: #3b82f6; }
+* { box-sizing: border-box; }
+body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
+header { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #161922; border-bottom: 1px solid var(--bd); z-index: 2; }
+header img { width: 22px; height: 22px; }
+header #who { margin-left: auto; color: var(--mut); font-size: 13px; }
+main { padding: 12px 14px 40px; max-width: 720px; margin: 0 auto; }
+h2 { font-size: 18px; margin: 6px 0 10px; }
+.muted { color: var(--mut); }
+.small { font-size: 13px; }
+.card { background: var(--card); border: 1px solid var(--bd); border-radius: 10px; padding: 12px; margin: 10px 0; }
+.btn { display: inline-block; background: #252a35; color: var(--fg); border: 1px solid var(--bd); border-radius: 8px; padding: 10px 14px; font: inherit; text-decoration: none; margin: 4px 6px 4px 0; }
+.btn.primary { background: var(--acc); border-color: var(--acc); color: #fff; font-weight: 600; }
+.btn.danger { color: var(--err); }
+input[type=text] { width: 100%; padding: 10px; border-radius: 8px; border: 1px solid var(--bd); background: #0d0f14; color: var(--fg); font: inherit; }
+ol { padding-left: 20px; } li { margin: 4px 0; }
+.al { border-left: 4px solid var(--warn); }
+.al.critical { border-left-color: var(--err); }
+.al.hl { outline: 2px solid var(--acc); }
+.al .t { font-weight: 600; }
+.al .m { white-space: pre-wrap; word-break: break-word; margin-top: 6px; font-size: 14px; }
+.badge { display: inline-block; font-size: 12px; padding: 1px 6px; border-radius: 6px; margin-right: 6px; background: rgba(232,163,23,.2); color: var(--warn); }
+.badge.critical { background: rgba(229,72,77,.18); color: var(--err); }
+.badge.ok { background: rgba(34,179,102,.18); color: var(--ok); }
+.msg { padding: 10px 12px; border-radius: 8px; margin: 8px 0; background: rgba(59,130,246,.15); }
+.msg.err { background: rgba(229,72,77,.15); }

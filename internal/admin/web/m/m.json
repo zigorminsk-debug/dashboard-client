@@ -1,0 +1,10 @@
+{
+  "name": "Zentrix CSL",
+  "short_name": "Zentrix",
+  "start_url": "/m/",
+  "scope": "/m/",
+  "display": "standalone",
+  "background_color": "#111318",
+  "theme_color": "#111318",
+  "icons": [{ "src": "/m/icon.png", "sizes": "64x64", "type": "image/png" }]
+}

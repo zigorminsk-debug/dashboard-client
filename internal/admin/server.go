@@ -418,6 +418,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 			a.mu.Unlock()
 		}
 		writeJSON(w, map[string]interface{}{"ok": true, "closed": closed})
+	case p == "push" || strings.HasPrefix(p, "push/"):
+		a.apiPush(w, r, p) // пуш на телефон (push.go)
 	case p == "alerts/legit" && m == "GET":
 		a.apiAlertLegit(w, r, false)
 	case p == "alerts/legit/remove" && m == "POST":
@@ -1330,6 +1332,7 @@ func (a *App) settingsJSON() Settings {
 	s.FailoverKey = ""
 	// TotpSecret — Google Authenticator: секрет не покидает сервер.
 	s.TotpSecret = ""
+	s.Push = PushSettings{} // ключи VAPID/CA и подписки — только /api/push (без секретов)
 	return s
 }
 
@@ -1806,6 +1809,7 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	s.ScriptAllow = old.ScriptAllow   // changed on /api/security/scripts
 	s.ConsoleUsers = old.ConsoleUsers // changed on /api/console-users
 	s.AlertLegit = old.AlertLegit     // changed on /api/alerts/legit (legit.go)
+	s.Push = old.Push                 // changed on /api/push (push.go)
 	if r.Header.Get("X-NM-Role") != "" {
 		// audit A-07: the program started by the Winbox button is a setting
 		// of this computer; another administrator's workstation cannot set it

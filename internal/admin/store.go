@@ -82,6 +82,10 @@ type Settings struct {
 	// такие тревоги не поднимаются вовсе (server.go, case mute).
 	AlertMuted []string `json:"alertMuted,omitempty"`
 
+	// Push: пуш-уведомления на телефон (push.go, 1.0.267) — меняются только
+	// на /api/push*, в общую форму настроек не отдаются (ключи, подписки).
+	Push PushSettings `json:"push"`
+
 	// AlertLegit: подтверждённые сработки (legit.go, 1.0.266) — кнопка
 	// «Подтвердить» у тревоги: легитимна для всех клиентов, больше не
 	// поднимается. Меняется только на alerts/legit (apiSaveSettings хранит).
@@ -538,6 +542,9 @@ const dataVersion = 2
 // fixSettings clamps settings to sane values.
 func fixSettings(s *Settings) {
 	fixOnCall(&s.OnCall)
+	if s.Push.Port <= 0 {
+		s.Push.Port = pushDefaultPort
+	}
 	s.OrgName = strings.TrimSpace(s.OrgName)
 	s.MailHost = strings.TrimSpace(s.MailHost)
 	s.MailUser = strings.TrimSpace(s.MailUser)

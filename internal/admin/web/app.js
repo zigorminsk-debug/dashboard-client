@@ -4453,6 +4453,7 @@ views.settings = {
     setView(`<div class="toolbar"><h1>Настройки${client ? ' <span class="small muted">· сервер ' + esc(S.local.state?.serverName || S.local.server) + '</span>' : ''}</h1><span class="grow"></span>${sections.length ? '<button class="btn primary" id="ss">💾 Сохранить</button>' : ''}</div>
       <div class="card section" id="rm-card"><h2>Сервер и рабочие места</h2><div id="rm-block"></div></div>
       <div class="card section" id="fo-card"><h2>🛟 Резервный сервер</h2><div id="fo-block"></div></div>
+      ${editable ? '<div class="card section" id="push-card"><h2>📱 Пуш на телефон</h2><div id="push-block"></div></div>' : ''}
       <div class="card section"><div class="row"><h2 class="grow" style="margin:0">🛡 Безопасность</h2><a class="btn primary" href="#/security">Открыть «Безопасность»</a></div>
         <p class="small muted" style="margin:6px 0 0">Настройки безопасности (аудит создания процессов, поиск вредоносных программ, приманки, аномалии, подбор паролей), журналы серверов и чёрный список для MikroTik — в отдельном пункте меню «Безопасность». QR-код Google Authenticator — пункт «🔐 Google Authenticator (QR-код)» в меню слева.</p></div>
       ${!editable && !client ? '<div class="card section muted">Настройки сервера доступны только рабочим местам с полными правами.</div>' : ''}
@@ -4479,6 +4480,7 @@ views.settings = {
     if ($('#wd-block')) watchBlock();
     remoteBlock();
     if (typeof failoverBlock === 'function') failoverBlock();
+    if (typeof pushBlock === 'function') pushBlock();
     transferBlock();
     rulesBlock();
     const on = (sel, fn) => { const el = $(sel); if (el) el.onclick = fn; };
