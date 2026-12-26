@@ -234,7 +234,11 @@ func (a *App) pushRelayAPI(w http.ResponseWriter, r *http.Request, sub string) {
 		}
 		body = bytes.NewReader(b)
 	}
-	resp, err := a.pushRelayDo(r.Context(), r.Method, "push/phone/"+sub, body, r)
+	path := "push/phone/" + sub
+	if r.URL.Query().Get("all") == "1" {
+		path += "?all=1" // «Показать все тревоги» на телефоне
+	}
+	resp, err := a.pushRelayDo(r.Context(), r.Method, path, body, r)
 	if err != nil {
 		writeErr(w, 502, "нет связи с сервером Zentrix CSL: "+netErrText(err))
 		return

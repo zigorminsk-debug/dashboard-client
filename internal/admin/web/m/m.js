@@ -1,8 +1,11 @@
 // Страница телефона Zentrix CSL (push.go, 1.0.267): подключение пуш-
-// уведомлений по одноразовому коду из QR панели и просмотр активных тревог
-// (по нажатию на уведомление). Только чтение — менять с телефона ничего нельзя.
+// уведомлений по одноразовому коду из QR панели и активные тревоги (по
+// нажатию на уведомление). 1.0.269: кнопки «Подтвердить» / «Закрыть» у
+// тревоги, по умолчанию только группы, выбранные для пушей («Ошибки
+// серверов»), ссылки в тексте кликабельны, «Отключить телефон» — в ⚙.
 'use strict';
 const TOK = 'zx-push-token';
+const ALL = 'zx-push-all';
 const NAME = 'zx-push-name';
 const $ = s => document.querySelector(s);
 const esc = s => String(s == null ? '' : s).replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -108,74 +111,199 @@ async function doPair(code, name) {
 // ---------------------------------------------------------------- тревоги
 
 let timer = 0;
+let last = null; // последний ответ /alerts — для кнопок
 
-async function ensureSub() {
-  try {
-    if (Notification.permission === 'denied') return 'Уведомления запрещены в Chrome — разрешите: значок замка → Разрешения → Уведомления.';
-    const reg = await navigator.serviceWorker.getRegistration('/m/');
-    const sub = reg && await reg.pushManager.getSubscription();
-    if (!sub && Notification.permission === 'granted') {
-      const r = reg || await swReg();
-      await api('POST', 'resub', await subscribe(r));
-    }
-  } catch (e) { return e.net ? '' : 'Подписка не обновлена: ' + e.message; }
-  return '';
+// ссылки в тексте тревоги: экранированный текст + <a> только для http(s)
+function linkify(text) {
+  return esc(text).replace(/https?:\/\/[^\s<>"']+/g, u => {
+    const clean = u.replace(/[.,;:!?)\]]+$/, '');
+    return `<a href="${clean}" target="_blank" rel="noopener noreferrer">${clean}</a>${u.slice(clean.length)}`;
+  });
 }
 
-async function alertsView(note) {
-  $('#who').textContent = localStorage.getItem(NAME) || '';
-  clearTimeout(timer);
+async function subState() {
+  if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) return { ok: false, why: 'браузер не поддерживает пуш-уведомления — нужен Chrome' };
+  if (!window.isSecureContext) return { ok: false, why: 'Chrome не доверяет сертификату панели по этому адресу (значок ✖ в адресной строке) — установите сертификат или откройте адрес из QR-кода' };
+  if (Notification.permission === 'denied') return { ok: false, why: 'уведомления запрещены в Chrome — значок слева от адреса → Разрешения → Уведомления' };
+  if (Notification.permission !== 'granted') return { ok: false, why: 'разрешение на уведомления не выдано' };
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/m/');
+    const sub = reg && await reg.pushManager.getSubscription();
+    return sub ? { ok: true } : { ok: false, why: 'подписка на уведомления отсутствует', fix: true };
+  } catch (e) { return { ok: false, why: e.message }; }
+}
+
+async function ensureSub() {
+  const st = await subState();
+  if (st.ok) return '';
+  if (st.fix) {
+    try {
+      const reg = (await navigator.serviceWorker.getRegistration('/m/')) || await swReg();
+      await api('POST', 'resub', await subscribe(reg));
+      return '';
+    } catch (e) { if (e.net) return ''; return 'Уведомления не работают: ' + e.message; }
+  }
+  return 'Уведомления не работают: ' + st.why + '. Подробнее — ⚙.';
+}
+
+// закрыть системное уведомление этой тревоги (тег = id тревоги, sw.js)
+async function dropNotification(id) {
+  try {
+    const reg = await navigator.serviceWorker.getRegistration('/m/');
+    if (reg) (await reg.getNotifications({ tag: id })).forEach(n => n.close());
+  } catch (_) { /* нет SW — нечего закрывать */ }
+}
+
+function header(on) {
+  $('#who').textContent = on ? (localStorage.getItem(NAME) || '') : '';
+  $('#hrf').classList.toggle('hidden', !on);
+  $('#hset').classList.toggle('hidden', !on);
+}
+
+function cardHTML(a, hl) {
+  const kind = a.call ? '📞 заявка' : a.severity === 'critical' ? 'КРИТИЧНО' : 'ВАЖНО';
+  const acts = a.call
+    ? `${a.acked ? '' : `<button class="btn" data-act="ack" data-id="${esc(a.id)}">✔ Подтвердить</button>`}<button class="btn ok" data-act="done" data-id="${esc(a.id)}">✅ Выполнено</button>`
+    : `<button class="btn" data-act="ack" data-id="${esc(a.id)}">✔ Подтвердить</button><button class="btn ok" data-act="close" data-id="${esc(a.id)}">✖ Закрыть</button>`;
+  return `<div class="card al ${esc(a.severity)}${a.id === hl ? ' hl' : ''}" id="a-${esc(a.id)}">
+    <div><span class="badge ${esc(a.severity)}">${kind}</span>${a.acked ? '<span class="badge ok">подтверждено</span>' : ''}${a.takenBy ? `<span class="badge ok">в работе: ${esc(a.takenBy)}</span>` : ''}</div>
+    <div class="t">${esc(a.title)}</div>
+    <div class="small muted">${a.client ? esc(a.client) + ' · ' : ''}${a.cat ? esc(a.cat) + ' · ' : ''}с ${fmt(a.since)} · ${dur(a.since)}</div>
+    ${a.message ? `<div class="m">${linkify(a.message)}</div>` : ''}
+    <div class="acts">${acts}</div></div>`;
+}
+
+const ACT_ASK = {
+  ack: a => a.call ? null : `Подтвердить сработку «${a.title}»?\n\nКак кнопка «Подтвердить» в панели: сработка станет легитимной для ВСЕХ клиентов — такие же тревоги закроются и больше не появятся (база «✔ Подтверждённые» в панели).`,
+  close: a => `Закрыть тревогу «${a.title}»?\n\nЗакрывается только эта сработка. Если проблема исчезнет и потом повторится — тревога придёт снова.`,
+  done: a => `Заявка «${a.title}» выполнена?`,
+};
+const ACT_OK = { ack: 'Подтверждено', close: 'Тревога закрыта', done: 'Заявка выполнена' };
+
+async function doAct(btn) {
+  const id = btn.dataset.id, action = btn.dataset.act;
+  const al = ((last && last.alerts) || []).find(x => x.id === id) || { title: '' };
+  const ask = ACT_ASK[action] && ACT_ASK[action](al);
+  if (ask && !confirm(ask)) return;
+  btn.disabled = true;
+  try {
+    const r = await api('POST', 'act', { id, action });
+    await dropNotification(id);
+    alertsView(ACT_OK[action] + (r && r.closed > 1 ? ' — закрыто похожих тревог: ' + r.closed : '') + '.');
+  } catch (e) {
+    btn.disabled = false;
+    alertsView(e.message, true);
+  }
+}
+
+async function alertsView(note, noteErr) {
+  header(true);
+  clearTimeout(timer); timer = 0;
+  const all = localStorage.getItem(ALL) === '1';
   let d;
   try {
-    d = await api('GET', 'alerts');
+    d = await api('GET', 'alerts' + (all ? '?all=1' : ''));
   } catch (e) {
     if (e.status === 401) {
       localStorage.removeItem(TOK);
+      header(false);
       show(msg('Телефон отключён в панели. Подключите заново: панель → Настройки → «📱 Пуш на телефон» → «Подключить телефон».', true));
       return;
     }
-    show(`${note ? msg(note) : ''}${msg(e.message, true)}<p><button class="btn" id="rf">Повторить</button></p>`);
-    $('#rf').onclick = () => alertsView();
+    show(`${note ? msg(note, noteErr) : ''}${msg(e.message, true)}`);
     timer = setTimeout(() => alertsView(), 30000);
     return;
   }
+  last = d;
   const warn = await ensureSub();
   const hl = (location.hash.match(/a=([\w-]+)/) || [])[1] || '';
   const list = d.alerts || [];
-  show(`${note ? msg(note) : ''}${warn ? msg(warn, true) : ''}
-    <div class="row"><button class="btn" id="rf">⟳ Обновить</button><button class="btn" id="ts">🔔 Тест</button><button class="btn danger" id="un">Отключить телефон</button></div>
-    <h2>Активные тревоги: ${list.length}</h2>
-    ${list.length ? list.map(a => `<div class="card al ${a.severity}${a.id === hl ? ' hl' : ''}" id="a-${esc(a.id)}">
-      <div><span class="badge ${a.severity}">${a.call ? '📞 заявка' : a.severity === 'critical' ? 'КРИТИЧНО' : 'ВАЖНО'}</span>${a.acked ? '<span class="badge ok">подтверждено</span>' : ''}${a.takenBy ? `<span class="badge ok">в работе: ${esc(a.takenBy)}</span>` : ''}</div>
-      <div class="t">${esc(a.title)}</div>
-      <div class="small muted">${a.client ? esc(a.client) + ' · ' : ''}с ${fmt(a.since)} · ${dur(a.since)}</div>
-      ${a.message ? `<div class="m">${esc(a.message)}</div>` : ''}</div>`).join('') : '<div class="card muted">Активных тревог нет ✅</div>'}
-    ${hl && !list.some(a => a.id === hl) ? msg('Эта тревога уже закрыта.') : ''}
-    <p class="small muted">Обновлено ${fmt(d.time)}. Подтверждать и управлять — в панели.</p>`);
-  $('#rf').onclick = () => alertsView();
+  const others = Math.max(0, (d.total || 0) - list.length);
+  show(`${note ? msg(note, noteErr) : ''}${warn ? msg(warn, true) : ''}
+    <h2>${all ? 'Все активные тревоги' : 'Ошибки серверов'}: ${list.length}</h2>
+    <button class="toggle" id="tg">${all ? '← Только выбранные для пушей' : others ? `Показать все тревоги (ещё ${others})` : ''}</button>
+    ${list.length ? list.map(a => cardHTML(a, hl)).join('') : `<div class="card muted">${all ? 'Активных тревог нет ✅' : 'Ошибок серверов нет ✅'}</div>`}
+    ${hl && !list.some(a => a.id === hl) ? msg('Эта тревога уже закрыта' + (all ? '.' : ' или не входит в выбранные группы.')) : ''}
+    <p class="small muted">Обновлено ${fmt(d.time)}.</p>`);
+  const tg = $('#tg');
+  if (!tg.textContent) tg.remove();
+  else tg.onclick = () => { localStorage.setItem(ALL, all ? '0' : '1'); alertsView(); };
+  document.querySelectorAll('[data-act]').forEach(b => { b.onclick = () => doAct(b); });
+  if (hl) { const el = document.getElementById('a-' + hl); if (el) el.scrollIntoView({ block: 'center' }); }
+  timer = setTimeout(() => { if (document.visibilityState === 'visible' && route() === 'alerts') alertsView(); else timer = 0; }, 30000);
+}
+
+// ---------------------------------------------------------------- настройки телефона
+
+async function settingsView(note, noteErr) {
+  header(true);
+  clearTimeout(timer); timer = 0;
+  const st = await subState();
+  const all = localStorage.getItem(ALL) === '1';
+  show(`${note ? msg(note, noteErr) : ''}
+    <p><a class="link" href="#">← К тревогам</a></p>
+    <h2>⚙ Настройки телефона</h2>
+    <div class="card">
+      <div class="row2"><span>Телефон</span><b>${esc(localStorage.getItem(NAME) || '—')}</b></div>
+      <div class="row2"><span>Уведомления</span><span>${st.ok ? '<span class="badge ok">работают</span>' : `<span class="badge critical">не работают</span>`}</span></div>
+      ${st.ok ? '' : `<div class="small muted" style="padding-bottom:8px">${esc(st.why)}</div>`}
+      <div class="acts"><button class="btn" id="ts">🔔 Проверочное уведомление</button>${st.ok ? '' : '<button class="btn" id="fix">Включить заново</button>'}</div>
+    </div>
+    <div class="card">
+      <label class="sw"><input type="checkbox" id="all" ${all ? 'checked' : ''}> Показывать на телефоне все активные тревоги, а не только выбранные для пушей</label>
+      <p class="small muted">Какие события приходят пушем, выбирается в панели: Настройки → «📱 Пуш на телефон».</p>
+    </div>
+    <div class="card">
+      <p class="small"><a class="btn" href="/m/ca.crt">⬇ Сертификат панели</a></p>
+      <p class="small muted">Нужен один раз (Настройки Android → Безопасность → Шифрование и учётные данные → Установить сертификат → Сертификат ЦС).</p>
+    </div>
+    <div class="card">
+      <button class="btn danger" id="un">Отключить телефон</button>
+      <p class="small muted">Уведомления на этот телефон перестанут приходить. Подключить снова — по QR-коду из панели.</p>
+    </div>`);
+  $('#all').onchange = e => localStorage.setItem(ALL, e.target.checked ? '1' : '0');
   $('#ts').onclick = async () => {
-    try { const r = await api('POST', 'test'); const x = (r || [])[0] || {}; alertsView(x.ok ? 'Проверочное уведомление отправлено.' : 'Не отправлено: ' + (x.err || 'неизвестная ошибка')); } catch (e) { alertsView(e.message); }
+    try { const r = await api('POST', 'test'); const x = (r || [])[0] || {}; settingsView(x.ok ? 'Проверочное уведомление отправлено.' : 'Не отправлено: ' + (x.err || 'неизвестная ошибка'), !x.ok); } catch (e) { settingsView(e.message, true); }
+  };
+  const fix = $('#fix');
+  if (fix) fix.onclick = async () => {
+    try {
+      if (Notification.permission !== 'granted' && await Notification.requestPermission() !== 'granted') throw new Error('разрешение на уведомления не выдано');
+      const reg = await swReg();
+      await api('POST', 'resub', await subscribe(reg));
+      settingsView('Уведомления включены ✅');
+    } catch (e) { settingsView(e.message, true); }
   };
   $('#un').onclick = async () => {
     if (!confirm('Отключить уведомления на этом телефоне?')) return;
     try { await api('POST', 'unpair'); } catch (_) { /* уже отключён */ }
     try { const reg = await navigator.serviceWorker.getRegistration('/m/'); const s = reg && await reg.pushManager.getSubscription(); if (s) await s.unsubscribe(); } catch (_) { /* нет подписки */ }
     localStorage.removeItem(TOK);
+    header(false);
+    history.replaceState(null, '', '/m/');
     show(msg('Телефон отключён. Подключить снова — по QR-коду из панели.'));
   };
-  if (hl) { const el = document.getElementById('a-' + hl); if (el) el.scrollIntoView({ block: 'center' }); }
-  timer = setTimeout(() => { if (document.visibilityState === 'visible') alertsView(); else timer = 0; }, 30000);
 }
 
-document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && localStorage.getItem(TOK) && !timer) alertsView(); });
-window.addEventListener('hashchange', () => { if (localStorage.getItem(TOK)) alertsView(); });
+// ---------------------------------------------------------------- маршруты
+
+const route = () => location.hash === '#s' ? 'settings' : 'alerts';
+function render() {
+  if (!localStorage.getItem(TOK)) return;
+  if (route() === 'settings') settingsView(); else alertsView();
+}
+
+document.addEventListener('visibilitychange', () => { if (document.visibilityState === 'visible' && localStorage.getItem(TOK) && !timer && route() === 'alerts') alertsView(); });
+window.addEventListener('hashchange', render);
+$('#hrf').onclick = () => render();
+$('#hset').onclick = () => { if (location.hash === '#s') render(); else location.hash = '#s'; };
 
 // ---------------------------------------------------------------- старт
 
 (function init() {
   const code = new URLSearchParams(location.search).get('pair');
   if (code) return pairView(code);
-  if (localStorage.getItem(TOK)) return alertsView();
+  if (localStorage.getItem(TOK)) return render();
   show(`<div class="card"><h2>📱 Пуш-уведомления Zentrix CSL</h2>
     <p class="small">Откройте ссылку с QR-кода: панель → <b>Настройки</b> → <b>«📱 Пуш на телефон»</b> → <b>«Подключить телефон»</b>.</p></div>${certHelp()}`);
 })();

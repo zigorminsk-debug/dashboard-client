@@ -3,7 +3,19 @@
 body { margin: 0; background: var(--bg); color: var(--fg); font: 15px/1.45 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif; }
 header { position: sticky; top: 0; display: flex; align-items: center; gap: 8px; padding: 10px 14px; background: #161922; border-bottom: 1px solid var(--bd); z-index: 2; }
 header img { width: 22px; height: 22px; }
-header #who { margin-left: auto; color: var(--mut); font-size: 13px; }
+header #who { margin-left: auto; color: var(--mut); font-size: 13px; max-width: 40vw; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hbtn { background: none; border: 1px solid var(--bd); color: var(--fg); border-radius: 8px; width: 40px; height: 36px; font-size: 18px; line-height: 1; padding: 0; }
+.hidden { display: none !important; }
+.acts { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 10px; }
+.acts .btn { margin: 0; padding: 9px 14px; }
+.btn.ok { color: var(--ok); border-color: rgba(34,179,102,.5); }
+.btn[disabled] { opacity: .5; }
+.m a, .link { color: #6ea8ff; word-break: break-all; }
+.toggle { display: inline-block; color: #6ea8ff; font-size: 14px; margin: 0 0 8px; background: none; border: 0; padding: 0; font: inherit; }
+.row2 { display: flex; justify-content: space-between; align-items: center; gap: 8px; padding: 10px 0; border-bottom: 1px solid var(--bd); }
+.row2:last-child { border-bottom: 0; }
+label.sw { display: flex; gap: 10px; align-items: center; padding: 6px 0; }
+label.sw input { width: 20px; height: 20px; }
 main { padding: 12px 14px 40px; max-width: 720px; margin: 0 auto; }
 h2 { font-size: 18px; margin: 6px 0 10px; }
 .muted { color: var(--mut); }

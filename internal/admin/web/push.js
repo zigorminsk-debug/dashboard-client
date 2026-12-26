@@ -11,7 +11,8 @@ async function pushBlock() {
   let rl = null;
   if (client) { try { rl = await api('GET', 'local/push'); } catch (e) { rl = { err: e.message, urls: [] }; } }
   const viaRelay = !!(rl && rl.running && (rl.urls || []).length);
-  const off = new Set(d.off || []);
+  const onCats = new Set(d.on || []);
+  const catBox = c => `<label class="chk" title="${esc(c.hint || '')}"><input type="checkbox" data-pu-cat="${esc(c.id)}" ${onCats.has(c.id) ? 'checked' : ''}> ${esc(c.title)}</label>`;
   const devs = d.devices || [];
   const ago = t => t && !String(t).startsWith('0001') ? fmtTime(t) : '—';
   el.innerHTML = `
@@ -21,14 +22,16 @@ async function pushBlock() {
       <label class="f"><span>Порт телефона (HTTPS, только из локальной сети и VPN)</span><input id="pu-port" type="number" value="${esc(d.port || 8767)}"></label>
       <label class="f"><span>Дополнительные адреса для сертификата — IP панели в WireGuard и других VPN, через запятую (адреса сетевых карт добавляются сами)</span><input id="pu-names" type="text" value="${esc(d.names || '')}" placeholder="например 10.8.0.1"></label>
     </div>
-    <h3 style="margin:14px 0 6px">Какие события присылать</h3>
-    <div class="grid2">
-      <label class="chk" title="Критичные тревоги приходят всегда (если включена их группа ниже)"><input type="checkbox" checked disabled> 🔴 КРИТИЧНО — всегда</label>
-      <label class="chk"><input type="checkbox" id="pu-warn" ${d.warning ? 'checked' : ''}> 🟡 ВАЖНО — тоже присылать</label>
-      <label class="chk"><input type="checkbox" id="pu-rec" ${d.recovered ? 'checked' : ''}> ✅ Восстановление (проблема ушла)</label>
-    </div>
-    <div class="small muted" style="margin:8px 0 4px">Группы (снимите лишние, чтобы приходили только самые важные):</div>
-    <div class="grid2">${(d.cats || []).map(c => `<label class="chk" title="${esc(c.hint || '')}"><input type="checkbox" data-pu-cat="${esc(c.id)}" ${off.has(c.id) ? '' : 'checked'}> ${esc(c.title)}</label>`).join('')}</div>
+    <h3 style="margin:14px 0 6px">Ошибки серверов — присылаются при любой важности</h3>
+    <div class="grid2">${(d.cats || []).filter(c => c.server).map(catBox).join('')}</div>
+    <p class="small muted" style="margin:6px 0 0">Перегрев и ошибки процессора и памяти приходят от датчиков сервера (опрос оборудования ESXi, iDRAC/iLO, SSH) — агент Windows их не собирает. Тот же выбор определяет, какие тревоги показывает страница телефона (там есть «Показать все»).</p>
+    <details style="margin-top:10px"><summary class="small">Другие события (по умолчанию выключены)</summary>
+      <div class="grid2" style="margin-top:6px">
+        <label class="chk"><input type="checkbox" id="pu-warn" ${d.warning ? 'checked' : ''}> 🟡 Для этих групп присылать и «ВАЖНО» (иначе только КРИТИЧНО; заявки — всегда)</label>
+      </div>
+      <div class="grid2">${(d.cats || []).filter(c => !c.server).map(catBox).join('')}</div>
+    </details>
+    <div class="grid2" style="margin-top:8px"><label class="chk"><input type="checkbox" id="pu-rec" ${d.recovered ? 'checked' : ''}> ✅ Присылать «Восстановлено» (проблема ушла)</label></div>
     <div class="row" style="margin-top:12px"><button class="btn primary" id="pu-save">Сохранить</button>
       ${d.enabled ? (d.running ? '<span class="badge ok">порт телефона работает</span>' : `<span class="badge err" title="${esc(d.err || '')}">порт не запущен${d.err ? ': ' + esc(d.err) : ''}</span>`) : ''}</div>
     ${client && d.enabled ? `
@@ -58,8 +61,8 @@ async function pushBlock() {
       <div class="row" style="margin-top:8px"><button class="btn sm" id="pu-testall">🔔 Тест на все</button></div>` : '<div class="small muted">Пока нет.</div>'}`;
 
   $('#pu-save').onclick = () => act(async () => {
-    const offList = $$('[data-pu-cat]').filter(c => !c.checked).map(c => c.dataset.puCat);
-    await api('POST', 'push', { enabled: $('#pu-en').checked, port: parseInt($('#pu-port').value, 10) || 8767, names: $('#pu-names').value.trim(), warning: $('#pu-warn').checked, recovered: $('#pu-rec').checked, off: offList });
+    const cats = $$('[data-pu-cat]').filter(c => c.checked).map(c => c.dataset.puCat);
+    await api('POST', 'push', { enabled: $('#pu-en').checked, port: parseInt($('#pu-port').value, 10) || 8767, names: $('#pu-names').value.trim(), warning: $('#pu-warn').checked, recovered: $('#pu-rec').checked, cats });
     pushBlock();
   }, 'Настройки пушей сохранены');
   const on = (sel, fn) => { const b = $(sel); if (b) b.onclick = fn; };
