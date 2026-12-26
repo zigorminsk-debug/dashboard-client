@@ -39,3 +39,33 @@ func TestScriptPowerShell51(t *testing.T) {
 		t.Fatal("скрипт должен начинаться с комментария (BOM добавляется при записи во временный файл)")
 	}
 }
+
+// TestScriptKESMasksAndTrusted — 1.0.280: маска папки KES с «\» в конце
+// («C:\dir\test» — только файл, support.kaspersky.ru/8244), старые записи без
+// «\» исправляются; «Анализ поведения» (PDM:…) — только доверенное
+// приложение с «Не контролировать активность приложения»; флажка «Не
+// блокировать работу приложения» в KES нет.
+func TestScriptKESMasksAndTrusted(t *testing.T) {
+	for _, want := range []string{
+		`function Get-DirMask([string]$d) { return $d.TrimEnd('\') + '\' }`,
+		`$mask.InnerText = Get-DirMask $d`,
+		`if ($t -ieq $d.TrimEnd('\')) {`,
+		`$txt.IndexOf((Get-DirMask $d), [StringComparison]::OrdinalIgnoreCase)`,
+		"«Не контролировать активность приложения»",
+		"AppData\\Roaming\\NetMonitor",
+	} {
+		if !strings.Contains(Script, want) {
+			t.Errorf("в скрипте нет %q", want)
+		}
+	}
+	if strings.Contains(Script, "$mask.InnerText = $d\n") {
+		t.Error("маска папки без «\\» в конце — KES считает её файлом")
+	}
+	if strings.Contains(Script, "Не блокировать работу приложения") {
+		t.Error("такого флажка в KES нет — нужен «Не контролировать активность приложения»")
+	}
+	// инструкция о доверенных приложениях выводится и после авто-применения
+	if i, j := strings.Index(Script, "$kesAuto = $true"), strings.Index(Script, "Write-Host $trusted"); i < 0 || j < i {
+		t.Error("после авто-применения инструкция о доверенных приложениях должна выводиться")
+	}
+}

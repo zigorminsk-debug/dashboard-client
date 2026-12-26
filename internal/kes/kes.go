@@ -5,7 +5,7 @@
 // 5.1 он ломает разбор: тернарный оператор, цепочки && и ||).
 package kes
 
-const Script = `# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.255)
+const Script = `# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.280)
 #
 # Зачем: Kaspersky Endpoint Security (KES) и другие антивирусы иногда
 # удаляют или блокируют файлы панели и агента (вмешательство в процессы,
@@ -20,6 +20,17 @@ const Script = `# kes-exclusions.ps1 — исключения антивирус
 #      или формат другой — честный откат к ручной инструкции (шаги + список
 #      в буфер обмена). НЕ правит ничего вслепую: узлы, которых нет в
 #      экспортированном конфиге, скрипт не изобретает.
+#
+# 1.0.280: маска папки в KES — с обратной косой чертой в конце
+# («C:\dir\» — все файлы папки; «C:\dir\test» — только ФАЙЛ test,
+# support.kaspersky.ru/8244). До 1.0.280 скрипт писал папки без «\» — KES
+# понимал их как файлы, исключение не действовало; такие записи теперь
+# исправляются. «Анализ поведения» (обнаружения PDM:…) следит за
+# активностью запущенной программы — для него нужен «Доверенное
+# приложение» с флажком «Не контролировать активность приложения»
+# (support.kaspersky.ru/kes-for-windows/12.8/123510). Формат доверенных
+# приложений в экспорте KES не документирован — их скрипт не правит, а
+# выводит точную инструкцию ВСЕГДА, и после успешного авто-применения.
 #
 # Запуск: PowerShell ОТ АДМИНИСТРАТОРА на машине с панелью и/или агентом
 #   powershell -ExecutionPolicy Bypass -File .\kes-exclusions.ps1
@@ -36,14 +47,28 @@ $ErrorActionPreference = 'Continue'
 # Папки и процессы программы: панель ({autopf}\Zentrix CSL, данные
 # %APPDATA%\NetMonitor) и агент ({autopf}\Zentrix CSL Agent, данные
 # C:\ProgramData\NetMonitorAgent). Имена файлов — как их кладёт установщик.
-$dirs = @(
+$dirs = @(@(
     "$env:ProgramFiles\Zentrix CSL",
     "${env:ProgramFiles(x86)}\Zentrix CSL",
     "$env:ProgramFiles\Zentrix CSL Agent",
     "${env:ProgramFiles(x86)}\Zentrix CSL Agent",
     "$env:APPDATA\NetMonitor",
     "$env:ProgramData\NetMonitorAgent"
-) | Where-Object { $_ -and (Test-Path $_) }
+) | Where-Object { $_ -and (Test-Path $_) })
+# Панель хранит exe и данные в профиле пользователя. Если права
+# администратора выданы ДРУГОЙ учётной записью (UAC с логином админа),
+# $env:APPDATA — профиль админа, а не того, кто запускает панель: берём
+# папки NetMonitor всех профилей.
+$usersRoot = Split-Path $env:PUBLIC -Parent
+if ($usersRoot -and (Test-Path $usersRoot)) {
+    foreach ($u in @(Get-ChildItem $usersRoot -Directory -ErrorAction SilentlyContinue)) {
+        $nm = Join-Path $u.FullName 'AppData\Roaming\NetMonitor'
+        if ((Test-Path $nm) -and ($dirs -notcontains $nm)) { $dirs += $nm }
+    }
+}
+$dirs = @($dirs | Sort-Object -Unique)
+# Маска папки для KES: «C:\dir\» (без «\» в конце KES считает путь файлом).
+function Get-DirMask([string]$d) { return $d.TrimEnd('\') + '\' }
 
 $procs = @()
 foreach ($d in $dirs) {
@@ -54,12 +79,13 @@ foreach ($d in $dirs) {
 }
 # Портативный запуск и автообновление держат exe рядом с данными — добавляем
 # и такие копии, если найдены.
-foreach ($base in "$env:APPDATA\NetMonitor", "$env:ProgramData\NetMonitorAgent") {
-    if (Test-Path $base) {
+foreach ($base in $dirs) {
+    if ($base -match 'NetMonitor') {
         Get-ChildItem $base -Filter '*.exe' -ErrorAction SilentlyContinue |
             ForEach-Object { $procs += $_.FullName }
     }
 }
+$procs = @($procs | Sort-Object -Unique)
 
 Write-Host '=== Zentrix CSL: исключения для антивируса ===' -ForegroundColor Cyan
 Write-Host ''
@@ -156,24 +182,37 @@ function Add-KesExclusions {
     foreach ($n in $nodes) {
         # образец существующего элемента — сохраняем namespace/префикс версии
         $sample = $n.SelectSingleNode('./*[translate(local-name(), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz") = "item"]')
-        $existing = @($n.ChildNodes | ForEach-Object {
-            $m = $_.SelectNodes('./*') | Where-Object { $_.localName -ieq 'mask' }
-            if ($m.Count -gt 0) { $m[0].InnerText.ToLowerInvariant() }
-        })
+        $existing = @()
+        foreach ($c in @($n.ChildNodes)) {
+            if ($c.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+            $m = @($c.SelectNodes('./*') | Where-Object { $_.localName -ieq 'mask' }) | Select-Object -First 1
+            if (-not $m) { continue }
+            $t = $m.InnerText.Trim()
+            # запись прошлых версий скрипта — папка без «\» в конце: для KES это файл
+            foreach ($d in $dirs) {
+                if ($t -ieq $d.TrimEnd('\')) {
+                    $m.InnerText = Get-DirMask $d
+                    $t = $m.InnerText
+                    $added++
+                    Write-Host "Исправлена маска (была без «\» в конце — KES считал её файлом): $t"
+                }
+            }
+            $existing += $t.ToLowerInvariant()
+        }
         foreach ($d in $dirs) {
-            if ($existing -contains $d.ToLowerInvariant()) { continue }
+            if ($existing -contains (Get-DirMask $d).ToLowerInvariant()) { continue }
             if ($sample) {
                 $it = $sample.CloneNode($true)
                 $mask = $it.SelectNodes('./*') | Where-Object { $_.localName -ieq 'mask' } | Select-Object -First 1
                 if (-not $mask) { continue }
-                $mask.InnerText = $d
+                $mask.InnerText = Get-DirMask $d
             } else {
                 # Тернарный оператор из PowerShell 7 тут нельзя: в Windows PowerShell 5.1 он даёт ошибку разбора
                 $tag = 'Item'
                 if ($n.ChildNodes.Count -gt 0) { $tag = $n.ChildNodes[0].Name }
                 $it = $doc.CreateElement($tag)
                 $mask = $doc.CreateElement('Mask')
-                $mask.InnerText = $d
+                $mask.InnerText = Get-DirMask $d
                 [void]$it.AppendChild($mask)
             }
             [void]$n.AppendChild($it)
@@ -188,7 +227,7 @@ function Add-KesExclusions {
     $doc.Save($tmp)
 
     # 3) импорт обратно (KES с парольной защитой потребует пароль)
-    Write-Host "Добавляю $added исключений в конфигурацию KES (защита KES перезапустится)…"
+    Write-Host "Добавляю или исправляю $added исключений в конфигурации KES (защита KES перезапустится)…"
     $out = (& $avp IMPORT $tmp 2>&1) -join ' '
     if ($LASTEXITCODE -ne 0 -or $out -match 'парол|password') {
         Write-Host 'KES запросил пароль защиты. Введите его (попадёт только в локальный вызов avp.com):' -ForegroundColor Yellow
@@ -210,19 +249,19 @@ function Add-KesExclusions {
         $txt = [IO.File]::ReadAllText($chk)
         $ok = $true
         foreach ($d in $dirs) {
-            if (-not $txt.Contains($d)) { $ok = $false }
+            if ($txt.IndexOf((Get-DirMask $d), [StringComparison]::OrdinalIgnoreCase) -lt 0) { $ok = $false }
         }
     }
     Remove-Item $tmp, $chk -ErrorAction SilentlyContinue
     if ($ok) {
-        Write-Host 'Готово: исключения применены и подтверждены повторным экспортом конфигурации.' -ForegroundColor Green
-        Write-Host '«Доверенные приложения» (чтобы KES не блокировал сами программы) добавьте по списку процессов выше: Параметры угроз → Доверенные приложения → «Не блокировать работу приложения».'
+        Write-Host 'Готово: исключения папок применены и подтверждены повторным экспортом конфигурации.' -ForegroundColor Green
         return $true
     }
     Write-Host 'Не удалось подтвердить исключения повторным экспортом — проверьте список в интерфейсе KES.' -ForegroundColor Yellow
     return $false
 }
 
+$kesAuto = $false
 $kesDir = Get-KesAvp
 if ($kesDir) {
     if (-not $Yes) {
@@ -233,11 +272,48 @@ if ($kesDir) {
         }
     }
     if ($kesDir -and (Add-KesExclusions -InstallDir $kesDir)) {
-        return  # готово, ручная инструкция не нужна
+        $kesAuto = $true
     }
 } elseif (-not $defenderOK) {
     Write-Host ''
     Write-Host 'Kaspersky Endpoint Security не найден.' -ForegroundColor DarkGray
+}
+
+# --- «Доверенные приложения» KES: ВСЕГДА (скрипт их не правит) ---
+# «Анализ поведения» (окно «подозрительное поведение», PDM:…) следит за
+# активностью запущенного процесса; исключение папки из проверки файлов его
+# не заменяет. Нужен флажок «Не контролировать активность приложения».
+$trusted = @"
+
+Kaspersky Endpoint Security — ДОВЕРЕННЫЕ ПРИЛОЖЕНИЯ (обязательно вручную):
+  KES → Параметры → «Параметры угроз и исключений» (KES 12: «Исключения и
+  типы обнаруживаемых объектов») → «Доверенные приложения» → «Добавить» →
+  путь к программе из списка процессов выше. Отметьте:
+    - «Не проверять открываемые файлы»
+    - «Не контролировать активность приложения» — именно этот флажок
+      отключает для программы «Анализ поведения» (обнаружения PDM:…),
+      Защиту от эксплойтов и Предотвращение вторжений; в KES 12 —
+      подпункт «Не контролировать для компонентов защиты и контроля»
+    - «Не наследовать ограничения родительского процесса (приложения)»
+    - «Не контролировать активность дочерних приложений»
+  Добавьте КАЖДЫЙ путь из списка процессов (панель и агент).
+  Если KES уже нашёл программу: НЕ нажимайте «Лечить» — откройте
+  «Хранилище» / «Карантин», восстановите ZentrixCSL.exe / NetMonitorAgent.exe
+  и только потом запустите программу снова.
+  Если KES управляется Kaspersky Security Center — доверенные приложения и
+  исключения задаются в ПОЛИТИКЕ (Политика → Общие настройки → Исключения →
+  «Доверенные приложения»): локальные настройки политика запрещает или
+  перезаписывает.
+"@
+Write-Host ''
+if ($kesDir -or $kesAuto) {
+    Write-Host $trusted -ForegroundColor Yellow
+}
+$list = 'Исключения (папки):' + [Environment]::NewLine + (($dirs | ForEach-Object { Get-DirMask $_ }) -join [Environment]::NewLine) +
+    [Environment]::NewLine + [Environment]::NewLine + 'Доверенные приложения:' + [Environment]::NewLine + ($procs -join [Environment]::NewLine)
+if ($kesAuto) {
+    try { Set-Clipboard -Value $list; Write-Host 'Список путей скопирован в буфер обмена.' } catch { }
+    return  # папки добавлены автоматически; доверенные приложения — по инструкции выше
 }
 
 # --- ручная инструкция (KES, если авто не сработал; любой другой антивирус) ---
@@ -245,27 +321,20 @@ Write-Host ''
 Write-Host '=== Ручное добавление (если авто-применение не сработало или нет KES) ===' -ForegroundColor Cyan
 Write-Host @"
 
-Kaspersky Endpoint Security:
-  1. KES → шестерёнка (Параметры) → «Параметры угроз и исключений» →
-     «Управление параметрами» → «Исключения» → «Добавить».
-     Добавьте КАЖДУЮ папку из списка выше.
-  2. Там же → «Доверенные приложения» → «Добавить» → укажите приложение
-     по пути из списка процессов выше, отметьте:
-       - «Не проверять открытые файлы»
-       - «Не блокировать работу приложения»
-       - «Не наследовать ограничения родительского процесса»
-  3. Проверьте «Карантин»: если файлы ZentrixCSL.exe / NetMonitorAgent.exe
-     уже попали туда — «Восстановить», затем повторите исключения.
-  4. Если KES управляется Kaspersky Security Center — исключения задаются
-     политикой (Политика → Общие настройки → Исключения), локальные
-     исключения политика может перезаписать.
+Kaspersky Endpoint Security — ИСКЛЮЧЕНИЯ ПАПОК:
+  KES → Параметры → «Параметры угроз и исключений» → «Исключения» →
+  «Добавить» → «Файл или папка». Введите КАЖДУЮ папку из списка ниже
+  С ОБРАТНОЙ КОСОЙ ЧЕРТОЙ В КОНЦЕ (C:\папка\ — папка; без «\» KES
+  считает путь именем файла), отметьте «Включая вложенные папки» (если
+  есть), компоненты защиты — «Все».
+  Затем — «Доверенные приложения» (инструкция выше, если KES найден; иначе
+  так же: Доверенные приложения → «Не контролировать активность приложения»).
 
-Другие антивирусы: добавьте папки из списка выше в исключения сканера,
+Другие антивирусы: добавьте папки из списка ниже в исключения сканера,
 а процессы — в доверенные приложения.
 
-Список путей скопирован в буфер обмена.
+Список путей (ниже) скопирован в буфер обмена.
 "@ -ForegroundColor White
-$list = 'Исключения (папки):' + [Environment]::NewLine + ($dirs -join [Environment]::NewLine) +
-    [Environment]::NewLine + [Environment]::NewLine + 'Доверенные приложения:' + [Environment]::NewLine + ($procs -join [Environment]::NewLine)
+Write-Host $list
 try { Set-Clipboard -Value $list } catch { Write-Host '(буфер обмена недоступен — перепишите список вручную)' }
 `
