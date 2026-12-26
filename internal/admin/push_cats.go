@@ -47,8 +47,8 @@ var pushServerCats = []pushCat{
 	{"srvdisk", "Диски: отказ и ошибки", "S.M.A.R.T., RAID (деградация, отказ диска, батарея кэша), ошибки диска в журнале Windows, перегрев диска, недоступное хранилище ESXi", true},
 	{"srvcpu", "Процессор: перегрев и ошибки", "датчики сервера (ESXi, iDRAC/iLO, SSH): температура и состояние процессора", true},
 	{"srvram", "Ошибки памяти (RAM)", "датчики памяти сервера (ESXi, iDRAC/iLO, SSH)", true},
-	{"esxi", "ESXi недоступен", "хост ESXi не отвечает или не отдаёт данные по API", true},
-	{"hyperv", "Hyper-V недоступен", "сервер Hyper-V не отвечает, его агент не выходит на связь, нет данных о виртуальных машинах", true},
+	{"esxidown", "ESXi недоступен", "хост ESXi не отвечает или не отдаёт данные по API", true},
+	{"hvdown", "Hyper-V недоступен", "сервер Hyper-V не отвечает, его агент не выходит на связь, нет данных о виртуальных машинах", true},
 	{"vinchin", "Ошибки копий Vinchin", "задание завершилось с ошибкой, давно не было успешной копии, консоль Vinchin не отвечает", true},
 }
 
@@ -109,10 +109,10 @@ func (a *App) pushCatOfLocked(al *Alert) string {
 	case strings.HasPrefix(key, "host:"):
 		if c, h := a.findHostLocked(strings.TrimPrefix(key, "host:")); h != nil {
 			if pushIsESXi(h) {
-				return "esxi"
+				return "esxidown"
 			}
 			if a.pushHyperVHostLocked(c, h) {
-				return "hyperv"
+				return "hvdown"
 			}
 		}
 		return "hosts"
@@ -134,14 +134,14 @@ func (a *App) pushCatOfLocked(al *Alert) string {
 			return c
 		}
 	case kind == "hv":
-		return "hyperv"
+		return "hvdown"
 	case kind == "offline" && rec != nil:
 		if rec.Source == "hardware" {
 			if _, h := a.findHostLocked(rec.HostID); h != nil && pushIsESXi(h) {
-				return "esxi"
+				return "esxidown"
 			}
 		} else if rec.Source == "" && rec.Report != nil && rec.Report.HyperV != nil {
-			return "hyperv"
+			return "hvdown"
 		}
 	case strings.HasPrefix(kind, "backup:") && rec != nil && rec.Report != nil:
 		name := strings.TrimPrefix(kind, "backup:")

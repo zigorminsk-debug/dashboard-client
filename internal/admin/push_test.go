@@ -45,15 +45,15 @@ func TestPushCatOf(t *testing.T) {
 	a.agents["hw1"] = &AgentRec{ID: "hw1", ClientID: "c1", Source: "hardware", HostID: "h1"}
 	a.mu.Unlock()
 	cases := []struct{ key, title, want string }{
-		{"host:h1", "", "esxi"},
-		{"host:h5", "", "esxi"},
-		{"host:h2", "", "hyperv"},
-		{"host:h4", "", "hyperv"},
+		{"host:h1", "", "esxidown"},
+		{"host:h5", "", "esxidown"},
+		{"host:h2", "", "hvdown"},
+		{"host:h4", "", "hvdown"},
 		{"host:h3", "", "hosts"},
-		{"agent:hw1:offline", "", "esxi"},
-		{"agent:ag1:offline", "", "hyperv"},
+		{"agent:hw1:offline", "", "esxidown"},
+		{"agent:ag1:offline", "", "hvdown"},
 		{"agent:ag2:offline", "", "offline"},
-		{"agent:ag1:hv", "", "hyperv"},
+		{"agent:ag1:hv", "", "hvdown"},
 		{"agent:ag1:backup:Job1", "", "vinchin"},
 		{"agent:ag1:backup:Folder", "", "backups"},
 		{"agent:ag1:smart:PhysicalDrive0X1", "", "srvdisk"},
@@ -311,7 +311,7 @@ func TestPushPairing(t *testing.T) {
 	if w := do("POST", "/m/api/act", res.Token, map[string]string{"id": "al2", "action": "ack"}); w.Code != 200 {
 		t.Fatalf("ack: %d %s", w.Code, w.Body)
 	}
-	if w := do("POST", "/m/api/act", res.Token, map[string]string{"id": "al2", "action": "rm"}); w.Code != 400 {
+	if w := do("POST", "/m/api/act", res.Token, map[string]string{"id": "al1", "action": "rm"}); w.Code != 400 {
 		t.Fatalf("unknown action: %d", w.Code)
 	}
 	if w := do("POST", "/m/api/act", "", map[string]string{"id": "al2", "action": "ack"}); w.Code != 401 {
