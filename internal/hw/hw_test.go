@@ -412,7 +412,7 @@ const storcliJSON = `{
 }`
 
 const storcliDrivesJSON = `{"Controllers":[{"Command Status":{"Controller":0,"Status":"Success"},"Response Data":{
-"Drive /c0/e32/s0 - Detailed Information" : {"Drive /c0/e32/s0 State" : {"Drive Temperature" : " 31C (87.80 F)","Predictive Failure Count" : 3,"S.M.A.R.T alert flagged by drive" : "No"}},
+"Drive /c0/e32/s0 - Detailed Information" : {"Drive /c0/e32/s0 State" : {"Shield Counter" : 0,"Media Error Count" : 12,"Other Error Count" : 2,"Drive Temperature" : " 31C (87.80 F)","Predictive Failure Count" : 3,"S.M.A.R.T alert flagged by drive" : "No"},"Drive /c0/e32/s0 Device attributes" : {"SN" : "    S0K1ABCD    ","WWN" : "5000C500A1B2C3D4"}},
 "Drive /c0/e32/s5 - Detailed Information" : {"Drive /c0/e32/s5 State" : {"Drive Temperature" : " 28C (82.40 F)","Predictive Failure Count" : 0,"S.M.A.R.T alert flagged by drive" : "No"}}
 }}]}`
 
@@ -469,6 +469,12 @@ func TestStorcliAndSsacli(t *testing.T) {
 	pf := byName(t, hw.Disks, func(d report.HWDisk) string { return d.Name }, "32:0")
 	if rb.Status != "warning" || off.Status != "critical" || spare.Status != "ok" || spare.State != "Global hot spare" || spare.Media != "SSD" {
 		t.Fatalf("disks: %+v %+v %+v", rb, off, spare)
+	}
+	if !pf.ErrCounts || pf.MediaErrors != 12 || pf.OtherErrors != 2 || pf.PredCount != 3 || pf.Serial != "S0K1ABCD" {
+		t.Fatalf("storcli counters: %+v", pf)
+	}
+	if !spare.ErrCounts || spare.MediaErrors != 0 || spare.PredCount != 0 || spare.Serial != "" {
+		t.Fatalf("storcli counters (spare): %+v", spare)
 	}
 	if !pf.Predicted || pf.Status != "warning" || pf.TempC != 31 || spare.TempC != 28 {
 		t.Fatalf("predictive failure count and temperature: %+v %+v", pf, spare)

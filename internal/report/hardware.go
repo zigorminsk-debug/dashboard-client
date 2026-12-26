@@ -100,6 +100,15 @@ type HWDisk struct {
 	// «Predictive Failure»).
 	Predicted bool `json:"predicted,omitempty"`
 	TempC     int  `json:"tempC,omitempty"`
+	// Счётчики ошибок диска в RAID-контроллере (storcli / perccli, 1.0.271):
+	// ErrCounts — счётчики прочитаны (без него нули — «нет данных»).
+	// MediaErrors — ошибки носителя (нечитаемые сектора), OtherErrors —
+	// прочие (сбросы, интерфейс), PredCount — срабатывания Predictive
+	// Failure. Сервер следит за их ростом (disktrend.go).
+	ErrCounts   bool  `json:"errCounts,omitempty"`
+	MediaErrors int64 `json:"mediaErr,omitempty"`
+	OtherErrors int64 `json:"otherErr,omitempty"`
+	PredCount   int64 `json:"predCount,omitempty"`
 }
 
 // HWSensor is a temperature, fan, power supply, memory or CPU element.

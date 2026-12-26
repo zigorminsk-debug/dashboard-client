@@ -353,3 +353,64 @@ func userSessions() ([]report.UserSession, bool) {
 	}
 	return out, true
 }
+
+// smartAttrs — сырые атрибуты S.M.A.R.T. одного диска SATA (строка SMARTA
+// скрипта, 1.0.271): ключ — номер атрибута («5», «197»…).
+type smartAttrs struct {
+	Inst, Serial, Model string
+	A                   map[string]int64
+}
+
+func normSerial(s string) string { return strings.ToUpper(strings.Join(strings.Fields(s), "")) }
+
+// mergeSmartAttrs переносит атрибуты в диски отчёта: по серийному номеру,
+// затем по модели (если такой диск один), затем по имени экземпляра WMI
+// (запись «Pred Fail» из MSStorageDriver_FailurePredictStatus). Диск, не
+// найденный в списке, добавляется отдельной строкой.
+func mergeSmartAttrs(disks []report.PhysDisk, attrs []smartAttrs) []report.PhysDisk {
+	for _, x := range attrs {
+		if len(x.A) == 0 {
+			continue
+		}
+		idx := -1
+		if ns := normSerial(x.Serial); ns != "" {
+			for i := range disks {
+				if normSerial(disks[i].Serial) == ns {
+					idx = i
+					break
+				}
+			}
+		}
+		if idx < 0 && strings.TrimSpace(x.Model) != "" {
+			n, at := 0, -1
+			for i := range disks {
+				if strings.EqualFold(strings.TrimSpace(disks[i].Name), strings.TrimSpace(x.Model)) {
+					n, at = n+1, i
+				}
+			}
+			if n == 1 {
+				idx = at
+			}
+		}
+		if idx < 0 && x.Inst != "" {
+			for i := range disks {
+				if disks[i].Name == x.Inst {
+					idx = i
+					break
+				}
+			}
+		}
+		if idx < 0 {
+			name := strings.TrimSpace(x.Model)
+			if name == "" {
+				name = x.Inst
+			}
+			disks = append(disks, report.PhysDisk{Name: name, Serial: strings.TrimSpace(x.Serial)})
+			idx = len(disks) - 1
+		}
+		d := &disks[idx]
+		d.Attrs = true
+		d.Reallocated, d.ReportedUncorr, d.Pending, d.Uncorrectable, d.CRCErrors = x.A["5"], x.A["187"], x.A["197"], x.A["198"], x.A["199"]
+	}
+	return disks
+}

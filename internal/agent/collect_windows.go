@@ -41,6 +41,27 @@ if (Get-Command Get-PhysicalDisk -ErrorAction SilentlyContinue) {
   foreach ($d in @(Get-WmiObject Win32_DiskDrive)) { O 'PDISK' @{name=$d.Model; serial=$d.SerialNumber; media=$d.MediaType; bus=$d.InterfaceType; size=$d.Size; health=$d.Status} }
 }
 foreach ($p in @(Get-WmiObject -Namespace root\wmi -Class MSStorageDriver_FailurePredictStatus)) { if ($p) { O 'SMART' @{inst=$p.InstanceName; fail=$p.PredictFailure; reason=$p.Reason} } }
+# raw S.M.A.R.T. attributes of SATA disks (1.0.271): 30 entries of 12 bytes
+# from offset 2 — id, flags(2), value, worst, raw(6); the low 4 raw bytes.
+# 5 reallocated, 187 reported uncorrectable, 197 pending, 198 offline
+# uncorrectable, 199 CRC. The disk is matched by PNPDeviceID (= InstanceName
+# without the _N suffix) to Win32_DiskDrive for the serial number.
+$sdd = @{}
+foreach ($sw in @(Get-WmiObject Win32_DiskDrive)) { if ($sw -and $sw.PNPDeviceID) { $sdd[([string]$sw.PNPDeviceID).ToUpper()] = $sw } }
+foreach ($sp in @(Get-WmiObject -Namespace root\wmi -Class MSStorageDriver_FailurePredictData)) {
+  if (-not $sp -or -not $sp.VendorSpecific) { continue }
+  $sv = $sp.VendorSpecific
+  $sa = @{inst=$sp.InstanceName}
+  $sw = $sdd[(([string]$sp.InstanceName) -replace '_\d+$', '').ToUpper()]
+  if ($sw) { $sa['serial'] = $sw.SerialNumber; $sa['model'] = $sw.Model }
+  for ($si = 2; $si + 11 -lt $sv.Length; $si += 12) {
+    $sid = [int]$sv[$si]
+    if ($sid -eq 5 -or $sid -eq 187 -or $sid -eq 197 -or $sid -eq 198 -or $sid -eq 199) {
+      $sa['a' + $sid] = [int64]$sv[$si + 5] + 256 * [int64]$sv[$si + 6] + 65536 * [int64]$sv[$si + 7] + 16777216 * [int64]$sv[$si + 8]
+    }
+  }
+  O 'SMARTA' $sa
+}
 
 # certificates with a private key: personal (IIS, Exchange, 1C web server) and
 # the IIS central certificate store; the RDP store is skipped — Windows
@@ -290,6 +311,7 @@ var (
 
 func collectHeavy() *heavyData {
 	h := &heavyData{}
+	var sattrs []smartAttrs
 	out, err := runPowerShell(psWatchPrefix(watchServices())+psScript, 120*time.Second)
 	if err != nil && len(out) == 0 {
 		h.Errors = append(h.Errors, "PowerShell: "+err.Error())
@@ -334,6 +356,14 @@ func collectHeavy() *heavyData {
 			if strings.EqualFold(kv["fail"], "True") {
 				h.PhysDisks = append(h.PhysDisks, report.PhysDisk{Name: kv["inst"], Health: "Pred Fail", PredictFailure: true})
 			}
+		case "SMARTA":
+			x := smartAttrs{Inst: kv["inst"], Serial: kv["serial"], Model: kv["model"], A: map[string]int64{}}
+			for _, id := range []string{"5", "187", "197", "198", "199"} {
+				if v, ok := kv["a"+id]; ok && v != "" {
+					x.A[id] = inum(v)
+				}
+			}
+			sattrs = append(sattrs, x)
 		case "EVT":
 			t, _ := time.Parse(time.RFC3339Nano, kv["time"])
 			h.Events = append(h.Events, report.Event{Time: t, Log: kv["log"], Level: int(inum(kv["level"])), ID: int(inum(kv["id"])), Source: kv["src"], Message: kv["msg"]})
@@ -408,6 +438,7 @@ func collectHeavy() *heavyData {
 			h.TopProcs = append(h.TopProcs, report.Process{Name: kv["name"], MemMB: num(kv["mem"])})
 		}
 	}
+	h.PhysDisks = mergeSmartAttrs(h.PhysDisks, sattrs)
 	if err != nil {
 		h.Errors = append(h.Errors, "PowerShell: "+err.Error())
 	}
