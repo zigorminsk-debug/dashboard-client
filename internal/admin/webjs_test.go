@@ -72,3 +72,23 @@ func TestWebAPIRetryKeepsApproval(t *testing.T) {
 		t.Fatal("app.js: повтор внутри api через глобальное имя api попадёт в обёртку remote.js")
 	}
 }
+
+// Заметки и ошибка опроса оборудования — с кнопкой «🤖 ИИ» (1.0.277), текст
+// для Google — без имени хоста и адресов (aiHwText).
+func TestWebHWNotesAIButton(t *testing.T) {
+	b, err := fs.ReadFile(webFS, "web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a := string(b)
+	for _, want := range []string{
+		"function aiHwText(",
+		"${esc(n)} ${aiBtn(aiHwText(n, [x.host, x.serial, a.hostname, a.remoteAddr]))}",
+		"${esc(a.pollErr)} ${aiBtn(aiHwText(a.pollErr,",
+		"${esc(n)} ${aiBtn(aiHwText(n, [r.host, r.address, h.name, h.address]))}",
+	} {
+		if !strings.Contains(a, want) {
+			t.Errorf("app.js: нет %q", want)
+		}
+	}
+}
