@@ -258,6 +258,9 @@ func (a *App) hwHealthLocked(rec *AgentRec, s Settings, now time.Time, raise fun
 		return
 	}
 	recordRoom(rec, now)
+	recordFans(rec, x, now)
+	a.raiseFans(rec, now, raise)
+	raidTasks(rec, x, now, raise) // Patrol Read / Consistency Check (hwtrend.go)
 	prefix := "agent:" + rec.ID + ":room:"
 	v := roomState(rec.Room, s, now, func(kind string) float64 {
 		if a.alertActiveLocked(prefix + kind) {

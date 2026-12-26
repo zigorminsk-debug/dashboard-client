@@ -114,6 +114,13 @@ func collectSSH(ctx context.Context, t Target) (*report.Hardware, error) {
 					parseStorcliBattery(hw, b)
 				}
 			}
+			// фоновые проверки: Patrol Read и Consistency Check (1.0.273)
+			if b, _ := run(shq(storcli) + " /call show patrolread J"); b != "" {
+				parseStorcliTasks(hw, b)
+			}
+			if b, _ := run(shq(storcli) + " /call show cc J"); b != "" {
+				parseStorcliTasks(hw, b)
+			}
 		}
 		hw.Product = strings.TrimSpace(hw.Product + " · " + path.Base(storcli))
 	}
@@ -277,6 +284,7 @@ func parseStorcli(hw *report.Hardware, out string) error {
 var (
 	batPctRe = regexp.MustCompile(`(\d+)\s*%`)
 	batNumRe = regexp.MustCompile(`\d+(?:\.\d+)?`)
+	batIntRe = regexp.MustCompile(`\d+`)
 )
 
 // parseStorcliBattery reads «storcli /call/bbu show all J» and «storcli
@@ -311,7 +319,7 @@ func parseStorcliBattery(hw *report.Hardware, out string) {
 				continue
 			}
 			for _, p := range l {
-				k := strings.ToLower(jstr(p, "Property"))
+				k := strings.ToLower(firstNonEmpty(jstr(p, "Property"), jstr(p, "Ctrl_Prop")))
 				if k == "" {
 					continue
 				}
@@ -327,6 +335,78 @@ func parseStorcliBattery(hw *report.Hardware, out string) {
 		}
 		applyBatteryProps(ctl, props, temps)
 	}
+}
+
+// parseStorcliTasks reads «storcli /call show patrolread J» and «storcli
+// /call show cc J» (1.0.273): «Controller Properties» is a list of
+// Ctrl_Prop / Value pairs — «PR Mode», «PR Execution Delay», «PR iterations
+// completed», «PR Next Start time», «PR Current State»; «CC Operation Mode»,
+// «CC Execution Delay», «CC Next Starttime», «CC Current State», «CC Number
+// of iterations».
+func parseStorcliTasks(hw *report.Hardware, out string) {
+	var so storcliOut
+	if json.Unmarshal([]byte(jsonStart(out)), &so) != nil {
+		return
+	}
+	for _, c := range so.Controllers {
+		if !strings.EqualFold(jstr(c.CommandStatus, "Status"), "Success") {
+			continue
+		}
+		var ctl *report.HWController
+		for i := range hw.Controllers {
+			if hw.Controllers[i].ID == "c"+jstr(c.CommandStatus, "Controller") {
+				ctl = &hw.Controllers[i]
+			}
+		}
+		if ctl == nil {
+			continue
+		}
+		props := map[string]string{}
+		for _, raw := range c.Response {
+			var l []map[string]interface{}
+			if json.Unmarshal(raw, &l) != nil {
+				continue
+			}
+			for _, p := range l {
+				if k := strings.ToLower(firstNonEmpty(jstr(p, "Ctrl_Prop"), jstr(p, "Property"))); k != "" {
+					props[k] = jstr(p, "Value")
+				}
+			}
+		}
+		applyTaskProps(ctl, props)
+	}
+}
+
+func applyTaskProps(ctl *report.HWController, props map[string]string) {
+	atoi := func(v string) int {
+		n, _ := strconv.Atoi(batIntRe.FindString(v))
+		return n
+	}
+	if v, ok := props["pr mode"]; ok {
+		ctl.Tasks = true
+		ctl.PatrolMode = taskMode(v)
+		ctl.PatrolState = props["pr current state"]
+		ctl.PatrolIter = atoi(props["pr iterations completed"])
+		ctl.PatrolNext = firstNonEmpty(props["pr next start time"], props["pr next starttime"])
+		ctl.PatrolDelayH = atoi(props["pr execution delay"])
+	}
+	if v, ok := props["cc operation mode"]; ok {
+		ctl.Tasks = true
+		ctl.CCMode = taskMode(v)
+		ctl.CCState = props["cc current state"]
+		ctl.CCIter = atoi(props["cc number of iterations"])
+		ctl.CCNext = firstNonEmpty(props["cc next starttime"], props["cc next start time"])
+		ctl.CCDelayH = atoi(props["cc execution delay"])
+	}
+}
+
+// taskMode: «Disable» / «Disabled» → «Disabled».
+func taskMode(v string) string {
+	v = strings.TrimSpace(v)
+	if strings.HasPrefix(strings.ToLower(v), "disable") {
+		return "Disabled"
+	}
+	return v
 }
 
 func applyBatteryProps(ctl *report.HWController, props map[string]string, temps []string) {

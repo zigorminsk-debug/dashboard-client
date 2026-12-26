@@ -228,6 +228,20 @@ function roomCardHTML(rm) {
     ${peers.length ? `<table style="margin-top:8px"><tr><th>Другие серверы клиента</th><th>Сейчас</th><th>Обычно</th></tr>${peers.map(p => `<tr><td><a href="#/agent/${esc(p.id)}">${esc(p.name)}</a></td><td><span class="badge ${cls(p)}">${f(p.now)}</span> <span class="small muted">${ago(p.at)}</span></td><td class="small">${p.base ? f(p.base) : '—'}</td></tr>`).join('')}</table><div class="small muted">Потеплело на всех серверах — причина в помещении (кондиционер); только на одном — в нём самом или в потоке воздуха вокруг.</div>` : ''}
   </div>`;
 }
+// фоновые проверки контроллера: Patrol Read и Consistency Check (1.0.273)
+function raidTasksHTML(c) {
+  if (!c.tasks) return '';
+  const one = (name, mode, state, iter, next, hint) => mode ? `<div class="small ${mode === 'Disabled' && name === 'Patrol Read' ? 'warnc' : 'muted'}" title="${esc(hint)}">${name}: ${mode === 'Disabled' ? 'выключен' : esc(mode)}${state && !/^stopped$/i.test(state) ? ' · ' + esc(state) : ''}${mode !== 'Disabled' ? ' · проходов ' + (iter || 0) : ''}${next && mode !== 'Disabled' ? ' · следующий ' + esc(next) : ''}</div>` : '';
+  return one('Patrol Read', c.patrolMode, c.patrolState, c.patrolIter, c.patrolNext, 'Фоновое чтение всех дисков: плохие сектора переназначаются заранее, а не при восстановлении массива') +
+    one('Проверка целостности', c.ccMode, c.ccState, c.ccIter, c.ccNext, 'Consistency Check: сверка чётности / зеркала массива');
+}
+// журнал оборудования iDRAC SEL / iLO IML (1.0.273): предупреждения и аварии за 7 дней
+function selCardHTML(x) {
+  if (!x || !x.eventsRead) return '';
+  const ev = x.events || [];
+  return `<div class="card"><h2>Журнал оборудования (SEL / IML)</h2>${ev.length ? `<div class="tw"><table><tr><th style="width:110px">Время</th><th>Событие</th></tr>${ev.map(e => `<tr><td class="small">${fmtTime(e.time, true)}</td><td><span class="badge ${e.severity === 'critical' ? 'err' : 'warn'}">${e.severity === 'critical' ? 'авария' : 'предупр.'}</span> ${esc(e.message)}${e.sensor ? `<div class="small muted">${esc(e.sensor)}${e.log ? ' · ' + esc(e.log) : ''}</div>` : ''}</td></tr>`).join('')}</table></div>` : '<div class="small muted">За 7 дней предупреждений и аварий нет.</div>'}
+    <div class="small muted" style="margin-top:6px">Читается не чаще раза в 30 минут. Записи за последние сутки поднимают тревогу (память, процессор и температура, прочее).</div></div>`;
+}
 // подробности батареи кэша RAID (storcli / perccli, 1.0.272)
 function batteryDetailsHTML(c) {
   const p = [];
@@ -5285,7 +5299,10 @@ function hwAgentPage(d, cl, sm) {
   const ctl = x.controllers || [], vols = x.volumes || [], disks = x.disks || [], sens = x.sensors || [], vms = x.vms || [];
   const fc = Object.fromEntries((a.forecasts || []).map(f => [f.mount, f]));
   const sensBad = sens.filter(e => e.status === 'critical' || e.status === 'warning'), sensOk = sens.filter(e => !sensBad.includes(e));
-  const sensRow = e => `<tr><td>${esc(e.name)}</td><td class="small muted">${esc({ temperature: 'температура', fan: 'вентилятор', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор' }[e.kind] || e.kind || '')}</td><td>${esc(e.value || '')}</td><td>${hwB(e.status)}</td></tr>`;
+  // обычные обороты вентилятора (hwtrend.go, 1.0.273): медиана за 7 дней
+  const fanUsual = e => { const f = e.kind === 'fan' && d.fans && d.fans[e.name]; if (!f) return '';
+    const off = f.ratio <= 0.7 || f.ratio >= 1.3; return ` <span class="small ${off ? 'warnc' : 'muted'}" title="Обычные обороты — медиана за 7 дней">обычно ${Math.round(f.base)}${off ? ` (${f.ratio > 1 ? '+' : ''}${Math.round((f.ratio - 1) * 100)}%)` : ''}</span>`; };
+  const sensRow = e => `<tr><td>${esc(e.name)}</td><td class="small muted">${esc({ temperature: 'температура', fan: 'вентилятор', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор' }[e.kind] || e.kind || '')}</td><td>${esc(e.value || '')}${fanUsual(e)}</td><td>${hwB(e.status)}</td></tr>`;
   const dayMs = 864e5, vmAgents = d.vmAgents || {};
   const cats = d.checksOff || [];
   // процессоры ESXi и их распределение на ВМ (1.0.178): физический запас,
@@ -5357,7 +5374,8 @@ function hwAgentPage(d, cl, sm) {
         ${x.source === 'esxi' ? vmJournalCard(a.id, 'hw', { pollErr: a.pollErr, ver: (a.report || {}).agentVersion, vmCount: vms.length }) : ''}
       </div>
       <div>
-        <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` + batteryDetailsHTML(c) : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
+        <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}${raidTasksHTML(c)}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` + batteryDetailsHTML(c) : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
+        ${selCardHTML(x)}
         <div class="card"><h2>Логические диски (массивы)</h2>${vols.length ? `<table><tr><th>Массив</th><th>Уровень</th><th>Размер</th><th>Состояние</th></tr>${vols.map(v => `<tr><td><b>${esc(v.name)}</b></td><td>${esc(v.raid || '—')}</td><td>${size(v.size)}</td><td>${hwB(v.status, v.state && v.state !== 'Enabled' ? v.state : '')}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         <div class="card"><h2>Физические диски</h2>${disks.length ? `<table><tr><th>Диск</th><th>Тип</th><th>Размер</th><th>Состояние</th><th>Темп.</th><th>Ресурс</th></tr>${disks.map(k => `<tr><td><b>${esc(k.name)}</b><div class="small muted">${esc([k.model, k.serial].filter(Boolean).join(' · '))}</div></td><td>${esc(k.media || '—')}</td><td>${size(k.size)}</td><td>${hwB(k.status, k.state && k.state !== 'Enabled' ? k.state : '')}${k.predicted ? ' <span class="badge warn" title="Диск сам предсказывает отказ">прогноз отказа</span>' : ''}${diskTrendHTML(a, k.serial || k.id)}${smartCounters(k)}</td><td>${k.tempC ? k.tempC + ' °C' : '—'}</td><td class="${k.lifeLeft >= 0 && k.lifeLeft <= 10 ? 'warnc' : ''}">${k.lifeLeft >= 0 ? k.lifeLeft + '%' : '—'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         ${(r.disks || []).length ? `<div class="card"><h2>Хранилища VMware</h2><table><tr><th>Хранилище</th><th>Тип</th><th style="width:40%">Заполнение</th><th>Свободно</th></tr>

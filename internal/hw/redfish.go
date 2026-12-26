@@ -273,6 +273,7 @@ func collectRedfish(ctx context.Context, t Target) (*report.Hardware, error) {
 			}
 		}
 	}
+	r.events(ctx, hw, root, systems) // журнал оборудования SEL / IML (redfish_sel.go)
 	return hw, nil
 }
 
