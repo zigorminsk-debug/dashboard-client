@@ -884,6 +884,8 @@ func (a *App) apiLocal(w http.ResponseWriter, r *http.Request, sub string) {
 		}
 		writeJSON(w, map[string]interface{}{"ok": true, "restart": true})
 		a.restartSelf()
+	case sub == "push" || strings.HasPrefix(sub, "push/"):
+		a.apiLocalPush(w, r, strings.TrimPrefix(strings.TrimPrefix(sub, "push"), "/"))
 	case sub == "failover" || strings.HasPrefix(sub, "failover/"):
 		a.apiLocalFailover(w, r, strings.TrimPrefix(strings.TrimPrefix(sub, "failover"), "/"))
 	case sub == "update" && r.Method == "GET":
