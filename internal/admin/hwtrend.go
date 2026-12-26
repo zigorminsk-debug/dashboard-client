@@ -378,8 +378,12 @@ func raiseSEL(x *report.Hardware, now time.Time, where string, raise func(kind, 
 		if gr.crit {
 			kind, sev = "sel:"+c+"x", "critical"
 		}
-		raise(kind, sev, titles[c], fmt.Sprintf("За последние сутки в журнале оборудования (%s) записей: %d. %s. В журнал попадают и кратковременные сбои, которых уже не видно по датчикам. Проверьте журнал в iDRAC/iLO%s.",
-			orDef(gr.ev[0].Log, "SEL"), len(gr.ev), strings.Join(lines, "; "), where))
+		check := "Проверьте журнал в iDRAC/iLO"
+		if x.Source == "esxi" { // журнал IPMI через ESXi (1.0.275)
+			check = "Проверьте журнал: веб-интерфейс ESXi → Monitor → Hardware (или iDRAC/iLO, esxcli hardware ipmi sel list)"
+		}
+		raise(kind, sev, titles[c], fmt.Sprintf("За последние сутки в журнале оборудования (%s) записей: %d. %s. В журнал попадают и кратковременные сбои, которых уже не видно по датчикам. %s%s.",
+			orDef(gr.ev[0].Log, "SEL"), len(gr.ev), strings.Join(lines, "; "), check, where))
 	}
 }
 

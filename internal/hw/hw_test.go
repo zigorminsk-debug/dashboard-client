@@ -111,6 +111,16 @@ func soap(body string) string {
 }
 
 func fakeESXi(t *testing.T, props string, calls *[]string, lm ...string) *httptest.Server {
+	l := ""
+	if len(lm) > 0 {
+		l = lm[0]
+	}
+	return fakeESXiX(t, props, calls, l, nil)
+}
+
+// fakeESXiX — fakeESXi с дополнительными ответами (1.0.275): extra — «строка
+// в теле запроса → ответ» (строки не должны пересекаться).
+func fakeESXiX(t *testing.T, props string, calls *[]string, lm string, extra map[string]string) *httptest.Server {
 	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.URL.Path == "/sdk/vimServiceVersions.xml" {
 			io.WriteString(w, `<namespaces version="1.0"><namespace><name>urn:vim25</name><version>7.0.3.0</version><priorVersions><version>6.7</version></priorVersions></namespace></namespaces>`)
@@ -119,7 +129,8 @@ func fakeESXi(t *testing.T, props string, calls *[]string, lm ...string) *httpte
 		b, _ := io.ReadAll(r.Body)
 		body := string(b)
 		op := ""
-		for _, o := range []string{"RetrieveServiceContent", "Login", "CreateContainerView", "RetrieveProperties", "DestroyView", "Logout"} {
+		for _, o := range []string{"RetrieveServiceContent", "Login", "CreateContainerView", "RetrieveProperties", "DestroyView", "Logout",
+			"RefreshHealthStatusSystem", "RetrieveManagedMethodExecuter", "ExecuteSoap", "FetchSystemEventLog", "AcquireCimServicesTicket"} {
 			if strings.Contains(body, "<"+o+" ") {
 				op = o
 				break
@@ -130,6 +141,12 @@ func fakeESXi(t *testing.T, props string, calls *[]string, lm ...string) *httpte
 			if c, err := r.Cookie("vmware_soap_session"); err != nil || c.Value != "s1" {
 				w.WriteHeader(500)
 				io.WriteString(w, soap(`<soapenv:Fault><faultcode>ServerFaultCode</faultcode><faultstring>The session is not authenticated.</faultstring></soapenv:Fault>`))
+				return
+			}
+		}
+		for marker, resp := range extra {
+			if strings.Contains(body, marker) {
+				io.WriteString(w, resp)
 				return
 			}
 		}
@@ -150,9 +167,13 @@ func fakeESXi(t *testing.T, props string, calls *[]string, lm ...string) *httpte
 			}
 			io.WriteString(w, soap(`<CreateContainerViewResponse xmlns="urn:vim25"><returnval type="ContainerView">session[52]view</returnval></CreateContainerViewResponse>`))
 		case "RetrieveProperties":
+			if strings.Contains(body, "<pathSet>configManager.healthStatusSystem</pathSet>") {
+				io.WriteString(w, soap(`<RetrievePropertiesResponse xmlns="urn:vim25"/>`))
+				return
+			}
 			if strings.Contains(body, "<type>LicenseManager</type>") {
-				if len(lm) > 0 && lm[0] != "" {
-					io.WriteString(w, lm[0])
+				if lm != "" {
+					io.WriteString(w, lm)
 				} else {
 					io.WriteString(w, soap(`<RetrievePropertiesResponse xmlns="urn:vim25"/>`))
 				}

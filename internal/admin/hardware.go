@@ -247,6 +247,11 @@ func hwStateText(x *report.Hardware) string {
 			return "RAID: кэш записи отключён"
 		}
 	}
+	for _, c := range x.Controllers {
+		if c.Blind { // диски без RAID видны, а RAID-контроллер — нет (1.0.275)
+			return "RAID: нет данных"
+		}
+	}
 	return "RAID: в норме"
 }
 
@@ -356,6 +361,14 @@ func analyzeHardwareLocked(r *report.Report, s Settings, raise func(kind, sev, t
 	}
 	where := " (данные: " + src + ")"
 	for _, c := range x.Controllers {
+		// RAID-контроллер виден, а состояние его дисков — нет (ESXi без
+		// CIM-провайдера, 1.0.275): дыра в мониторинге, не отказ — ключ не
+		// «raid:», чтобы не уходить пушем как ошибка дисков
+		if c.Blind {
+			raise("hwblind:"+c.ID, "warning", "диски за RAID-контроллером не контролируются",
+				fmt.Sprintf("Контроллер %s: ESXi не сообщает состояние массивов и физических дисков — отказ диска заметят, только когда массив развалится. Что поставить на ESXi, написано в заметке на странице оборудования (раздел инструкции «Диски за RAID через ESXi»). Если диски этого сервера уже контролируются иначе (iDRAC / iLO, SSH) — подтвердите тревогу%s.",
+					c.Name, where))
+		}
 		if c.Status == "critical" || c.Status == "warning" {
 			raise(sevKey("raid:ctl", c.Status)+c.ID, c.Status, "проблема RAID-контроллера "+c.Name,
 				fmt.Sprintf("Контроллер %s: состояние «%s»%s.", c.Name, stateOf(c.State, c.Status), where))

@@ -44,7 +44,8 @@ type Hardware struct {
 	Nics          []HWNic `json:"nics,omitempty"`
 	Licenses []HWLicense `json:"licenses,omitempty"`
 	// Events — журнал оборудования BMC (iDRAC SEL, iLO IML): предупреждения
-	// и аварии за 7 дней (Redfish, 1.0.273); EventsRead — журнал прочитан.
+	// и аварии за 7 дней (Redfish, 1.0.273; ESXi FetchSystemEventLog —
+	// 1.0.275); EventsRead — журнал прочитан.
 	Events     []HWEvent `json:"events,omitempty"`
 	EventsRead bool      `json:"eventsRead,omitempty"`
 	// Notes explain missing data («ESXi does not report the RAID: no CIM
@@ -114,6 +115,11 @@ type HWController struct {
 	CCIter       int    `json:"ccIter,omitempty"`
 	CCNext       string `json:"ccNext,omitempty"`
 	CCDelayH     int    `json:"ccDelayH,omitempty"`
+	// Blind — RAID-контроллер виден (ESXi: config.storageDevice.
+	// hostBusAdapter), а состояние его массивов и дисков не получено ни
+	// одним способом (1.0.275): отказ диска останется незамеченным. Status
+	// такого контроллера — «unknown», в State — что поставить.
+	Blind bool `json:"blind,omitempty"`
 }
 
 // HWEvent — запись журнала оборудования BMC (iDRAC SEL, iLO IML / IEL;
