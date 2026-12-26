@@ -18,8 +18,10 @@ package hw
 //     (AHCI, HBA, NVMe) — «esxcli storage core device smart get»;
 //  4. CIM по тикету (AcquireCimServicesTicket, привилегия Host → CIM → CIM
 //     interaction): класс LSIESG_PhysicalDrive провайдера Broadcom
-//     (пространство lsi/lsimr13) — только при прямом подключении к ESXi и
-//     только если сертификат порта 5989 тот же, что у vSphere API;
+//     (пространство lsi/lsimr13). Тикет уходит только на сертификат, за
+//     который ручается vSphere: при прямом подключении — тот же, что у
+//     vSphere API; через vCenter (1.0.278) — config.certificate хоста или
+//     отпечаток из тикета. Каждая неудача объясняется заметкой;
 //  5. журнал оборудования IPMI SEL (FetchSystemEventLog, привилегия
 //     Host.Config.Settings — в роли Read-only её нет).
 //
@@ -35,6 +37,11 @@ package hw
 
 import (
 	"context"
+	"crypto/sha1"
+	"crypto/sha256"
+	"crypto/tls"
+	"encoding/hex"
+	"encoding/pem"
 	"errors"
 	"fmt"
 	"io"
@@ -183,6 +190,7 @@ type esxiExt struct {
 // storageInfo — ссылки на HostHealthStatusSystem и контроллеры хранилища
 // хостов (nil — не получено, опрос продолжается без них).
 func (e *esxi) storageInfo(ctx context.Context, pcol, view moref) map[string]*esxiExt {
+	e.pcol = pcol
 	body, err := e.extCall(ctx, 20*time.Second, `<RetrieveProperties xmlns="urn:vim25">`+pcol.xml("_this")+
 		`<specSet><propSet><type>HostSystem</type><all>false</all><pathSet>configManager.healthStatusSystem</pathSet><pathSet>config.storageDevice.hostBusAdapter</pathSet></propSet>`+
 		`<objectSet>`+view.xml("obj")+`<skip>true</skip><selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet>`+
@@ -282,7 +290,9 @@ var blindHint = map[string]string{
 	"lsi": "Broadcom MegaRAID / Dell PERC (драйвер lsi_mr3): установите на ESXi CIM-провайдер Broadcom (LSI SMI-S Provider — VIB для вашей версии ESXi) " +
 		"и перезапустите службу CIM (esxcli system wbem set -e 0, затем -e 1). Обычно после этого диски появляются в Monitor → Hardware → Storage, " +
 		"и программа читает их оттуда; если нет — она прочитает их напрямую через CIM (LSIESG_PhysicalDrive), для этого учётной записи нужна " +
-		"привилегия Host → CIM → CIM interaction. Другой путь — storcli / perccli для ESXi и источник «SSH».",
+		"привилегия Host → CIM → CIM interaction, а с компьютера, который опрашивает сервер, должен быть доступен порт 5989 хоста " +
+		"(при подключении через vCenter — тоже, 1.0.278). Если и в Monitor → Hardware → Storage дисков нет — провайдер не работает " +
+		"(не та версия VIB, служба CIM не перезапущена). Другой путь — storcli / perccli для ESXi и источник «SSH», у Dell — iDRAC (Redfish).",
 	"hpe": "HPE Smart Array: установите HPE Smart Storage Administrator CLI для ESXi (ssacli; обычно входит в образ HPE Custom ESXi) — " +
 		"программа читает диски через esxcli ssacli по vSphere API, SSH не нужен. Другой путь — iLO (Redfish).",
 	"microchip": "Microchip / Adaptec SmartRAID (драйвер smartpqi / aacraid): нужен CIM-провайдер производителя для ESXi; утилиту arcconf программа не разбирает. " +
@@ -325,7 +335,8 @@ func addBlind(hw *report.Hardware, h *esxiHost, list []esxiHBA) string {
 			State: "состояние массивов и дисков не получено", Blind: true})
 	}
 	note := h.prefix + "RAID-контроллер " + strings.Join(names, ", ") + " виден, но состояние его массивов и дисков ESXi не сообщает — " +
-		"отказ диска останется незамеченным до развала массива. Что сделать:"
+		"отказ диска останется незамеченным до развала массива. S.M.A.R.T. дисков за аппаратным RAID ESXi не видит: диски скрыты контроллером, " +
+		"их состояние знает только он (через CIM-провайдер производителя или утилиту storcli / perccli / ssacli). Что сделать:"
 	for _, f := range famOrder {
 		note += " " + blindHint[f]
 	}
@@ -432,9 +443,9 @@ func (e *esxi) hostDisks(ctx context.Context, t Target, hw *report.Hardware, h *
 			notes = append(notes, note)
 		}
 	}
-	if !got && fam["lsi"] && apiType == "HostAgent" {
+	if !got && fam["lsi"] {
 		tmp := &report.Hardware{}
-		n, note := e.cimLSI(ctx, t, h, tmp)
+		n, note := e.cimLSI(ctx, apiType, h, tmp)
 		if n > 0 {
 			mergeHostHW(hw, tmp, h.prefix, idp)
 			got = true
@@ -853,59 +864,247 @@ var cimOpStatus = map[string]string{"0": "Unknown", "1": "Other", "2": "OK", "3"
 	"6": "Error", "7": "Non-Recoverable Error", "8": "Starting", "9": "Stopping", "10": "Stopped", "11": "In Service", "12": "No Contact",
 	"13": "Lost Communication", "14": "Aborted", "15": "Dormant", "16": "Supporting Entity in Error", "17": "Completed", "18": "Power Mode"}
 
+// Провайдер Broadcom (LSI SMI-S) на ESXi: пространство имён и класс дисков.
+const (
+	cimLSINS    = "lsi/lsimr13"
+	cimLSIClass = "LSIESG_PhysicalDrive"
+)
+
+// cimPort — порт CIM-XML по HTTPS на ESXi (тесты подменяют).
+var cimPort = "5989"
+
+var cimHostRe = regexp.MustCompile(`^[A-Za-z0-9]([A-Za-z0-9.\-]{0,251}[A-Za-z0-9])?$`)
+
+func cimHostOK(s string) bool {
+	return net.ParseIP(s) != nil || cimHostRe.MatchString(s)
+}
+
 // cimLSI — физические диски провайдера Broadcom через CIM-XML (порт 5989)
 // по тикету AcquireCimServicesTicket (тикет живёт 2 минуты, вместо логина и
-// пароля). Только прямое подключение к ESXi: у vCenter тикет — для другого
-// адреса с другим сертификатом.
-func (e *esxi) cimLSI(ctx context.Context, t Target, h *esxiHost, out *report.Hardware) (int, string) {
+// пароля). Тикет уходит только на сертификат, за который ручается сам
+// vSphere: при прямом подключении — тот же сертификат, что у vSphere API в
+// этом опросе; через vCenter (1.0.278) — сертификат хоста из
+// config.certificate (SHA-256) или отпечаток из самого тикета (SHA-1).
+// Каждая неудача объясняется заметкой: до 1.0.278 часть причин (vCenter,
+// закрытый порт, не тот режим входа CIM, провайдер не найден, пустой ответ)
+// не показывалась вовсе — оставалась только общая подсказка.
+func (e *esxi) cimLSI(ctx context.Context, apiType string, h *esxiHost, out *report.Hardware) (int, string) {
 	const what = "Диски LSI / PERC через CIM"
 	key := "deny|cim|" + e.host + "|" + h.ref
 	if c, ok := esxiCacheGet(key); ok {
 		return 0, c.note
 	}
-	if e.c.seen == "" {
-		return 0, ""
+	note := func(reason string, ttl time.Duration) string {
+		n := h.prefix + what + ": " + reason
+		if ttl > 0 {
+			esxiCachePut(key, esxiCached{note: n}, ttl)
+		}
+		return n
 	}
-	host, _, err := net.SplitHostPort(e.host)
-	if err != nil {
-		return 0, ""
+	// куда и какому сертификату можно отдать тикет
+	var host, pin256 string
+	direct := apiType == "HostAgent"
+	if direct {
+		hh, _, err := net.SplitHostPort(e.host)
+		if err != nil || e.c.seen == "" {
+			return 0, ""
+		}
+		host, pin256 = hh, e.c.seen
+	} else {
+		host = h.name
+		pin, err := e.hostCertPin(ctx, h.ref)
+		if err != nil {
+			var pe *permErr
+			if errors.As(err, &pe) {
+				return 0, note(strings.TrimPrefix(extDenied(key, what, err), what+": "), esxiDenyFor)
+			}
+			if transientErr(err) {
+				return 0, ""
+			}
+			pin = "" // старый vCenter без config.certificate — отпечаток из тикета
+		}
+		pin256 = pin
 	}
 	body, err := e.extCall(ctx, 20*time.Second, `<AcquireCimServicesTicket xmlns="urn:vim25"><_this type="HostSystem">`+xmlEsc(h.ref)+`</_this></AcquireCimServicesTicket>`)
 	if err != nil {
-		return 0, extDenied(key, what, err)
+		if n := extDenied(key, what, err); n != "" {
+			return 0, note(strings.TrimPrefix(n, what+": "), esxiDenyFor)
+		}
+		if transientErr(err) {
+			return 0, ""
+		}
+		return 0, note("ESXi не выдал тикет для службы CIM: "+trimTo(err.Error(), 200), selEvery)
 	}
-	sid := strings.TrimSpace(body.find("returnval").path("sessionId"))
+	rv := body.find("returnval")
+	if rv == nil {
+		rv = &xnode{}
+	}
+	sid := strings.TrimSpace(rv.path("sessionId"))
 	if sid == "" || len(sid) > 512 {
-		esxiCachePut(key, esxiCached{}, esxiDenyFor) // тикета нет — не просим его каждый опрос
-		return 0, ""
+		return 0, note("ESXi не выдал тикет для службы CIM. Проверьте на хосте: esxcli system wbem get — служба должна быть включена (Enabled: true), "+
+			"а проверка входа — по паролю (password): тикет выдаётся только в этом режиме.", esxiDenyFor)
 	}
-	// тот же сертификат, что у vSphere API в этом опросе (а он сверен с
-	// запомненным): к другому сертификату тикет не отправляется
-	ct := t
-	ct.Pin = e.c.seen
-	cc := newPinClient(ct)
-	cc.Jar = nil
+	pin1 := ""
+	if !direct {
+		if th := strings.TrimSpace(rv.path("host")); th != "" && cimHostOK(th) {
+			host = th
+		}
+		pin1 = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rv.path("sslThumbprint")), ":", ""))
+		if len(pin1) != 40 {
+			pin1 = ""
+		}
+		if pin256 == "" && pin1 == "" {
+			return 0, note("vCenter не сообщил сертификат хоста — тикет не отправлен (без сертификата нельзя проверить, что это тот самый хост). "+
+				"Добавьте хост отдельным узлом с прямым подключением к ESXi.", esxiDenyFor)
+		}
+	}
+	if !cimHostOK(host) {
+		return 0, note("недопустимое имя хоста «"+trimTo(host, 60)+"» — добавьте хост отдельным узлом с прямым подключением к ESXi.", esxiDenyFor)
+	}
+	addr := net.JoinHostPort(host, cimPort)
 	cctx, cancel, ok := extCtx(ctx, 20*time.Second)
 	if !ok {
 		return 0, ""
 	}
 	defer cancel()
-	insts, err := cimEnumerate(cctx, cc, "https://"+net.JoinHostPort(host, "5989")+"/cimom", sid, "lsi/lsimr13", "LSIESG_PhysicalDrive")
+	insts, err := cimEnumerate(cctx, newCIMClient(pin256, pin1), "https://"+addr+"/cimom", sid, cimLSINS, cimLSIClass)
 	if err != nil {
 		var pe *PinError
-		if errors.As(err, &pe) {
-			note := h.prefix + what + ": сертификат службы CIM (порт 5989) отличается от сертификата vSphere API (443) — тикет не отправлен. " +
-				"Если сертификаты заменяли — установите один и тот же сертификат для обеих служб."
-			esxiCachePut(key, esxiCached{note: note}, esxiDenyFor)
-			return 0, note
+		var ce *cimError
+		switch {
+		case errors.As(err, &pe):
+			return 0, note("сертификат службы CIM ("+addr+") не совпадает с сертификатом хоста, который сообщил vSphere, — тикет не отправлен. "+
+				"Если сертификаты заменяли — установите один и тот же сертификат для обеих служб (перезапустите службы хоста после замены).", esxiDenyFor)
+		case errors.Is(err, errCIMAuth):
+			return 0, note("служба CIM не приняла тикет. Проверьте на хосте: esxcli system wbem get — проверка входа должна быть по паролю (password).", selEvery)
+		case errors.As(err, &ce) && (ce.code == "3" || ce.code == "5" || ce.code == "6"):
+			return 0, note(fmt.Sprintf("служба CIM не нашла провайдер Broadcom (пространство %s, класс %s, код %s): VIB не установлен, не подходит к версии ESXi "+
+				"или служба CIM не перезапущена после установки (esxcli system wbem set -e 0, затем -e 1). Проверьте: esxcli software vib list | grep -i lsi.",
+				cimLSINS, cimLSIClass, ce.code), selEvery)
+		case transientErr(err) || strings.Contains(err.Error(), "dial tcp") || strings.Contains(err.Error(), "DNS") || strings.Contains(err.Error(), "unreachable"):
+			return 0, note("нет связи с "+addr+" с компьютера, который опрашивает сервер: служба CIM выключена (esxcli system wbem set -e 1), "+
+				"закрыт брандмауэр ESXi (правило CIMHttpsServer) или сеть не пропускает порт "+cimPort+". "+trimTo(err.Error(), 160), 0)
 		}
-		return 0, extDenied(key, what, err)
+		return 0, note("служба CIM ответила ошибкой: "+trimTo(err.Error(), 200), selEvery)
+	}
+	if len(insts) == 0 {
+		return 0, note("провайдер Broadcom ответил, но не вернул ни одного физического диска ("+cimLSIClass+" пуст): провайдер не видит контроллер — "+
+			"проверьте, что версия VIB подходит к версии ESXi и драйвера lsi_mr3.", selEvery)
 	}
 	for i, m := range insts {
 		out.Disks = append(out.Disks, cimDisk(m, i))
 	}
 	return len(insts), ""
 }
+
+// hostCertPin — SHA-256 сертификата хоста, который знает vCenter
+// (HostSystem config.certificate, PEM; vSphere 6.0+). "" — не сообщил.
+func (e *esxi) hostCertPin(ctx context.Context, ref string) (string, error) {
+	if e.pcol.val == "" {
+		return "", nil
+	}
+	body, err := e.extCall(ctx, 20*time.Second, `<RetrieveProperties xmlns="urn:vim25">`+e.pcol.xml("_this")+
+		`<specSet><propSet><type>HostSystem</type><all>false</all><pathSet>config.certificate</pathSet></propSet>`+
+		`<objectSet><obj type="HostSystem">`+xmlEsc(ref)+`</obj><skip>false</skip></objectSet></specSet></RetrieveProperties>`)
+	if err != nil {
+		return "", err
+	}
+	for _, ps := range body.findAll("propSet") {
+		if ps.path("name") == "config.certificate" {
+			return certPin(ps.kid("val")), nil
+		}
+	}
+	return "", nil
+}
+
+// certPin — SHA-256 (hex) сертификата из значения xsd:byte[] vSphere
+// (<byte>45</byte>… — байты со знаком) или из текста PEM.
+func certPin(v *xnode) string {
+	if v == nil {
+		return ""
+	}
+	var raw []byte
+	if len(v.Kids) > 0 {
+		if len(v.Kids) > 64<<10 {
+			return ""
+		}
+		raw = make([]byte, 0, len(v.Kids))
+		for _, k := range v.Kids {
+			n, err := strconv.Atoi(strings.TrimSpace(k.Text))
+			if err != nil || n < -128 || n > 255 {
+				return ""
+			}
+			raw = append(raw, byte(n))
+		}
+	} else {
+		raw = []byte(v.Text)
+	}
+	blk, _ := pem.Decode(raw)
+	if blk == nil || blk.Type != "CERTIFICATE" {
+		return ""
+	}
+	sum := sha256.Sum256(blk.Bytes)
+	return hex.EncodeToString(sum[:])
+}
+
+// newCIMClient — HTTPS-клиент службы CIM, который пускает только сертификат
+// с заданным отпечатком: SHA-256 (pin256) или, если его нет, SHA-1 из тикета
+// vCenter (pin1). Без cookie, без перенаправлений (тикет в заголовке
+// Authorization не должен уйти на другой адрес), без повторного
+// использования соединений.
+func newCIMClient(pin256, pin1 string) *pinClient {
+	pc := &pinClient{}
+	want256 := strings.ToLower(strings.ReplaceAll(pin256, ":", ""))
+	want1 := strings.ToLower(strings.ReplaceAll(pin1, ":", ""))
+	tcfg := &tls.Config{
+		InsecureSkipVerify: true, // проверяется ниже по отпечатку
+		MinVersion:         tls.VersionTLS12,
+		VerifyConnection: func(cs tls.ConnectionState) error {
+			if len(cs.PeerCertificates) == 0 {
+				return errors.New("служба CIM не прислала сертификат")
+			}
+			raw := cs.PeerCertificates[0].Raw
+			s256 := sha256.Sum256(raw)
+			got := hex.EncodeToString(s256[:])
+			pc.seen = got
+			switch {
+			case want256 != "":
+				if got != want256 {
+					return &PinError{Want: want256, Got: got}
+				}
+			case want1 != "":
+				s1 := sha1.Sum(raw)
+				if g1 := hex.EncodeToString(s1[:]); g1 != want1 {
+					return &PinError{Want: want1, Got: g1}
+				}
+			default:
+				return errors.New("нет отпечатка сертификата службы CIM")
+			}
+			return nil
+		},
+	}
+	pc.Client = &http.Client{
+		Timeout: 30 * time.Second,
+		Transport: &http.Transport{
+			TLSClientConfig:       tcfg,
+			DialContext:           (&net.Dialer{Timeout: 10 * time.Second}).DialContext,
+			TLSHandshakeTimeout:   15 * time.Second,
+			ResponseHeaderTimeout: 30 * time.Second,
+			DisableKeepAlives:     true,
+		},
+		CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse },
+	}
+	return pc
+}
+
+// errCIMAuth — служба CIM ответила 401 (не приняла тикет).
+var errCIMAuth = errors.New("служба CIM не приняла тикет")
+
+// cimError — ошибка CIM-XML (<ERROR CODE=… DESCRIPTION=…>, DSP0200):
+// 3 — нет пространства имён, 5 — нет класса, 6 — не найдено.
+type cimError struct{ code, desc string }
+
+func (c *cimError) Error() string { return "CIM: ошибка " + c.code + " " + c.desc }
 
 // cimEnumerate — EnumerateInstances по CIM-XML (DSP0200): свойства экземпляров
 // класса (массивы — через запятую).
@@ -934,14 +1133,14 @@ func cimEnumerate(ctx context.Context, c *pinClient, url, user, ns, class string
 	}
 	defer resp.Body.Close()
 	if resp.StatusCode == http.StatusUnauthorized {
-		return nil, errors.New("служба CIM не приняла тикет")
+		return nil, errCIMAuth
 	}
 	root, err := parseXML(io.LimitReader(resp.Body, cimMaxBody))
 	if err != nil || root.find("CIM") == nil {
 		return nil, fmt.Errorf("ответ службы CIM не разобран (HTTP %d)", resp.StatusCode)
 	}
 	if er := root.find("ERROR"); er != nil {
-		return nil, fmt.Errorf("CIM: ошибка %s %s", trimTo(er.Attrs["CODE"], 10), trimTo(er.Attrs["DESCRIPTION"], 200))
+		return nil, &cimError{code: trimTo(er.Attrs["CODE"], 10), desc: trimTo(er.Attrs["DESCRIPTION"], 200)}
 	}
 	var out []map[string]string
 	for _, in := range root.findAll("INSTANCE") {

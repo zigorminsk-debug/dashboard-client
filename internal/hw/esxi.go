@@ -35,6 +35,7 @@ type esxi struct {
 	version string // SOAPAction urn:vim25/<version>
 	host    string // host:port — ключ кэшей дополнительных запросов (esxi_raid.go)
 	extN    int    // сколько дополнительных запросов уже сделано за опрос
+	pcol    moref  // PropertyCollector (сертификат хоста для CIM через vCenter)
 }
 
 // permErr — отказ vSphere NoPermission; priv — недостающая привилегия
