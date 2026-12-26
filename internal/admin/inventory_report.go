@@ -65,7 +65,7 @@ type invRepData struct {
 	Alerts                                    []invRepAlert
 }
 
-var invRepTmpl = template.Must(template.New("invrep").Parse(`<!doctype html>
+var invRepTmpl = template.Must(template.New("invrep").Funcs(letterFuncs).Parse(`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>{{.Title}}</title>
 <style>
 *{box-sizing:border-box}body{font:13px/1.45 "Segoe UI",Arial,sans-serif;color:#1d2733;margin:0;background:#eef2f5}
@@ -89,7 +89,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 <input id="nm-mail-to" placeholder="адрес получателя (пусто — из настроек)" value="{{.MailTo}}"><span>Письмо: отчёт в теле + таблица CSV.</span></div>{{end}}
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Клиент: {{.Client}}</div></div>
-<div class="muted" style="text-align:right"><span class="logo">Zentrix CSL</span><br>сформирован {{.Generated}}</div></div>
+{{senderHead (print "сформирован " .Generated)}}</div>
 <div class="kpis">
 <div class="kpi"><b>{{.Total}}</b><span>единиц оборудования</span></div>
 <div class="kpi"><b>{{.Servers}}</b><span>серверов (с ESXi и iDRAC)</span></div>
@@ -123,7 +123,8 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 {{range .Groups}}<h3 style="margin:14px 0 4px;font-size:14px">{{.Title}} — {{len .Rows}}</h3>
 <table><tr><th style="width:230px">Устройство</th><th>Модель</th><th style="width:120px">Серийный №</th><th>ПО / прошивка</th><th>Характеристики</th><th style="width:110px">Состояние</th><th style="width:110px">Данные на</th></tr>
 {{range .Rows}}<tr><td><b>{{.Name}}</b><div class="muted small">{{.Sub}}</div></td><td>{{.Model}}</td><td class="small">{{.Serial}}</td><td class="small">{{.Software}}</td><td class="small">{{.Details}}</td><td class="{{.Cls}}">{{.State}}</td><td class="muted small">{{.Seen}}</td></tr>{{end}}</table>{{end}}
-<p class="muted" style="margin-top:30px;font-size:11px">Отчёт собран из данных агентов Zentrix CSL, опроса ESXi/iDRAC/SSH, SNMP-опроса ИБП и принтеров и сканирования сети агентами. Активация — SoftwareLicensingProduct, обновления — Windows Update, состояние дисков — S.M.A.R.T. Zentrix CSL {{.Version}}</p>
+<p class="muted" style="margin-top:30px;font-size:11px">Отчёт собран из данных агентов Zentrix CSL, опроса ESXi/iDRAC/SSH, SNMP-опроса ИБП и принтеров и сканирования сети агентами. Активация — SoftwareLicensingProduct, обновления — Windows Update, состояние дисков — S.M.A.R.T.</p>
+{{reportFoot}}
 </div><script src="/print.js"></script></body></html>`))
 
 // invStateName maps the item state to the report word and colour.

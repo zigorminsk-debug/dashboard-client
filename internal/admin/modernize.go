@@ -668,7 +668,7 @@ type modReportData struct {
 	Servers, PCs              int
 }
 
-var modTmpl = template.Must(template.New("mod").Funcs(template.FuncMap{
+var modTmpl = template.Must(template.New("mod").Funcs(letterFuncs).Funcs(template.FuncMap{
 	"date": func(s string) string {
 		if s == "" {
 			return "—"
@@ -713,7 +713,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>План можно отправить клиенту</span></div>
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Клиент: {{.Client}}</div></div>
-<div class="muted" style="text-align:right"><span class="logo">Zentrix CSL</span><br>сформирован {{.Generated}}</div></div>
+{{senderHead (print "сформирован " .Generated)}}</div>
 <div class="kpis">
 <div class="kpi"><b>{{.C.Computers}}</b><span>компьютеров (серверов: {{.Servers}}, рабочих мест: {{.PCs}})</span></div>
 <div class="kpi"><b class="{{if .C.OSExpired}}bad{{else}}good{{end}}">{{.C.OSExpired}}</b><span>с Windows без поддержки Microsoft</span></div>
@@ -734,7 +734,8 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 <table><tr><th>Компьютер</th><th>Операционная система</th><th>Поддержка до</th><th>Процессор</th><th>ОЗУ</th><th>Диски</th></tr>
 {{range .C.Hosts}}<tr><td><b>{{.Name}}</b><div class="muted">{{if eq .Type "server"}}сервер{{else}}рабочее место{{end}}{{if .Virtual}}, виртуальный{{end}}</div></td>
 <td>{{.OS.Product}}</td><td class="{{oscls .OS.State}}">{{date .OS.End}}</td><td>{{if .CPU}}{{.CPU}}{{else}}—{{end}}</td><td>{{ram .RAMGB}}</td><td>{{if .Disks}}{{.Disks}}{{else}}—{{end}}</td></tr>{{end}}</table>
-<p class="muted" style="margin-top:30px;font-size:11px">Сроки поддержки — по данным Microsoft Lifecycle для установленной версии и редакции Windows. Состояние дисков — по S.M.A.R.T. (износ SSD, наработка в часах), прогноз заполнения — по росту занятого места за последние недели. В план входят компьютеры с агентом Zentrix CSL, выходившие на связь за последние 30 дней. Zentrix CSL {{.Version}}</p>
+<p class="muted" style="margin-top:30px;font-size:11px">Сроки поддержки — по данным Microsoft Lifecycle для установленной версии и редакции Windows. Состояние дисков — по S.M.A.R.T. (износ SSD, наработка в часах), прогноз заполнения — по росту занятого места за последние недели. В план входят компьютеры с агентом Zentrix CSL, выходившие на связь за последние 30 дней.</p>
+{{reportFoot}}
 </div><script src="/print.js"></script></body></html>`))
 
 // GET /api/modernize/report?client=ID — the printable plan.

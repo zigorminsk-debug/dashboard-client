@@ -69,6 +69,7 @@ func TestClientEventsReport(t *testing.T) {
 		t.Fatalf("report: %d %s", w.Code, w.Body.String())
 	}
 	body := w.Body.String()
+	checkLetterhead(t, "журнал событий", body)
 	for _, want := range []string{"журнал событий", "203.0.113.9", "событий трафика", `data-s="warning"`, "srt('ev'"} {
 		if !strings.Contains(body, want) {
 			t.Fatalf("в отчёте нет %q", want)

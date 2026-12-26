@@ -482,7 +482,7 @@ var reportFuncs = template.FuncMap{
 	},
 }
 
-var reportTmpl = template.Must(template.New("r").Funcs(reportFuncs).Parse(`<!doctype html>
+var reportTmpl = template.Must(template.New("r").Funcs(letterFuncs).Funcs(reportFuncs).Parse(`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>{{.Title}}</title>
 <style>
 *{box-sizing:border-box}body{font:13px/1.45 "Segoe UI",Arial,sans-serif;color:#1d2733;margin:0;background:#eef2f5}
@@ -504,7 +504,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>Совет: в окне печати выберите «Сохранить как PDF»</span></div>
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Период: {{.Period}}</div></div>
-<div class="muted" style="text-align:right"><span class="logo">Zentrix CSL</span><br>сформирован {{.Generated}}</div></div>
+{{senderHead (print "сформирован " .Generated)}}</div>
 {{range .Clients}}<div class="client">
 <h2>{{.Name}}</h2>{{if .Address}}<div class="muted">{{.Address}}</div>{{end}}
 <div class="kpis">
@@ -561,7 +561,8 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <td><span class="{{if eq .Severity "critical"}}bad{{else}}warn{{end}}">{{.Title}}</span><div class="muted">{{.Message}}</div>{{range .Comments}}<div class="cm">{{.}}</div>{{end}}</td></tr>{{end}}</table>
 {{else}}<p class="good">За период инцидентов не было.</p>{{end}}
 </div>{{end}}
-<p class="muted" style="margin-top:30px;font-size:11px">Доступность рассчитана по результатам автоматических проверок; периоды обслуживания не учитываются. Zentrix CSL {{.Version}}</p>
+<p class="muted" style="margin-top:30px;font-size:11px">Доступность рассчитана по результатам автоматических проверок; периоды обслуживания не учитываются.</p>
+{{reportFoot}}
 </div><script src="/print.js"></script></body></html>`))
 
 // apiMonthlyReport renders the printable report:

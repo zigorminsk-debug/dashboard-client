@@ -763,12 +763,12 @@ function aiReportDownload(secs, a) {
   const host = a.hostname || a.id;
   const css = 'body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:#0f141a;color:#e6edf3;padding:28px 22px}main{max-width:860px;margin:0 auto}h1{font-size:21px;margin:0 0 4px}.meta{color:#8b98a5;font-size:13px;margin-bottom:18px}details{background:#161d26;border:1px solid #232c38;border-radius:10px;margin:10px 0;padding:10px 16px}summary{cursor:pointer;font-weight:600;font-size:15px}ul,ol{margin:8px 0 6px;padding-left:22px}li{margin:5px 0;line-height:1.45}.air-p{margin:6px 0;line-height:1.5}.air-ioc li{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all}footer{color:#8b98a5;font-size:12px;margin-top:22px;border-top:1px solid #232c38;padding-top:10px}';
   const doc = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<title>Разбор заражения — ' + esc(host) + '</title><style>' + css + '</style></head><body><main>' +
+    '<title>Разбор заражения — ' + esc(host) + '</title><style>' + css + '</style></head><body><main>' + docSender('', true) +
     '<h1>🧠 Разбор заражения — ' + esc(host) + '</h1>' +
     '<div class="meta">Zentrix CSL · Google ИИ · ' + fmtTime(new Date().toISOString()) + '</div>' +
     aiReportSecsHTML(secs, true, false) +
     '<footer>Сформировано автоматически по журналу безопасности сервера. ИИ может ошибаться — проверяйте факты.</footer>' +
-    '</main></body></html>';
+    docFoot(true) + '</main></body></html>';
   const url = URL.createObjectURL(new Blob([doc], { type: 'text/html;charset=utf-8' }));
   const link = document.createElement('a');
   link.href = url;
@@ -1803,6 +1803,7 @@ table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #c
 .hd{color:#555;font-size:13px;margin-bottom:14px}.ft{color:#777;font-size:12px;margin-top:26px;border-top:1px solid #ddd;padding-top:8px}
 @media print{body{margin:10mm}}
 </style></head><body>
+${docSender('', false)}
 <h1>Отчёт по клиенту: ${escd(c.name)}</h1>
 <div class="hd">Составлен ${escd(now.toLocaleString('ru-RU'))} · панель Zentrix CSL · снимок текущего состояния</div>
 <div class="kv">
@@ -1833,6 +1834,7 @@ ${tbl(['Сервер', 'ОС', 'Версия агента', 'ЦП / ОЗУ', 'Д
 <h2>Активные тревоги (${alerts.length})</h2>
 ${alerts.length ? tbl(['Важность', 'Тревога', 'С'], alerts.map(al => [`<span class="${sev(al.severity)}">${al.severity === 'critical' ? 'критическая' : 'предупреждение'}</span>`, escd(al.title || ''), escd(fmtTime(al.since))])) : '<div class="ok">Нет.</div>'}
 <div class="ft">Отчёт составлен панелью Zentrix CSL по данным мониторинга. Состояние узлов — на момент составления отчёта; история и журналы — в панели. Файл отчёта никуда не отправляется.</div>
+${docFoot(false)}
 </body></html>`;
   const blob = new Blob(['\ufeff', html], { type: 'text/html;charset=utf-8' });
   const u = URL.createObjectURL(blob);
@@ -4743,6 +4745,20 @@ const DEV = {
   services: [['Системное администрирование', 'administration/'], ['Заправка картриджей', 'print/'], ['Ремонт оргтехники', 'repair/'], ['Настройка АТС', 'telephony/'],
     ['Ремонт промышленной электроники', 'repair/electronics/'], ['Ремонт майнеров', 'repair/miners/'], ['Видеонаблюдение и СКУД', 'cctv/']],
 };
+// Бланк отправителя и подвал отчётов, которые панель собирает в браузере (1.0.282) —
+// то же, что senderHead / reportFoot в internal/admin/letterhead.go: данные DEV
+// («О программе»), внизу — строка о круглосуточном мониторинге. dark — для тёмных отчётов.
+function docSender(made, dark) {
+  const d = DEV, c1 = dark ? '#3ecf8e' : '#13915f', c2 = dark ? '#9fb0c2' : '#44546a';
+  return `<div class="nm-sender" style="float:right;text-align:right;font:11.5px/1.45 'Segoe UI',Arial,sans-serif;color:${c2};margin:0 0 10px 24px">` +
+    `<div style="font-weight:700;font-size:15px;color:${c1}">${esc(d.name)}</div><div>${esc(d.group)}</div><div>${esc(d.address)}</div>` +
+    `<div>тел. ${esc(d.phone)} · ${esc(d.email)} · ${esc(d.site.replace(/^https?:\/\//, ''))}</div>` +
+    (made ? `<div style="margin-top:4px;opacity:.85">${esc(made)}</div>` : '') + '</div>';
+}
+function docFoot(dark) {
+  return `<div class="nm-rfoot" style="clear:both;margin-top:28px;padding-top:8px;border-top:1px solid ${dark ? '#2a3542' : '#d8e0e9'};font:12px/1.5 'Segoe UI',Arial,sans-serif;color:${dark ? '#9fb0c2' : '#44546a'}">` +
+    'Информация получена в результате круглосуточного мониторинга программным комплексом <b>Zentrix CSL.</b></div>';
+}
 function devCard() {
   const d = DEV, cp = v => `<button class="link dev-cp" data-copy="${esc(v)}" title="Копировать">⧉</button>`;
   return `<div class="card dev" id="dev"><h2>Разработчик</h2>
@@ -5489,6 +5505,7 @@ table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #c
 .note{background:#fff7e0;border:1px solid #e6d38a;border-radius:6px;padding:8px 12px;margin:10px 0}
 @media print{body{margin:10mm}}
 </style></head><body>
+${docSender('', false)}
 <h1>Отчёт по узлу: ${esc(a.hostname || a.id)}</h1>
 <div class="hd">${cl ? esc(cl.name) + ' · ' : ''}${esc(HW_KINDS[x.source] || 'Оборудование')}${pver ? ' · агент-опылитель v' + esc(pver) : ''} · данные на ${esc(fmtTime(a.lastSeen, true))} (${esc(ago(a.lastSeen))}) · отчёт составлен ${esc(now.toLocaleString('ru-RU'))}</div>
 ${a.pollErr ? `<div class="note"><b>⚠ Последний опрос не удался:</b> ${esc(a.pollErr)} — таблицы ниже показывают данные последнего успешного опроса.</div>` : ''}
@@ -5513,6 +5530,7 @@ ${disks.length ? '<h2>Физические диски</h2>' + tbl(['Диск', '
 ${sens.length ? '<h2>Датчики</h2>' + tbl(['Датчик', 'Тип', 'Значение', 'Состояние'], sens.map(e => [esc(e.name), esc({ temperature: 'температура', fan: 'вентилятор', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор' }[e.kind] || e.kind || ''), esc(e.value || ''), `<span class="${sev(e.status)}">${esc(HWT[e.status] || e.status || '')}</span>`])) : ''}
 ${alerts.length ? `<h2>Активные тревоги (${alerts.length})</h2>` + tbl(['Важность', 'Тревога', 'Подробнее'], alerts.map(al => [`<span class="${sev(al.severity)}">${al.severity === 'critical' ? 'критическая' : 'предупреждение'}</span>`, esc(al.title || ''), esc([al.msg, fmtTime(al.since)].filter(Boolean).join(' · '))])) : '<h2>Активные тревоги</h2><div class="mut">Нет.</div>'}
 <div class="ft">Отчёт составлен панелью Zentrix CSL — снимок состояния узла на момент последнего опроса (${esc(fmtTime(a.lastSeen, true))}). Данные опрашивает ${poller ? 'агент «' + esc(poller.hostname || poller.id) + '»' : 'панель'}; файл отчёта никуда не отправляется.</div>
+${docFoot(false)}
 </body></html>`;
 }
 function snmpHTML(sn) {
@@ -5757,12 +5775,13 @@ tr:hover td{background:#141c25}.sev{font-weight:700}.sev.critical{color:#ff6b6b}
 .muted{color:#8fa3b8}.mono{font-family:ui-monospace,monospace}
 @media print{body{background:#fff;color:#000}.ctl{display:none}th{position:static}}
 </style></head><body>
-<header><h1>Журнал инцидентов — интерактивный отчёт</h1>
+<header>${docSender('', true)}<h1>Журнал инцидентов — интерактивный отчёт</h1>
 <div class="ctl"><input id="q" placeholder="Поиск: событие, клиент, комментарий…" style="min-width:280px">
 <select id="sev"><option value="">все важности</option><option value="critical">критические</option><option value="warning">важные</option></select>
 <select id="st"><option value="">все статусы</option><option value="open">открытые</option><option value="closed">закрытые</option></select>
 <span id="cnt" class="muted"></span><span style="flex:1"></span><button id="prn">🖨 Печать / PDF</button></div></header>
 <table><thead><tr><th data-k="s">Когда</th><th data-k="d">Длит.</th><th data-k="sev">Важность</th><th data-k="st">Статус</th><th data-k="c">Клиент</th><th data-k="t">Событие</th><th data-k="tb">В работе</th></tr></thead><tbody id="tb"></tbody></table>
+<div style="padding:0 16px 16px">${docFoot(true)}</div>
 ${'<' + 'script>'}
 var D=${j},sortK='s',sortD=-1;
 function esc(x){return String(x==null?'':x).replace(/[&<>"]/g,function(c){return{'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;'}[c]})}

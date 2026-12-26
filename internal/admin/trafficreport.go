@@ -82,8 +82,9 @@ tr:last-child td{border-bottom:0}.muted{color:#5b6675}
 .sv-info{background:#eaf2fd;color:#1d4f9e}.sv-ok{background:#e9f7ee;color:#1e7a3c}
 .foot{color:#8a94a1;font-size:11px;margin-top:24px}
 </style></head><body>
+`+string(senderHead(""))+`
 <h1>%s</h1>
-<div class="sub">Zentrix CSL · период %s — %s · сформирован %s (местное время)</div>
+<div class="sub">период %s — %s · сформирован %s (местное время)</div>
 `, x(title), x(title), from.Format("02.01 15:04"), now.Format("02.01 15:04"), now.Format("02.01.2006 15:04"))
 
 	fmt.Fprintf(&b, `<div class="sum"><div class="card"><b>%d</b><span>событий журнала</span></div>
@@ -136,7 +137,8 @@ tr:last-child td{border-bottom:0}.muted{color:#5b6675}
 		b.WriteString(`</tbody></table>`)
 	}
 
-	b.WriteString(`<div class="foot">Zentrix CSL · отчёт интерактивный: заголовки таблиц сортируются, поля поиска фильтруют строки, важность — выпадающим списком · события хранятся в журнале клиента</div>
+	b.WriteString(`<div class="foot">Отчёт интерактивный: заголовки таблиц сортируются, поля поиска фильтруют строки, важность — выпадающим списком · события хранятся в журнале клиента</div>
+` + string(reportFoot()) + `
 <script>
 function flt(id){var q=document.getElementById('q-'+id);q=q?q.value.toLowerCase():'';var t=document.getElementById(id);if(!t)return;
 Array.prototype.forEach.call(t.tBodies[0].rows,function(r){r.style.display=(!q||r.textContent.toLowerCase().indexOf(q)>=0)&&(id!=='ev'||sevOK(r))?'':'none';});}
