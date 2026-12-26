@@ -67,9 +67,10 @@ func TestNoInlineScripts(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	for _, tmpl := range []string{reportTmpl.Tree.Root.String()} {
+	for name, tmpl := range map[string]string{"monthly": reportTmpl.Tree.Root.String(),
+		"analytics": anReportTmpl.Tree.Root.String(), "equipment": anEquipTmpl.Tree.Root.String(), "room letter": anLetterTmpl.Tree.Root.String()} {
 		if attr.MatchString(tmpl) || strings.Contains(tmpl, "<script>") {
-			t.Error("monthly report template has inline code")
+			t.Errorf("%s report template has inline code", name)
 		}
 	}
 }

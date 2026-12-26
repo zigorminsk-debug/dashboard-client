@@ -5841,6 +5841,7 @@ views.reports = {
     const m = prev.getFullYear() + '-' + pad(prev.getMonth() + 1);
     const cl = S.st?.clients || [];
     setView(`<div class="toolbar"><h1>Отчёты</h1></div>
+      <div id="an-root"></div>
       <div class="card section" id="bj-card"><div class="row"><h2 style="margin:0">Резервные копии всех клиентов</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="bj-bad" ${S.bjBad ? 'checked' : ''}> только проблемы</label></div><div id="bj" class="muted small">Загрузка…</div></div>
       <div class="card section"><div class="row"><h2 class="grow" style="margin:0">🛡 Безопасность серверов и чёрный список для MikroTik</h2><a class="btn" href="#/security">Открыть «Безопасность»</a></div></div>
@@ -5869,6 +5870,7 @@ views.reports = {
     $('#mod-bad').onchange = e => { S.modAll = !e.target.checked; this.mod(); };
     $('#wu-bad').onchange = e => { S.wuAll = !e.target.checked; if (this.wu) this.wu(); };
     this.jobs(); this.isp(); this.fc(); this.mod(); if (this.wu) this.wu();
+    if (this.analytics) this.analytics(); // рейтинг, выписка оборудования, температура (analytics.js)
   },
   async isp() {
     let d;
