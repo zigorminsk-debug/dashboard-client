@@ -50,9 +50,13 @@ function renderRemoteBadge() {
 const LOCAL_EP = { quit: 'local/quit', opendata: 'local/opendata', 'test/sound': 'local/test/sound', 'test/notify': 'local/test/sound', 'update/check': 'local/update/check', 'update/install': 'local/update/install' };
 const apiOrig = api;
 // eslint-disable-next-line no-func-assign
-api = function (method, url, body, timeoutMs) {
+// Все аргументы передаются дальше: до 1.0.276 обёртка теряла totpRetry и
+// approveId, и после «Разрешить» на телефоне панель повторяла запрос БЕЗ
+// X-NM-Approve — сервер считал его новым и снова просил подтверждение (по
+// кругу), а после кода Google Authenticator — снова спрашивала код.
+api = function (method, url, body, timeoutMs, totpRetry, approveId) {
   if (isClientMode() && LOCAL_EP[url]) url = LOCAL_EP[url];
-  return apiOrig(method, url, body, timeoutMs);
+  return apiOrig(method, url, body, timeoutMs, totpRetry, approveId);
 };
 setInterval(() => { if (isClientMode() || !S.local) loadLocal(); }, 10000);
 

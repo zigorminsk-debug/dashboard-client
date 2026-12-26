@@ -5,6 +5,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -39,5 +40,35 @@ func TestWebJSSyntax(t *testing.T) {
 		if out, err := exec.Command(node, "--check", p).CombinedOutput(); err != nil {
 			t.Errorf("%s: %v\n%s", e.Name(), err, out)
 		}
+	}
+}
+
+// Подтверждение на телефоне по кругу (1.0.276): обёртка api рабочего места
+// (remote.js) передавала дальше только 4 аргумента и теряла approveId —
+// после «Разрешить» панель повторяла запрос без X-NM-Approve, сервер считал
+// его новым и снова слал пуш «Подтвердите действие». Проверка без node:
+// обёртка передаёт все аргументы, а повторы внутри api идут мимо обёртки.
+func TestWebAPIRetryKeepsApproval(t *testing.T) {
+	app, err := fs.ReadFile(webFS, "web/app.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	rem, err := fs.ReadFile(webFS, "web/remote.js")
+	if err != nil {
+		t.Fatal(err)
+	}
+	a, r := string(app), string(rem)
+	if !strings.Contains(r, "return apiOrig(method, url, body, timeoutMs, totpRetry, approveId);") {
+		t.Fatal("remote.js: обёртка api должна передавать totpRetry и approveId")
+	}
+	if !strings.Contains(a, "const apiCore = api;") || !strings.Contains(a, "return apiCore(method, url, body, timeoutMs, true, data.approve);") {
+		t.Fatal("app.js: повтор после разрешения телефона должен идти через apiCore с approveId")
+	}
+	i, j := strings.Index(a, "async function api("), strings.Index(a, "const apiCore = api;")
+	if i < 0 || j < i {
+		t.Fatal("app.js: не найдена функция api")
+	}
+	if body := a[i:j]; strings.Contains(body, "return api(") {
+		t.Fatal("app.js: повтор внутри api через глобальное имя api попадёт в обёртку remote.js")
 	}
 }

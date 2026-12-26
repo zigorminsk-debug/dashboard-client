@@ -58,17 +58,22 @@ async function api(method, url, body, timeoutMs, totpRetry, approveId) {
     const code = await totpPrompt('Опасная операция: введите 6-значный код Google Authenticator');
     if (code == null) throw new Error('Операция отменена: нужен код Google Authenticator');
     await api('POST', 'security/totp', { code }); // разблокировка на 15 минут
-    return api(method, url, body, timeoutMs, true, approveId);
+    return apiCore(method, url, body, timeoutMs, true, approveId);
   }
   if (data && data.approve && r.status === 401 && !approveId) {
     // опасное действие при включённом подтверждении на телефоне
-    // (phoneapprove.go): ждать «Разрешить» и повторить тот же запрос
+    // (phoneapprove.go): ждать «Разрешить» и повторить тот же запрос.
+    // Повтор — напрямую через apiCore: глобальное имя api переопределено
+    // обёрткой рабочего места (remote.js), и её ошибка уже однажды теряла
+    // заголовок X-NM-Approve (подтверждение по кругу, 1.0.276)
     await phoneApprove(data.approve, data.what);
-    return api(method, url, body, timeoutMs, true, data.approve);
+    return apiCore(method, url, body, timeoutMs, true, data.approve);
   }
   if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
   return data;
 }
+// apiCore — исходная api (до обёртки remote.js) для повторов внутри неё.
+const apiCore = api;
 // Окно «Подтвердите на телефоне» (1.0.274): отдельный слой поверх всего —
 // открытое окно (например, настроек) не закрывается. Опрос решения раз в
 // 2 с; разрешено — промис выполняется, иначе — ошибка с причиной.
