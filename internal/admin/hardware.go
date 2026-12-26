@@ -441,6 +441,7 @@ func analyzeHardwareLocked(r *report.Report, s Settings, raise func(kind, sev, t
 		}
 		raise("hwsensor:"+sn.ID, "warning", "оборудование сервера: "+what+" — "+sn.Name, msg+where+".")
 	}
+	raiseSEL(x, time.Now(), where, raise) // журнал оборудования iDRAC/iLO (hwtrend.go)
 	for _, ds := range x.Datastores {
 		if !ds.OK {
 			raise("raid:ds:"+ds.Name, "critical", "хранилище "+ds.Name+" недоступно",

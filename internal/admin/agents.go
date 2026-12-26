@@ -51,6 +51,10 @@ type AgentRec struct {
 	// последний раз) — у записей оборудования (hwhealth.go, 1.0.272).
 	Room    *RoomHist            `json:"room,omitempty"`
 	PSUSeen map[string]time.Time `json:"psuSeen,omitempty"`
+	// Fans — обороты вентиляторов, RaidTasks — проходы Patrol Read и
+	// Consistency Check контроллеров (hwtrend.go, 1.0.273).
+	Fans      map[string]*FanHist      `json:"fans,omitempty"`
+	RaidTasks map[string]*RaidTaskSeen `json:"raidTasks,omitempty"`
 	// Net is the internet channel measured by the agent (isp.go), NetOutages
 	// the outages of the channel (the last 400 days).
 	Net        *NetNow            `json:"net,omitempty"`

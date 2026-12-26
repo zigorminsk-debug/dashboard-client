@@ -132,9 +132,9 @@ func (a *App) pushCatOfLocked(al *Alert) string {
 	switch {
 	case strings.HasPrefix(kind, "smart:"), strings.HasPrefix(kind, "raid:"), strings.HasPrefix(kind, "temp:"), strings.HasPrefix(kind, "evt:disk:"):
 		return "srvdisk"
-	case strings.HasPrefix(kind, "ecc:cpu"), strings.HasPrefix(kind, "room:"):
+	case strings.HasPrefix(kind, "ecc:cpu"), strings.HasPrefix(kind, "room:"), strings.HasPrefix(kind, "sel:cpu"):
 		return "srvcpu"
-	case strings.HasPrefix(kind, "ecc:"):
+	case strings.HasPrefix(kind, "ecc:"), strings.HasPrefix(kind, "sel:mem"):
 		return "srvram"
 	case strings.HasPrefix(kind, "hwsensor:"):
 		if c := pushSensorCat(rec, strings.TrimPrefix(kind, "hwsensor:"), al.Title); c != "" {

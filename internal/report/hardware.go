@@ -43,6 +43,10 @@ type Hardware struct {
 	MemoryUsageMB int     `json:"memoryUsageMB,omitempty"`
 	Nics          []HWNic `json:"nics,omitempty"`
 	Licenses []HWLicense `json:"licenses,omitempty"`
+	// Events — журнал оборудования BMC (iDRAC SEL, iLO IML): предупреждения
+	// и аварии за 7 дней (Redfish, 1.0.273); EventsRead — журнал прочитан.
+	Events     []HWEvent `json:"events,omitempty"`
+	EventsRead bool      `json:"eventsRead,omitempty"`
 	// Notes explain missing data («ESXi does not report the RAID: no CIM
 	// provider of the vendor …»).
 	Notes []string `json:"notes,omitempty"`
@@ -92,6 +96,36 @@ type HWController struct {
 	// пишут без кэша (WT в текущей политике storcli «Cache»), хотя батарея
 	// кэша есть: обычно контроллер сам отключил кэш записи из-за батареи.
 	WriteThrough []string `json:"writeThrough,omitempty"`
+	// Фоновые проверки контроллера (storcli / perccli «show patrolread»,
+	// «show cc», 1.0.273); Tasks — данные прочитаны. Patrol Read читает
+	// все диски и заранее переназначает плохие сектора, Consistency Check
+	// сверяет чётность / зеркало массива. Mode — Auto / Manual / Disabled
+	// (CC — Concurrent / Sequential / Disabled), State — Active / Stopped /
+	// Paused, Iter — сколько проходов выполнено (сервер следит за ростом),
+	// Next — следующий запуск, DelayH — период, часов.
+	Tasks        bool   `json:"tasks,omitempty"`
+	PatrolMode   string `json:"patrolMode,omitempty"`
+	PatrolState  string `json:"patrolState,omitempty"`
+	PatrolIter   int    `json:"patrolIter,omitempty"`
+	PatrolNext   string `json:"patrolNext,omitempty"`
+	PatrolDelayH int    `json:"patrolDelayH,omitempty"`
+	CCMode       string `json:"ccMode,omitempty"`
+	CCState      string `json:"ccState,omitempty"`
+	CCIter       int    `json:"ccIter,omitempty"`
+	CCNext       string `json:"ccNext,omitempty"`
+	CCDelayH     int    `json:"ccDelayH,omitempty"`
+}
+
+// HWEvent — запись журнала оборудования BMC (iDRAC SEL, iLO IML / IEL;
+// Redfish LogServices, 1.0.273): только «Warning» и «Critical» за 7 дней,
+// новые первыми.
+type HWEvent struct {
+	ID       string    `json:"id,omitempty"`
+	Time     time.Time `json:"time"`
+	Severity string    `json:"severity"` // warning | critical
+	Message  string    `json:"message"`
+	Sensor   string    `json:"sensor,omitempty"` // SensorType / MessageId
+	Log      string    `json:"log,omitempty"`    // SEL, IML…
 }
 
 // HWVolume is a logical drive (RAID array).
