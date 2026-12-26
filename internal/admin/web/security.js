@@ -121,6 +121,7 @@ views.security = {
       <div class="card section sec-main" id="secm-card"><h2>Главные настройки</h2><div id="secm" class="muted small">Загрузка…</div></div>
       <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">🔑 Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>
       <div class="card section" id="totp-card"><div class="row"><h2 style="margin:0">🔐 Google Authenticator</h2><span class="grow"></span></div><div id="totp" class="muted small">Загрузка…</div></div>
+      <div class="card section" id="gtok-card"><h2>🔑 Ключ панели и защита от кражи паролей</h2><div id="gtok" class="small"></div></div>
       <div class="card section" id="sec-card"><div class="row"><h2 style="margin:0">Серверы</h2><span class="grow"></span>
         <label class="chk small"><input type="checkbox" id="sec-bad" ${S.secBad === true ? 'checked' : ''}> только замечания</label></div><div id="sec" class="muted small">Загрузка…</div></div>
       <div class="card section" id="ua-card"><div class="row"><h2 style="margin:0">👤 Контроль действий пользователей</h2><span class="grow"></span><a class="btn sm" href="#/security/clients" title="Все списки свёрнуты по клиенту; по клик — новая вкладка с его шарами и отчётом">📁 Клиенты</a><a class="btn sm" href="/api/security/users/report" title="Интерактивный HTML-отчёт: поиск и сортировка таблиц, скачивается файлом">📄 HTML-отчёт</a></div><div id="ua" class="muted small">Загрузка…</div></div>
@@ -132,7 +133,7 @@ views.security = {
     $('#sec-bad').onchange = e => { S.secBad = e.target.checked; this.sec(); };
     $('#bl-client').onchange = e => { S.blClient = e.target.value; this.bl(); };
     $('#bl-timeout').onchange = e => { S.blTimeout = Math.max(0, Math.min(3650, +e.target.value || 0)); this.bl(); };
-    this.alerts(); this.form(); this.sec(); this.bl(); this.cu(); this.ua(); this.totp();
+    this.alerts(); this.form(); this.sec(); this.bl(); this.cu(); this.ua(); this.totp(); this.gtok();
     // #/security/console — straight to the logins of the console (menu button, search, agent page)
     if (arg === 'console') setTimeout(() => { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
     if (arg === 'totp') setTimeout(() => { const c = $('#totp-card'); if (c) c.scrollIntoView({ behavior: 'smooth', block: 'start' }); }, 150);
@@ -179,6 +180,22 @@ views.security = {
       try { await act(() => api('POST', 'console-users', { op: 'delete', id: u.id }), 'Учётная запись удалена'); } catch (e) { /* toast */ }
       again();
     });
+  },
+  // Ключ панели (1.0.274, phoneapprove.go): вход в панель по ссылке с ключом
+  // живёт сутки и продлевается, пока панель открыта; заменить ключ — только
+  // на самом сервере (старые ссылки, входы браузеров и расширение ИИ
+  // перестают действовать).
+  gtok() {
+    const el = $('#gtok'); if (!el) return;
+    const local = !(typeof isClientMode === 'function' && isClientMode()) && !(typeof isBrowserRemote === 'function' && isBrowserRemote());
+    el.innerHTML = `<div class="muted">Пароли и ключи в файле данных зашифрованы ключом этой учётной записи Windows (DPAPI): украденный файл без этого компьютера бесполезен. Вход в панель живёт сутки и продлевается, пока панель открыта. Открытие панели с другого компьютера и подключение рабочего места с нового адреса — предупреждение в журнал, на телефон и в Telegram. Самая сильная защита от вируса на этом компьютере — <a href="#/settings" class="link">«🔐 Подтверждение опасных действий на телефоне»</a> (Настройки → «📱 Пуш на телефон»).</div>
+      ${local ? '<div class="row" style="margin-top:8px"><button class="btn sm" id="gtok-new">🔑 Новый ключ панели</button><span class="small muted">— если есть подозрение, что ссылка на панель или браузер украдены</span></div>' : ''}`;
+    const b = $('#gtok-new');
+    if (b) b.onclick = async () => {
+      if (!await confirmBox('Заменить ключ панели? Старые ссылки на панель, входы браузеров на других компьютерах и ссылка расширения Zentrix CSL ИИ перестанут действовать (расширение нужно будет настроить заново). Эта панель останется открытой.', 'Заменить')) return;
+      try { await act(() => api('POST', 'security/guitoken'), 'Ключ панели заменён'); } catch (e) { return; }
+      setTimeout(() => location.reload(), 800);
+    };
   },
   // Google Authenticator (1.0.142): опасные функции агентов (команды,
   // скрипты, передачи файлов, обновления, пауза мониторинга, настройки)

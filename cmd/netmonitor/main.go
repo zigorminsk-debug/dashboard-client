@@ -3,6 +3,7 @@
 package main
 
 import (
+	"encoding/base64"
 	"encoding/json"
 	"flag"
 	"fmt"
@@ -132,12 +133,20 @@ func openRunning(dir string) {
 	}
 	var d struct {
 		Settings struct {
-			GUIPort  int    `json:"guiPort"`
-			GUIToken string `json:"guiToken"`
+			GUIPort     int    `json:"guiPort"`
+			GUIToken    string `json:"guiToken"`
+			GUITokenEnc string `json:"guiTokenEnc"` // под DPAPI с 1.0.274
 		} `json:"settings"`
 	}
 	if json.Unmarshal(b, &d) != nil || d.Settings.GUIPort == 0 {
 		return
+	}
+	if d.Settings.GUIToken == "" && d.Settings.GUITokenEnc != "" {
+		if raw, err := base64.StdEncoding.DecodeString(d.Settings.GUITokenEnc); err == nil {
+			if p, err := winapi.Unprotect(raw); err == nil {
+				d.Settings.GUIToken = string(p)
+			}
+		}
 	}
 	url := fmt.Sprintf("http://127.0.0.1:%d/?t=%s", d.Settings.GUIPort, d.Settings.GUIToken)
 	// reuse the app-window logic of the running instance is not possible from

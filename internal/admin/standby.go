@@ -997,7 +997,7 @@ func newStandbyApp(dir string, p *replicaPayload, info *standbyInfo) (*App, erro
 	if err := os.WriteFile(filepath.Join(dir, "agent-cert.pem"), p.CertPEM, 0600); err != nil {
 		return nil, err
 	}
-	if err := os.WriteFile(filepath.Join(dir, "agent-key.pem"), p.KeyPEM, 0600); err != nil {
+	if err := writeAgentKeyPEM(dir, p.KeyPEM); err != nil {
 		return nil, err
 	}
 	d := p.Data

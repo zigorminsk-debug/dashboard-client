@@ -93,6 +93,9 @@ func totpPath(p string) bool {
 	case p == "action", p == "settings", p == "firewall", p == "import", p == "quit":
 	case p == "audit/reveal", p == "console-users", p == "autoinstall":
 	case p == "winupdates/install", p == "update/install", p == "agents/update-all":
+	case p == "push/pair", p == "push/remove", p == "push/approve", p == "security/guitoken":
+	case p == "remote/allow", p == "remote/users", strings.HasPrefix(p, "remote/users/"):
+	case strings.HasPrefix(p, "lan/") && (strings.HasSuffix(p, "/install") || strings.HasSuffix(p, "/install-batch") || strings.HasSuffix(p, "/install-linux")):
 	case strings.HasPrefix(p, "transfer/"):
 	case p == "security/scripts" || strings.HasPrefix(p, "security/scripts/"):
 	case strings.HasPrefix(p, "agents/") && (strings.HasSuffix(p, "/command") ||

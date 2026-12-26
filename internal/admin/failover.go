@@ -565,7 +565,7 @@ type replicaPayload struct {
 // pinned certificate, the workstation encrypts them with DPAPI on its disk.
 func (a *App) buildReplica() ([]byte, error) {
 	certPEM, _ := os.ReadFile(filepath.Join(a.dir, "agent-cert.pem"))
-	keyPEM, _ := os.ReadFile(filepath.Join(a.dir, "agent-key.pem"))
+	keyPEM, _ := readAgentKeyPEM(a.dir)
 	host, _ := os.Hostname()
 	p := replicaPayload{Version: 1, App: "Zentrix CSL " + version.Version, Server: host, Created: time.Now().UTC(), CertPEM: certPEM, KeyPEM: keyPEM}
 	a.mu.RLock()

@@ -77,6 +77,10 @@ type PushSettings struct {
 	// выставлен — только «Ошибки серверов» (1.0.269).
 	Cats    []string `json:"cats,omitempty"`
 	CatsSet bool     `json:"catsSet,omitempty"`
+	// Approve — опасные действия (команды агентам, установка программ,
+	// настройки, доступ рабочих мест, новый телефон) выполняются только
+	// после «Разрешить» на подключённом телефоне (phoneapprove.go, 1.0.274).
+	Approve bool `json:"approve,omitempty"`
 
 	VAPIDEnc string       `json:"vapidEnc,omitempty"` // закрытый ключ VAPID под DPAPI
 	VAPIDPub string       `json:"vapidPub,omitempty"`
@@ -626,6 +630,10 @@ func (a *App) pushPhoneAPI(w http.ResponseWriter, r *http.Request, p string) {
 			writeJSON(w, a.pushAlerts(r.URL.Query().Get("all") == "1"))
 		case p == "act" && r.Method == "POST":
 			a.pushPhoneAct(w, r, name)
+		case p == "approvals" && r.Method == "GET":
+			writeJSON(w, a.approvalsPending()) // phoneapprove.go
+		case p == "approve" && r.Method == "POST":
+			a.phoneDecide(w, r, name)
 		case p == "test" && r.Method == "POST":
 			res := a.pushTest(id)
 			writeJSON(w, res)
@@ -977,7 +985,7 @@ func (a *App) pushInfo() map[string]interface{} {
 	return map[string]interface{}{
 		"enabled": p.Enabled, "port": port, "names": p.Names, "warning": p.Warning, "recovered": p.Recovered, "on": on,
 		"cats": pushCats(), "devices": devs, "running": a.push.srv != nil, "err": a.push.err, "urls": urls,
-		"caFp": pushCAFingerprint(p.CACert),
+		"caFp": pushCAFingerprint(p.CACert), "approve": p.Approve,
 	}
 }
 
@@ -1053,6 +1061,8 @@ func (a *App) apiPush(w http.ResponseWriter, r *http.Request, p string) {
 		a.pushPhoneAPI(w, r, strings.TrimPrefix(p, "push/phone/"))
 	case p == "push/leaf" && r.Method == "POST":
 		a.apiPushLeaf(w, r)
+	case p == "push/approve" && r.Method == "POST":
+		a.apiPushApprove(w, r) // подтверждение опасных действий на телефоне (phoneapprove.go)
 	case p == "push/test" && r.Method == "POST":
 		var q struct {
 			ID string `json:"id"`

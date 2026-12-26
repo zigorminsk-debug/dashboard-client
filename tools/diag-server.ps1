@@ -83,6 +83,15 @@ try {
         $dj = Get-Content $dataFile -Raw | ConvertFrom-Json
         $tok = ''
         try { $tok = $dj.settings.guiToken } catch { }
+        if (-not $tok) {
+            # 1.0.274+: guiToken is stored DPAPI-encrypted (guiTokenEnc)
+            try {
+                Add-Type -AssemblyName System.Security
+                $enc = [Convert]::FromBase64String([string]$dj.settings.guiTokenEnc)
+                $raw = [System.Security.Cryptography.ProtectedData]::Unprotect($enc, $null, [System.Security.Cryptography.DataProtectionScope]::CurrentUser)
+                $tok = [System.Text.Encoding]::UTF8.GetString($raw)
+            } catch { Add-Trace 'guiTokenEnc not decrypted' }
+        }
         if ($tok) {
             $port = 8765
             try { if ($dj.settings.guiPort) { $port = [int]$dj.settings.guiPort } } catch { }

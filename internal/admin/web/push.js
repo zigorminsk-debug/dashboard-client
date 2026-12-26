@@ -58,7 +58,12 @@ async function pushBlock() {
       <td>${esc(x.name)}<div class="small muted">был на связи: ${ago(x.lastSeen)}</div></td><td class="small">${ago(x.created)}</td>
       <td class="small">${ago(x.lastOk)}${x.lastErr ? `<div style="color:var(--err)">${esc(x.lastErr)}</div>` : ''}</td>
       <td><button class="btn sm" data-pu-test="${esc(x.id)}">🔔 Тест</button><button class="btn sm danger" data-pu-rm="${esc(x.id)}" data-pu-name="${esc(x.name)}">Отключить</button></td></tr>`).join('')}</table>
-      <div class="row" style="margin-top:8px"><button class="btn sm" id="pu-testall">🔔 Тест на все</button></div>` : '<div class="small muted">Пока нет.</div>'}`;
+      <div class="row" style="margin-top:8px"><button class="btn sm" id="pu-testall">🔔 Тест на все</button></div>` : '<div class="small muted">Пока нет.</div>'}
+    <h3 style="margin:16px 0 6px">🔐 Подтверждение опасных действий на телефоне</h3>
+    <p class="small muted set-hint">ℹ Защита от вируса, укравшего пароли и вход в панель: команды агентам (кроме безопасных — обновить, опросить, просканировать), установка программ и агентов, изменение настроек, доступа рабочих мест и пушей, восстановление копии, перенос данных, новый телефон и смена Google Authenticator выполняются только после «✅ Разрешить» на подключённом телефоне. На телефон приходит пуш «🔐 Подтвердите действие» с описанием, кто и что делает; «⛔ Запретить» — предупреждение в журнал, на телефоны и в Telegram. Выключить защиту можно только с разрешения телефона. Если все телефоны потеряны — закройте Zentrix CSL, удалите в файле данных строку <span class="mono">"approve": true</span> и запустите снова.</p>
+    <div class="row">${d.approve
+      ? '<span class="badge ok">включено</span><button class="btn sm" id="pu-ap-off">Выключить</button>'
+      : `<span class="badge">выключено</span><button class="btn sm primary" id="pu-ap-on" ${devs.length && d.running ? '' : 'disabled title="Сначала включите пуш и подключите телефон"'}>Включить</button>`}</div>`;
 
   $('#pu-save').onclick = () => act(async () => {
     const cats = $$('[data-pu-cat]').filter(c => c.checked).map(c => c.dataset.puCat);
@@ -95,6 +100,11 @@ async function pushBlock() {
   });
   $$('[data-pu-test]').forEach(b => b.onclick = () => test(b.dataset.puTest));
   on('#pu-testall', () => test(''));
+  on('#pu-ap-on', async () => {
+    if (!await confirmBox('Включить подтверждение опасных действий на телефоне? Проверьте, что пуш «🔔 Тест» на телефон приходит: без телефона опасные действия станут недоступны.', 'Включить')) return;
+    act(() => api('POST', 'push/approve', { on: true }), 'Подтверждение на телефоне включено').then(pushBlock);
+  });
+  on('#pu-ap-off', () => act(() => api('POST', 'push/approve', { on: false }), 'Подтверждение на телефоне выключено').then(pushBlock));
   $$('[data-pu-rm]').forEach(b => b.onclick = async () => {
     if (!await confirmBox(`Отключить телефон «${b.dataset.puName}» от пуш-уведомлений? Подключить снова можно по QR.`, 'Отключить')) return;
     act(() => api('POST', 'push/remove', { id: b.dataset.puRm }), 'Телефон отключён').then(pushBlock);
