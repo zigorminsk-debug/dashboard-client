@@ -73,9 +73,10 @@ type PushSettings struct {
 	Names     string `json:"names,omitempty"`     // доп. IP для сертификата (WireGuard и т.п.)
 	Warning   bool   `json:"warning,omitempty"`   // присылать и «ВАЖНО»
 	Recovered bool   `json:"recovered,omitempty"` // присылать «восстановлено»
-	// Off — выключенные группы событий (pushCats: заявки, узлы, группы
-	// «Что мониторить», прочее); пусто — присылать все группы.
-	Off []string `json:"off,omitempty"`
+	// Cats — включённые группы событий (push_cats.go); пока CatsSet не
+	// выставлен — только «Ошибки серверов» (1.0.269).
+	Cats    []string `json:"cats,omitempty"`
+	CatsSet bool     `json:"catsSet,omitempty"`
 
 	VAPIDEnc string       `json:"vapidEnc,omitempty"` // закрытый ключ VAPID под DPAPI
 	VAPIDPub string       `json:"vapidPub,omitempty"`
@@ -159,56 +160,7 @@ func pushParseNames(s string) ([]string, error) {
 	return out, nil
 }
 
-// ---------------------------------------------------------------- группы событий
-
-type pushCat struct {
-	ID    string `json:"id"`
-	Title string `json:"title"`
-	Hint  string `json:"hint,omitempty"`
-}
-
-func pushCats() []pushCat {
-	out := []pushCat{
-		{"calls", "Заявки пользователей", "кнопка «Позвать администратора» на компьютере пользователя — приходят всегда, независимо от важности"},
-		{"hosts", "Узлы недоступны", "сайты, роутеры, серверы и порты из карточек клиентов"},
-	}
-	for _, c := range checkCats {
-		out = append(out, pushCat{c.ID, c.Title, c.Hint})
-	}
-	return append(out, pushCat{"other", "Прочие тревоги", "всё, что не входит в группы выше"})
-}
-
-// pushCatOf — группа тревоги для фильтра пушей.
-func pushCatOf(key string) string {
-	switch {
-	case strings.HasPrefix(key, "call:"):
-		return "calls"
-	case strings.HasPrefix(key, "host:"):
-		return "hosts"
-	case strings.HasPrefix(key, "agent:"):
-		rest := key[len("agent:"):]
-		if i := strings.IndexByte(rest, ':'); i > 0 {
-			if c := checkCatOf(key, rest[:i]); c != "" {
-				return c
-			}
-		}
-	}
-	return "other"
-}
-
-// pushWanted — пройдёт ли тревога через чекбоксы.
-func pushWanted(p PushSettings, al *Alert, recovered bool) bool {
-	cat := pushCatOf(al.Key)
-	for _, o := range p.Off {
-		if o == cat {
-			return false
-		}
-	}
-	if recovered {
-		return p.Recovered && (al.Severity == "critical" || p.Warning || cat == "calls")
-	}
-	return al.Severity == "critical" || p.Warning || cat == "calls"
-}
+// Группы событий: push_cats.go.
 
 // ---------------------------------------------------------------- ключи и сертификаты
 
@@ -671,7 +623,9 @@ func (a *App) pushPhoneAPI(w http.ResponseWriter, r *http.Request, p string) {
 		a.mu.Unlock()
 		switch {
 		case p == "alerts" && r.Method == "GET":
-			writeJSON(w, a.pushAlerts())
+			writeJSON(w, a.pushAlerts(r.URL.Query().Get("all") == "1"))
+		case p == "act" && r.Method == "POST":
+			a.pushPhoneAct(w, r, name)
 		case p == "test" && r.Method == "POST":
 			res := a.pushTest(id)
 			writeJSON(w, res)
@@ -704,10 +658,16 @@ func (a *App) pushPhoneAPI(w http.ResponseWriter, r *http.Request, p string) {
 	}
 }
 
-// pushAlerts — активные тревоги для экрана телефона (только просмотр).
-func (a *App) pushAlerts() map[string]interface{} {
+// pushAlerts — активные тревоги для экрана телефона: по умолчанию только
+// группы, выбранные для пушей (all — все).
+func (a *App) pushAlerts(all bool) map[string]interface{} {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
+	ps := a.data.Settings.Push
+	titles := map[string]string{}
+	for _, c := range pushCats() {
+		titles[c.ID] = c.Title
+	}
 	type row struct {
 		ID       string    `json:"id"`
 		Title    string    `json:"title"`
@@ -718,13 +678,20 @@ func (a *App) pushAlerts() map[string]interface{} {
 		Acked    bool      `json:"acked,omitempty"`
 		TakenBy  string    `json:"takenBy,omitempty"`
 		Call     bool      `json:"call,omitempty"`
+		Cat      string    `json:"cat"`
 	}
-	var out []row
+	out := []row{}
+	total := 0
 	for _, al := range a.alerts {
 		if !al.Active || al.Approved {
 			continue
 		}
-		out = append(out, row{al.ID, al.Title, trimRunes(al.Message, 2000), al.Severity, a.clientName(al.ClientID), al.Since, al.Acked, al.TakenBy, strings.HasPrefix(al.Key, "call:")})
+		total++
+		cat := a.pushCatOfLocked(al)
+		if !all && !pushWanted(ps, cat, al.Severity, false) {
+			continue
+		}
+		out = append(out, row{al.ID, al.Title, trimRunes(al.Message, 2000), al.Severity, a.clientName(al.ClientID), al.Since, al.Acked, al.TakenBy, strings.HasPrefix(al.Key, "call:"), titles[cat]})
 	}
 	sort.SliceStable(out, func(i, j int) bool {
 		if (out[i].Severity == "critical") != (out[j].Severity == "critical") {
@@ -735,7 +702,70 @@ func (a *App) pushAlerts() map[string]interface{} {
 	if len(out) > 200 {
 		out = out[:200]
 	}
-	return map[string]interface{}{"alerts": out, "time": time.Now()}
+	return map[string]interface{}{"alerts": out, "total": total, "all": all, "time": time.Now()}
+}
+
+// pushPhoneAct — кнопки тревоги на телефоне (1.0.269): «Подтвердить» —
+// как в панели (заявка — подтверждение; тревога — подтверждение и
+// легитимация сработки для всех клиентов, legit.go), «Закрыть» — одобрить
+// только эту сработку («✅ ОК», повтор после исчезновения проблемы
+// появится заново), «Выполнено» — заявка обработана.
+func (a *App) pushPhoneAct(w http.ResponseWriter, r *http.Request, device string) {
+	var q struct {
+		ID     string `json:"id"`
+		Action string `json:"action"`
+	}
+	if err := readJSON(r, &q); err != nil || q.ID == "" {
+		writeErr(w, 400, "не указана тревога")
+		return
+	}
+	a.mu.RLock()
+	var al *Alert
+	for _, x := range a.alerts {
+		if x.ID == q.ID && x.Active {
+			al = x
+			break
+		}
+	}
+	var title string
+	call := false
+	if al != nil {
+		title, call = al.Title, strings.HasPrefix(al.Key, "call:")
+	}
+	a.mu.RUnlock()
+	if al == nil {
+		writeErr(w, 404, "тревога уже закрыта")
+		return
+	}
+	closed := 0
+	var what string
+	switch {
+	case q.Action == "ack":
+		a.Ack(q.ID)
+		what = "подтверждена заявка"
+		if !call {
+			a.mu.Lock()
+			closed, _ = a.legitimizeAlertLocked(q.ID)
+			a.mu.Unlock()
+			what = "сработка подтверждена для всех клиентов"
+		}
+	case q.Action == "close" && !call:
+		a.Approve(q.ID)
+		what = "тревога закрыта (одобрена эта сработка)"
+	case q.Action == "done" && call:
+		if !a.CloseCall(q.ID) {
+			writeErr(w, 404, "активная заявка не найдена")
+			return
+		}
+		what = "заявка выполнена"
+	default:
+		writeErr(w, 400, "неизвестное действие")
+		return
+	}
+	a.mu.Lock()
+	a.logLocked("info", "", "📱 С телефона «"+device+"»: "+what, trimRunes(title, 200))
+	a.mu.Unlock()
+	writeJSON(w, map[string]interface{}{"ok": true, "closed": closed})
 }
 
 // ---------------------------------------------------------------- отправка
@@ -783,7 +813,7 @@ func pushPayload(al *Alert, client string, recovered, silent bool) []byte {
 // подключённые телефоны (асинхронно).
 func (a *App) pushSendLocked(al *Alert, recovered bool) {
 	p := a.data.Settings.Push
-	if !p.Enabled || len(p.Devices) == 0 || !pushWanted(p, al, recovered) {
+	if !p.Enabled || len(p.Devices) == 0 || !pushWanted(p, a.pushCatOfLocked(al), al.Severity, recovered) {
 		return
 	}
 	key, err := a.pushKeyLocked()
@@ -938,12 +968,14 @@ func (a *App) pushInfo() map[string]interface{} {
 		}
 		urls = append(urls, "https://"+h+":"+strconv.Itoa(port)+"/m/")
 	}
-	off := p.Off
-	if off == nil {
-		off = []string{}
+	on := []string{}
+	for _, c := range pushCats() {
+		if pushCatsOn(p)[c.ID] {
+			on = append(on, c.ID)
+		}
 	}
 	return map[string]interface{}{
-		"enabled": p.Enabled, "port": port, "names": p.Names, "warning": p.Warning, "recovered": p.Recovered, "off": off,
+		"enabled": p.Enabled, "port": port, "names": p.Names, "warning": p.Warning, "recovered": p.Recovered, "on": on,
 		"cats": pushCats(), "devices": devs, "running": a.push.srv != nil, "err": a.push.err, "urls": urls,
 		"caFp": pushCAFingerprint(p.CACert),
 	}
@@ -960,7 +992,7 @@ func (a *App) apiPush(w http.ResponseWriter, r *http.Request, p string) {
 			Names     string   `json:"names"`
 			Warning   bool     `json:"warning"`
 			Recovered bool     `json:"recovered"`
-			Off       []string `json:"off"`
+			Cats      []string `json:"cats"`
 		}
 		if err := readJSON(r, &q); err != nil {
 			writeErr(w, 400, err.Error())
@@ -984,15 +1016,16 @@ func (a *App) apiPush(w http.ResponseWriter, r *http.Request, p string) {
 		for _, c := range pushCats() {
 			known[c.ID] = true
 		}
-		var off []string
-		for _, o := range q.Off {
+		cats := []string{}
+		for _, o := range q.Cats {
 			if known[o] {
-				off = append(off, o)
+				cats = append(cats, o)
 			}
 		}
 		st := &a.data.Settings.Push
 		restart := st.Enabled != q.Enabled || st.Port != q.Port || st.Names != q.Names || a.push.srv == nil && q.Enabled
-		st.Enabled, st.Port, st.Names, st.Warning, st.Recovered, st.Off = q.Enabled, q.Port, strings.TrimSpace(q.Names), q.Warning, q.Recovered, off
+		st.Enabled, st.Port, st.Names, st.Warning, st.Recovered = q.Enabled, q.Port, strings.TrimSpace(q.Names), q.Warning, q.Recovered
+		st.Cats, st.CatsSet = cats, true
 		a.mu.Unlock()
 		a.requestSave()
 		if restart {

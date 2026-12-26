@@ -21,21 +21,62 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
+// Группы пушей (push_cats.go): «Ошибки серверов» по коду панели —
+// диски, процессор, память, ESXi, Hyper-V, Vinchin.
 func TestPushCatOf(t *testing.T) {
-	cases := map[string]string{
-		"call:abc":       "calls",
-		"host:h1:ping":   "hosts",
-		"agent:a1:smart": checkCatOf("agent:a1:smart", "a1"),
-		"something":      "other",
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.data.Clients = []*Client{{ID: "c1", Name: "СМ", Hosts: []*Host{
+		{ID: "h1", Name: "esxi", Kind: "esxi", Address: "192.168.36.5"},
+		{ID: "h2", Name: "hv", Kind: "server", Address: "192.168.36.10"},
+		{ID: "h3", Name: "1c", Kind: "server", Address: "srv1c.sm-group.local"},
+		{ID: "h4", Name: "hvname", Kind: "server", Address: "srv-hv01.sm-group.local"},
+		{ID: "h5", Name: "esxi-hw", Kind: "server", Address: "192.168.36.6", HW: true, HWKind: "esxi"},
+	}}}
+	a.agents["ag1"] = &AgentRec{ID: "ag1", ClientID: "c1", Hostname: "SRV-HV01", Report: &report.Report{Hostname: "SRV-HV01", IPs: []string{"192.168.36.10"},
+		HyperV:   &report.HyperV{},
+		Backups:  []report.Backup{{Name: "Job1", Kind: "vinchin"}, {Name: "Folder", Kind: "folder"}},
+		Hardware: &report.Hardware{Sensors: []report.HWSensor{{ID: "s1", Name: "CPU1 Temp", Kind: "temperature"}, {ID: "s2", Name: "DIMM A1", Kind: "memory"}, {ID: "s3", Name: "Fan1", Kind: "fan"}, {ID: "s4", Name: "Inlet Temp", Kind: "temperature"}}}}}
+	a.agents["ag2"] = &AgentRec{ID: "ag2", ClientID: "c1", Hostname: "SRV-1C", Report: &report.Report{Hostname: "SRV-1C"}}
+	a.agents["hw1"] = &AgentRec{ID: "hw1", ClientID: "c1", Source: "hardware", HostID: "h1"}
+	a.mu.Unlock()
+	cases := []struct{ key, title, want string }{
+		{"host:h1", "", "esxidown"},
+		{"host:h5", "", "esxidown"},
+		{"host:h2", "", "hvdown"},
+		{"host:h4", "", "hvdown"},
+		{"host:h3", "", "hosts"},
+		{"agent:hw1:offline", "", "esxidown"},
+		{"agent:ag1:offline", "", "hvdown"},
+		{"agent:ag2:offline", "", "offline"},
+		{"agent:ag1:hv", "", "hvdown"},
+		{"agent:ag1:backup:Job1", "", "vinchin"},
+		{"agent:ag1:backup:Folder", "", "backups"},
+		{"agent:ag1:smart:PhysicalDrive0X1", "", "srvdisk"},
+		{"agent:hw1:raid:vol:1", "", "srvdisk"},
+		{"agent:hw1:raid:ds:datastore1", "", "srvdisk"},
+		{"agent:ag1:temp:disk0", "", "srvdisk"},
+		{"agent:ag1:evt:disk:2026-12-26T06:00:00Z", "", "srvdisk"},
+		{"agent:ag1:hwsensor:s1", "", "srvcpu"},
+		{"agent:ag1:hwsensor:s2", "", "srvram"},
+		{"agent:ag1:hwsensor:s3", "", "smart"},
+		{"agent:ag1:hwsensor:s4", "", "smart"},
+		{"agent:ag1:hwsensor:gone", "SRV-HV01: оборудование сервера: память — DIMM B2", "srvram"},
+		{"agent:ag1:hwsensor:gone2", "SRV-HV01: оборудование сервера: процессор — CPU2", "srvcpu"},
+		{"agent:ag1:cpu", "", "load"},
+		{"agent:ag1:disk:C:", "", "disks"},
+		{"call:x", "", "calls"},
+		{"local:internet", "", "other"},
 	}
-	if cases["agent:a1:smart"] == "" {
-		cases["agent:a1:smart"] = "other"
-	}
-	for k, want := range cases {
-		if got := pushCatOf(k); got != want {
-			t.Errorf("pushCatOf(%q) = %q, want %q", k, got, want)
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	for _, c := range cases {
+		if got := a.pushCatOfLocked(&Alert{Key: c.key, Title: c.title}); got != c.want {
+			t.Errorf("%s: got %q, want %q", c.key, got, c.want)
 		}
 	}
 	ids := map[string]bool{}
@@ -45,29 +86,37 @@ func TestPushCatOf(t *testing.T) {
 		}
 		ids[c.ID] = true
 	}
-	if !ids["calls"] || !ids["hosts"] || !ids["other"] || len(ids) != len(checkCats)+3 {
+	if len(ids) != len(checkCats)+len(pushServerCats)+3 {
 		t.Errorf("categories: %v", ids)
 	}
 }
 
 func TestPushWanted(t *testing.T) {
-	crit := &Alert{Key: "host:h1:ping", Severity: "critical"}
-	warn := &Alert{Key: "host:h1:ping", Severity: "warning"}
-	call := &Alert{Key: "call:x", Severity: "warning"}
 	p := PushSettings{Enabled: true}
-	if !pushWanted(p, crit, false) || pushWanted(p, warn, false) || !pushWanted(p, call, false) {
-		t.Error("defaults: critical and calls only")
+	// по умолчанию — только «Ошибки серверов», любой важности
+	if !pushWanted(p, "srvram", "warning", false) || !pushWanted(p, "vinchin", "critical", false) {
+		t.Error("server errors must be pushed by default")
 	}
-	if pushWanted(p, crit, true) {
+	if pushWanted(p, "hosts", "critical", false) || pushWanted(p, "calls", "warning", false) || pushWanted(p, "other", "critical", false) {
+		t.Error("other groups are off by default")
+	}
+	if pushWanted(p, "srvdisk", "critical", true) {
 		t.Error("recovery is off by default")
 	}
+	p.Cats, p.CatsSet = []string{"hosts", "calls"}, true
+	if !pushWanted(p, "hosts", "critical", false) || pushWanted(p, "hosts", "warning", false) || !pushWanted(p, "calls", "warning", false) {
+		t.Error("non-server groups: critical always, warning by switch, calls always")
+	}
+	if pushWanted(p, "srvdisk", "critical", false) {
+		t.Error("unchecked server group must be skipped")
+	}
 	p.Warning, p.Recovered = true, true
-	if !pushWanted(p, warn, false) || !pushWanted(p, crit, true) {
+	if !pushWanted(p, "hosts", "warning", false) || !pushWanted(p, "hosts", "critical", true) {
 		t.Error("warning/recovered switches")
 	}
-	p.Off = []string{"hosts"}
-	if pushWanted(p, crit, false) || !pushWanted(p, call, false) {
-		t.Error("unchecked group must be skipped")
+	p.Cats = []string{}
+	if pushWanted(p, "srvdisk", "critical", false) {
+		t.Error("all groups unchecked")
 	}
 }
 
@@ -242,11 +291,45 @@ func TestPushPairing(t *testing.T) {
 		t.Fatalf("alerts with wrong token: %d", w.Code)
 	}
 	a.mu.Lock()
-	a.alerts = append(a.alerts, &Alert{ID: "al1", Key: "host:h:ping", Severity: "critical", Title: "Роутер недоступен", Active: true, Since: time.Now()})
+	a.alerts = append(a.alerts, &Alert{ID: "al1", Key: "host:h:ping", Severity: "critical", Title: "Роутер недоступен", Active: true, Since: time.Now()},
+		&Alert{ID: "al2", Key: "agent:x:smart:disk0", Severity: "critical", Title: "SRV: проблема с диском", Active: true, Since: time.Now()})
 	a.mu.Unlock()
+	// по умолчанию на телефоне — только «Ошибки серверов»
 	w = do("GET", "/m/api/alerts", res.Token, nil)
-	if w.Code != 200 || !strings.Contains(w.Body.String(), "Роутер недоступен") {
+	if w.Code != 200 || strings.Contains(w.Body.String(), "Роутер недоступен") || !strings.Contains(w.Body.String(), "проблема с диском") {
 		t.Fatalf("alerts: %d %s", w.Code, w.Body)
+	}
+	w = do("GET", "/m/api/alerts?all=1", res.Token, nil)
+	if w.Code != 200 || !strings.Contains(w.Body.String(), "Роутер недоступен") {
+		t.Fatalf("all alerts: %d %s", w.Code, w.Body)
+	}
+	// кнопки на телефоне: «Закрыть» одобряет сработку, «Подтвердить» —
+	// подтверждает; неизвестное действие и чужая тревога отклоняются
+	if w := do("POST", "/m/api/act", res.Token, map[string]string{"id": "al1", "action": "close"}); w.Code != 200 {
+		t.Fatalf("close: %d %s", w.Code, w.Body)
+	}
+	if w := do("POST", "/m/api/act", res.Token, map[string]string{"id": "al2", "action": "ack"}); w.Code != 200 {
+		t.Fatalf("ack: %d %s", w.Code, w.Body)
+	}
+	if w := do("POST", "/m/api/act", res.Token, map[string]string{"id": "al1", "action": "rm"}); w.Code != 400 {
+		t.Fatalf("unknown action: %d", w.Code)
+	}
+	if w := do("POST", "/m/api/act", "", map[string]string{"id": "al2", "action": "ack"}); w.Code != 401 {
+		t.Fatalf("act without token: %d", w.Code)
+	}
+	approved, acked := false, false
+	a.mu.RLock()
+	for _, al := range a.alerts {
+		switch al.ID {
+		case "al1":
+			approved = al.Approved
+		case "al2":
+			acked = al.Acked
+		}
+	}
+	a.mu.RUnlock()
+	if !approved || !acked {
+		t.Errorf("actions not applied: approved=%v acked=%v", approved, acked)
 	}
 	a.mu.RLock()
 	dev := a.data.Settings.Push.Devices[0]
