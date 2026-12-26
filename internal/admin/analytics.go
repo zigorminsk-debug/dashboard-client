@@ -563,7 +563,7 @@ func (a *App) apiRatingReport(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var anReportTmpl = template.Must(template.New("an").Parse(`<!doctype html>
+var anReportTmpl = template.Must(template.New("an").Funcs(letterFuncs).Parse(`<!doctype html>
 <html lang="ru"><head><meta charset="utf-8"><title>Рейтинг стабильности организаций — {{.Period}}</title>
 <style>
 *{box-sizing:border-box}body{font:13px/1.45 "Segoe UI",Arial,sans-serif;color:#1d2733;margin:0;background:#eef2f5}
@@ -581,8 +581,9 @@ h1{font-size:22px;margin:0 0 2px}.muted{color:#6b7a8c}
 <span>Щёлкните по организации или проблеме на графике — отчёт покажет подробности</span></div>
 <div class="page">
 <div class="head"><div><h1>Рейтинг стабильности организаций</h1><div class="muted">Период: {{.Period}} ({{.Range}})</div></div>
-<div class="muted" style="text-align:right"><span class="logo">Zentrix CSL</span><br>сформирован {{.Generated}}<br>версия {{.Version}}</div></div>
+{{senderHead (print "сформирован " .Generated)}}</div>
 <div id="nm-analytics"></div>
+{{reportFoot}}
 </div>
 <script type="application/json" id="nm-an-data">{{.JSON}}</script>
 <script src="/analytics.js"></script>

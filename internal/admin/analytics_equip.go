@@ -513,7 +513,7 @@ func csvSafe(s string) string {
 	return s
 }
 
-var anEquipTmpl = template.Must(template.New("eq").Funcs(template.FuncMap{
+var anEquipTmpl = template.Must(template.New("eq").Funcs(letterFuncs).Funcs(template.FuncMap{
 	"urg":  func(u string) string { return anUrgencyText[u] },
 	"date": func(t time.Time) string { return t.Local().Format("02.01.2006") },
 }).Parse(`<!doctype html>
@@ -537,7 +537,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><a href="{{.CSV}}">⬇ Таблица для Excel (CSV)</a><span>Выписку можно передать в отдел закупок или организации</span></div>
 <div class="page">
 <div class="head"><div><h1>Выписка для заказа оборудования</h1><div class="muted">{{if .Client}}Организация: {{.Client}}{{else}}Все организации{{end}} · по уведомлениям системы мониторинга</div></div>
-<div class="muted" style="text-align:right"><span class="logo">{{if .Org}}{{.Org}}{{else}}Zentrix CSL{{end}}</span><br>сформирована {{.Generated}}</div></div>
+{{senderHead (print "сформирована " .Generated)}}</div>
 {{if .N}}
 <div class="kpis"><div class="kpi"><b>{{.N}}</b><span>позиций к заказу</span></div><div class="kpi"><b style="color:#b3261e">{{.Crit}}</b><span>нужны немедленно</span></div><div class="kpi"><b>{{.Orgs}}</b><span>организаций</span></div></div>
 <h2>Итого к заказу</h2>
@@ -555,7 +555,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 {{else}}
 <p style="margin-top:20px">Активных уведомлений, требующих замены или покупки оборудования, нет.</p>
 {{end}}
-<p class="muted" style="margin-top:24px;font-size:11px">Модели деталей — из последних данных оборудования (ESXi, iDRAC / iLO, SSH) и агентов Zentrix CSL; перед заказом сверьте совместимость по модели и серийному номеру сервера. Версия {{.Version}}.</p>
+{{reportFoot}}
 </div>
 <script src="/print.js"></script>
 </body></html>`))

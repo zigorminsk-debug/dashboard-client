@@ -680,7 +680,7 @@ type ispReportPoint struct {
 	ShowMore int
 }
 
-var ispTmpl = template.Must(template.New("isp").Funcs(reportFuncs).Funcs(template.FuncMap{
+var ispTmpl = template.Must(template.New("isp").Funcs(letterFuncs).Funcs(reportFuncs).Funcs(template.FuncMap{
 	"tm": func(t time.Time) string {
 		if t.IsZero() {
 			return "продолжается"
@@ -718,7 +718,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>Отчёт можно приложить к обращению к провайдеру</span></div>
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Период: {{.Period}}</div></div>
-<div class="muted" style="text-align:right"><span class="logo">Zentrix CSL</span><br>сформирован {{.Generated}}</div></div>
+{{senderHead (print "сформирован " .Generated)}}</div>
 {{with .Client}}<table style="margin-top:14px">
 <tr><th style="width:200px">Клиент</th><td>{{.Name}}</td></tr>
 {{if .Address}}<tr><th>Адрес подключения</th><td>{{.Address}}</td></tr>{{end}}
@@ -748,7 +748,8 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <table><tr><th style="width:80px">Часы</th><th class="n" style="width:90px">Задержка</th><th>Задержка</th><th class="n" style="width:80px">Потери</th></tr>
 {{$m := .MaxHour}}{{range .Hours}}{{if .N}}<tr><td>{{hh .Hour}}</td><td class="n">{{f1 .Ms}} мс</td><td><span class="hb" style="width:{{w .Ms $m}}%"></span></td><td class="n">{{f1 .Loss}}%</td></tr>{{end}}{{end}}</table>{{end}}
 </div>{{end}}
-<p class="muted" style="margin-top:30px;font-size:11px">Обрыв — отсутствие ответа от всех контрольных адресов два раза подряд и дольше (проверка каждые 15 секунд). Задержка — время установления TCP-соединения. Потери — доля неудачных попыток соединения. Zentrix CSL {{.Version}}</p>
+<p class="muted" style="margin-top:30px;font-size:11px">Обрыв — отсутствие ответа от всех контрольных адресов два раза подряд и дольше (проверка каждые 15 секунд). Задержка — время установления TCP-соединения. Потери — доля неудачных попыток соединения.</p>
+{{reportFoot}}
 </div><script src="/print.js"></script></body></html>`))
 
 // GET /api/isp/report?client=ID&days=30|month=2026-11 — the printable

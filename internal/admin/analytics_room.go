@@ -352,7 +352,7 @@ func (a *App) apiRoomLetter(w http.ResponseWriter, r *http.Request) {
 	}
 }
 
-var anLetterTmpl = template.Must(template.New("letter").Funcs(template.FuncMap{
+var anLetterTmpl = template.Must(template.New("letter").Funcs(letterFuncs).Funcs(template.FuncMap{
 	"c1": func(v float64) string { return strings.Replace(fmt.Sprintf("%.1f", v), ".", ",", 1) },
 	"dt": func(t time.Time) string { return t.Local().Format("02.01 15:04") },
 }).Parse(`<!doctype html>
@@ -373,7 +373,7 @@ table{width:100%;border-collapse:collapse;margin:8px 0 12px;font:12.5px "Segoe U
 </style></head><body>
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>Текст письма можно исправить прямо на странице (щёлкните по нему) — затем печать или PDF и отправка организации</span></div>
 <div class="page">
-<div class="top"><div contenteditable="true">{{if .Org}}<b>{{.Org}}</b><br>{{end}}Исх. № ______ от {{.Date}}</div>
+<div class="top"><div contenteditable="true" class="nm-sender" style="font:12.5px/1.5 'Segoe UI',Arial,sans-serif">{{senderLines}}<br>Исх. № ______ от {{.Date}}</div>
 <div class="to" contenteditable="true">Руководителю<br><b>{{if .Client.LegalName}}{{.Client.LegalName}}{{else}}{{.Client.Name}}{{end}}</b>{{if .Client.Address}}<br>{{.Client.Address}}{{end}}
 {{with .Recipient}}<br>{{if .Name}}{{.Name}}{{end}}{{if .Role}}{{if .Name}}, {{end}}{{.Role}}{{end}}{{if .Email}}<br>{{.Email}}{{end}}{{if .Phone}}<br>тел. {{.Phone}}{{end}}{{end}}</div></div>
 
@@ -409,7 +409,7 @@ table{width:100%;border-collapse:collapse;margin:8px 0 12px;font:12.5px "Segoe U
 <p>Графики температуры по данным мониторинга — в приложении.</p>
 </div>
 
-<div class="sign" contenteditable="true"><div>{{if .Org}}{{.Org}}<br>{{end}}____________________ / ____________________ /</div><div>{{.Date}}</div></div>
+<div class="sign" contenteditable="true"><div>{{if .Org}}{{.Org}}{{else}}{{senderName}}{{end}}<br>____________________ / ____________________ /</div><div>{{.Date}}</div></div>
 
 <div class="att"><h3>Приложение 1. Температура воздуха на входе серверов, {{.From}} — {{.To}} (по часам)</h3>
 {{.Chart}}
@@ -417,7 +417,8 @@ table{width:100%;border-collapse:collapse;margin:8px 0 12px;font:12.5px "Segoe U
 {{if .Chart90}}<h3 style="margin-top:22px">Приложение 2. Максимальная температура за сутки, {{.From90}} — {{.To}}</h3>
 {{.Chart90}}
 <div class="leg">{{range .Servers}}<i style="background:{{.Color}}"></i>{{.Name}}{{end}}</div>{{end}}
-<p class="small" style="margin-top:14px">Данные: датчики температуры на входе воздуха серверов (ESXi, iDRAC / iLO, SSH), опрос системой мониторинга Zentrix CSL {{.Version}}; часовые значения — максимум за час.</p>
+<p class="small" style="margin-top:14px">Данные: датчики температуры на входе воздуха серверов (ESXi, iDRAC / iLO, SSH); часовые значения — максимум за час.</p>
+{{reportFoot}}
 </div>
 </div>
 <script src="/print.js"></script>

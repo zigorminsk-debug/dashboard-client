@@ -648,6 +648,7 @@ func TestMonthlyReport(t *testing.T) {
 	rec := httptest.NewRecorder()
 	a.apiMonthlyReport(rec, httptest.NewRequest("GET", "/api/report?client=c&month="+now.Format("2006-01"), nil))
 	body := rec.Body.String()
+	checkLetterhead(t, "отчёт за месяц", body)
 	for _, want := range []string{"Клиент &lt;A&gt;", "Сервер 1С", "99.00%", "Перезапустили службу", "продолжается"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("report misses %q", want)

@@ -98,6 +98,7 @@ func TestAnalyticsRating(t *testing.T) {
 	w = httptest.NewRecorder()
 	a.apiRatingReport(w, httptest.NewRequest("GET", "/api/analytics/report?days=30", nil))
 	body := w.Body.String()
+	checkLetterhead(t, "рейтинг", body)
 	for _, want := range []string{`id="nm-an-data"`, `<script src="/analytics.js">`, `id="nm-print"`, "Альфа", "Рейтинг стабильности"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("отчёт без %q", want)
@@ -162,6 +163,7 @@ func TestEquipmentOrder(t *testing.T) {
 	w := httptest.NewRecorder()
 	a.apiEquipmentReport(w, httptest.NewRequest("GET", "/api/analytics/equipment/report?client=c1", nil))
 	body := w.Body.String()
+	checkLetterhead(t, "выписка", body)
 	for _, want := range []string{"Выписка для заказа оборудования", "Организация: Альфа", "Итого к заказу", "ST600MM0208", "немедленно", `id="nm-print"`, "format=csv&amp;client=c1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("выписка без %q", want)
@@ -190,6 +192,7 @@ func TestRoomLetter(t *testing.T) {
 	w = httptest.NewRecorder()
 	a.apiRoomLetter(w, httptest.NewRequest("GET", "/api/analytics/room/letter?client=c1", nil))
 	body := w.Body.String()
+	checkLetterhead(t, "письмо", body)
 	for _, want := range []string{"ОАО «Альфа»", "г. Минск, ул. Ленина, 1", "Иванов И.И.", "boss@alfa.by", "ООО «Сервис»",
 		"36,0 °C", "18–27 °C", "неотложном порядке", "Приложение 1", "<svg", "<polyline", "порог", `id="nm-print"`} {
 		if !strings.Contains(body, want) {

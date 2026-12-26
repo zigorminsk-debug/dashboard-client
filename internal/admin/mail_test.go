@@ -88,6 +88,7 @@ func TestInventoryReport(t *testing.T) {
 	w := httptest.NewRecorder()
 	a.apiInventoryReport(w, httptest.NewRequest("GET", "/api/inventory/report?client=c1", nil))
 	body := w.Body.String()
+	checkLetterhead(t, "инвентаризация", body)
 	for _, s := range []string{"Инвентаризация — Альфа", "Программы и обновления", "программ: 145", "Windows активирована",
 		"ждут установки: 3 (безопасности: 2)", "Оборудование", "Серверы", "Компьютеры", "1С:Предприятие ПРОФ", "vpn.alfa.by",
 		`data-client="c1"`, "ivanov@alfa.by", `<script src="/print.js"></script>`} {
