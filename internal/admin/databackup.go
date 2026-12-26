@@ -305,6 +305,17 @@ func (a *App) restorePayload(p *backupPayload, remote bool) {
 	if d.Settings.IdecoPass == "" && d.Settings.IdecoPassEnc != "" {
 		d.Settings.IdecoPass = unprotect(d.Settings.IdecoPassEnc)
 	}
+	// секреты под DPAPI (keystore.go, 1.0.274): копии 1.0.274+ содержат их
+	// открытыми (копия сама зашифрована), старый data.json — под DPAPI
+	openDataSecrets(d)
+	keepSecretEnc(&d.Settings, old) // для GUIToken/TOTP и т.п. — свои
+	for _, c := range d.Clients {
+		c.AgentKeyEnc = ""
+		if c.AgentKey == "" {
+			c.AgentKey = newKey()
+		}
+		scrubBackupEnc(c)
+	}
 	if d.Version < dataVersion {
 		d.Version = dataVersion
 	}

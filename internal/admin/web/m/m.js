@@ -196,6 +196,37 @@ async function doAct(btn) {
   }
 }
 
+// ---------------------------------------------------------------- подтверждение действий
+// 1.0.274 (phoneapprove.go): опасное действие в панели ждёт «Разрешить» на
+// телефоне. Карточки — над тревогами; пока есть ждущие, опрос каждые 3 с.
+
+function approveHTML(x, hl) {
+  const left = Math.max(0, Math.round((new Date(x.until) - Date.now()) / 1000));
+  return `<div class="card al critical${x.id === hl ? ' hl' : ''}" id="ap-${esc(x.id)}">
+    <div><span class="badge critical">🔐 ПОДТВЕРДИТЕ ДЕЙСТВИЕ</span></div>
+    <div class="t">${esc(x.what)}</div>
+    ${x.detail ? `<div class="m">${esc(x.detail)}</div>` : ''}
+    <div class="small muted">Кто: ${esc(x.who)}${x.from ? ' · адрес ' + esc(x.from) : ''} · ${fmt(x.created)} · осталось ${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}</div>
+    <div class="acts"><button class="btn ok" data-ap="1" data-id="${esc(x.id)}">✅ Разрешить</button><button class="btn danger" data-ap="0" data-id="${esc(x.id)}">⛔ Запретить</button></div></div>`;
+}
+
+async function doApprove(btn) {
+  const id = btn.dataset.id, ok = btn.dataset.ap === '1';
+  const x = (lastAp || []).find(a => a.id === id) || { what: '' };
+  if (!confirm(ok ? `Разрешить: «${x.what}»?\n\nКто: ${x.who || ''}\n\nРазрешайте, только если это действие сейчас выполняете вы.` : `Запретить: «${x.what}»?\n\nПанель и Telegram получат предупреждение.`)) return;
+  document.querySelectorAll('[data-ap]').forEach(b => { if (b.dataset.id === id) b.disabled = true; });
+  try {
+    await api('POST', 'approve', { id, ok });
+    await dropNotification('approve-' + id);
+    if (location.hash.indexOf('approve=') >= 0) history.replaceState(null, '', '/m/');
+    alertsView(ok ? 'Разрешено ✅ — действие выполнится в панели.' : 'Запрещено ⛔ — действие не выполнится.');
+  } catch (e) {
+    alertsView(e.message, true);
+  }
+}
+
+let lastAp = [];
+
 async function alertsView(note, noteErr) {
   header(true);
   clearTimeout(timer); timer = 0;
@@ -215,11 +246,17 @@ async function alertsView(note, noteErr) {
     return;
   }
   last = d;
+  let aps = [];
+  try { aps = (await api('GET', 'approvals')).approvals || []; } catch (_) { /* сервер старой версии */ }
+  lastAp = aps;
+  const apHl = (location.hash.match(/approve=([\w-]+)/) || [])[1] || '';
   const warn = await ensureSub();
-  const hl = (location.hash.match(/a=([\w-]+)/) || [])[1] || '';
+  const hl = apHl ? '' : (location.hash.match(/a=([\w-]+)/) || [])[1] || '';
   const list = d.alerts || [];
   const others = Math.max(0, (d.total || 0) - list.length);
   show(`${note ? msg(note, noteErr) : ''}${warn ? msg(warn, true) : ''}
+    ${aps.map(x => approveHTML(x, apHl)).join('')}
+    ${apHl && !aps.some(x => x.id === apHl) ? msg('Этот запрос уже решён или устарел (ожидание — 3 минуты).') : ''}
     <h2>${all ? 'Все активные тревоги' : 'Ошибки серверов'}: ${list.length}</h2>
     <button class="toggle" id="tg">${all ? '← Только выбранные для пушей' : others ? `Показать все тревоги (ещё ${others})` : ''}</button>
     ${list.length ? list.map(a => cardHTML(a, hl)).join('') : `<div class="card muted">${all ? 'Активных тревог нет ✅' : 'Ошибок серверов нет ✅'}</div>`}
@@ -229,8 +266,10 @@ async function alertsView(note, noteErr) {
   if (!tg.textContent) tg.remove();
   else tg.onclick = () => { localStorage.setItem(ALL, all ? '0' : '1'); alertsView(); };
   document.querySelectorAll('[data-act]').forEach(b => { b.onclick = () => doAct(b); });
+  document.querySelectorAll('[data-ap]').forEach(b => { b.onclick = () => doApprove(b); });
   if (hl) { const el = document.getElementById('a-' + hl); if (el) el.scrollIntoView({ block: 'center' }); }
-  timer = setTimeout(() => { if (document.visibilityState === 'visible' && route() === 'alerts') alertsView(); else timer = 0; }, 30000);
+  // пока ждёт подтверждение — чаще (новые запросы и таймер)
+  timer = setTimeout(() => { if (document.visibilityState === 'visible' && route() === 'alerts') alertsView(); else timer = 0; }, aps.length ? 3000 : 30000);
 }
 
 // ---------------------------------------------------------------- настройки телефона

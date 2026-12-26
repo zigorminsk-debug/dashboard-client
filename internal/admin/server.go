@@ -150,7 +150,8 @@ func (a *App) guiHandler() http.Handler {
 				}
 			default:
 				if tokOK {
-					http.SetCookie(w, &http.Cookie{Name: "nm_token", Value: tok, Path: "/", HttpOnly: true, SameSite: http.SameSiteStrictMode, Expires: time.Now().AddDate(5, 0, 0)})
+					http.SetCookie(w, guiCookie(tok))
+					a.guiLoginNotice(r) // вход с другого компьютера — журнал и пуш (phoneapprove.go)
 					http.Redirect(w, r, "/", http.StatusFound)
 					return
 				}
@@ -164,6 +165,9 @@ func (a *App) guiHandler() http.Handler {
 				if strings.HasPrefix(r.URL.Path, "/api/") && r.Method != "GET" && r.Header.Get("X-ZentrixCSL") != "1" {
 					http.Error(w, "csrf", http.StatusForbidden)
 					return
+				}
+				if r.URL.Path == "/api/state" {
+					http.SetCookie(w, guiCookie(tok)) // вход продлевается, пока панель открыта
 				}
 			}
 		}
@@ -227,6 +231,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	}
 	// опасные функции агентов — под код Google Authenticатор (totp.go)
 	if !a.totpGate(w, r, p) {
+		return
+	}
+	// и разрешение на подключённом телефоне, если включено (phoneapprove.go)
+	if !a.phoneGate(w, r, p) {
 		return
 	}
 	switch {
@@ -594,6 +602,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiISP(w, r)
 	case p == "isp/report" && m == "GET":
 		a.apiISPReport(w, r)
+	case len(seg) == 2 && seg[0] == "approve" && m == "GET":
+		a.apiApproveState(w, seg[1]) // окно «Подтвердите на телефоне» (phoneapprove.go)
+	case p == "security/guitoken" && m == "POST":
+		a.apiGUIToken(w, r)
 	case p == "security/totp" && (m == "GET" || m == "POST"):
 		a.apiTotp(w, r, m)
 	case p == "security" && m == "GET":
@@ -1333,6 +1345,7 @@ func (a *App) settingsJSON() Settings {
 	// TotpSecret — Google Authenticator: секрет не покидает сервер.
 	s.TotpSecret = ""
 	s.Push = PushSettings{} // ключи VAPID/CA и подписки — только /api/push (без секретов)
+	hideSecretEnc(&s)
 	return s
 }
 
@@ -1810,6 +1823,7 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	s.ConsoleUsers = old.ConsoleUsers // changed on /api/console-users
 	s.AlertLegit = old.AlertLegit     // changed on /api/alerts/legit (legit.go)
 	s.Push = old.Push                 // changed on /api/push (push.go)
+	keepSecretEnc(&s, old)            // секреты под DPAPI — не из запроса (keystore.go)
 	if r.Header.Get("X-NM-Role") != "" {
 		// audit A-07: the program started by the Winbox button is a setting
 		// of this computer; another administrator's workstation cannot set it
@@ -2183,10 +2197,16 @@ func (a *App) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 // loadOrCreateCert returns the self-signed TLS certificate for the agent
 // endpoint and its SHA-256 fingerprint (agents pin it).
 func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
-	certPath, keyPath := filepath.Join(dir, "agent-cert.pem"), filepath.Join(dir, "agent-key.pem")
-	if cert, err := tls.LoadX509KeyPair(certPath, keyPath); err == nil {
+	certPath := filepath.Join(dir, "agent-cert.pem")
+	if cert, err := loadAgentKeyPair(dir); err == nil {
 		sum := sha256.Sum256(cert.Certificate[0])
 		return cert, hex.EncodeToString(sum[:]), nil
+	} else if _, e1 := os.Stat(certPath); e1 == nil {
+		if _, e2 := os.Stat(filepath.Join(dir, agentKeyFileEnc)); e2 == nil {
+			// ключ есть, но не расшифрован (keystore.go): новый сертификат
+			// отключил бы все агенты (они «пришпилены» к отпечатку)
+			return tls.Certificate{}, "", fmt.Errorf("сертификат порта агентов не открыт: %v. Запустите Zentrix CSL под той учётной записью Windows, под которой он работал, или перенесите данные кнопкой «Перенос»", err)
+		}
 	}
 	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
 	if err != nil {
@@ -2208,8 +2228,8 @@ func loadOrCreateCert(dir string) (tls.Certificate, string, error) {
 	}
 	kb, _ := x509.MarshalECPrivateKey(key)
 	os.WriteFile(certPath, pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: der}), 0600)
-	os.WriteFile(keyPath, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}), 0600)
-	cert, err := tls.LoadX509KeyPair(certPath, keyPath)
+	writeAgentKeyPEM(dir, pem.EncodeToMemory(&pem.Block{Type: "EC PRIVATE KEY", Bytes: kb}))
+	cert, err := loadAgentKeyPair(dir)
 	if err != nil {
 		return tls.Certificate{}, "", err
 	}

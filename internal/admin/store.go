@@ -6,6 +6,7 @@ import (
 	"encoding/base64"
 	"encoding/hex"
 	"encoding/json"
+	"log"
 	"os"
 	"path/filepath"
 	"strings"
@@ -304,6 +305,18 @@ type Settings struct {
 	// ключа Google Authenticator нет) панель блокируется: включение ключа —
 	// единственная доступная операция. Снимается включением (apiTotp).
 	NeedTotp bool `json:"needTotp,omitempty"`
+
+	// Секреты под DPAPI в файле данных (keystore.go, 1.0.274). В памяти
+	// пустые, если расшифровка удалась; панели не показываются.
+	TelegramTokenEnc    string `json:"telegramTokenEnc,omitempty"`
+	MailPassEnc         string `json:"mailPassEnc,omitempty"`
+	RustDeskPasswordEnc string `json:"rustdeskPasswordEnc,omitempty"`
+	AutoInstallPassEnc  string `json:"autoInstallPasswordEnc,omitempty"`
+	TotpSecretEnc       string `json:"totpSecretEnc,omitempty"`
+	FailoverKeyEnc      string `json:"failoverKeyEnc,omitempty"`
+	WebhookSecretEnc    string `json:"webhookSecretEnc,omitempty"`
+	AgentKeyEnc         string `json:"agentKeyEnc,omitempty"`
+	GUITokenEnc         string `json:"guiTokenEnc,omitempty"`
 }
 
 func defaultSettings() Settings {
@@ -418,6 +431,9 @@ type BackupRule struct {
 	User string `json:"user,omitempty"`
 	Pass string `json:"pass,omitempty"`
 	APIKey string `json:"apiKey,omitempty"` // Vinchin (1.0.240): ключ API вместо входа по паре
+	// под DPAPI в файле данных (keystore.go, 1.0.274)
+	PassEnc   string `json:"passEnc,omitempty"`
+	APIKeyEnc string `json:"apiKeyEnc,omitempty"`
 }
 
 // Contact is a client's contact person.
@@ -453,6 +469,7 @@ type Client struct {
 	Paused       bool      `json:"paused"`
 	PausedUntil  time.Time `json:"pausedUntil"`
 	AgentKey     string    `json:"agentKey"`
+	AgentKeyEnc  string    `json:"agentKeyEnc,omitempty"` // под DPAPI (keystore.go, 1.0.274)
 	Hosts        []*Host   `json:"hosts"`
 	// Maintenance holds recurring maintenance windows.
 	Maintenance []MaintWindow `json:"maintenance"`
@@ -669,6 +686,20 @@ func loadData(dir string) (*dataFile, error) {
 	} else {
 		return nil, err
 	}
+	// секреты под DPAPI (keystore.go) — до проверок «ключа нет — создать»:
+	// нерасшифрованный ключ агентов не перевыпускается
+	if fails := openDataSecrets(d); len(fails) > 0 {
+		log.Printf("data.json: не расшифровано (файл перенесён с другого компьютера или учётной записи Windows?): %s", strings.Join(fails, ", "))
+	}
+	if d.Settings.GUIToken == "" && d.Settings.GUITokenEnc != "" {
+		// ключ панели — только для этого компьютера: новый
+		d.Settings.GUIToken, d.Settings.GUITokenEnc = newKey(), ""
+	}
+	if d.Settings.TotpSecret == "" && d.Settings.TotpSecretEnc != "" {
+		// Google Authenticator был включён, но секрет не открыт: панель
+		// потребует настроить его заново (totpForce), а не выключит защиту
+		d.Settings.TotpSecretEnc, d.Settings.NeedTotp = "", true
+	}
 	if d.MailScans == nil {
 		d.MailScans = map[string]*MailScanResult{}
 	}
@@ -686,10 +717,10 @@ func loadData(dir string) (*dataFile, error) {
 	if s.AgentPort == 0 {
 		s.AgentPort = def.AgentPort
 	}
-	if s.GUIToken == "" {
+	if s.GUIToken == "" && s.GUITokenEnc == "" {
 		s.GUIToken = newKey()
 	}
-	if s.AgentKey == "" {
+	if s.AgentKey == "" && s.AgentKeyEnc == "" {
 		s.AgentKey = newKey()
 	}
 	if s.DefaultInterval < 5 {
@@ -728,7 +759,7 @@ func loadData(dir string) (*dataFile, error) {
 	s.RemoteToken = unprotect(s.RemoteTokenEnc)
 	for _, c := range d.Clients {
 		c.Secrets = unprotect(c.SecretsEnc)
-		if c.AgentKey == "" {
+		if c.AgentKey == "" && c.AgentKeyEnc == "" {
 			c.AgentKey = newKey()
 		}
 		for _, h := range c.Hosts {
@@ -775,8 +806,10 @@ func saveData(dir string, d *dataFile) error {
 	out.Settings.RemoteToken = ""
 	out.Settings.IdecoPassEnc = protect(d.Settings.IdecoPass)
 	out.Settings.IdecoPass = ""
+	sealDataSecrets(&out.Settings, nil)
 	for _, c := range d.Clients {
 		cc := *c
+		sealDataSecrets(nil, &cc)
 		cc.SecretsEnc = protect(c.Secrets)
 		cc.Secrets = ""
 		cc.Hosts = nil

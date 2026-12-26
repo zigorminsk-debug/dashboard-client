@@ -77,6 +77,7 @@ func (a *App) buildTransfer(req exportReq) (*transferPayload, error) {
 		s := a.data.Settings
 		machineSettings(&s, Settings{})
 		s.DataBackupPasswordEnc = ""
+		hideSecretEnc(&s)
 		if !req.Secrets {
 			// the heartbeat address usually contains a secret token
 			s.TelegramToken, s.DataBackupPassword, s.HeartbeatURL = "", "", ""
@@ -96,7 +97,7 @@ func (a *App) buildTransfer(req exportReq) (*transferPayload, error) {
 	if req.Server {
 		if _, _, err := loadOrCreateCert(a.dir); err == nil {
 			c, _ := os.ReadFile(filepath.Join(a.dir, "agent-cert.pem"))
-			k, _ := os.ReadFile(filepath.Join(a.dir, "agent-key.pem"))
+			k, _ := readAgentKeyPEM(a.dir)
 			p.CertPEM, p.KeyPEM = string(c), string(k)
 		}
 	}
@@ -125,6 +126,10 @@ func exportClient(c *Client, secrets, keys bool) *Client {
 	cc.Contacts = append([]Contact(nil), c.Contacts...)
 	cc.Maintenance = append([]MaintWindow(nil), c.Maintenance...)
 	cc.Backups = append([]BackupRule(nil), c.Backups...)
+	cc.AgentKeyEnc = ""
+	for i := range cc.Backups {
+		cc.Backups[i].PassEnc, cc.Backups[i].APIKeyEnc = "", ""
+	}
 	return &cc
 }
 
@@ -161,6 +166,8 @@ func localOnlySettings(s *Settings, cur Settings) {
 	// logins of the local console of the main agents (1.0.45): only on
 	// /api/console-users — a file neither brings nor carries them
 	s.ConsoleUsers = cur.ConsoleUsers
+	// секреты под DPAPI (keystore.go): зашифрованные значения — только свои
+	keepSecretEnc(s, cur)
 }
 
 // cleanImportedFilters applies the checks of the filter editor to the noise
@@ -389,11 +396,12 @@ func mergeClientLocked(dst, src *Client, res *importResult) {
 		cleanHost(h)
 	}
 	// client fields (keep local ID, agent key, maintenance state)
-	keepID, keepKey, keepHosts := dst.ID, dst.AgentKey, dst.Hosts
+	keepID, keepKey, keepHosts, keepKeyEnc := dst.ID, dst.AgentKey, dst.Hosts, dst.AgentKeyEnc
 	keepPaused, keepUntil, keepCreated := dst.Paused, dst.PausedUntil, dst.CreatedAt
 	secrets := dst.Secrets
 	*dst = *src
-	dst.ID, dst.AgentKey, dst.Hosts = keepID, keepKey, keepHosts
+	dst.ID, dst.AgentKey, dst.Hosts, dst.AgentKeyEnc = keepID, keepKey, keepHosts, keepKeyEnc
+	scrubBackupEnc(dst)
 	dst.Paused, dst.PausedUntil, dst.CreatedAt = keepPaused, keepUntil, keepCreated
 	if dst.Secrets == "" && src.SecretsEnc != "" {
 		dst.Secrets = unprotect(src.SecretsEnc)
@@ -412,9 +420,12 @@ func (a *App) newClientLocked(src *Client, res *importResult) {
 	if c.ID == "" || a.findClient(c.ID) != nil {
 		c.ID = newID()
 	}
+	c.AgentKeyEnc = ""
 	if c.AgentKey == "" || a.keyUsedLocked(c.AgentKey, nil) {
 		c.AgentKey = newKey()
 	}
+	c.Backups = append([]BackupRule(nil), c.Backups...)
+	scrubBackupEnc(&c)
 	if c.Secrets == "" && c.SecretsEnc != "" {
 		c.Secrets = unprotect(c.SecretsEnc)
 	}
@@ -650,16 +661,19 @@ func installCert(dir, certPEM, keyPEM string) error {
 	if _, err := tls.X509KeyPair([]byte(certPEM), []byte(keyPEM)); err != nil {
 		return errors.New("сертификат в файле повреждён: " + err.Error())
 	}
-	cp, kp := filepath.Join(dir, "agent-cert.pem"), filepath.Join(dir, "agent-key.pem")
-	for _, p := range []string{cp, kp} {
+	cp := filepath.Join(dir, "agent-cert.pem")
+	for _, p := range []string{cp, filepath.Join(dir, agentKeyFileEnc)} {
 		if b, err := os.ReadFile(p); err == nil {
 			os.WriteFile(p+".before-import", b, 0600)
 		}
 	}
+	if b, err := os.ReadFile(filepath.Join(dir, agentKeyFile)); err == nil {
+		os.WriteFile(filepath.Join(dir, agentKeyFile+".before-import"), b, 0600)
+	}
 	if err := os.WriteFile(cp, []byte(certPEM), 0600); err != nil {
 		return err
 	}
-	return os.WriteFile(kp, []byte(keyPEM), 0600)
+	return writeAgentKeyPEM(dir, []byte(keyPEM))
 }
 
 // ---------------------------------------------------------------- CSV (Excel)

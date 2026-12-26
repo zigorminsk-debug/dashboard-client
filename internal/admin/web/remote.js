@@ -57,11 +57,25 @@ api = function (method, url, body, timeoutMs) {
 setInterval(() => { if (isClientMode() || !S.local) loadLocal(); }, 10000);
 
 // ---------------------------------------------------------------- file helpers
-async function download(url, body, fallbackName) {
+async function download(url, body, fallbackName, approveId) {
   const opt = { method: body ? 'POST' : 'GET', headers: { 'X-ZentrixCSL': '1' } };
+  if (approveId) opt.headers['X-NM-Approve'] = approveId;
   if (body) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   const r = await fetch('/api/' + url, opt);
-  if (!r.ok) { let d = null; try { d = await r.json(); } catch (e) { } throw new Error((d && d.error) || 'HTTP ' + r.status); }
+  if (!r.ok) {
+    let d = null; try { d = await r.json(); } catch (e) { }
+    if (d && d.totp && !approveId) {
+      const code = await totpPrompt('Опасная операция: введите 6-значный код Google Authenticator');
+      if (code == null) throw new Error('Операция отменена: нужен код Google Authenticator');
+      await api('POST', 'security/totp', { code });
+      return download(url, body, fallbackName, approveId);
+    }
+    if (d && d.approve && r.status === 401 && !approveId) {
+      await phoneApprove(d.approve, d.what); // подтверждение на телефоне (app.js)
+      return download(url, body, fallbackName, d.approve);
+    }
+    throw new Error((d && d.error) || 'HTTP ' + r.status);
+  }
   const blob = await r.blob();
   const m = /filename="([^"]+)"/.exec(r.headers.get('Content-Disposition') || '');
   const a = document.createElement('a');

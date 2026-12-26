@@ -48,6 +48,9 @@ type RemoteUser struct {
 	Role      string    `json:"role"` // full | view
 	TokenHash string    `json:"tokenHash"`
 	Created   time.Time `json:"created"`
+	// IPs — адреса, с которых рабочее место уже подключалось (до 20):
+	// подключение с нового адреса — журнал, пуш и Telegram (1.0.274)
+	IPs []string `json:"ips,omitempty"`
 }
 
 type remoteSeen struct {
@@ -242,10 +245,41 @@ func (a *App) touchRemote(u *RemoteUser, r *http.Request, via string) {
 		if via == "browser" {
 			how = "браузер"
 		}
+		text := fmt.Sprintf("%s, адрес %s, права: %s", how, ip, roleName(u.Role))
 		a.mu.Lock()
-		a.logLocked("info", "", "Подключение к серверу: "+u.Name, fmt.Sprintf("%s, адрес %s, права: %s", how, ip, roleName(u.Role)))
+		if a.remoteNewIPLocked(u.ID, ip) {
+			a.securityNoticeLocked("Подключение к серверу с нового адреса: "+u.Name,
+				text+". Если это не вы — ключ рабочего места украден: удалите его (Настройки → «Сервер и рабочие места») и проверьте этот компьютер на вирусы.")
+		} else {
+			a.logLocked("info", "", "Подключение к серверу: "+u.Name, text)
+		}
 		a.mu.Unlock()
 	}
+}
+
+// remoteNewIPLocked запоминает адрес рабочего места; true — адрес новый, а
+// рабочее место уже подключалось раньше с других адресов (первое
+// подключение после создания ключа — не событие).
+func (a *App) remoteNewIPLocked(uid, ip string) bool {
+	for i := range a.data.Settings.RemoteUsers {
+		u := &a.data.Settings.RemoteUsers[i]
+		if u.ID != uid {
+			continue
+		}
+		for _, x := range u.IPs {
+			if x == ip {
+				return false
+			}
+		}
+		first := len(u.IPs) == 0
+		u.IPs = append(u.IPs, ip)
+		if len(u.IPs) > 20 {
+			u.IPs = append([]string(nil), u.IPs[len(u.IPs)-20:]...)
+		}
+		a.requestSave()
+		return !first
+	}
+	return false
 }
 
 func remotePage(w http.ResponseWriter, code int, title, text string, form bool) {

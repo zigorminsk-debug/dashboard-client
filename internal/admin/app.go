@@ -139,6 +139,12 @@ type App struct {
 	totpFails   int
 	totpPending string // подготовленный секрет до подтверждения кодом
 
+	// Подтверждение опасных действий на телефоне (phoneapprove.go, 1.0.274):
+	// запросы, ждущие «Разрешить» / «Запретить», и адреса, с которых
+	// открывали панель по ссылке с токеном (пуш о входе с нового адреса).
+	approvals map[string]*approval
+	guiSeen   map[string]time.Time
+
 	// Геолокация внешних адресов схемы (geo.go): кэш ip → страна.
 	geoMu   sync.Mutex
 	geoCache map[string]geoEntry

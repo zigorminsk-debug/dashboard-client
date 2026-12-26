@@ -35,8 +35,9 @@ const alIcon = a => !a.active ? '✅' : a.severity === 'critical' ? (a.acked ? '
 const stDot = s => ({ down: 'down', work: 'work', warn: 'warn', ok: 'up' }[s] || '');
 
 // ---------------------------------------------------------------- helpers
-async function api(method, url, body, timeoutMs, totpRetry) {
+async function api(method, url, body, timeoutMs, totpRetry, approveId) {
   const opt = { method, headers: { 'X-ZentrixCSL': '1' } };
+  if (approveId) opt.headers['X-NM-Approve'] = approveId;
   if (body !== undefined) { opt.headers['Content-Type'] = 'application/json'; opt.body = JSON.stringify(body); }
   // таймаут: без него зависший запрос (пропала связь с сервером) оставлял
   // страницу на «Загрузка...» навсегда (1.0.58)
@@ -57,10 +58,50 @@ async function api(method, url, body, timeoutMs, totpRetry) {
     const code = await totpPrompt('Опасная операция: введите 6-значный код Google Authenticator');
     if (code == null) throw new Error('Операция отменена: нужен код Google Authenticator');
     await api('POST', 'security/totp', { code }); // разблокировка на 15 минут
-    return api(method, url, body, timeoutMs, true);
+    return api(method, url, body, timeoutMs, true, approveId);
+  }
+  if (data && data.approve && r.status === 401 && !approveId) {
+    // опасное действие при включённом подтверждении на телефоне
+    // (phoneapprove.go): ждать «Разрешить» и повторить тот же запрос
+    await phoneApprove(data.approve, data.what);
+    return api(method, url, body, timeoutMs, true, data.approve);
   }
   if (!r.ok) throw new Error((data && data.error) || ('HTTP ' + r.status));
   return data;
+}
+// Окно «Подтвердите на телефоне» (1.0.274): отдельный слой поверх всего —
+// открытое окно (например, настроек) не закрывается. Опрос решения раз в
+// 2 с; разрешено — промис выполняется, иначе — ошибка с причиной.
+function phoneApprove(id, what) {
+  return new Promise((ok, fail) => {
+    const el = document.createElement('div');
+    el.className = 'phone-wait';
+    el.innerHTML = `<div class="phone-wait-box">
+      <h2>📱 Подтвердите на телефоне</h2>
+      <p><b>${esc(what || 'Опасное действие')}</b></p>
+      <p class="small muted">На подключённый телефон отправлено уведомление «🔐 Подтвердите действие». Откройте его и нажмите «Разрешить». Ждём до 3 минут.</p>
+      <p class="small" id="pw-st">⏳ Ожидание решения…</p>
+      <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" id="pw-cancel">Отмена</button></div></div>`;
+    document.body.appendChild(el);
+    let done = false;
+    const fin = err => {
+      if (done) return;
+      done = true; clearInterval(iv); el.remove();
+      if (err) fail(new Error(err)); else ok();
+    };
+    el.querySelector('#pw-cancel').onclick = () => fin('Операция отменена: нет подтверждения на телефоне');
+    const iv = setInterval(async () => {
+      let d = null;
+      try {
+        const r = await fetch('/api/approve/' + encodeURIComponent(id), { headers: { 'X-ZentrixCSL': '1' } });
+        d = await r.json();
+      } catch (e) { return; }
+      if (!d) return;
+      if (d.state === 'ok') fin();
+      else if (d.state === 'deny') fin('Действие запрещено на телефоне' + (d.device ? ' «' + d.device + '»' : ''));
+      else if (d.state !== 'pending') fin('Время ожидания подтверждения на телефоне истекло — повторите действие');
+    }, 2000);
+  });
 }
 // Окно ввода кода Google Authenticator. Возвращает строку из 6 цифр или
 // null (отмена / окно закрыли). Закрытие подложкой тоже отменяет — промис
