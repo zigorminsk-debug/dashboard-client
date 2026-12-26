@@ -178,6 +178,28 @@ function bar(v, warn, crit, invert) {
 // own free-space thresholds of a volume (1.0.41, diskrules.go): a.diskRules[mount] =
 // {mode: 'pct' | 'gb' | 'off', warn, crit}; without a rule — the general thresholds
 function diskRule(a, mount) { return (a && a.diskRules || {})[mount] || null; }
+// Динамика здоровья диска (disktrend.go, 1.0.271): рост счётчиков ошибок
+// за 7 дней и прогноз износа SSD — значки в таблицах физических дисков.
+function diskTrendHTML(a, key) {
+  const t = (a.diskTrends || []).find(x => x.key === String(key || '').trim());
+  if (!t) return '';
+  const grow = (t.grow || []).map(g => `${g.label}: ${g.was} → ${g.now}`).join('\n');
+  let h = '';
+  if (t.sev) {
+    const link = (t.grow || []).length && (t.grow || []).every(g => g.class === 'link');
+    const txt = t.sev === 'critical' ? 'быстро деградирует' : link ? 'ошибки интерфейса растут' : (t.grow || []).length ? 'ошибки растут' : 'нечитаемые сектора';
+    h += ` <span class="badge ${t.sev === 'critical' ? 'err' : 'warn'}" title="${esc((grow ? 'Рост за 7 дней:\n' + grow : '') + (t.pending ? '\nОжидают переназначения: ' + t.pending : ''))}">📈 ${txt}</span>`;
+  }
+  if (t.wearDays >= 0) h += ` <span class="badge ${t.wearDays <= 90 ? 'warn' : 'info'}" title="Расход ресурса записи ≈ ${t.wearPerDay}% в сутки">ресурс ≈ ${Math.round(t.wearDays)} дн.</span>`;
+  return h;
+}
+function smartCounters(p) {
+  const c = [];
+  if (p.attrs) c.push(`перен. ${p.realloc || 0}`, `ожид. ${p.pending || 0}`, `неиспр. ${(p.uncorr || 0) + (p.reportedUncorr || 0)}`, `CRC ${p.crc || 0}`);
+  if (p.errCounts) c.push(`ошибки носителя ${p.mediaErr || 0}`, `прочие ${p.otherErr || 0}`, `Predictive ${p.predCount || 0}`);
+  return c.length ? `<div class="small muted" title="Счётчики S.M.A.R.T. / контроллера: сервер тревожит при их росте">${esc(c.join(' · '))}</div>` : '';
+}
+
 function diskBar(a, dk, s) {
   const r = diskRule(a, dk.mount);
   let w = s.diskWarnPct || 15, c = s.diskCritPct || 5;
@@ -3908,7 +3930,7 @@ views.agent = {
           ${ex.html}
           <div class="card"><h2>Физические диски и S.M.A.R.T.</h2><table><tr><th>Диск</th><th>Тип</th><th>Размер</th><th>Состояние</th><th>Темп.</th><th>Износ</th><th>Ошибки чт./зап.</th><th>Часы</th></tr>
             ${(r.physDisks || []).map(p => { const bad = p.predictFailure || (p.health && !/^(healthy|ok)$/i.test(p.health)); return `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.serial || '')}</div></td><td>${esc([p.media, p.bus].filter(Boolean).join(' / '))}</td><td>${p.size ? gb(p.size) : '—'}</td>
-              <td><span class="badge ${bad ? 'err' : 'ok'}">${esc(p.health || '—')}</span>${p.opStatus ? `<div class="small muted">${esc(p.opStatus)}</div>` : ''}</td><td>${p.temperature ? p.temperature + ' °C' : '—'}</td><td>${p.wear ? p.wear + '%' : '—'}</td>
+              <td><span class="badge ${bad ? 'err' : 'ok'}">${esc(p.health || '—')}</span>${diskTrendHTML(a, p.serial || p.name)}${p.opStatus ? `<div class="small muted">${esc(p.opStatus)}</div>` : ''}${smartCounters(p)}</td><td>${p.temperature ? p.temperature + ' °C' : '—'}</td><td>${p.wear ? p.wear + '%' : '—'}</td>
               <td>${(p.readErrors || 0) + ' / ' + (p.writeErrors || 0)}</td><td>${p.powerOnHours || '—'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">Нет данных</td></tr>'}</table></div>
           <div class="card"><h2>Остановленные службы (автозапуск)</h2>${(r.stoppedServices || []).length ? `<table>${r.stoppedServices.map(sv => `<tr><td>${esc(sv.display)}</td><td class="mono small muted">${esc(sv.name)}</td><td>${esc(sv.state)}</td></tr>`).join('')}</table>` : '<div class="muted">Все службы с автозапуском работают</div>'}</div>
           ${a.source === 'zabbix' ? `<div class="card"><h2>Источник данных — Zabbix-агент</h2><div class="small muted">Опрос ${a.via ? 'выполняет агент Zentrix CSL «' + esc(a.via) + '»' : 'выполняет этот компьютер'} по адресу <span class="mono">${esc(a.remoteAddr)}</span>.${a.pollErr ? ` <span style="color:var(--err)">Последняя ошибка: ${esc(a.pollErr)}</span>` : ''}<br>Журнал событий Windows, S.M.A.R.T., резервные копии, базы SQL и удалённые команды Zabbix-агент в пассивном режиме не отдаёт — для них установите агент Zentrix CSL.</div></div>` : ''}
@@ -5286,7 +5308,7 @@ function hwAgentPage(d, cl, sm) {
       <div>
         <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         <div class="card"><h2>Логические диски (массивы)</h2>${vols.length ? `<table><tr><th>Массив</th><th>Уровень</th><th>Размер</th><th>Состояние</th></tr>${vols.map(v => `<tr><td><b>${esc(v.name)}</b></td><td>${esc(v.raid || '—')}</td><td>${size(v.size)}</td><td>${hwB(v.status, v.state && v.state !== 'Enabled' ? v.state : '')}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
-        <div class="card"><h2>Физические диски</h2>${disks.length ? `<table><tr><th>Диск</th><th>Тип</th><th>Размер</th><th>Состояние</th><th>Темп.</th><th>Ресурс</th></tr>${disks.map(k => `<tr><td><b>${esc(k.name)}</b><div class="small muted">${esc([k.model, k.serial].filter(Boolean).join(' · '))}</div></td><td>${esc(k.media || '—')}</td><td>${size(k.size)}</td><td>${hwB(k.status, k.state && k.state !== 'Enabled' ? k.state : '')}${k.predicted ? ' <span class="badge warn" title="Диск сам предсказывает отказ">прогноз отказа</span>' : ''}</td><td>${k.tempC ? k.tempC + ' °C' : '—'}</td><td class="${k.lifeLeft >= 0 && k.lifeLeft <= 10 ? 'warnc' : ''}">${k.lifeLeft >= 0 ? k.lifeLeft + '%' : '—'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
+        <div class="card"><h2>Физические диски</h2>${disks.length ? `<table><tr><th>Диск</th><th>Тип</th><th>Размер</th><th>Состояние</th><th>Темп.</th><th>Ресурс</th></tr>${disks.map(k => `<tr><td><b>${esc(k.name)}</b><div class="small muted">${esc([k.model, k.serial].filter(Boolean).join(' · '))}</div></td><td>${esc(k.media || '—')}</td><td>${size(k.size)}</td><td>${hwB(k.status, k.state && k.state !== 'Enabled' ? k.state : '')}${k.predicted ? ' <span class="badge warn" title="Диск сам предсказывает отказ">прогноз отказа</span>' : ''}${diskTrendHTML(a, k.serial || k.id)}${smartCounters(k)}</td><td>${k.tempC ? k.tempC + ' °C' : '—'}</td><td class="${k.lifeLeft >= 0 && k.lifeLeft <= 10 ? 'warnc' : ''}">${k.lifeLeft >= 0 ? k.lifeLeft + '%' : '—'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         ${(r.disks || []).length ? `<div class="card"><h2>Хранилища VMware</h2><table><tr><th>Хранилище</th><th>Тип</th><th style="width:40%">Заполнение</th><th>Свободно</th></tr>
           ${r.disks.map(dk => `<tr><td><b>${esc(dk.label || dk.mount)}</b>${diskRuleBtn(a, dk)}</td><td>${esc(dk.fs || '')}</td><td>${diskBar(a, dk, s)}</td><td>${gb(dk.free)} из ${gb(dk.total)} <b>(${dk.freePct.toFixed(1)}%)</b>${fc[dk.mount] && fc[dk.mount].days >= 0 ? `<div class="small ${fc[dk.mount].days < (s.diskForecastDays || 14) ? 'errc' : 'muted'}">заполнится через ≈ ${fc[dk.mount].days < 1 ? 'сутки' : Math.round(fc[dk.mount].days) + ' дн.'}</div>` : ''}</td></tr>`).join('')}</table>
           ${(x.datastores || []).filter(z => !z.ok).map(z => `<div class="small errc">Хранилище «${esc(z.name)}» недоступно</div>`).join('')}</div>` : ''}

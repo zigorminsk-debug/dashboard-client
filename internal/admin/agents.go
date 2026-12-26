@@ -42,6 +42,10 @@ type AgentRec struct {
 	MemHistory    []float64      `json:"memHistory"`
 	Commands      []*CommandLog  `json:"commands,omitempty"`
 	Forecasts     []DiskForecast `json:"forecasts,omitempty"`
+	// DiskHist — разреженная история счётчиков ошибок и износа физических
+	// дисков, DiskTrends — выводы по ней (disktrend.go, 1.0.271).
+	DiskHist   map[string]*DiskHist `json:"diskHist,omitempty"`
+	DiskTrends []DiskTrend          `json:"diskTrends,omitempty"`
 	// Net is the internet channel measured by the agent (isp.go), NetOutages
 	// the outages of the channel (the last 400 days).
 	Net        *NetNow            `json:"net,omitempty"`
@@ -86,6 +90,7 @@ type AgentRec struct {
 	// removed by «Выключена намеренно»), VM ID -> name (hyperv.go)
 	VMExpect   map[string]string `json:"vmExpect,omitempty"`
 	forecastAt time.Time
+	diskTrendAt time.Time
 	// «Что мониторить» (watchsel.go): ChecksSet — the administrator has made
 	// the choice (until then the client's defaults apply and the agent page
 	// asks for it); ChecksOff — switched-off groups; SvcOff — services of
@@ -534,6 +539,8 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	a.analyzeBackupsLocked(rec, s, raise)
 	a.analyzeDatabasesLocked(rec, s, raise)
 	a.diskForecastsLocked(rec, time.Now())
+	a.diskTrendsLocked(rec, time.Now())
+	raiseDiskTrends(rec, raise)
 	if s.DiskForecastDays > 0 {
 		for _, f := range rec.Forecasts {
 			if f.Days >= 0 && f.Days <= float64(s.DiskForecastDays) && f.BasedDays >= 3 && !diskOff(rec, f.Mount) {

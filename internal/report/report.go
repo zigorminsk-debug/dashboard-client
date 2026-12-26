@@ -35,6 +35,20 @@ type PhysDisk struct {
 	WriteErrors    int64   `json:"writeErrors,omitempty"`
 	PowerOnHours   int64   `json:"powerOnHours,omitempty"`
 	PredictFailure bool    `json:"predictFailure,omitempty"`
+	// Атрибуты S.M.A.R.T. дисков SATA (агенты 1.0.271+, WMI
+	// MSStorageDriver_FailurePredictData; за RAID-контроллером и у NVMe их
+	// нет). Attrs — атрибуты прочитаны: без него нули ниже значат «нет
+	// данных». 5 — переназначенные сектора, 197 — ожидают переназначения
+	// (сейчас не читаются), 198 — неисправимые при самопроверке, 187 —
+	// неисправимые ошибки, о которых сообщил диск, 199 — ошибки CRC
+	// интерфейса (кабель, корзина, разъём). По их росту сервер замечает
+	// начало деградации диска задолго до «Pred Fail» (disktrend.go).
+	Attrs          bool  `json:"attrs,omitempty"`
+	Reallocated    int64 `json:"realloc,omitempty"`
+	Pending        int64 `json:"pending,omitempty"`
+	Uncorrectable  int64 `json:"uncorr,omitempty"`
+	ReportedUncorr int64 `json:"reportedUncorr,omitempty"`
+	CRCErrors      int64 `json:"crc,omitempty"`
 }
 
 // Event is a Windows event log entry (critical / error).

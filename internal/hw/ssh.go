@@ -281,7 +281,7 @@ func storcliStatus(s string) string {
 	return Status(s)
 }
 
-var storcliDriveKey = regexp.MustCompile(`^Drive /c(\d+)/e(\d+)/s(\d+) State$|^Drive /c(\d+)/s(\d+) State$`)
+var storcliDriveKey = regexp.MustCompile(`^Drive /c(\d+)/e(\d+)/s(\d+) (State|Device attributes)$|^Drive /c(\d+)/s(\d+) (State|Device attributes)$`)
 var tempRe = regexp.MustCompile(`(\d+)\s*C\b`)
 
 // parseStorcliDrives adds S.M.A.R.T. alerts, predictive failure counts and
@@ -302,11 +302,11 @@ func parseStorcliDrives(hw *report.Hardware, out string) {
 				if m == nil {
 					continue
 				}
-				var id string
+				var id, section string
 				if m[1] != "" {
-					id = "c" + m[1] + "-" + m[2] + ":" + m[3]
+					id, section = "c"+m[1]+"-"+m[2]+":"+m[3], m[4]
 				} else {
-					id = "c" + m[4] + "-:" + m[5]
+					id, section = "c"+m[5]+"-:"+m[6], m[7]
 				}
 				var st map[string]interface{}
 				if json.Unmarshal(draw, &st) != nil {
@@ -314,10 +314,26 @@ func parseStorcliDrives(hw *report.Hardware, out string) {
 				}
 				for i := range hw.Disks {
 					d := &hw.Disks[i]
-					if d.ID != id && !(m[1] == "" && strings.HasPrefix(d.ID, "c"+m[4]+"-") && strings.HasSuffix(d.ID, ":"+m[5])) {
+					if d.ID != id && !(m[1] == "" && strings.HasPrefix(d.ID, "c"+m[5]+"-") && strings.HasSuffix(d.ID, ":"+m[6])) {
 						continue
 					}
-					pfc, _ := strconv.Atoi(jstr(st, "Predictive Failure Count"))
+					if section == "Device attributes" {
+						// серийный номер — ключ истории счётчиков диска
+						// (disktrend.go): замена диска в том же слоте — новая история
+						if sn := jstr(st, "SN"); sn != "" && d.Serial == "" {
+							d.Serial = sn
+						}
+						continue
+					}
+					pfcS := jstr(st, "Predictive Failure Count")
+					pfc, _ := strconv.Atoi(pfcS)
+					mediaS, otherS := jstr(st, "Media Error Count"), jstr(st, "Other Error Count")
+					if pfcS != "" || mediaS != "" || otherS != "" {
+						d.ErrCounts = true
+						d.MediaErrors, _ = strconv.ParseInt(mediaS, 10, 64)
+						d.OtherErrors, _ = strconv.ParseInt(otherS, 10, 64)
+						d.PredCount = int64(pfc)
+					}
 					smart := strings.EqualFold(jstr(st, "S.M.A.R.T alert flagged by drive"), "Yes")
 					if pfc > 0 || smart {
 						d.Predicted = true
