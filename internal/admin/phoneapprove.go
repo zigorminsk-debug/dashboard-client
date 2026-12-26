@@ -292,7 +292,7 @@ func (a *App) phoneGate(w http.ResponseWriter, r *http.Request, p string) bool {
 	from, _, _ := net.SplitHostPort(r.RemoteAddr)
 	ap := &approval{ID: randToken(12), What: what, Detail: detail, Who: whoUser(r), From: from, Hash: hash, Created: now, State: "pending"}
 	a.approvals[ap.ID] = ap
-	a.logLocked("info", "", "📱 Запрошено разрешение на телефоне: "+what, strings.TrimSpace(trimRunes(detail, 300)+"\nКто: "+ap.Who+", адрес "+from))
+	a.logLocked("info", "", "📱 Запрошено разрешение на телефоне: "+what, strings.TrimSpace(trimRunes(detail, 300)+"\nКто: "+ap.Who+approveFrom(from)))
 	a.approvePushLocked(ap)
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)
@@ -307,8 +307,23 @@ func (a *App) approvePushLocked(ap *approval) {
 	if ap.Detail != "" {
 		body += "\n" + ap.Detail
 	}
-	body += "\nКто: " + ap.Who
+	body += "\nКто: " + ap.Who + approveFrom(ap.From)
 	a.securityPushLocked("🔐 Подтвердите действие", trimRunes(body, 600), "approve-"+ap.ID, "/m/#approve="+ap.ID, approveTTL)
+}
+
+// approveFrom — откуда пришёл опасный запрос (панель, не телефон): с самого
+// сервера (127.0.0.1 — панель открыта на нём, в том числе через Radmin /
+// RDP) или с другого адреса (рабочее место, VPN). Телефон отвечает отдельно,
+// своим адресом. 1.0.276: без пояснения адрес 127.0.0.1 в журнале
+// принимали за адрес телефона.
+func approveFrom(ip string) string {
+	if x := net.ParseIP(ip); x != nil && x.IsLoopback() {
+		return " (панель на самом сервере)"
+	}
+	if ip == "" {
+		return ""
+	}
+	return " (панель с адреса " + ip + ")"
 }
 
 // securityPushLocked — служебный пуш на все подключённые телефоны.
@@ -381,7 +396,8 @@ func (a *App) phoneDecide(w http.ResponseWriter, r *http.Request, device string)
 	ap.Device, ap.Decided = device, now
 	if q.OK {
 		ap.State = "ok"
-		a.logLocked("info", "", "📱 Разрешено на телефоне «"+device+"»: "+ap.What, strings.TrimSpace(trimRunes(ap.Detail, 300)+"\nКто: "+ap.Who))
+		phoneIP, _, _ := net.SplitHostPort(r.RemoteAddr)
+		a.logLocked("info", "", "📱 Разрешено на телефоне «"+device+"»: "+ap.What, strings.TrimSpace(trimRunes(ap.Detail, 300)+"\nКто: "+ap.Who+approveFrom(ap.From)+"\nАдрес телефона: "+phoneIP))
 	} else {
 		ap.State = "deny"
 		a.securityNoticeLocked("Запрещено на телефоне: "+ap.What,
