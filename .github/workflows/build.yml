@@ -95,6 +95,27 @@ jobs:
           cat test.log
           GOOS=linux go vet ./...
 
+      # kes-exclusions.ps1 (1.0.280): разбор штатным Windows PowerShell 5.1 —
+      # так же, как его запускает ZentrixCSL-KES.exe (UTF-8 с BOM). Ошибка
+      # разбора (синтаксис PowerShell 7, незакрытая строка) валит сборку, а не
+      # всплывает у администратора на сервере клиента. -PrintOnly ничего не
+      # меняет: на раннере папок программы нет, скрипт печатает список и выходит.
+      - name: Проверка kes-exclusions.ps1 (Windows PowerShell 5.1)
+        shell: powershell
+        run: |
+          $src = [IO.File]::ReadAllText("$PWD\installer\kes-exclusions.ps1", [Text.Encoding]::UTF8)
+          $tmp = Join-Path $env:RUNNER_TEMP 'kes-exclusions.ps1'
+          [IO.File]::WriteAllText($tmp, $src, (New-Object Text.UTF8Encoding $true))
+          $tokens = $null; $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($tmp, [ref]$tokens, [ref]$errs)
+          if ($errs.Count -gt 0) {
+            foreach ($e in $errs) { Write-Host ("::error title=kes-exclusions.ps1::line " + $e.Extent.StartLineNumber + ": " + $e.Message) }
+            exit 1
+          }
+          Write-Host ("PowerShell " + $PSVersionTable.PSVersion + ": parse OK")
+          powershell -NoProfile -ExecutionPolicy Bypass -File $tmp -PrintOnly
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
       - name: Ресурсы exe (иконка, манифест)
         shell: bash
         run: |
