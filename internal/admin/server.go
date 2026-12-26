@@ -644,6 +644,20 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiModernize(w, r)
 	case p == "modernize/report" && m == "GET":
 		a.apiModernizeReport(w, r)
+	// аналитика «Отчётов» (1.0.279): рейтинг организаций и проблем, выписка
+	// оборудования, письма о температуре в серверной (analytics*.go)
+	case p == "analytics/rating" && m == "GET":
+		a.apiRating(w, r)
+	case p == "analytics/report" && m == "GET":
+		a.apiRatingReport(w, r)
+	case p == "analytics/equipment" && m == "GET":
+		a.apiEquipment(w, r)
+	case p == "analytics/equipment/report" && m == "GET":
+		a.apiEquipmentReport(w, r)
+	case p == "analytics/room" && m == "GET":
+		a.apiRoomClients(w, r)
+	case p == "analytics/room/letter" && m == "GET":
+		a.apiRoomLetter(w, r)
 	case p == "report" && m == "GET":
 		a.apiMonthlyReport(w, r)
 	case len(seg) == 2 && seg[0] == "actiontarget" && m == "GET":

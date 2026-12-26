@@ -258,6 +258,11 @@ func (a *App) hwHealthLocked(rec *AgentRec, s Settings, now time.Time, raise fun
 		return
 	}
 	recordRoom(rec, now)
+	// долгая история температуры серверной (1.0.279): графики письма
+	// организации за 90 дней (analytics_room.go); почасовая — в rec.Room
+	if rec.Room != nil && rec.Room.At.Equal(now) && a.history != nil {
+		a.history.Add("agent:"+rec.ID+":room", now, rec.Room.Now)
+	}
 	recordFans(rec, x, now)
 	a.raiseFans(rec, now, raise)
 	raidTasks(rec, x, now, raise) // Patrol Read / Consistency Check (hwtrend.go)
