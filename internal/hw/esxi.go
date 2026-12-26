@@ -33,6 +33,18 @@ type esxi struct {
 	c       *pinClient
 	url     string
 	version string // SOAPAction urn:vim25/<version>
+	host    string // host:port — ключ кэшей дополнительных запросов (esxi_raid.go)
+	extN    int    // сколько дополнительных запросов уже сделано за опрос
+}
+
+// permErr — отказ vSphere NoPermission; priv — недостающая привилегия
+// (privilegeId из ответа), если ESXi её назвал. Текст для основного опроса
+// прежний; необязательные запросы (esxi_raid.go) по priv объясняют, какое
+// право нужно, и не ломают опрос.
+type permErr struct{ priv, msg string }
+
+func (p *permErr) Error() string {
+	return "у учётной записи нет прав на чтение (назначьте роль «Read-only» на уровне хоста): " + p.msg
 }
 
 const soapHead = `<?xml version="1.0" encoding="UTF-8"?><soapenv:Envelope xmlns:soapenv="http://schemas.xmlsoap.org/soap/envelope/" xmlns:xsd="http://www.w3.org/2001/XMLSchema" xmlns:xsi="http://www.w3.org/2001/XMLSchema-instance"><soapenv:Body>`
@@ -66,7 +78,11 @@ func (e *esxi) call(ctx context.Context, body string) (*xnode, error) {
 			return nil, ErrAuth
 		}
 		if d := f.kid("detail"); d != nil && (d.find("NoPermissionFault") != nil || d.find("NoPermission") != nil) {
-			return nil, errors.New("у учётной записи нет прав на чтение (назначьте роль «Read-only» на уровне хоста): " + msg)
+			pe := &permErr{msg: msg}
+			if pid := d.find("privilegeId"); pid != nil {
+				pe.priv = trimTo(strings.TrimSpace(pid.Text), 80)
+			}
+			return nil, pe
 		}
 		if msg == "" {
 			msg = "ошибка vSphere API"
@@ -116,7 +132,7 @@ func (m moref) xml(tag string) string {
 func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 	pc := newPinClient(t)
 	base := "https://" + hostPort(t, 443)
-	e := &esxi{c: pc, url: base + "/sdk", version: "6.0"}
+	e := &esxi{c: pc, url: base + "/sdk", version: "6.0", host: hostPort(t, 443)}
 	if v := e.apiVersion(ctx, base); v != "" {
 		e.version = v
 	} else if pe := pinErr(pc, t); pe != nil {
@@ -155,6 +171,13 @@ func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 		defer cancel()
 		e.call(lctx, `<DestroyView xmlns="urn:vim25">`+view.xml("_this")+`</DestroyView>`)
 	}()
+	// Диски за RAID (1.0.275, esxi_raid.go): ссылки на HostHealthStatusSystem
+	// и список контроллеров хранилища — отдельным запросом, чтобы его ошибка
+	// (старая версия, права) не ломала основной опрос; затем «Обновить»
+	// данные датчиков (RefreshHealthStatusSystem, право System.Read — есть в
+	// роли Read-only), чтобы состояние дисков не было устаревшим.
+	ext := e.storageInfo(ctx, pcol, view)
+	e.refreshHealth(ctx, ext)
 	props := func(typ string, paths ...string) string {
 		s := `<propSet><type>` + typ + `</type><all>false</all>`
 		for _, p := range paths {
@@ -172,7 +195,10 @@ func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 	if err != nil {
 		return nil, err
 	}
-	parseESXiObjects(hw, body.kid("RetrievePropertiesResponse").kids("returnval"), apiType)
+	hosts := parseESXiHosts(hw, body.kid("RetrievePropertiesResponse").kids("returnval"), apiType)
+	// диски за RAID, если CIM-провайдер их не отдал: esxcli ssacli, CIM по
+	// тикету, S.M.A.R.T.; журнал оборудования SEL; подсказки (esxi_raid.go)
+	e.raidExtras(ctx, t, hw, hosts, ext, apiType)
 	// Лицензии и пробный режим (п.12 плана): LicenseManager с evaluation —
 	// конец пробного режима уходит в «Сроки». Отдельный запрос, ошибки не
 	// мешают основному сбору.
@@ -241,6 +267,13 @@ func pinErr(pc *pinClient, t Target) error {
 type esxiHost struct {
 	name, product, overall, vendor, model, serial string
 	health                                        *xnode
+	// для дополнительных запросов (esxi_raid.go, 1.0.275): ссылка на объект
+	// HostSystem, префикс имён (vCenter с несколькими хостами), CIM-провайдер
+	// отдал элементы хранилища, текст заметки «нет CIM-провайдера» (её
+	// заменяют, если диски получены другим способом)
+	ref, prefix string
+	storage     bool
+	note        string
 	// Процессоры (1.0.178): физический запас — summary.hardware, потребление
 	// сейчас — summary.quickStats.overallCpuUsage (МГц). Память и сетевые
 	// карты (1.0.212): memorySize (байт), overallMemoryUsage (МБ),
@@ -273,6 +306,11 @@ func esxiInt(s string) int {
 
 // parseESXiObjects turns RetrieveProperties results into Hardware.
 func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
+	parseESXiHosts(hw, objs, apiType)
+}
+
+// parseESXiHosts — parseESXiObjects, возвращает хосты в порядке ответа.
+func parseESXiHosts(hw *report.Hardware, objs []*xnode, apiType string) []*esxiHost {
 	hosts := map[string]*esxiHost{}
 	var hostOrder []string
 	type vmObj struct {
@@ -393,11 +431,13 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		}
 		hw.Overall = Worse(hw.Overall, Status(h.overall))
 		storage := parseESXiHealth(hw, h.health, prefix)
+		h.ref, h.prefix, h.storage = id, prefix, storage
 		if !storage && h.health != nil {
-			hw.Notes = append(hw.Notes, strings.TrimSpace(prefix+" ESXi не отдаёт состояние RAID и дисков: не установлен CIM-провайдер производителя сервера "+
-				"(есть в образах ESXi от Dell, HPE, Lenovo; для LSI/Broadcom — отдельный VIB) или выключена служба CIM: "+
-				"esxcli system wbem set --enable true. Проверьте в веб-интерфейсе ESXi: Monitor → Hardware → Storage. "+
-				"Без провайдера используйте источник «iDRAC / iLO (Redfish)» или «SSH»."))
+			h.note = strings.TrimSpace(prefix + " ESXi не отдаёт состояние RAID и дисков: не установлен CIM-провайдер производителя сервера " +
+				"(есть в образах ESXi от Dell, HPE, Lenovo; для LSI/Broadcom — отдельный VIB) или выключена служба CIM: " +
+				"esxcli system wbem set --enable true. Проверьте в веб-интерфейсе ESXi: Monitor → Hardware → Storage. " +
+				"Без провайдера используйте источник «iDRAC / iLO (Redfish)» или «SSH».")
+			hw.Notes = append(hw.Notes, h.note)
 		}
 	}
 	if len(hostOrder) == 1 {
@@ -464,6 +504,11 @@ func parseESXiObjects(hw *report.Hardware, objs []*xnode, apiType string) {
 		}
 		hw.VMs = append(hw.VMs, x)
 	}
+	out := make([]*esxiHost, 0, len(hostOrder))
+	for _, id := range hostOrder {
+		out = append(out, hosts[id])
+	}
+	return out
 }
 
 // walkEsxiSnaps: дерево снимков vim25 в плоский список (1.0.179). Элемент
@@ -536,10 +581,16 @@ func parseESXiHealth(hw *report.Hardware, hs *xnode, prefix string) bool {
 	}
 	for _, s := range hsi.kids("storageStatusInfo") {
 		el := storageEl{name: s.path("name"), status: Status(s.path("status", "key"))}
-		for _, op := range s.kids("operationalInfo") {
+		// operationalInfo — все пары «свойство: значение» провайдера (1.0.275):
+		// кроме состояния у дисков бывают серийный номер, прогноз отказа,
+		// счётчики ошибок, температура (applyDiskProp)
+		for i, op := range s.kids("operationalInfo") {
 			p, v := strings.ToLower(op.path("property")), op.path("value")
 			if v != "" && (strings.Contains(p, "status") || strings.Contains(p, "state")) && el.state == "" {
 				el.state = v
+			}
+			if i < 40 && p != "" && v != "" {
+				el.props = append(el.props, [2]string{op.path("property"), v})
 			}
 		}
 		storageEls = append(storageEls, el)
@@ -578,7 +629,10 @@ func sensorValue(s *xnode) string {
 	return strings.TrimSuffix(strings.TrimRight(strconv.FormatFloat(v, 'f', 1, 64), "0"), ".") + " " + unit
 }
 
-type storageEl struct{ name, status, state string }
+type storageEl struct {
+	name, status, state string
+	props               [][2]string // operationalInfo (1.0.275)
+}
 
 var (
 	raidRe   = regexp.MustCompile(`(?i)\bRAID[ -]?(\d+|ADG|1ADM|10ADM|50|60)\b`)
@@ -649,6 +703,9 @@ func addStorageEl(hw *report.Hardware, el storageEl) {
 		}
 		d.Size = parseSize(el.name)
 		d.Predicted = strings.Contains(l, "predictive") || strings.Contains(strings.ToLower(state), "predictive")
+		for _, p := range el.props {
+			applyDiskProp(&d, p[0], p[1])
+		}
 		hw.Disks = append(hw.Disks, d)
 	case strings.Contains(l, "controller") || strings.Contains(l, "adapter") || strings.Contains(l, "hba") ||
 		strings.Contains(l, "smart array") || strings.Contains(l, "perc") || strings.Contains(l, "megaraid") || strings.Contains(l, "raid"):

@@ -124,3 +124,30 @@ func TestSELAlerts(t *testing.T) {
 		}
 	}
 }
+
+// RAID-контроллер без данных о дисках (ESXi без CIM-провайдера, 1.0.275):
+// своя тревога «hwblind:», в группе «Здоровье дисков», но не пушем как
+// ошибка дисков; SEL с ESXi подсказывает, где смотреть журнал.
+func TestBlindRAIDAlert(t *testing.T) {
+	r := &report.Report{Hardware: &report.Hardware{Source: "esxi", Controllers: []report.HWController{
+		{ID: "hba-vmhba0", Name: "PERC H730P Mini (vmhba0)", Status: "unknown", Blind: true},
+		{ID: "slot0", Name: "Smart Array P440ar", Status: "ok"},
+	}}}
+	got := collectRaised(func(raise func(kind, sev, t, msg string)) { analyzeHardwareLocked(r, Settings{}, raise) })
+	if !strings.HasPrefix(got["hwblind:hba-vmhba0"], "warning|диски за RAID-контроллером не контролируются|") || !strings.Contains(got["hwblind:hba-vmhba0"], "PERC H730P Mini") || len(got) != 1 {
+		t.Fatalf("blind: %v", got)
+	}
+	if c := checkCatOf("agent:a1:hwblind:hba-vmhba0", "a1"); c != "smart" {
+		t.Fatalf("group: %q", c)
+	}
+	a := &App{agents: map[string]*AgentRec{"a1": {ID: "a1"}}}
+	if c := a.pushCatOfLocked(&Alert{Key: "agent:a1:hwblind:hba-vmhba0"}); c == "srvdisk" {
+		t.Fatalf("hwblind is not a disk failure push: %q", c)
+	}
+	now := time.Now()
+	x := &report.Hardware{Source: "esxi", EventsRead: true, Events: []report.HWEvent{{Time: now.Add(-time.Hour), Severity: "critical", Message: "Assert + Drive Slot Drive Fault", Log: "SEL (ESXi)"}}}
+	sel := collectRaised(func(raise func(kind, sev, t, msg string)) { raiseSEL(x, now, "", raise) })
+	if !strings.Contains(sel["sel:otherx"], "веб-интерфейс ESXi") || !strings.Contains(sel["sel:otherx"], "SEL (ESXi)") {
+		t.Fatalf("SEL ESXi: %v", sel)
+	}
+}
