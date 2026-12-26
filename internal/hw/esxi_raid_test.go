@@ -1,11 +1,17 @@
 package hw
 
 import (
+	"crypto/ecdsa"
+	"crypto/elliptic"
+	"crypto/rand"
 	"crypto/sha1"
+	"crypto/x509"
+	"crypto/x509/pkix"
 	"encoding/hex"
 	"encoding/pem"
 	"errors"
 	"io"
+	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -446,7 +452,17 @@ func TestCIMLSIViaVCenter(t *testing.T) {
 		t.Fatalf("через vCenter: n=%d note=%q disks=%+v hits=%d", n, note, out.Disks, cimHits)
 	}
 	// 2. vCenter сообщил другой сертификат — тикет не отправлен
-	certVal = pemBytes(vc.Certificate().Raw)
+	// (у всех httptest-серверов один и тот же сертификат — нужен другой)
+	key, err := ecdsa.GenerateKey(elliptic.P256(), rand.Reader)
+	if err != nil {
+		t.Fatal(err)
+	}
+	tpl := &x509.Certificate{SerialNumber: big.NewInt(7), Subject: pkix.Name{CommonName: "other-host"}, NotBefore: time.Now().Add(-time.Hour), NotAfter: time.Now().Add(time.Hour)}
+	other, err := x509.CreateCertificate(rand.Reader, tpl, tpl, &key.PublicKey, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	certVal = pemBytes(other)
 	if n, note, _ := run("vc-wrong"); n != 0 || !strings.Contains(note, "не совпадает") || !strings.HasPrefix(note, "esx1: ") || cimHits != 0 {
 		t.Fatalf("чужой сертификат: n=%d note=%q hits=%d", n, note, cimHits)
 	}
