@@ -517,6 +517,19 @@ function aiBtn(text) {
   const t = String(text || '').replace(/\s+/g, ' ').trim();
   return t ? `<button class="btn sm ai-ask" data-ai="${esc(t)}" title="Отправить текст этой ошибки в Google (режим ИИ): что это значит и как чинить">🤖 ИИ</button>` : '';
 }
+// aiHwText — текст заметки или ошибки оборудования для «🤖 ИИ» без имён
+// (1.0.277): префикс хоста vCenter («esx01.local: …»), имя и серийный номер
+// сервера, адрес узла, IP-адреса и доменные имена заменяются словами — в
+// Google уходит только суть (модель контроллера, драйвер, что не так).
+function aiHwText(text, names) {
+  let t = String(text || '').replace(/^[^\s:]{1,120}:\s+/, '');
+  for (const n of names || []) {
+    const v = String(n || '').trim();
+    if (v.length > 2) t = t.split(v).join('сервер');
+  }
+  return t.replace(/\b\d{1,3}(?:\.\d{1,3}){3}(?::\d+)?\b/g, 'адрес')
+    .replace(/\b[\w-]+(?:\.[\w-]+)*\.(?:local|lan|corp|home|internal|intra|by|ru|com|net|org)\b/gi, 'сервер');
+}
 // Путь к скрипту-угрозе в тексте события → кнопка «🧩 Скрипт → ИИ»: файл
 // читается с агента командой script-get и уходит в Google (режим ИИ) через
 // расширение Chrome; ответ открывается модалкой по кнопке (канал aipanel.go).
@@ -3854,7 +3867,7 @@ views.edit = {
         modal(`<h2>Оборудование: ${esc(r.host || h.name || r.address)}</h2><p style="color:var(--ok)">✔ Вход выполнен (${esc(r.address)})</p>
           <div class="kv"><div>Устройство</div><div>${esc(r.product || '—')}</div><div>Модель</div><div>${esc(r.model || '—')}</div><div>RAID</div><div>${esc(r.state)}</div>
           <div>Найдено</div><div>контроллеров ${r.controllers}, массивов ${r.volumes}, дисков ${r.disks}, датчиков ${r.sensors}${r.datastores ? `, хранилищ ${r.datastores}` : ''}${r.vms ? `, ВМ ${r.vms}` : ''}</div></div>
-          ${(r.notes || []).map(n => `<div class="alert warning" style="margin-top:8px"><div>⚠</div><div class="small">${esc(n)}</div></div>`).join('')}
+          ${(r.notes || []).map(n => `<div class="alert warning" style="margin-top:8px"><div>⚠</div><div class="small">${esc(n)} ${aiBtn(aiHwText(n, [r.host, r.address, h.name, h.address]))}</div></div>`).join('')}
           <p class="small muted">После сохранения карточки сервер появится на странице «Агенты» с таблицей контроллеров, массивов и дисков; тревоги — в группе «Здоровье дисков».</p>
           <div class="row" style="justify-content:flex-end"><button class="btn primary" data-ui="close">OK</button></div>`);
       } catch (e) { toast(e.message, 'err'); }
@@ -5394,8 +5407,8 @@ function hwAgentPage(d, cl, sm) {
       <span class="grow"></span><span class="muted small">Данные: ${fmtTime(a.lastSeen, true)} (${ago(a.lastSeen)}) · ${esc(a.remoteAddr)}</span>
       ${(d.hwNext && !isZeroT(d.hwNext)) || d.hwBusy ? `<span class="muted small" title="Время следующего ПЛАНОВОГО опроса узла — интервал задаётся в редакторе узла, поле «Опрос раз в, мин» (по умолчанию 5). Кнопка «⭯ Опросить сейчас» опрашивает немедленно, не дожидаясь расписания">· Опрос: ${d.hwBusy ? 'идёт сейчас' : 'через ' + dur(Math.round((new Date(d.hwNext) - Date.now()) / 1000))}</span>` : ''}
       <button class="btn sm" id="ag-watch" title="Отключить группы тревог для этого сервера">⚙ Что мониторить${cats.length ? ` <span class="badge">${cats.length} откл.</span>` : ''}</button></div>
-    ${a.pollErr ? `<div class="alert warning"><div>⚠</div><div><div class="t">Последний опрос не удался</div><div class="small">${esc(a.pollErr)}${/сертификат/.test(a.pollErr) ? ' <button class="btn sm" id="hw-resetpin" style="margin-left:6px">Сбросить сертификат</button>' : ''}</div></div></div>` : ''}
-    ${(x.notes || []).map(n => `<div class="alert warning"><div>ℹ</div><div class="small">${esc(n)}</div></div>`).join('')}
+    ${a.pollErr ? `<div class="alert warning"><div>⚠</div><div><div class="t">Последний опрос не удался</div><div class="small">${esc(a.pollErr)} ${aiBtn(aiHwText(a.pollErr, [x.host, x.serial, a.hostname, a.remoteAddr]))}${/сертификат/.test(a.pollErr) ? ' <button class="btn sm" id="hw-resetpin" style="margin-left:6px">Сбросить сертификат</button>' : ''}</div></div></div>` : ''}
+    ${(x.notes || []).map(n => `<div class="alert warning"><div>ℹ</div><div class="small">${esc(n)} ${aiBtn(aiHwText(n, [x.host, x.serial, a.hostname, a.remoteAddr]))}</div></div>`).join('')}
     ${alertsHTML(d.alerts || [])}
     <div class="tiles">
       <div class="tile ${HWB[sm.hwState] === 'err' ? 'err' : ''}"><b>${esc((sm.hwText || 'RAID: нет данных').replace(/^RAID: /, ''))}</b><span>состояние RAID</span></div>
