@@ -175,25 +175,26 @@ begin
   if WasInstalled then
     ChecksPage.SubCaptionLabel.Caption := 'Агент уже был установлен: если оставить все галочки, сохранится выбор, сделанный в Zentrix CSL. ' +
       'Снятые здесь галочки заменят его.';
-  SetArrayLength(CheckID, 17);
+  SetArrayLength(CheckID, 18);
   CheckID[0] := 'disks';    ChecksPage.Add('Место на дисках — мало места, прогноз заполнения');
   CheckID[1] := 'smart';    ChecksPage.Add('Здоровье дисков — S.M.A.R.T., Storage Spaces, перегрев');
-  CheckID[2] := 'load';     ChecksPage.Add('Загрузка ЦП и памяти');
-  CheckID[3] := 'services'; ChecksPage.Add('Службы Windows — остановленные и падающие (список — на следующей странице)');
-  CheckID[4] := 'apps';     ChecksPage.Add('1С и SQL — службы, базы, журналы, память rphost');
-  CheckID[5] := 'events';   ChecksPage.Add('Журнал событий — BSOD, внезапные перезагрузки, ошибки дисков, сбои программ');
-  CheckID[6] := 'backups';  ChecksPage.Add('Резервные копии — папки с копиями, Windows Server Backup, Veeam');
-  CheckID[7] := 'sqlbackup'; ChecksPage.Add('Свежесть копий SQL — полная резервная копия базы MS SQL не старше порога из Zentrix CSL (дней)');
-  CheckID[8] := 'av';       ChecksPage.Add('Антивирус — защита выключена');
-  CheckID[9] := 'updates';  ChecksPage.Add('Обновления Windows — давно не устанавливались, Центр обновления не работает');
-  CheckID[10] := 'software'; ChecksPage.Add('Программы и активация — запрещённые программы (AnyDesk, TeamViewer…), Windows или Office не активированы');
-  CheckID[11] := 'security'; ChecksPage.Add('Безопасность — подбор паролей, новые администраторы, шифровальщики');
-  CheckID[12] := 'threats';  ChecksPage.Add('Вредоносные программы и аномалии — майнеры, шифровальщики, DDoS-боты, необычная нагрузка и трафик');
-  CheckID[13] := 'hyperv';  ChecksPage.Add('Hyper-V — виртуальные машины');
-  CheckID[14] := 'ups';     ChecksPage.Add('ИБП по USB — работа от батареи, замена батареи');
-  CheckID[15] := 'isp';     ChecksPage.Add('Качество интернета — потери и обрывы канала');
-  CheckID[16] := 'offline'; ChecksPage.Add('Агент на связи — тревога, если агент перестал присылать отчёты');
-  for I := 0 to 16 do
+  CheckID[2] := 'hwhealth'; ChecksPage.Add('Оборудование сервера — температура в серверной, ошибки памяти (WHEA), блоки питания');
+  CheckID[3] := 'load';     ChecksPage.Add('Загрузка ЦП и памяти');
+  CheckID[4] := 'services'; ChecksPage.Add('Службы Windows — остановленные и падающие (список — на следующей странице)');
+  CheckID[5] := 'apps';     ChecksPage.Add('1С и SQL — службы, базы, журналы, память rphost');
+  CheckID[6] := 'events';   ChecksPage.Add('Журнал событий — BSOD, внезапные перезагрузки, ошибки дисков, сбои программ');
+  CheckID[7] := 'backups';  ChecksPage.Add('Резервные копии — папки с копиями, Windows Server Backup, Veeam');
+  CheckID[8] := 'sqlbackup'; ChecksPage.Add('Свежесть копий SQL — полная резервная копия базы MS SQL не старше порога из Zentrix CSL (дней)');
+  CheckID[9] := 'av';       ChecksPage.Add('Антивирус — защита выключена');
+  CheckID[10] := 'updates';  ChecksPage.Add('Обновления Windows — давно не устанавливались, Центр обновления не работает');
+  CheckID[11] := 'software'; ChecksPage.Add('Программы и активация — запрещённые программы (AnyDesk, TeamViewer…), Windows или Office не активированы');
+  CheckID[12] := 'security'; ChecksPage.Add('Безопасность — подбор паролей, новые администраторы, шифровальщики');
+  CheckID[13] := 'threats';  ChecksPage.Add('Вредоносные программы и аномалии — майнеры, шифровальщики, DDoS-боты, необычная нагрузка и трафик');
+  CheckID[14] := 'hyperv';  ChecksPage.Add('Hyper-V — виртуальные машины');
+  CheckID[15] := 'ups';     ChecksPage.Add('ИБП по USB — работа от батареи, замена батареи');
+  CheckID[16] := 'isp';     ChecksPage.Add('Качество интернета — потери и обрывы канала');
+  CheckID[17] := 'offline'; ChecksPage.Add('Агент на связи — тревога, если агент перестал присылать отчёты');
+  for I := 0 to 17 do
     ChecksPage.Values[I] := True;
 
   SvcPage := CreateInputOptionPage(ChecksPage.ID,

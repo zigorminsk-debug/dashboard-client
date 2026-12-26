@@ -154,8 +154,17 @@ type Report struct {
 	AnyDeskID   string    `json:"anydeskId,omitempty"`
 	TopProcs    []Process `json:"topProcs"`
 	Temps       []float64 `json:"temps,omitempty"`
-	CollectedAt time.Time `json:"collectedAt"`
-	Errors      []string  `json:"errors,omitempty"`
+	// WHEA — аппаратные ошибки из журнала System (источник
+	// Microsoft-Windows-WHEA-Logger) за 7 дней по коду события (агент
+	// Windows 1.0.272): 47 — исправленная ошибка памяти (ECC), 19 —
+	// исправленная ошибка машинной проверки (процессор, кэш, шина, иногда
+	// память), 17 — исправленная ошибка PCI Express, 18 — неисправимая
+	// (фатальная) ошибка; прочие коды — как есть. WHEAChecked — журнал прочитан (без него пустой
+	// список — «нет данных», а не «ошибок нет»).
+	WHEA        []WHEACount `json:"whea,omitempty"`
+	WHEAChecked bool        `json:"wheaChecked,omitempty"`
+	CollectedAt time.Time   `json:"collectedAt"`
+	Errors      []string    `json:"errors,omitempty"`
 	// Partial: a quick report without the heavy part (OS, S.M.A.R.T., event
 	// log, services, backups, Hyper-V) — the first report of a newly
 	// installed agent (1.0.17+) and the installer's connection check. The
@@ -1557,4 +1566,14 @@ func DedupBackups(rows []Backup) []Backup {
 		out = append(out, b)
 	}
 	return out
+}
+
+// WHEACount — события WHEA-Logger одного кода: за 24 часа и за 7 дней,
+// время и текст (до 300 символов) последнего события.
+type WHEACount struct {
+	ID   int       `json:"id"`
+	Day  int       `json:"day"`
+	Week int       `json:"week"`
+	Last time.Time `json:"last"`
+	Msg  string    `json:"msg,omitempty"`
 }

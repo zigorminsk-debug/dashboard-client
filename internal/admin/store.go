@@ -179,6 +179,10 @@ type Settings struct {
 	// HVSnapDays: warning about a Hyper-V checkpoint older than N days
 	// (0 = 7 days, 1000+ = off); hyperv.go
 	HVSnapDays int `json:"hvSnapDays"`
+	// RoomTempC: температура воздуха на входе сервера (в серверной), °C,
+	// с которой — «ВАЖНО», с N+5 — «КРИТИЧНО» (0 = 30 °C, 100+ = не
+	// проверять порог; рост температуры проверяется всегда); hwhealth.go
+	RoomTempC int `json:"roomTempC"`
 	// WUDays: warning when Windows Update has missing updates and nothing
 	// was installed for N days (0 = 45 days, 1000+ = off); winupdate.go
 	WUDays int `json:"wuDays"`

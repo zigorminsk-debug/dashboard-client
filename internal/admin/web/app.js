@@ -193,6 +193,54 @@ function diskTrendHTML(a, key) {
   if (t.wearDays >= 0) h += ` <span class="badge ${t.wearDays <= 90 ? 'warn' : 'info'}" title="Расход ресурса записи ≈ ${t.wearPerDay}% в сутки">ресурс ≈ ${Math.round(t.wearDays)} дн.</span>`;
   return h;
 }
+// Аппаратные ошибки WHEA-Logger (агент Windows 1.0.272, hwhealth.go):
+// счётчики событий журнала System по кодам за сутки и 7 дней.
+const WHEA_IDS = { 47: 'исправленная ошибка памяти (ECC)', 19: 'исправленная ошибка машинной проверки (процессор, кэш, шина или память)',
+  17: 'исправленная ошибка PCI Express', 18: 'неисправимая ошибка — аварийная перезагрузка' };
+function wheaCard(r) {
+  if (!r || !r.wheaChecked) return '';
+  const l = (r.whea || []).slice().sort((x, y) => y.day - x.day || y.week - x.week);
+  const sev = w => w.id === 18 && w.day ? 'err' : (w.id === 47 || w.id === 19) && w.day ? 'warn' : '';
+  return `<div class="card"><h2>Аппаратные ошибки (WHEA)</h2>${l.length ? `<table><tr><th>Событие</th><th>За сутки</th><th>За 7 дней</th><th>Последнее</th></tr>${l.map(w => `<tr><td><b>${w.id}</b> <span class="small">${esc(WHEA_IDS[w.id] || 'другое событие WHEA-Logger')}</span>${w.msg ? `<div class="small muted" title="${esc(w.msg)}">${esc(w.msg.length > 140 ? w.msg.slice(0, 140) + '…' : w.msg)}</div>` : ''}</td><td>${w.day ? `<span class="badge ${sev(w)}">${w.day}</span>` : '0'}</td><td>${w.week}</td><td class="small">${fmtTime(w.last, true)}</td></tr>`).join('')}</table>` : '<div class="small muted">За 7 дней событий WHEA-Logger нет — память и процессор ошибок не сообщали.</div>'}
+    <div class="small muted" style="margin-top:6px">Журнал System, источник WHEA-Logger. Тревога — пока за последние сутки появляются исправленные ошибки памяти (47) или машинной проверки (19); неисправимая ошибка (18) — «КРИТИЧНО». На виртуальной машине эти ошибки обычно не видны — смотрите хост (Hyper-V, iDRAC/iLO).</div></div>`;
+}
+// Температура в серверной (hwhealth.go, 1.0.272): воздух на входе сервера
+// по часам за 7 дней, обычная температура и другие серверы клиента.
+function roomCardHTML(rm) {
+  if (!rm) return '';
+  const pts = rm.pts || [], thr = rm.thr || 30;
+  const f = v => (Math.round(v * 10) / 10).toLocaleString('ru-RU') + ' °C';
+  const cls = x => x.sev === 'critical' ? 'err' : x.sev === 'warning' ? 'warn' : 'ok';
+  let chart = '';
+  if (pts.length >= 2) {
+    const w = 300, h = 60, vals = pts.map(p => p.c);
+    const lo = Math.min(...vals, rm.base || 99) - 2, hi = Math.max(...vals, thr < 100 ? thr : 0) + 1;
+    const t0 = new Date(pts[0].t).getTime(), t1 = Math.max(new Date(pts[pts.length - 1].t).getTime(), t0 + 1);
+    const X = t => ((new Date(t).getTime() - t0) / (t1 - t0) * w).toFixed(1), Y = v => (h - (v - lo) / (hi - lo) * (h - 2) - 1).toFixed(1);
+    const line = pts.map(p => X(p.t) + ',' + Y(p.c)).join(' ');
+    chart = `<svg width="100%" viewBox="0 0 ${w} ${h}" preserveAspectRatio="none" style="height:${h}px;margin-top:6px">${thr < 100 ? `<line x1="0" x2="${w}" y1="${Y(thr)}" y2="${Y(thr)}" stroke="var(--err)" stroke-dasharray="4 3" stroke-width="1"/>` : ''}${rm.base ? `<line x1="0" x2="${w}" y1="${Y(rm.base)}" y2="${Y(rm.base)}" stroke="var(--muted)" stroke-dasharray="2 3" stroke-width="1"/>` : ''}<polyline points="${line}" fill="none" stroke="var(--accent)" stroke-width="1.5"/></svg><div class="small muted">7 дней, максимум за час; красный пунктир — порог ${thr < 100 ? thr + ' °C' : '(выключен)'}, серый — обычная температура</div>`;
+  }
+  const peers = rm.peers || [];
+  return `<div class="card"><h2>Температура в серверной</h2>
+    <div><span class="badge ${cls(rm)}" style="font-size:15px">${f(rm.now)}</span> <span class="small muted">на входе сервера · ${esc(rm.sensor || '')} · ${fmtTime(rm.at, true)}</span></div>
+    <div class="small" style="margin-top:4px">${rm.base ? 'обычно ' + f(rm.base) + ' (медиана за 7 дней)' : 'обычная температура станет известна через сутки наблюдения'}${rm.min24 !== undefined ? ' · за сутки ' + f(rm.min24) + ' – ' + f(rm.max24) : ''}</div>
+    ${chart}
+    ${peers.length ? `<table style="margin-top:8px"><tr><th>Другие серверы клиента</th><th>Сейчас</th><th>Обычно</th></tr>${peers.map(p => `<tr><td><a href="#/agent/${esc(p.id)}">${esc(p.name)}</a></td><td><span class="badge ${cls(p)}">${f(p.now)}</span> <span class="small muted">${ago(p.at)}</span></td><td class="small">${p.base ? f(p.base) : '—'}</td></tr>`).join('')}</table><div class="small muted">Потеплело на всех серверах — причина в помещении (кондиционер); только на одном — в нём самом или в потоке воздуха вокруг.</div>` : ''}
+  </div>`;
+}
+// подробности батареи кэша RAID (storcli / perccli, 1.0.272)
+function batteryDetailsHTML(c) {
+  const p = [];
+  if (c.batChargePct) p.push('заряд/ёмкость ' + c.batChargePct + '%');
+  if (c.batHealthPct) p.push(`<span class="${c.batHealthPct < 60 ? 'warnc' : ''}" title="Полная ёмкость батареи от проектной (Full Charge / Design Capacity)">износ: ${c.batHealthPct}% от новой</span>`);
+  if (c.batTempC) p.push(c.batTempC + ' °C');
+  if (c.batLearn) p.push(`<span class="${c.batLearn === 'идёт' ? '' : 'warnc'}">калибровка: ${esc(c.batLearn)}</span>`);
+  if (c.batNextLearn) p.push('следующая калибровка ' + esc(c.batNextLearn));
+  let h = p.length ? `<div class="small muted">${p.join(' · ')}</div>` : '';
+  if (c.batReplace) h += ' <span class="badge err">требуется замена</span>';
+  if ((c.writeThrough || []).length) h += ` <span class="badge ${c.batLearn === 'идёт' ? 'info' : 'warn'}" title="Логические диски пишут без кэша записи (WriteThrough)${c.batLearn === 'идёт' ? ' — на время калибровки батареи это штатно' : ''}">кэш записи выключен: ${esc(c.writeThrough.join(', '))}</span>`;
+  return h;
+}
 function smartCounters(p) {
   const c = [];
   if (p.attrs) c.push(`перен. ${p.realloc || 0}`, `ожид. ${p.pending || 0}`, `неиспр. ${(p.uncorr || 0) + (p.reportedUncorr || 0)}`, `CRC ${p.crc || 0}`);
@@ -3932,6 +3980,7 @@ views.agent = {
             ${(r.physDisks || []).map(p => { const bad = p.predictFailure || (p.health && !/^(healthy|ok)$/i.test(p.health)); return `<tr><td><b>${esc(p.name)}</b><div class="small muted">${esc(p.serial || '')}</div></td><td>${esc([p.media, p.bus].filter(Boolean).join(' / '))}</td><td>${p.size ? gb(p.size) : '—'}</td>
               <td><span class="badge ${bad ? 'err' : 'ok'}">${esc(p.health || '—')}</span>${diskTrendHTML(a, p.serial || p.name)}${p.opStatus ? `<div class="small muted">${esc(p.opStatus)}</div>` : ''}${smartCounters(p)}</td><td>${p.temperature ? p.temperature + ' °C' : '—'}</td><td>${p.wear ? p.wear + '%' : '—'}</td>
               <td>${(p.readErrors || 0) + ' / ' + (p.writeErrors || 0)}</td><td>${p.powerOnHours || '—'}</td></tr>`; }).join('') || '<tr><td colspan="8" class="muted">Нет данных</td></tr>'}</table></div>
+          ${wheaCard(r)}
           <div class="card"><h2>Остановленные службы (автозапуск)</h2>${(r.stoppedServices || []).length ? `<table>${r.stoppedServices.map(sv => `<tr><td>${esc(sv.display)}</td><td class="mono small muted">${esc(sv.name)}</td><td>${esc(sv.state)}</td></tr>`).join('')}</table>` : '<div class="muted">Все службы с автозапуском работают</div>'}</div>
           ${a.source === 'zabbix' ? `<div class="card"><h2>Источник данных — Zabbix-агент</h2><div class="small muted">Опрос ${a.via ? 'выполняет агент Zentrix CSL «' + esc(a.via) + '»' : 'выполняет этот компьютер'} по адресу <span class="mono">${esc(a.remoteAddr)}</span>.${a.pollErr ? ` <span style="color:var(--err)">Последняя ошибка: ${esc(a.pollErr)}</span>` : ''}<br>Журнал событий Windows, S.M.A.R.T., резервные копии, базы SQL и удалённые команды Zabbix-агент в пассивном режиме не отдаёт — для них установите агент Zentrix CSL.</div></div>` : ''}
           ${keyEventsCard(d.keyEvents)}
@@ -4409,6 +4458,7 @@ const SETTINGS = [
     ['ignoredServices', 'Игнорируемые службы (через запятую, * — шаблон)', 'text'],
     ['alertCritEvents', 'Предупреждать о новых критических событиях в журнале', 'bool'],
     ['avSigAgeDays', 'Базы антивируса устарели, если не обновлялись N дней (0 — не проверять)', 'number'],
+    ['roomTempC', 'Температура в серверной (воздух на входе сервера по данным iDRAC/iLO/ESXi): тревога с N °C, с N+5 — «КРИТИЧНО» (0 — 30 °C, 100 — не проверять порог; рост на 5 °C выше обычного проверяется всегда)', 'number'],
   ], 'Это общие значения для всех серверов. Свои пороги отдельного диска — на странице сервера (⚙ у диска); что проверять на конкретном сервере — там же, «⚙ Что мониторить»; службы клиента — в редактировании клиента. Всё отключённое собрано на странице «Исключения».'],
   ['Резервная копия базы Zentrix CSL', [
     ['dataBackupEnabled', 'Автоматически сохранять копию клиентов, настроек и журнала инцидентов', 'bool'],
@@ -5301,12 +5351,13 @@ function hwAgentPage(d, cl, sm) {
           ${(x.licenses || []).length ? `<div class="small" style="margin-top:8px"><b>Лицензии:</b> ${(x.licenses || []).map(l => `<span class="badge ${l.eval ? 'warn' : 'ok'}" title="${esc(l.key || '')}">${esc(l.name || 'ключ')}${l.eval && l.expires && !isZeroT(l.expires) ? ' · до ' + new Date(l.expires).toLocaleDateString('ru-RU') : ''}</span>`).join(' ')}</div>` : ''}
           ${a.hwPin && !/сертификат/.test(a.pollErr || '') ? '<button class="btn sm" id="hw-resetpin" style="margin-top:8px" title="Если сертификат устройства обновили или устройство заменили">Сбросить сертификат</button>' : ''}
           <div class="small muted" style="margin-top:8px">Узел и логин настраиваются в карточке клиента (узел «${esc(a.hostname.replace(/ \(.*\)$/, ''))}», галочка «Оборудование и RAID»). Чтобы убрать сервер из списка, снимите эту галочку.</div></div>
+        ${roomCardHTML(d.room)}
         <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details${sensBad.length ? '' : ' open'}><summary class="small muted">в норме: ${sensOk.length}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
         ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>vCPU</th><th>Занято CPU</th><th>RAM</th><th>Снимки</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент Zentrix CSL">агент</span>` : `<b>${esc(v.name)}</b>`}${v.consolidate ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится. Snapshots → Consolidate disks">⚠ консолидация</span>' : ''}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small">${v.vcpu || '—'}</td><td class="small">${v.cpuMhz ? ghz(v.cpuMhz) : '—'}</td><td class="small">${v.memMB ? (v.memMB / 1024).toFixed(1) + ' ГБ' : '—'}</td><td class="small">${ss.length ? `<span class="${od > 7 ? 'badge warn' : ''}" title="${esc(ss.map(s => s.name + ' — ' + new Date(s.created).toLocaleDateString('ru-RU')).join('\n'))}">${ss.length} · старейший ${od} дн.</span>` : '<span class="muted">—</span>'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table>${x.cpuCores ? `<div class="small muted" style="margin-top:6px">vCPU и «Занято CPU» — назначенные процессоры и потребление по данным ESXi (агенты 1.0.178+). Сумма vCPU работающих ВМ выше ×2 физических потоков — «большая переподписка». Снимки поимённо — подсказка при наведении; «⚠ консолидация» — зависшие снимки, выполните Consolidate disks.</div>` : ''}</div>` : ''}
         ${x.source === 'esxi' ? vmJournalCard(a.id, 'hw', { pollErr: a.pollErr, ver: (a.report || {}).agentVersion, vmCount: vms.length }) : ''}
       </div>
       <div>
-        <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
+        <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` + batteryDetailsHTML(c) : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         <div class="card"><h2>Логические диски (массивы)</h2>${vols.length ? `<table><tr><th>Массив</th><th>Уровень</th><th>Размер</th><th>Состояние</th></tr>${vols.map(v => `<tr><td><b>${esc(v.name)}</b></td><td>${esc(v.raid || '—')}</td><td>${size(v.size)}</td><td>${hwB(v.status, v.state && v.state !== 'Enabled' ? v.state : '')}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         <div class="card"><h2>Физические диски</h2>${disks.length ? `<table><tr><th>Диск</th><th>Тип</th><th>Размер</th><th>Состояние</th><th>Темп.</th><th>Ресурс</th></tr>${disks.map(k => `<tr><td><b>${esc(k.name)}</b><div class="small muted">${esc([k.model, k.serial].filter(Boolean).join(' · '))}</div></td><td>${esc(k.media || '—')}</td><td>${size(k.size)}</td><td>${hwB(k.status, k.state && k.state !== 'Enabled' ? k.state : '')}${k.predicted ? ' <span class="badge warn" title="Диск сам предсказывает отказ">прогноз отказа</span>' : ''}${diskTrendHTML(a, k.serial || k.id)}${smartCounters(k)}</td><td>${k.tempC ? k.tempC + ' °C' : '—'}</td><td class="${k.lifeLeft >= 0 && k.lifeLeft <= 10 ? 'warnc' : ''}">${k.lifeLeft >= 0 ? k.lifeLeft + '%' : '—'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         ${(r.disks || []).length ? `<div class="card"><h2>Хранилища VMware</h2><table><tr><th>Хранилище</th><th>Тип</th><th style="width:40%">Заполнение</th><th>Свободно</th></tr>

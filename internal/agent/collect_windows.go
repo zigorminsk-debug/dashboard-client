@@ -89,6 +89,35 @@ foreach ($e in $ev) {
   O 'EVT' @{time=$e.TimeCreated.ToUniversalTime().ToString('o'); log=$e.LogName; level=$e.Level; id=$e.Id; src=$e.ProviderName; msg=$m}
 }
 
+# hardware errors of WHEA-Logger for 7 days by event ID (1.0.272): 47 corrected
+# memory error (ECC), 19 corrected machine check, 17 corrected PCI Express,
+# 18 fatal (other IDs are counted as they are). Get-WinEvent returns the newest first: the text is taken
+# from the newest event of each ID. "No events" is not an error.
+$wheaW = (Get-Date).AddDays(-7)
+$wheaD = (Get-Date).AddHours(-24)
+$wheaE = @()
+$wheaOK = $false
+if (Get-Command Get-WinEvent -ErrorAction SilentlyContinue) {
+  $wheaOK = $true
+  try { $wheaE = @(Get-WinEvent -FilterHashtable @{LogName='System'; ProviderName='Microsoft-Windows-WHEA-Logger'; StartTime=$wheaW} -MaxEvents 3000 -ErrorAction Stop) } catch { if (-not ([string]$_.FullyQualifiedErrorId -like 'NoMatchingEventsFound*')) { $wheaOK = $false }; $wheaE = @() }
+}
+$wheaN = @{}
+foreach ($wheaR in $wheaE) {
+  if (-not $wheaR) { continue }
+  $wheaK = [string]$wheaR.Id
+  $wheaX = $wheaN[$wheaK]
+  if (-not $wheaX) {
+    $wheaM = [string]$wheaR.Message
+    if ($wheaM.Length -gt 300) { $wheaM = $wheaM.Substring(0,300) }
+    $wheaX = @{id=$wheaR.Id; day=0; week=0; last=$wheaR.TimeCreated.ToUniversalTime().ToString('o'); msg=$wheaM}
+    $wheaN[$wheaK] = $wheaX
+  }
+  $wheaX.week = $wheaX.week + 1
+  if ($wheaR.TimeCreated -ge $wheaD) { $wheaX.day = $wheaX.day + 1 }
+}
+if ($wheaOK) { O 'WHEAOK' @{n=$wheaE.Count} }
+foreach ($wheaK in @($wheaN.Keys)) { O 'WHEA' $wheaN[$wheaK] }
+
 foreach ($s in @(Get-WmiObject Win32_Service -Filter "StartMode='Auto'")) { if ($s) { O 'ASVC' @{name=$s.Name; display=$s.DisplayName; state=$s.State; desc=$s.Description} } }
 
 $rb = (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Component Based Servicing\RebootPending') -or (Test-Path 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\WindowsUpdate\Auto Update\RebootRequired')
@@ -393,6 +422,11 @@ func collectHeavy() *heavyData {
 			}
 		case "AID":
 			h.AnyDeskID = kv["any"]
+		case "WHEAOK":
+			h.WHEAChecked = true
+		case "WHEA":
+			h.WHEA = append(h.WHEA, report.WHEACount{ID: int(inum(kv["id"])), Day: int(inum(kv["day"])), Week: int(inum(kv["week"])),
+				Last: ptime(kv["last"]), Msg: kv["msg"]})
 		case "TEMP":
 			if v := num(kv["c"]); v > 0 && v < 150 {
 				h.Temps = append(h.Temps, v)

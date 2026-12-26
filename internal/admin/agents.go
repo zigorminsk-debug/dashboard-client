@@ -46,6 +46,11 @@ type AgentRec struct {
 	// дисков, DiskTrends — выводы по ней (disktrend.go, 1.0.271).
 	DiskHist   map[string]*DiskHist `json:"diskHist,omitempty"`
 	DiskTrends []DiskTrend          `json:"diskTrends,omitempty"`
+	// Room — температура воздуха на входе сервера (в серверной) по часам;
+	// PSUSeen — блоки питания, которые сервер сообщал (имя → когда видели
+	// последний раз) — у записей оборудования (hwhealth.go, 1.0.272).
+	Room    *RoomHist            `json:"room,omitempty"`
+	PSUSeen map[string]time.Time `json:"psuSeen,omitempty"`
 	// Net is the internet channel measured by the agent (isp.go), NetOutages
 	// the outages of the channel (the last 400 days).
 	Net        *NetNow            `json:"net,omitempty"`
@@ -541,6 +546,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	a.diskForecastsLocked(rec, time.Now())
 	a.diskTrendsLocked(rec, time.Now())
 	raiseDiskTrends(rec, raise)
+	a.hwHealthLocked(rec, s, time.Now(), raise) // серверная, ECC, блоки питания (hwhealth.go)
 	if s.DiskForecastDays > 0 {
 		for _, f := range rec.Forecasts {
 			if f.Days >= 0 && f.Days <= float64(s.DiskForecastDays) && f.BasedDays >= 3 && !diskOff(rec, f.Mount) {
@@ -795,6 +801,7 @@ func keepHeavy(r, old *report.Report) {
 	// ID удалённого доступа собирает тяжёлый сбор — без этого частичный отчёт
 	// (первый отчёт нового агента, check установщика) затирал бы их в панели
 	r.RustDeskID, r.AnyDeskID = old.RustDeskID, old.AnyDeskID
+	r.WHEA, r.WHEAChecked = old.WHEA, old.WHEAChecked // ошибки WHEA (hwhealth.go)
 	r.Partial = old.Partial
 }
 
