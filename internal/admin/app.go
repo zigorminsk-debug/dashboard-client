@@ -99,6 +99,8 @@ type App struct {
 	dir  string
 	mu   sync.RWMutex
 	data *dataFile
+	// push: порт телефона, код подключения, ключ VAPID (push.go, 1.0.267)
+	push pushState
 	// consoleSeen: IDs of the local console events already in the journal
 	// (an event is sent again when the reply to its report was lost)
 	consoleSeen map[string]time.Time
@@ -414,6 +416,7 @@ func (a *App) Run() error {
 	}
 	a.checkDowntime(time.Now())
 	a.restartAgentServer()
+	a.restartPushServer() // порт телефона для пуш-уведомлений (push.go), если включён
 	go a.saver()
 	go a.monitorLoop()
 	go a.alertLoop()

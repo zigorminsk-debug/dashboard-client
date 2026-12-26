@@ -104,7 +104,7 @@ func (a *App) remoteUser(token string) *RemoteUser {
 // remoteForbidden returns why a remote user may not call an API endpoint.
 func remoteForbidden(p, method, role string) string {
 	switch {
-	case p == "quit" || p == "opendata" || p == "firewall" || p == "test/sound" || p == "test/notify" || p == "backups/open" || p == "action",
+	case p == "quit" || p == "opendata" || p == "firewall" || p == "push/firewall" || p == "test/sound" || p == "test/notify" || p == "backups/open" || p == "action",
 		p == "remote" || strings.HasPrefix(p, "remote/"), strings.HasPrefix(p, "local/"):
 		return "это действие доступно только на самом сервере Zentrix CSL"
 	}

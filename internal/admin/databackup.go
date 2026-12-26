@@ -331,6 +331,7 @@ func (a *App) restorePayload(p *backupPayload, remote bool) {
 	if running {
 		a.restartAgentServer()
 	}
+	a.restartPushServer() // ключи и телефоны — из восстановленной базы (push.go)
 	a.wake()
 }
 
