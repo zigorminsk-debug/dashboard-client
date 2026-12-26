@@ -5,7 +5,12 @@ async function pushBlock() {
   const el = $('#push-block'); if (!el) return;
   let d;
   try { d = await api('GET', 'push'); } catch (e) { el.innerHTML = `<p class="bad-t">${esc(e.message)}</p>`; return; }
-  const local = !(typeof isClientMode === 'function' && isClientMode()) && !(typeof isBrowserRemote === 'function' && isBrowserRemote());
+  const client = typeof isClientMode === 'function' && isClientMode();
+  const local = !client && !(typeof isBrowserRemote === 'function' && isBrowserRemote());
+  // рабочее место: своя точка подключения телефонов (push_relay.go, 1.0.268)
+  let rl = null;
+  if (client) { try { rl = await api('GET', 'local/push'); } catch (e) { rl = { err: e.message, urls: [] }; } }
+  const viaRelay = !!(rl && rl.running && (rl.urls || []).length);
   const off = new Set(d.off || []);
   const devs = d.devices || [];
   const ago = t => t && !String(t).startsWith('0001') ? fmtTime(t) : '—';
@@ -26,14 +31,25 @@ async function pushBlock() {
     <div class="grid2">${(d.cats || []).map(c => `<label class="chk" title="${esc(c.hint || '')}"><input type="checkbox" data-pu-cat="${esc(c.id)}" ${off.has(c.id) ? '' : 'checked'}> ${esc(c.title)}</label>`).join('')}</div>
     <div class="row" style="margin-top:12px"><button class="btn primary" id="pu-save">Сохранить</button>
       ${d.enabled ? (d.running ? '<span class="badge ok">порт телефона работает</span>' : `<span class="badge err" title="${esc(d.err || '')}">порт не запущен${d.err ? ': ' + esc(d.err) : ''}</span>`) : ''}</div>
-    ${d.enabled && d.running ? `
+    ${client && d.enabled ? `
+    <h3 style="margin:16px 0 6px">Точка подключения телефонов в офисе этого рабочего места</h3>
+    <p class="small muted set-hint">ℹ Для телефонов, которые не достают до сервера (другой офис). Телефон подключается к этому компьютеру, а он передаёт запросы на сервер по своему защищённому каналу рабочего места. Пуши по-прежнему отправляет сервер — они приходят, даже когда этот компьютер выключен; он нужен для подключения телефона и чтобы открыть тревогу по нажатию. Сертификат на телефоне тот же.</p>
+    <div class="grid2">
+      <label class="chk"><input type="checkbox" id="pu-rl-en" ${rl && rl.enabled ? 'checked' : ''}> Принимать телефоны на этом компьютере</label>
+      <label class="f"><span>Порт телефона на этом компьютере</span><input id="pu-rl-port" type="number" value="${esc((rl && rl.port) || 8767)}"></label>
+      <label class="f"><span>Дополнительные адреса этого компьютера (WireGuard и т.п.), через запятую</span><input id="pu-rl-names" type="text" value="${esc((rl && rl.names) || '')}"></label>
+    </div>
+    <div class="row" style="margin-top:8px"><button class="btn sm primary" id="pu-rl-save">Сохранить</button><button class="btn sm" id="pu-rl-fw" title="Разрешить порт телефона в брандмауэре Windows этого компьютера — только из локальных сетей и VPN">🛡 Открыть порт в брандмауэре этого компьютера</button>
+      ${rl && rl.enabled ? (rl.running ? '<span class="badge ok">точка работает</span>' : `<span class="badge err">не запущена${rl.err ? ': ' + esc(rl.err) : ''}</span>`) : ''}</div>
+    ${viaRelay ? `<div class="small muted">Адреса для телефонов этого офиса: ${rl.urls.map(u => `<span class="mono">${esc(u)}</span>`).join(' · ')}</div>` : ''}` : ''}
+    ${d.enabled && (d.running || viaRelay) ? `
     <h3 style="margin:16px 0 6px">Подключение телефона</h3>
     <ol class="small" style="margin:0 0 8px 18px;padding:0">
       ${local ? '<li><button class="btn sm" id="pu-fw" title="Разрешить порт телефона в брандмауэре Windows — только из локальных сетей и VPN (10.x, 172.16–31.x, 192.168.x, 100.64.x)">🛡 Открыть порт в брандмауэре</button> — один раз (Ideco: разрешить WireGuard-подсети доступ к этому порту, в интернет НЕ пробрасывать).</li>' : ''}
       <li>Сертификат на телефон — один раз: <a class="btn sm" href="/api/push/ca.crt" download="zentrix-csl-phone-ca.crt">⬇ Сертификат</a> или со страницы телефона (ссылка в QR). Android: Настройки → Безопасность → Шифрование и учётные данные → Установить сертификат → <b>Сертификат ЦС</b>. Отпечаток SHA-256: <span class="mono small copy" data-copy="${esc(d.caFp || '')}" title="Нажмите, чтобы скопировать">${esc(d.caFp || '—')}</span>. Сертификат удостоверяет только адреса локальных сетей и VPN — для сайтов интернета он недействителен.</li>
-      <li><button class="btn sm primary" id="pu-pair">📱 Подключить телефон</button> — QR со ссылкой (одноразовый код, 15 минут). Откройте в Chrome на телефоне (в офисной Wi-Fi или с включённым WireGuard) → «Включить уведомления».</li>
+      <li><button class="btn sm primary" id="pu-pair">📱 Подключить телефон</button> — QR со ссылкой (одноразовый код, 15 минут). Откройте в Chrome на телефоне (${viaRelay ? 'в Wi-Fi этого офиса' : 'в офисной Wi-Fi сервера или с включённым WireGuard'}) → «Включить уведомления».</li>
     </ol>
-    <div class="small muted">Адреса страницы телефона: ${(d.urls || []).map(u => `<span class="mono">${esc(u)}</span>`).join(' · ') || '—'}</div>` : ''}
+    <div class="small muted">${viaRelay ? 'QR ведёт на этот компьютер. Адреса сервера' : 'Адреса страницы телефона'}: ${(d.urls || []).map(u => `<span class="mono">${esc(u)}</span>`).join(' · ') || '—'}</div>` : ''}
     <h3 style="margin:16px 0 6px">Подключённые телефоны: ${devs.length}</h3>
     ${devs.length ? `<table class="bk"><tr><th>Устройство</th><th>Подключено</th><th>Последний пуш</th><th></th></tr>${devs.map(x => `<tr>
       <td>${esc(x.name)}<div class="small muted">был на связи: ${ago(x.lastSeen)}</div></td><td class="small">${ago(x.created)}</td>
@@ -48,12 +64,20 @@ async function pushBlock() {
   }, 'Настройки пушей сохранены');
   const on = (sel, fn) => { const b = $(sel); if (b) b.onclick = fn; };
   on('#pu-fw', () => act(() => api('POST', 'push/firewall'), 'Подтвердите запрос прав администратора'));
+  on('#pu-rl-save', () => act(async () => {
+    const x = await api('POST', 'local/push', { enabled: $('#pu-rl-en').checked, port: parseInt($('#pu-rl-port').value, 10) || 8767, names: $('#pu-rl-names').value.trim() });
+    if (x.enabled && !x.running && x.err) toast('Точка подключения не запущена: ' + x.err, 'err');
+    pushBlock();
+  }, 'Сохранено'));
+  on('#pu-rl-fw', () => act(() => api('POST', 'local/push/firewall'), 'Подтвердите запрос прав администратора'));
   on('#pu-pair', async () => {
     let r;
     try { r = await api('POST', 'push/pair'); } catch (e) { toast(e.message, 'err'); return; }
-    const qrs = (r.urls || []).map(u => { const q = qrcode(0, 'M'); q.addData(u); q.make(); return `<div style="display:inline-block;margin:6px;text-align:center;vertical-align:top"><div style="background:#fff;padding:8px;border-radius:8px;width:220px">${q.createSvgTag(4, 2, 'QR-код подключения телефона')}</div><div class="mono small" style="max-width:240px;word-break:break-all">${esc(u.replace(/\?pair=.*/, ''))}</div></div>`; }).join('');
+    // на рабочем месте с точкой подключения — QR на этот компьютер, код — от сервера
+    const urls = viaRelay ? rl.urls.map(u => u + '?pair=' + encodeURIComponent(r.code || '')) : (r.urls || []);
+    const qrs = urls.map(u => { const q = qrcode(0, 'M'); q.addData(u); q.make(); return `<div style="display:inline-block;margin:6px;text-align:center;vertical-align:top"><div style="background:#fff;padding:8px;border-radius:8px;width:220px">${q.createSvgTag(4, 2, 'QR-код подключения телефона')}</div><div class="mono small" style="max-width:240px;word-break:break-all">${esc(u.replace(/\?pair=.*/, ''))}</div></div>`; }).join('');
     modal(`<h2>📱 Подключить телефон</h2>
-      <p class="small">Отсканируйте камерой телефона и откройте в <b>Chrome</b>. Телефон должен быть в офисной Wi-Fi или с включённым <b>WireGuard</b>. Если адресов несколько — берите тот, что доступен телефону (адрес WireGuard для удалённого подключения).</p>
+      <p class="small">Отсканируйте камерой телефона и откройте в <b>Chrome</b>. ${viaRelay ? 'Телефон должен быть в Wi-Fi офиса этого рабочего места.' : 'Телефон должен быть в офисной Wi-Fi или с включённым <b>WireGuard</b>.'} Если адресов несколько — берите тот, что доступен телефону.</p>
       <div>${qrs || '<span class="muted">Нет адресов</span>'}</div>
       <p class="small muted">Код одноразовый, действует до ${esc(fmtTime(r.until))}. Если Chrome пишет «Подключение не защищено» — сначала установите сертификат (страница телефона подскажет), затем откройте QR снова.</p>
       <div class="row" style="justify-content:flex-end;margin-top:10px"><button class="btn" data-ui="close">Готово</button></div>`);

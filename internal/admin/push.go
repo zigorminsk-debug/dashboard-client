@@ -54,6 +54,7 @@ import (
 	"math/big"
 	"net"
 	"net/http"
+	"net/url"
 	"os"
 	"sort"
 	"strconv"
@@ -107,6 +108,7 @@ type pushState struct {
 	pairBad   int       // неверных попыток с текущим кодом
 	key       *webpush.VAPIDKey
 	keyEnc    string // VAPIDEnc, из которого разобран key
+	relayGen  int    // поколение запуска точки подключения (push_relay.go)
 }
 
 const (
@@ -335,6 +337,16 @@ func pushLeaf(ca *x509.Certificate, caKey *ecdsa.PrivateKey, ips []string) (tls.
 	if err != nil {
 		return tls.Certificate{}, err
 	}
+	der, err := pushSignLeaf(ca, caKey, &key.PublicKey, ips)
+	if err != nil {
+		return tls.Certificate{}, err
+	}
+	return tls.Certificate{Certificate: [][]byte{der, ca.Raw}, PrivateKey: key}, nil
+}
+
+// pushSignLeaf подписывает сертификат порта телефона для открытого ключа
+// pub (сервер — свой; рабочее место — присланный, push_relay.go).
+func pushSignLeaf(ca *x509.Certificate, caKey *ecdsa.PrivateKey, pub *ecdsa.PublicKey, ips []string) ([]byte, error) {
 	serial, _ := rand.Int(rand.Reader, new(big.Int).Lsh(big.NewInt(1), 62))
 	tpl := &x509.Certificate{
 		SerialNumber: serial,
@@ -352,11 +364,7 @@ func pushLeaf(ca *x509.Certificate, caKey *ecdsa.PrivateKey, ips []string) (tls.
 			tpl.IPAddresses = append(tpl.IPAddresses, ip)
 		}
 	}
-	der, err := x509.CreateCertificate(rand.Reader, tpl, ca, &key.PublicKey, caKey)
-	if err != nil {
-		return tls.Certificate{}, err
-	}
-	return tls.Certificate{Certificate: [][]byte{der, ca.Raw}, PrivateKey: key}, nil
+	return x509.CreateCertificate(rand.Reader, tpl, ca, pub, caKey)
 }
 
 func pushCAFingerprint(certPEM string) string {
@@ -460,16 +468,27 @@ var pushFiles = map[string][2]string{
 }
 
 func (a *App) pushHandler() http.Handler {
+	return pushPhoneHandler(a.pushPhoneAPI, a.pushServeCA)
+}
+
+// pushPhoneHandler — страница телефона: на сервере API обслуживает сам
+// сервер, на рабочем месте — пересылка на сервер (push_relay.go).
+func pushPhoneHandler(apiFn func(http.ResponseWriter, *http.Request, string), caFn func(http.ResponseWriter)) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		// служебные заголовки рабочего места не принимаются от телефона
+		r.Header.Del("X-NM-Role")
+		r.Header.Del("X-NM-User")
+		r.Header.Del("X-NM-UID")
+		r.Header.Del("X-Push-Phone-IP")
 		securityHeaders(w, "'none'")
 		w.Header().Set("X-Frame-Options", "DENY")
 		path := r.URL.Path
 		switch {
 		case strings.HasPrefix(path, "/m/api/"):
 			w.Header().Set("Cache-Control", "no-store")
-			a.pushPhoneAPI(w, r, strings.TrimPrefix(path, "/m/api/"))
+			apiFn(w, r, strings.TrimPrefix(path, "/m/api/"))
 		case path == "/m/ca.crt" && r.Method == "GET":
-			a.pushServeCA(w)
+			caFn(w)
 		case path == "/m/icon.png" && r.Method == "GET":
 			w.Header().Set("Content-Type", "image/png")
 			w.Write(favicon)
@@ -565,6 +584,9 @@ func validSub(q pushSubReq) error {
 }
 
 func (a *App) pushPhoneAPI(w http.ResponseWriter, r *http.Request, p string) {
+	// маркер: ответ API телефона (рабочее место отличает «телефон отключён»
+	// от «рабочее место не пустили на сервер», push_relay.go)
+	w.Header().Set("X-Zentrix-Phone", "1")
 	r.Body = http.MaxBytesReader(w, r.Body, 16<<10)
 	switch {
 	case p == "key" && r.Method == "GET":
@@ -622,11 +644,16 @@ func (a *App) pushPhoneAPI(w http.ResponseWriter, r *http.Request, p string) {
 			return
 		}
 		st.Devices = append(st.Devices, dev)
-		host, _, _ := net.SplitHostPort(r.RemoteAddr)
+		where, _, _ := net.SplitHostPort(r.RemoteAddr)
+		// через рабочее место (push_relay.go): X-NM-User выставляет только
+		// remoteHandler после проверки ключа рабочего места
+		if ws, _ := url.QueryUnescape(r.Header.Get("X-NM-User")); ws != "" {
+			where = trimRunes(r.Header.Get("X-Push-Phone-IP"), 64) + " через рабочее место «" + ws + "»"
+		}
 		a.logLocked("warning", "", "📱 Подключён телефон для пуш-уведомлений: "+name,
-			"Адрес: "+host+". Если это не вы — отключите устройство: Настройки → «📱 Пуш на телефон».")
+			"Адрес: "+where+". Если это не вы — отключите устройство: Настройки → «📱 Пуш на телефон».")
 		if a.data.Settings.TelegramEnabled {
-			go a.sendTelegram("📱 К Zentrix CSL подключён телефон для пуш-уведомлений: <b>"+html.EscapeString(name)+"</b> (адрес "+html.EscapeString(host)+"). Если это не вы — отключите его в настройках панели.", nil, false)
+			go a.sendTelegram("📱 К Zentrix CSL подключён телефон для пуш-уведомлений: <b>"+html.EscapeString(name)+"</b> (адрес "+html.EscapeString(where)+"). Если это не вы — отключите его в настройках панели.", nil, false)
 		}
 		a.mu.Unlock()
 		a.requestSave()
@@ -987,7 +1014,12 @@ func (a *App) apiPush(w http.ResponseWriter, r *http.Request, p string) {
 		for _, u := range info["urls"].([]string) {
 			urls = append(urls, u+"?pair="+code)
 		}
-		writeJSON(w, map[string]interface{}{"urls": urls, "until": until, "caFp": info["caFp"]})
+		writeJSON(w, map[string]interface{}{"urls": urls, "code": code, "until": until, "caFp": info["caFp"]})
+	case strings.HasPrefix(p, "push/phone/"):
+		// API телефона через рабочее место (push_relay.go)
+		a.pushPhoneAPI(w, r, strings.TrimPrefix(p, "push/phone/"))
+	case p == "push/leaf" && r.Method == "POST":
+		a.apiPushLeaf(w, r)
 	case p == "push/test" && r.Method == "POST":
 		var q struct {
 			ID string `json:"id"`

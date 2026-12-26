@@ -2,18 +2,22 @@ package admin
 
 import (
 	"bytes"
+	"context"
 	"crypto/ecdh"
 	"crypto/ecdsa"
 	"crypto/elliptic"
 	"crypto/rand"
+	"crypto/sha256"
 	"crypto/x509"
 	"crypto/x509/pkix"
 	"encoding/base64"
+	"encoding/hex"
 	"encoding/json"
 	"math/big"
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/url"
 	"strings"
 	"testing"
 	"time"
@@ -294,5 +298,111 @@ func TestPushViewRole(t *testing.T) {
 	}
 	if remoteForbidden("push/firewall", "POST", "full") == "" {
 		t.Error("firewall only on the server itself")
+	}
+}
+
+// Точка подключения на рабочем месте (push_relay.go): сертификат выдаёт CA
+// сервера на ключ рабочего места; телефон подключается к рабочему месту,
+// запросы уходят на сервер по каналу рабочего места.
+func TestPushRelay(t *testing.T) {
+	srv := newTestApp(t)
+	tok := "nm_" + newKey() + newKey()
+	srv.mu.Lock()
+	srv.data.Settings.RemoteAllow = true
+	srv.data.Settings.RemoteUsers = []RemoteUser{{ID: "u1", Name: "Офис 2", Role: "full", TokenHash: hashToken(tok), Created: time.Now()}}
+	srv.data.Settings.Push.Enabled = true
+	srv.mu.Unlock()
+	ts := httptest.NewTLSServer(srv.remoteHandler())
+	defer ts.Close()
+	sum := sha256.Sum256(ts.Certificate().Raw)
+	base, _ := url.Parse(ts.URL)
+	ws := newTestApp(t)
+	ws.rc = newRemoteConn(&connInfo{base: base, token: tok, fp: hex.EncodeToString(sum[:])})
+
+	ctx := context.Background()
+	cert, err := ws.pushRelayCert(ctx, []string{"192.168.5.10"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	srv.mu.Lock()
+	ca, _, _ := srv.pushCALocked()
+	srv.mu.Unlock()
+	pool := x509.NewCertPool()
+	pool.AddCert(ca)
+	if _, err := cert.Leaf.Verify(x509.VerifyOptions{Roots: pool, DNSName: "192.168.5.10"}); err != nil {
+		t.Fatalf("relay certificate must chain to the server CA: %v", err)
+	}
+	if _, err := ws.pushRelayCert(ctx, []string{"8.8.8.8"}); err == nil {
+		t.Error("public IP must be refused")
+	}
+
+	h := pushPhoneHandler(ws.pushRelayAPI, ws.pushRelayCA)
+	do := func(method, path, ptok string, body interface{}) *httptest.ResponseRecorder {
+		var b []byte
+		if body != nil {
+			b, _ = json.Marshal(body)
+		}
+		r := httptest.NewRequest(method, path, bytes.NewReader(b))
+		r.RemoteAddr = "192.168.5.77:4444"
+		r.Header.Set("X-NM-User", "spoofed") // от телефона не принимается
+		if ptok != "" {
+			r.Header.Set("X-Push-Token", ptok)
+		}
+		w := httptest.NewRecorder()
+		h.ServeHTTP(w, r)
+		return w
+	}
+	srv.mu.Lock()
+	srv.push.pairCode, srv.push.pairUntil = "RELAY-CODE-123456", time.Now().Add(time.Minute)
+	srv.mu.Unlock()
+	sub := testSub(t)
+	sub["code"], sub["name"] = "RELAY-CODE-123456", "Galaxy"
+	w := do("POST", "/m/api/pair", "", sub)
+	if w.Code != 200 {
+		t.Fatalf("pair via relay: %d %s", w.Code, w.Body)
+	}
+	var res struct{ Token string }
+	json.Unmarshal(w.Body.Bytes(), &res)
+	srv.mu.RLock()
+	n := len(srv.data.Settings.Push.Devices)
+	srv.mu.RUnlock()
+	if n != 1 || res.Token == "" {
+		t.Fatalf("device not stored on the server: %d", n)
+	}
+	if w := do("GET", "/m/api/alerts", res.Token, nil); w.Code != 200 {
+		t.Fatalf("alerts via relay: %d %s", w.Code, w.Body)
+	}
+	if w := do("GET", "/m/api/alerts", "wrong-token-wrong-token-wrong", nil); w.Code != 401 {
+		t.Fatalf("wrong phone token: %d", w.Code)
+	}
+	if w := do("GET", "/m/ca.crt", "", nil); w.Code != 200 || w.Header().Get("Content-Type") != "application/x-x509-ca-cert" {
+		t.Fatalf("ca via relay: %d", w.Code)
+	}
+	if w := do("GET", "/m/api/../../api/settings", res.Token, nil); w.Code == 200 {
+		t.Fatal("relay must pass only phone methods")
+	}
+	// рабочее место удалено на сервере: телефон получает 502, а не 401
+	// (иначе он решит, что его отключили, и забудет токен)
+	srv.mu.Lock()
+	srv.data.Settings.RemoteUsers = nil
+	srv.mu.Unlock()
+	if w := do("GET", "/m/api/alerts", res.Token, nil); w.Code != 502 {
+		t.Fatalf("workstation refused: %d", w.Code)
+	}
+	// «только просмотр» не получает сертификат точки подключения
+	srv.mu.Lock()
+	srv.data.Settings.RemoteUsers = []RemoteUser{{ID: "u2", Name: "Просмотр", Role: "view", TokenHash: hashToken(tok), Created: time.Now()}}
+	srv.mu.Unlock()
+	if _, err := ws.pushRelayCert(ctx, []string{"192.168.5.10"}); err == nil {
+		t.Error("view role must not get a relay certificate")
+	}
+}
+
+func TestLocalPushServerMode(t *testing.T) {
+	a := newTestApp(t)
+	w := httptest.NewRecorder()
+	a.apiLocalPush(w, httptest.NewRequest("GET", "/api/local/push", nil), "")
+	if w.Code != 400 {
+		t.Errorf("server mode: %d", w.Code)
 	}
 }

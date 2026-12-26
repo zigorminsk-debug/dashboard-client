@@ -398,6 +398,7 @@ func (a *App) Run() error {
 		go a.updateLoop()
 		go a.remoteLoop()
 		a.startFailoverWorkstation()
+		a.restartPushRelay() // точка подключения телефонов в офисе рабочего места (push_relay.go)
 		a.applyAutostart()
 		a.setupTray()
 		if !a.opt.Background {
