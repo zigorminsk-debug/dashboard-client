@@ -1,4 +1,4 @@
-# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.280)
+# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.281)
 #
 # Зачем: Kaspersky Endpoint Security (KES) и другие антивирусы иногда
 # удаляют или блокируют файлы панели и агента (вмешательство в процессы,
@@ -40,42 +40,110 @@ $ErrorActionPreference = 'Continue'
 # Папки и процессы программы: панель ({autopf}\Zentrix CSL, данные
 # %APPDATA%\NetMonitor) и агент ({autopf}\Zentrix CSL Agent, данные
 # C:\ProgramData\NetMonitorAgent). Имена файлов — как их кладёт установщик.
-$dirs = @(@(
+# 1.0.281: панель ставится установщиком ДЛЯ ТЕКУЩЕГО ПОЛЬЗОВАТЕЛЯ
+# (netmonitor.iss: PrivilegesRequired=lowest, {autopf} = %LOCALAPPDATA%\Programs),
+# а Inno Setup при обновлении сохраняет прежнюю папку — у давних установок
+# это «...\AppData\Local\Programs\NetMonitor». До 1.0.281 скрипт искал exe
+# только в Program Files и Roaming. Теперь папка установки берётся из
+# фактов, а не угадывается:
+#   - реестр удаления Inno Setup (InstallLocation) по AppId панели и агента —
+#     HKLM, HKCU и профили всех вошедших пользователей (HKEY_USERS);
+#   - автозапуск панели (Run, значение «Zentrix CSL» / «NetMonitor»);
+#   - запущенные процессы ZentrixCSL / NetMonitor / NetMonitorAgent;
+#   - стандартные папки во всех профилях (если права администратора выданы
+#     ДРУГОЙ учётной записью, $env:APPDATA и HKCU — администратора).
+# Плюс папка обновления %TEMP%\Zentrix CSL-update: туда панель скачивает
+# ZentrixCSL-Setup-<версия>.exe и запускает его без окна (update.go).
+$dirs = @()
+function Add-Dir([string]$p) {
+    if (-not $p) { return }
+    $p = $p.Trim().Trim('"').TrimEnd('\')
+    if (-not $p) { return }
+    if (-not (Test-Path -LiteralPath $p -PathType Container)) { return }
+    if ($script:dirs -notcontains $p) { $script:dirs += $p }
+}
+function Add-ExeDir([string]$exe) {
+    if (-not $exe) { return }
+    $exe = $exe.Trim()
+    if ($exe.StartsWith('"')) {
+        $k = $exe.IndexOf('"', 1)
+        if ($k -gt 1) { $exe = $exe.Substring(1, $k - 1) }
+    }
+    $at = $exe.ToLowerInvariant().IndexOf('.exe')
+    if ($at -lt 0) { return }
+    Add-Dir (Split-Path ($exe.Substring(0, $at + 4)) -Parent)
+}
+
+foreach ($d in @(
     "$env:ProgramFiles\Zentrix CSL",
     "${env:ProgramFiles(x86)}\Zentrix CSL",
     "$env:ProgramFiles\Zentrix CSL Agent",
     "${env:ProgramFiles(x86)}\Zentrix CSL Agent",
+    "$env:LOCALAPPDATA\Programs\Zentrix CSL",
+    "$env:LOCALAPPDATA\Programs\NetMonitor",
     "$env:APPDATA\NetMonitor",
+    "$env:TEMP\Zentrix CSL-update",
     "$env:ProgramData\NetMonitorAgent"
-) | Where-Object { $_ -and (Test-Path $_) })
-# Панель хранит exe и данные в профиле пользователя. Если права
-# администратора выданы ДРУГОЙ учётной записью (UAC с логином админа),
-# $env:APPDATA — профиль админа, а не того, кто запускает панель: берём
-# папки NetMonitor всех профилей.
+)) { Add-Dir $d }
+
+# стандартные папки во всех профилях
 $usersRoot = Split-Path $env:PUBLIC -Parent
 if ($usersRoot -and (Test-Path $usersRoot)) {
     foreach ($u in @(Get-ChildItem $usersRoot -Directory -ErrorAction SilentlyContinue)) {
-        $nm = Join-Path $u.FullName 'AppData\Roaming\NetMonitor'
-        if ((Test-Path $nm) -and ($dirs -notcontains $nm)) { $dirs += $nm }
+        foreach ($rel in 'AppData\Local\Programs\Zentrix CSL', 'AppData\Local\Programs\NetMonitor',
+                         'AppData\Roaming\NetMonitor', 'AppData\Local\Temp\Zentrix CSL-update') {
+            Add-Dir (Join-Path $u.FullName $rel)
+        }
     }
+}
+
+# реестр удаления Inno Setup: AppId панели и агента (installer/*.iss)
+$appIds = '{6F1C2B7E-5A4D-4E8B-9C3A-2D1E0F9B8A71}_is1', '{B3E9A6D2-7C41-4F0E-8A5B-91D2C3E4F506}_is1'
+$uninstRoots = @(
+    'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall',
+    'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall',
+    'HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+)
+$runRoots = @('HKCU:\SOFTWARE\Microsoft\Windows\CurrentVersion\Run')
+foreach ($sid in @(Get-ChildItem 'Registry::HKEY_USERS' -ErrorAction SilentlyContinue)) {
+    if ($sid.PSChildName -match '_Classes$') { continue }
+    $uninstRoots += 'Registry::' + $sid.Name + '\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall'
+    $runRoots += 'Registry::' + $sid.Name + '\SOFTWARE\Microsoft\Windows\CurrentVersion\Run'
+}
+foreach ($r in $uninstRoots) {
+    foreach ($id in $appIds) {
+        $v = Get-ItemProperty -Path (Join-Path $r $id) -ErrorAction SilentlyContinue
+        if ($v) {
+            Add-Dir $v.InstallLocation
+            Add-Dir $v.'Inno Setup: App Path'
+        }
+    }
+}
+# автозапуск панели: "<путь>\ZentrixCSL.exe" --background
+foreach ($r in $runRoots) {
+    $v = Get-ItemProperty -Path $r -ErrorAction SilentlyContinue
+    if ($v) {
+        foreach ($name in 'Zentrix CSL', 'NetMonitor') {
+            Add-ExeDir ([string]$v.$name)
+        }
+    }
+}
+# запущенные процессы программы (путь читается и у процессов других
+# пользователей, когда скрипт запущен от администратора)
+foreach ($pr in @(Get-Process -Name 'ZentrixCSL', 'NetMonitor', 'NetMonitorAgent' -ErrorAction SilentlyContinue)) {
+    try { Add-ExeDir $pr.Path } catch { }
 }
 $dirs = @($dirs | Sort-Object -Unique)
 # Маска папки для KES: «C:\dir\» (без «\» в конце KES считает путь файлом).
 function Get-DirMask([string]$d) { return $d.TrimEnd('\') + '\' }
 
+# Программы для «Доверенных приложений»: exe панели и агента во всех
+# найденных папках (unins000.exe и прочее — не нужно).
 $procs = @()
 foreach ($d in $dirs) {
     foreach ($n in 'ZentrixCSL.exe', 'NetMonitorAgent.exe', 'NetMonitor.exe') {
         $p = Join-Path $d $n
-        if (Test-Path $p) { $procs += $p }
-    }
-}
-# Портативный запуск и автообновление держат exe рядом с данными — добавляем
-# и такие копии, если найдены.
-foreach ($base in $dirs) {
-    if ($base -match 'NetMonitor') {
-        Get-ChildItem $base -Filter '*.exe' -ErrorAction SilentlyContinue |
-            ForEach-Object { $procs += $_.FullName }
+        if (Test-Path -LiteralPath $p) { $procs += $p }
     }
 }
 $procs = @($procs | Sort-Object -Unique)
@@ -290,6 +358,11 @@ Kaspersky Endpoint Security — ДОВЕРЕННЫЕ ПРИЛОЖЕНИЯ (об�
     - «Не наследовать ограничения родительского процесса (приложения)»
     - «Не контролировать активность дочерних приложений»
   Добавьте КАЖДЫЙ путь из списка процессов (панель и агент).
+  Обновление панели: она скачивает ZentrixCSL-Setup-<версия>.exe в папку
+  %TEMP%\Zentrix CSL-update и запускает его без окна. Эта папка уже в
+  исключениях; если KES останавливает и установщик — добавьте ещё одно
+  доверенное приложение маской пути:
+    <папка Zentrix CSL-update из списка выше>\ZentrixCSL-Setup-*.exe
   Если KES уже нашёл программу: НЕ нажимайте «Лечить» — откройте
   «Хранилище» / «Карантин», восстановите ZentrixCSL.exe / NetMonitorAgent.exe
   и только потом запустите программу снова.

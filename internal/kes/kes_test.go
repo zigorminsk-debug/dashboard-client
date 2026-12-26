@@ -69,3 +69,36 @@ func TestScriptKESMasksAndTrusted(t *testing.T) {
 		t.Error("после авто-применения инструкция о доверенных приложениях должна выводиться")
 	}
 }
+
+// TestScriptFindsInstallDirs — 1.0.281: панель ставится для текущего
+// пользователя (%LOCALAPPDATA%\Programs, у давних установок — папка
+// «NetMonitor»), exe там, а не в Roaming. Папка установки берётся из реестра
+// удаления Inno Setup — AppId в скрипте обязаны совпадать с установщиками.
+func TestScriptFindsInstallDirs(t *testing.T) {
+	for _, iss := range []string{"netmonitor.iss", "agent.iss"} {
+		b, err := os.ReadFile(filepath.Join("..", "..", "installer", iss))
+		if err != nil {
+			t.Fatal(err)
+		}
+		for _, line := range strings.Split(string(b), "\n") {
+			if !strings.HasPrefix(line, "AppId={{") {
+				continue
+			}
+			id := "{" + strings.TrimSpace(strings.TrimPrefix(line, "AppId={{")) + "_is1"
+			if !strings.Contains(Script, id) {
+				t.Errorf("%s: AppId %s не найден в скрипте — папку установки не найти по реестру", iss, id)
+			}
+		}
+	}
+	for _, want := range []string{
+		`"$env:LOCALAPPDATA\Programs\NetMonitor"`,
+		`'AppData\Local\Programs\NetMonitor'`,
+		`$v.InstallLocation`,
+		`Get-Process -Name 'ZentrixCSL', 'NetMonitor', 'NetMonitorAgent'`,
+		`Zentrix CSL-update`,
+	} {
+		if !strings.Contains(Script, want) {
+			t.Errorf("в скрипте нет %q", want)
+		}
+	}
+}
