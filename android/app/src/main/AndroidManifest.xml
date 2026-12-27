@@ -1,0 +1,60 @@
+<?xml version="1.0" encoding="utf-8"?>
+<manifest xmlns:android="http://schemas.android.com/apk/res/android">
+
+    <!-- WireGuard: туннель к сети главного монитора -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
+    <!-- своё уведомление «VPN включён — открыть тревоги» (Android 13+) -->
+    <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+
+    <application
+        android:name=".App"
+        android:allowBackup="false"
+        android:fullBackupContent="false"
+        android:dataExtractionRules="@xml/no_backup"
+        android:icon="@mipmap/ic_launcher"
+        android:label="Zentrix CSL"
+        android:supportsRtl="false"
+        android:theme="@android:style/Theme.Material.Light.DarkActionBar"
+        android:usesCleartextTraffic="false">
+
+        <activity
+            android:name=".MainActivity"
+            android:exported="true"
+            android:launchMode="singleTask"
+            android:windowSoftInputMode="adjustResize">
+            <intent-filter>
+                <action android:name="android.intent.action.MAIN" />
+                <category android:name="android.intent.category.LAUNCHER" />
+            </intent-filter>
+            <!-- «Открыть с помощью…» для файла .conf WireGuard. Импорт всегда
+                 подтверждает пользователь (чужое приложение не может молча
+                 подменить конфиг и завернуть трафик к себе). -->
+            <intent-filter>
+                <action android:name="android.intent.action.VIEW" />
+                <action android:name="android.intent.action.SEND" />
+                <category android:name="android.intent.category.DEFAULT" />
+                <data android:scheme="content" />
+                <data android:mimeType="*/*" />
+            </intent-filter>
+        </activity>
+
+        <!-- Слушает уведомления браузера: пуш панели Zentrix CSL → включить
+             WireGuard. Привязать может только система (BIND_NOTIFICATION_LISTENER_SERVICE). -->
+        <service
+            android:name=".PushWatcher"
+            android:exported="true"
+            android:label="Zentrix CSL: VPN по пушу"
+            android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
+            <intent-filter>
+                <action android:name="android.service.notification.NotificationListenerService" />
+            </intent-filter>
+        </service>
+
+        <!-- Кнопка «Выключить VPN» в уведомлении. Не экспортируется: вызвать
+             может только PendingIntent этого же приложения. -->
+        <receiver
+            android:name=".OffReceiver"
+            android:exported="false" />
+    </application>
+</manifest>
