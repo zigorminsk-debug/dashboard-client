@@ -116,6 +116,60 @@ jobs:
           powershell -NoProfile -ExecutionPolicy Bypass -File $tmp -PrintOnly
           if ($LASTEXITCODE -ne 0) { exit 1 }
 
+      # 1.0.283: правка выгрузки настроек Kaspersky (-TestXml) на двух
+      # СИНТЕТИЧЕСКИХ образцах — элементы с текстом и пары name/value в
+      # атрибутах. Проверяется алгоритм (поиск списков по содержимому, копия
+      # существующей записи, исправление маски без «\», новый GUID, номер
+      # записи), а не схема конкретной версии Kaspersky.
+      - name: Проверка правки настроек Kaspersky (-TestXml)
+        shell: powershell
+        run: |
+          $src = [IO.File]::ReadAllText("$PWD\installer\kes-exclusions.ps1", [Text.Encoding]::UTF8)
+          $ps = Join-Path $env:RUNNER_TEMP 'kes-x.ps1'
+          [IO.File]::WriteAllText($ps, $src, (New-Object Text.UTF8Encoding $true))
+          $a = Join-Path $env:RUNNER_TEMP 'kas-a.xml'
+          $b = Join-Path $env:RUNNER_TEMP 'kas-b.xml'
+          Set-Content -LiteralPath $a -Encoding UTF8 -Value @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <Settings><TrustedZone>
+          <ScanExclusions>
+          <item><Object>C:\Old\</Object><Hash>0123456789abcdef0123456789abcdef</Hash><Comment>old</Comment><Id>{11111111-2222-3333-4444-555555555555}</Id><Enabled>true</Enabled></item>
+          <item><Object>C:\Program Files\Zentrix CSL Agent</Object><Comment></Comment><Id>{11111111-2222-3333-4444-666666666666}</Id></item>
+          </ScanExclusions>
+          <TrustedApps><item><Path>C:\Tools\a.exe</Path><NoActivityControl>true</NoActivityControl></item></TrustedApps>
+          </TrustedZone>
+          <WebAntivirus><Exclusions><item>http://example.org/</item></Exclusions></WebAntivirus></Settings>
+          '@
+          Set-Content -LiteralPath $b -Encoding UTF8 -Value @'
+          <?xml version="1.0" encoding="utf-8"?>
+          <root><key name="TrustedZone">
+          <key name="Exclusions"><key name="0"><tSTRING name="Mask" value="%ProgramFiles%\Old\"/><tSTRING name="Comment" value=""/></key></key>
+          <key name="TrustedApplications"><key name="0"><tSTRING name="Path" value="C:\Tools\b.exe"/><tBOOL name="NoActivityControl" value="1"/></key></key>
+          </key></root>
+          '@
+          $fail = $false
+          foreach ($f in $a, $b) {
+            powershell -NoProfile -ExecutionPolicy Bypass -File $ps -TestXml $f
+            if ($LASTEXITCODE -ne 0) { $fail = $true; continue }
+            $x = [IO.File]::ReadAllText($f + '.out.xml')
+            foreach ($w in 'C:\Program Files\Zentrix CSL Agent\', 'C:\Users\u\AppData\Local\Programs\NetMonitor\', 'C:\Program Files\Zentrix CSL Agent\NetMonitorAgent.exe', 'C:\Users\u\AppData\Local\Programs\NetMonitor\ZentrixCSL.exe') {
+              if ($x.IndexOf($w) -lt 0) { Write-Host "::error title=TestXml::$f — нет $w"; $fail = $true }
+            }
+            if ($x.IndexOf('example.org/</item><item>') -ge 0) { Write-Host "::error title=TestXml::$f — тронут список URL"; $fail = $true }
+            if ($f -eq $b) {
+              if ($x.IndexOf('value="C:\Program Files\Zentrix CSL Agent\"') -lt 0) { Write-Host "::error title=TestXml::маска папки агента"; $fail = $true }
+              if ($x.IndexOf('<key name="1">') -lt 0 -or $x.IndexOf('<key name="2">') -lt 0) { Write-Host "::error title=TestXml::номер записи не увеличен"; $fail = $true }
+              if ($x.IndexOf('name="Comment" value="Zentrix CSL"') -lt 0) { Write-Host "::error title=TestXml::комментарий"; $fail = $true }
+            } else {
+              if (([regex]::Matches($x, '11111111-2222-3333-4444-666666666666')).Count -ne 1) { Write-Host "::error title=TestXml::GUID скопирован"; $fail = $true }
+              if ($x.IndexOf('<Object>C:\Program Files\Zentrix CSL Agent\</Object>') -lt 0) { Write-Host "::error title=TestXml::маска без «\» не исправлена"; $fail = $true }
+              if ($x.IndexOf('<Comment>Zentrix CSL</Comment>') -lt 0) { Write-Host "::error title=TestXml::комментарий"; $fail = $true }
+              if ($x.IndexOf('<NoActivityControl>true</NoActivityControl></item><item><Path>C:\Users') -lt 0 -and $x.IndexOf('<Path>C:\Users\u\AppData\Local\Programs\NetMonitor\ZentrixCSL.exe</Path><NoActivityControl>true') -lt 0) { Write-Host "::error title=TestXml::флажки доверенной программы не скопированы"; $fail = $true }
+            }
+            Write-Host $x
+          }
+          if ($fail) { exit 1 }
+
       - name: Ресурсы exe (иконка, манифест)
         shell: bash
         run: |
@@ -370,7 +424,7 @@ jobs:
             echo "- **ZentrixCSL-$VERSION.exe**, **ZentrixCSL-Agent-$VERSION.exe**, **ZentrixCSL-Agent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
             echo "- **ZentrixCSL-Agent-linux-amd64-$VERSION.tar.gz**, **ZentrixCSL-Agent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
             echo "- **install-agent.sh** — скрипт установки агента на Linux одной командой (его скачивает команда из карточки клиента → «Агент для Linux»; сумму скрипта команда проверяет сама)"
-            echo "- **kes-exclusions.ps1** — исключения антивируса для панели и агента: Defender добавляет автоматически, Kaspersky пробует применить сам (экспорт/импорт конфигурации avp.com, с проверкой) и при неудаче даёт пошаговую инструкцию и список в буфер обмена (запуск от администратора: \`powershell -ExecutionPolicy Bypass -File .\\kes-exclusions.ps1\`)"
+            echo "- **kes-exclusions.ps1** — исключения антивируса для панели и агента: Defender добавляет автоматически, Kaspersky (KES и KIS / Standard / Plus / Premium) настраивает сам — исключения папок и доверенные программы (экспорт/импорт настроек avp.com с паролем «Защиты паролем», проверка, откат) и при неудаче даёт пошаговую инструкцию и список в буфер обмена (запуск от администратора: \`powershell -ExecutionPolicy Bypass -File .\\kes-exclusions.ps1\`)"
             echo "- **ZentrixCSL-KES-$VERSION.exe** — то же самое одним файлом: скачал, запустил двойным кликом — сам запросит права администратора и всё сделает (внутри тот же kes-exclusions.ps1, без execution policy и ошибок разбора)"
             echo "- Файлы с прежними именами (NetMonitor…, NetMonitorAgent…) — те же программы для копий до 1.0.192: они обновятся автоматически"
             echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
