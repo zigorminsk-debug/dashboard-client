@@ -26,9 +26,12 @@ jobs:
           for /f "delims=" %%a in ('ver') do echo ::notice title=cmd ver::%%a
           for /f "delims=" %%a in ('whoami') do echo ::notice title=cmd whoami::%%a
           where powershell > nul 2>&1 && echo ::notice title=powershell::found || echo ::warning title=powershell::not found
+          for /f "delims=" %%a in ('powershell -NoProfile -Command "(Get-ExecutionPolicy -List | ForEach-Object { $_.Scope.ToString() + '=' + $_.ExecutionPolicy }) -join ', '"') do echo ::notice title=ExecutionPolicy::%%a
 
+      # политика выполнения на компьютере может запрещать скрипты — обход
+      # только для этого шага (как у ZentrixCSL-KES.exe)
       - name: Система и Kaspersky (только чтение)
-        shell: powershell
+        shell: powershell -NoProfile -ExecutionPolicy Bypass -File {0}
         run: |
           $ErrorActionPreference = 'Continue'
           trap { Write-Host ("::warning title=Ошибка PowerShell::" + $_.Exception.Message + " (строка " + $_.InvocationInfo.ScriptLineNumber + ")"); continue }
