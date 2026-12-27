@@ -2144,6 +2144,7 @@ views.client = {
       try { await api('POST', 'mailscan', { id: c.id }); await this.refresh(true); }
       catch (e) { toast(e.message, 'err'); ms.disabled = false; ms.textContent = '✉ Проверить сейчас'; }
     };
+    $$('.mail-delist').forEach(b => b.onclick = () => mailDelistModal(c, b.dataset.target, b.dataset.name, () => this.refresh(true)));
     bindAlerts('#cl-live');
     bindAgentRows('#cl-live');
     const rk = $('#regen-key'); if (rk) rk.onclick = async () => { if (await confirmBox('Создать новый ключ? Уже установленные агенты этого клиента перестанут подключаться, пока не получат новый ключ.', 'Создать')) { await act(() => api('POST', `clients/${c.id}/regenkey`), 'Ключ обновлён'); this.refresh(true); } };
@@ -4482,6 +4483,7 @@ const SETTINGS = [
     ['mailPass', 'Пароль (или «пароль приложения», если включена двухфакторная защита)', 'password'],
     ['mailFrom', 'Адрес отправителя «От» (пусто — имя пользователя)', 'text'],
     ['mailTo', 'Получатели по умолчанию (через запятую). Пусто — адреса из контактов клиента', 'text'],
+    ['mailDelistAuto', 'Чёрные списки: письмо о выводе из Spamhaus SBL отправлять провайдеру (abuse, найденный по RDAP) автоматически — сразу при обнаружении, не чаще раза в 7 дней. Выключено — письмо готовится и приходит получателям по умолчанию, провайдеру отправляете вы кнопкой «✉ Письмо о выводе»', 'bool'],
   ], 'Кнопка «Отправить по почте» — на печатном отчёте «Инвентаризации» (кнопка «📄 Отчёт»). Сохраните настройки перед проверкой.'],
   ['SSL-сертификаты и домены', [
     ['certWarnDays', 'Предупреждать, когда до окончания осталось дней (плюс напоминание за 14)', 'number'],
@@ -5611,16 +5613,72 @@ function mailCard(c, scan) {
       <td>${badge(d.dkim)}<div class="small muted">${esc(d.dkim.note || '')}</div></td>
       <td class="small muted">${(d.mx || []).map(esc).join('<br>') || '—'}</td></tr>`).join('');
     const bl = (scan.dnsbl || []);
+    // 1.0.284: листинги с расшифровкой Spamhaus, свои почтовые серверы, PTR,
+    // письмо о выводе (maildelist.go)
+    const tgt = b => b.target || scan.ip;
+    const kindRu = { office: 'IP офиса', mx: 'почтовый сервер', domain: 'домен' };
+    const sentNote = b => (scan.delist || []).filter(d => d.target === tgt(b) && d.name === b.name).slice(-1)
+      .map(d => `<div class="small okc">письмо ${fmtTime(d.at, true)} → ${esc(d.to)}${d.auto ? ' (автоматически)' : ''}</div>`).join('');
+    const blRows = bl.map(b => `<tr><td class="mono">${esc(tgt(b))}</td><td class="small">${esc(kindRu[b.kind] || 'IP офиса')}</td>
+      <td><b>${esc(b.name)}</b>${b.list ? ' ' + esc(b.list) : ''}${b.code ? `<div class="small muted mono">${esc(b.code)}</div>` : ''}</td>
+      <td>${b.soft ? '<span class="small muted">справочно: адрес из абонентского диапазона провайдера — важно, только если почта уходит прямо с него</span>'
+        : `<button class="btn sm mail-delist" data-target="${esc(tgt(b))}" data-name="${esc(b.name)}">✉ Письмо о выводе</button>`}${sentNote(b)}</td></tr>`).join('');
+    const ips = [scan.ip, ...(scan.mxIps || [])].filter(Boolean);
+    const ptr = scan.ptr || {};
+    const ipLine = ips.length ? `<div class="small muted" style="margin-top:6px">Проверены по чёрным спискам: ${ips.map(ip => `<span class="mono">${esc(ip)}</span>${ip !== scan.ip ? ' (почтовый сервер)' : ' (офис)'}${ptr[ip] ? ' — PTR ' + esc(ptr[ip]) : ''}`).join(', ')}${(scan.domains || []).length ? '; домены — по Spamhaus DBL' : ''}.</div>` : '';
+    const noPtr = (scan.noPtr || []).length ? `<div class="small warnc">Нет обратной записи (PTR) у почтового сервера ${(scan.noPtr || []).map(esc).join(', ')} — его письма уходят в спам. PTR настраивает провайдер, которому принадлежит адрес.</div>` : '';
+    const errs = (scan.errors || []).length ? `<div class="small warnc" style="margin-top:4px">⚠ Проверка чёрных списков недостоверна: ${(scan.errors || []).map(esc).join('; ')}</div>` : '';
     body = `<div class="small" style="margin-bottom:6px">Проверено ${fmtTime(scan.at, true)} (${dur((Date.now() - new Date(scan.at)) / 1000)} назад${scan.source === 'auto' ? ', автоматически' : ''})${scan.ip ? ` · IP <span class="mono">${esc(scan.ip)}</span>` : ''} · ${scan.durationMs < 1000 ? '<1' : Math.round(scan.durationMs / 1000)} с</div>
       ${dom ? `<table><thead><tr><th style="width:130px">Домен</th><th>SPF</th><th>DMARC</th><th>DKIM</th><th>MX</th></tr></thead><tbody>${dom}</tbody></table>` : '<div class="muted small">Домены не заданы.</div>'}
-      ${bl.length ? `<div class="small warnc" style="margin-top:6px">IP в чёрных списках: ${bl.map(b => '<b>' + esc(b.name) + '</b>').join(', ')} — письма с этого адреса часто не доходят. Проверьте, не скомпрометирован ли сервер, и запросите удаление.</div>`
-        : scan.ip ? '<div class="okc small">IP не в чёрных списках.</div>' : '<div class="small muted">DNSBL не проверялся: нет внешнего IP офиса.</div>'}`;
+      ${bl.length ? `<div class="small warnc" style="margin-top:6px">В чёрных списках — письма попадают в спам или не доходят. Устраните причину (взломанный ящик, заражённый компьютер, рассылка), затем отправьте письмо о выводе.</div>
+        <table style="margin-top:4px"><thead><tr><th>Адрес / домен</th><th>Что это</th><th>Список</th><th></th></tr></thead><tbody>${blRows}</tbody></table>`
+        : ips.length ? '<div class="okc small" style="margin-top:6px">Не в чёрных списках.</div>' : '<div class="small muted">DNSBL не проверялся: нет внешнего IP офиса.</div>'}
+      ${ipLine}${noPtr}${errs}`;
   }
   return `<div class="card"><div class="row"><h2 class="grow" style="margin:0">Почта и репутация</h2>
     ${hasDomains || hasIP ? `<button class="btn sm" id="mail-rescan">✉ Проверить сейчас</button>` : ''}</div>
     ${!hasDomains ? `<div class="small muted" style="margin-bottom:6px">Домены не заданы: «Редактировать» → «Домены (почта, сайт)» — через запятую, до 3 (по ним проверяются SPF/DMARC/DKIM).${hasIP ? '' : ' Внешний IP офиса — для проверки чёрных списков.'}</div>` : ''}
     ${body}
-    <p class="small muted" style="margin:8px 0 0">DKIM проверяется по типовым селекторам (google, default, selector1/2, mail, k1, s1, dkim) — со своим селектором он может быть настроен. Проверяет сам Zentrix CSL, раз в неделю повторяет автоматически; проблемы — тревога «предупреждение».</p></div>`;
+    <p class="small muted" style="margin:8px 0 0">DKIM проверяется по типовым селекторам (google, default, selector1/2, mail, k1, s1, dkim) — со своим селектором он может быть настроен. Чёрные списки: Spamhaus (SBL, CSS, XBL, PBL, DBL), Barracuda, SpamCop, PSBL — для IP офиса, своих почтовых серверов (MX в доменах клиента) и доменов. Проверяет сам Zentrix CSL, раз в неделю повторяет автоматически; проблемы — тревога «предупреждение», на новый листинг письмо о выводе готовится и уходит вам на почту.</p></div>`;
+}
+
+// mailDelistModal — письмо о выводе из чёрного списка (1.0.284, maildelist.go):
+// SBL/DROP — провайдеру (abuse найден по RDAP), CSS/XBL/PBL/DBL, Barracuda,
+// PSBL — текст для формы на сайте списка, SpamCop — истечёт сам.
+async function mailDelistModal(c, target, name, done) {
+  modal('<h2>✉ Письмо о выводе из чёрного списка</h2><p class="muted">Готовим письмо… (поиск abuse-адреса провайдера — до 10 с)</p>');
+  let d;
+  try { d = await api('GET', `mailscan/delist?client=${encodeURIComponent(c.id)}&target=${encodeURIComponent(target)}&name=${encodeURIComponent(name)}`); }
+  catch (e) { closeModal(); toast(e.message, 'err'); return; }
+  const L = d.letter, p = L.plan, lst = d.listing || {};
+  const sent = (d.sent || []).map(x => `${fmtTime(x.at, true)} → ${esc(x.to)}${x.auto ? ' (автоматически)' : ''}`).join('<br>');
+  const toHint = p.who === 'isp' ? 'abuse-служба провайдера, которому принадлежит IP' : 'например, себе — чтобы вставить текст в форму на сайте';
+  modal(`<h2>✉ Письмо о выводе: <span class="mono">${esc(target)}</span> — ${esc(name)}${lst.list ? ' ' + esc(lst.list) : ''}</h2>
+    <p class="small">${esc(p.how)}</p>
+    ${p.url ? `<p class="small">Сайт: <a href="${esc(p.url)}" target="_blank" rel="noopener noreferrer">${esc(p.url)}</a></p>` : ''}
+    ${sent ? `<p class="small okc">Уже отправлено: ${sent}</p>` : ''}
+    ${p.who === 'wait' ? '' : `
+    <label class="small">Кому (${toHint})</label>
+    <input id="dl-to" value="${esc(L.to || '')}" placeholder="abuse@provider.by" style="width:100%">
+    ${L.toNote ? `<div class="small muted">${esc(L.toNote)}</div>` : ''}
+    <label class="small">Тема</label>
+    <input id="dl-subj" value="${esc(L.subject || '')}" maxlength="200" style="width:100%">
+    <label class="small">Текст — впишите, что сделано (строки «Принятые меры» / «Remediation»): без этого Spamhaus запрос не примет</label>
+    <textarea id="dl-text" rows="16" style="width:100%;font-family:ui-monospace,Consolas,monospace;font-size:12.5px">${esc(L.text || '')}</textarea>`}
+    <div class="row" style="justify-content:flex-end;gap:8px;margin-top:10px">
+      ${p.who === 'wait' ? '' : '<button class="btn" id="dl-copy">📋 Скопировать текст</button><button class="btn primary" id="dl-send">Отправить</button>'}
+      <button class="btn" data-ui="close">Закрыть</button></div>`);
+  const cp = $('#dl-copy'); if (cp) cp.onclick = () => copy($('#dl-text').value);
+  const sb = $('#dl-send');
+  if (sb) sb.onclick = async () => {
+    const to = $('#dl-to').value.trim();
+    if (!to) { toast('Укажите адрес получателя', 'err'); return; }
+    sb.disabled = true; sb.textContent = 'Отправляем…';
+    try {
+      await api('POST', 'mailscan/delist', { client: c.id, target, name, to, subject: $('#dl-subj').value, text: $('#dl-text').value });
+      toast('Письмо отправлено: ' + to, 'ok'); closeModal(); if (done) done();
+    } catch (e) { toast(e.message, 'err'); sb.disabled = false; sb.textContent = 'Отправить'; }
+  };
 }
 
 // Network colours: every router (or any host other devices depend on) starts its own

@@ -1,0 +1,43 @@
+name: KES runner — проверка связи
+
+# Проверка self-hosted runner'а на компьютере владельца с Kaspersky (метка
+# «kes»; пока — любой self-hosted). ТОЛЬКО ЧТЕНИЕ: учётная запись, права администратора, служба
+# runner'а, где стоит Kaspersky и его версия, список профилей «HELP EXPORT».
+# Настройки Kaspersky не выгружаются и не меняются. Запускается только
+# push'ем в рабочие ветки этого репозитория (не из форков, не по PR).
+# Репозиторий публичный — в вывод не попадает ничего, кроме перечисленного.
+on:
+  push:
+    branches: ['arena/**']
+    paths: ['.github/workflows/kes-runner.yml', '.github/kes-runner/**']
+
+permissions:
+  contents: read
+
+jobs:
+  check:
+    name: Проверка runner'а с KES
+    runs-on: self-hosted
+    timeout-minutes: 5
+    steps:
+      - name: Система (cmd)
+        shell: cmd
+        run: |
+          for /f "delims=" %%a in ('ver') do echo ::notice title=cmd ver::%%a
+          for /f "delims=" %%a in ('whoami') do echo ::notice title=cmd whoami::%%a
+          where powershell > nul 2>&1 && echo ::notice title=powershell::found || echo ::warning title=powershell::not found
+          for /f "delims=" %%a in ('powershell -NoProfile -Command "(Get-ExecutionPolicy -List | ForEach-Object { $_.Scope.ToString() + '=' + $_.ExecutionPolicy }) -join ', '"') do echo ::notice title=ExecutionPolicy::%%a
+
+      - uses: actions/checkout@v4
+        with:
+          sparse-checkout: .github/kes-runner
+
+      # Скрипт запускается из cmd, весь вывод (и ошибки PowerShell, и
+      # блокировку антивирусом) cmd печатает построчно сообщениями.
+      - name: Система и Kaspersky (только чтение)
+        shell: cmd
+        run: |
+          chcp 65001 > nul
+          powershell -NoProfile -ExecutionPolicy Bypass -File "%GITHUB_WORKSPACE%\.github\kes-runner\check.ps1" > "%RUNNER_TEMP%\kes-check.txt" 2>&1
+          echo ::notice title=код PowerShell::%ERRORLEVEL%
+          for /f "usebackq delims=" %%a in ("%RUNNER_TEMP%\kes-check.txt") do echo ::notice title=вывод::%%a

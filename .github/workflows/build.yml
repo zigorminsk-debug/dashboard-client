@@ -10,7 +10,8 @@ on:
     # Ловушка: коммит, не меняющий ни одного файла из этого списка (в том числе
     # полностью пустой), push-сборку НЕ запускает — «поднять релиз» можно только
     # реальной правкой вне **.md и docs/.
-    paths-ignore: ['**.md', 'docs/**', '.gitignore']
+    # android/** собирает свой workflow android.yml (APK кладётся в ветку).
+    paths-ignore: ['**.md', 'docs/**', '.gitignore', 'android/**']
   pull_request:
   workflow_dispatch:
 

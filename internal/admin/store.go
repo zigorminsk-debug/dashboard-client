@@ -18,7 +18,7 @@ import (
 
 // Settings are global program settings.
 type Settings struct {
-	GUIPort         int    `json:"guiPort"`
+	GUIPort int `json:"guiPort"`
 	// GUINetwork: панель доступна с других компьютеров (LAN/VPN): GUI слушает
 	// 0.0.0.0:порт — ссылка «🔗 Ссылка ИИ — другие компьютеры» из трея
 	// и открытая по сети панель работают с других машин (1.0.187). Без этого
@@ -241,6 +241,10 @@ type Settings struct {
 	MailPass    string `json:"mailPass,omitempty"`
 	MailFrom    string `json:"mailFrom,omitempty"`
 	MailTo      string `json:"mailTo,omitempty"` // recipients by default
+	// MailDelistAuto (1.0.284, maildelist.go): a new Spamhaus SBL/DROP listing
+	// of a client's IP — the delisting request goes to the ISP's abuse desk
+	// (found by RDAP) automatically, not more often than once in 7 days.
+	MailDelistAuto bool `json:"mailDelistAuto,omitempty"`
 
 	// ConsoleUsers: logins of the local console of the main agents (1.0.45,
 	// consoleusers.go) — changed on /api/console-users only, never from the
@@ -418,7 +422,7 @@ type MaintWindow struct {
 // BackupRule is a folder with backups checked by the client's agent.
 type BackupRule struct {
 	Name        string `json:"name"`
-	Agent       string `json:"agent"` // hostname of the agent; empty = all agents of the client
+	Agent       string `json:"agent"`             // hostname of the agent; empty = all agents of the client
 	AgentID     string `json:"agentId,omitempty"` // stable target agent ID (Vinchin rules, 1.0.214)
 	Path        string `json:"path"`
 	Mask        string `json:"mask"`
@@ -427,9 +431,9 @@ type BackupRule struct {
 	// Kind (1.0.192): пусто/«folder» — папка с копиями; «vinchin» — статус
 	// заданий Vinchin Backup & Recovery через API консоли (Path — адрес
 	// консоли, обычно https://localhost; User/Pass — вход в консоль).
-	Kind string `json:"kind,omitempty"`
-	User string `json:"user,omitempty"`
-	Pass string `json:"pass,omitempty"`
+	Kind   string `json:"kind,omitempty"`
+	User   string `json:"user,omitempty"`
+	Pass   string `json:"pass,omitempty"`
 	APIKey string `json:"apiKey,omitempty"` // Vinchin (1.0.240): ключ API вместо входа по паре
 	// под DPAPI в файле данных (keystore.go, 1.0.274)
 	PassEnc   string `json:"passEnc,omitempty"`

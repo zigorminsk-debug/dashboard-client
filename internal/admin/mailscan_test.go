@@ -14,9 +14,16 @@ import (
 )
 
 func mailFakeDNS(t *testing.T, txt map[string][]string, mx map[string][]string, a map[string][]string) {
-	origTXT, origMX, origAddr := mailTXT, mailMX, mailAddr
-	t.Cleanup(func() { mailTXT, mailMX, mailAddr = origTXT, origMX, origAddr })
+	origTXT, origMX, origAddr, origPTR := mailTXT, mailMX, mailAddr, mailPTR
+	t.Cleanup(func() { mailTXT, mailMX, mailAddr, mailPTR = origTXT, origMX, origAddr, origPTR })
 	nx := &net.DNSError{Err: "no such host", IsNotFound: true}
+	// PTR: ключ «ptr/<ip>» в карте a (1.0.284)
+	mailPTR = func(_ context.Context, ip string) ([]string, error) {
+		if v, ok := a["ptr/"+ip]; ok {
+			return v, nil
+		}
+		return nil, nx
+	}
 	mailTXT = func(_ context.Context, domain string) ([]string, error) {
 		if v, ok := txt[strings.TrimSuffix(domain, ".")]; ok {
 			return v, nil

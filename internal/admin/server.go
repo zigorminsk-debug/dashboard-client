@@ -696,6 +696,8 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiPortScan(w, r)
 	case p == "mailscan" && (m == "GET" || m == "POST"):
 		a.apiMailScan(w, r)
+	case p == "mailscan/delist" && (m == "GET" || m == "POST"):
+		a.apiMailDelist(w, r) // письмо о выводе из чёрного списка (maildelist.go, 1.0.284)
 	case p == "audit/reveal" && m == "POST":
 		a.apiRevealAudit(w, r)
 	case seg[0] == "rules":
@@ -1207,7 +1209,7 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 		"onCall":    a.onCallSummaryLocked(now),
 		"heartbeat": a.heartbeat,
 		"incidents": a.newIncidentCountLocked(),
-		"incOpen":    a.openIncidentsCountLocked(),
+		"incOpen":   a.openIncidentsCountLocked(),
 		"deadlines": a.deadlinesDueLocked(now),
 		"ai":        a.aiStateForLocked(viewer),
 		"totpForce": s.NeedTotp && s.TotpSecret == "",
