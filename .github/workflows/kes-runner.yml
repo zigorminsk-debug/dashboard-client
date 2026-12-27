@@ -1,7 +1,7 @@
 name: KES runner — проверка связи
 
 # Проверка self-hosted runner'а на компьютере владельца с Kaspersky (метка
-# «kes»). ТОЛЬКО ЧТЕНИЕ: учётная запись, права администратора, служба
+# «kes»; пока — любой self-hosted). ТОЛЬКО ЧТЕНИЕ: учётная запись, права администратора, служба
 # runner'а, где стоит Kaspersky и его версия, список профилей «HELP EXPORT».
 # Настройки Kaspersky не выгружаются и не меняются. Запускается только
 # push'ем в рабочие ветки этого репозитория (не из форков, не по PR).
@@ -17,7 +17,7 @@ permissions:
 jobs:
   check:
     name: Проверка runner'а с KES
-    runs-on: [self-hosted, kes]
+    runs-on: self-hosted
     timeout-minutes: 5
     steps:
       - name: Система и Kaspersky (только чтение)
