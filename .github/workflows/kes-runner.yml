@@ -20,9 +20,18 @@ jobs:
     runs-on: self-hosted
     timeout-minutes: 5
     steps:
+      - name: Система (cmd)
+        shell: cmd
+        run: |
+          for /f "delims=" %%a in ('ver') do echo ::notice title=cmd ver::%%a
+          for /f "delims=" %%a in ('whoami') do echo ::notice title=cmd whoami::%%a
+          where powershell > nul 2>&1 && echo ::notice title=powershell::found || echo ::warning title=powershell::not found
+
       - name: Система и Kaspersky (только чтение)
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'
+          trap { Write-Host ("::warning title=Ошибка PowerShell::" + $_.Exception.Message + " (строка " + $_.InvocationInfo.ScriptLineNumber + ")"); continue }
           $id = [Security.Principal.WindowsIdentity]::GetCurrent()
           $admin = (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
           Write-Host ("::notice title=Учётная запись::" + $id.Name + "; администратор: " + $admin)
@@ -42,3 +51,4 @@ jobs:
           }
           $help = (& $avp HELP EXPORT 2>&1 | Out-String)
           Write-Host ("::notice title=avp.com HELP EXPORT (код " + $LASTEXITCODE + ")::" + (($help -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -First 40) -join ' | '))
+          exit 0
