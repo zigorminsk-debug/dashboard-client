@@ -9,8 +9,21 @@ package admin
 //   - DKIM по типовым селекторам (google, default, selector1/2, mail, k1, s1,
 //     dkim) — если селектор другой, DKIM может быть настроен;
 //   - MX-записи (есть ли куда доставлять почту);
-//   - DNSBL: внешний IP офиса в чёрных списках (Barracuda, Spamcop, SORBS,
-//     Spamhaus zen) — если IP в списке, письма клиентов не доходят.
+//   - DNSBL: внешний IP офиса в чёрных списках (Spamhaus ZEN, Barracuda,
+//     SpamCop, PSBL) — если IP в списке, письма клиентов не доходят.
+//
+// Контроль попадания почты в спам (1.0.284):
+//   - ответ Spamhaus расшифровывается: SBL, CSS, XBL, PBL, DROP; ответы
+//     127.255.255.x — это отказ сервиса (запрос через публичный DNS 8.8.8.8 /
+//     1.1.1.1, превышен лимит), а не «IP в списке»: раньше такой ответ давал
+//     ложную тревогу, теперь — пометку «проверка недостоверна»;
+//   - собственные почтовые серверы клиента (MX в доменах клиента, например
+//     mail.romashka.by) проверяются по тем же спискам и на обратную запись
+//     PTR — без неё письма сервера уходят в спам;
+//   - домены клиента — по Spamhaus DBL (письма со ссылкой на домен из DBL
+//     попадают в спам);
+//   - SORBS убран: сервис закрыт в 2024 году;
+//   - на каждый листинг автоматически пишется письмо о выводе (maildelist.go).
 //
 // Сторонние API не используются: только DNS-запросы с сервера Zentrix CSL.
 // Кнопка «✉ Проверить сейчас» на главной вкладке карточки клиента; раз в
@@ -38,13 +51,20 @@ const (
 // mailDKIMSelectors: типовые селекторы DKIM (как у основных почтовых систем).
 var mailDKIMSelectors = []string{"google", "default", "selector1", "selector2", "mail", "k1", "s1", "dkim"}
 
-// mailDNSBL: зоны чёрных списков; ответ 127.0.0.x означает «в списке».
+// mailDNSBL: зоны чёрных списков IP; ответ 127.0.0.x означает «в списке»
+// (расшифровка — dnsblAnswer).
 var mailDNSBL = []struct{ Zone, Name string }{
+	{"zen.spamhaus.org", "Spamhaus"},
 	{"b.barracudacentral.org", "Barracuda"},
 	{"bl.spamcop.net", "SpamCop"},
-	{"dnsbl.sorbs.net", "SORBS"},
-	{"zen.spamhaus.org", "Spamhaus"},
+	{"psbl.surriel.com", "PSBL"},
 }
+
+// mailDBLZone: Spamhaus DBL — чёрный список доменов.
+const mailDBLZone = "dbl.spamhaus.org"
+
+// mailMXIPsMax: сколько адресов собственных почтовых серверов клиента проверять.
+const mailMXIPsMax = 3
 
 // MailScanResult — результат проверки почты клиента.
 type MailScanResult struct {
@@ -56,6 +76,12 @@ type MailScanResult struct {
 	DNSBL      []MailDNSBL  `json:"dnsbl,omitempty"`   // списки, где IP найден
 	Errors     []string     `json:"errors,omitempty"`  // сетевые ошибки (DNS недоступен…)
 	Problems   int          `json:"problems"`          // сколько проблем (для бейджа)
+	// 1.0.284: собственные почтовые серверы клиента (IP из MX в доменах
+	// клиента), обратные записи и письма о выводе из чёрных списков.
+	MXIPs  []string          `json:"mxIps,omitempty"`
+	PTR    map[string]string `json:"ptr,omitempty"`    // IP → имя по обратной записи
+	NoPTR  []string          `json:"noPtr,omitempty"`  // почтовые серверы без PTR (проблема)
+	Delist []MailDelist      `json:"delist,omitempty"` // отправленные письма о выводе (переносятся между проверками)
 }
 
 // MailDomain — состояние почтовых записей одного домена.
@@ -242,38 +268,215 @@ func checkMX(ctx context.Context, domain string, mc *MailDomain) {
 	}
 }
 
-// checkDNSBL: A-запись <rev-ip>.<зона>; 127.0.0.x — IP в списке.
-func checkDNSBL(ctx context.Context, ip string) []MailDNSBL {
-	v4 := net.ParseIP(ip).To4()
-	if v4 == nil {
-		return nil
+// dnsblAnswer разбирает ответ DNSBL. listed — адрес в списке; list —
+// подсписок Spamhaus (SBL, CSS, XBL, PBL, DROP, DBL); errText — служебный
+// ответ (отказ, лимит): это НЕ листинг, а недостоверная проверка.
+//
+// Коды Spamhaus: 127.0.0.2 SBL, .3 CSS, .4–.7 XBL, .9 DROP, .10–.11 PBL;
+// DBL — 127.0.1.2–.99 (домен спамеров, фишинг, вредонос), 127.0.1.102–.199
+// (взломанный честный домен), 127.0.1.255 — запрос IP в DBL;
+// 127.255.255.252 — опечатка в зоне, .254 — запрос через публичный
+// DNS-сервер, .255 — превышен лимит запросов.
+func dnsblAnswer(zone, answer string) (list string, listed bool, errText string) {
+	ip := net.ParseIP(strings.TrimSpace(answer)).To4()
+	if ip == nil || ip[0] != 127 {
+		return "", false, "" // не 127.x — не ответ DNSBL (перехват DNS провайдером)
 	}
-	rev := fmt.Sprintf("%d.%d.%d.%d", v4[3], v4[2], v4[1], v4[0])
-	var out []MailDNSBL
-	for _, zone := range mailDNSBL {
-		mctx, cancel := mailCtx(ctx)
-		addrs, err := mailAddr(mctx, rev+"."+zone.Zone)
-		cancel()
-		if err != nil {
-			continue
+	if ip[1] == 255 && ip[2] == 255 {
+		switch ip[3] {
+		case 254:
+			return "", false, "запрос отклонён: DNS-сервер компьютера с Zentrix CSL — публичный (8.8.8.8, 1.1.1.1…), Spamhaus такие не обслуживает. Укажите DNS провайдера или свой"
+		case 255:
+			return "", false, "превышен лимит бесплатных запросов"
+		case 252:
+			return "", false, "неверное имя зоны"
 		}
-		listed := false
-		for _, a := range addrs {
-			if a4 := net.ParseIP(a).To4(); a4 != nil && a4[0] == 127 {
-				listed = true
+		return "", false, "служебный ответ " + ip.String()
+	}
+	if ip[1] != 0 {
+		return "", false, "неизвестный ответ " + ip.String()
+	}
+	switch zone {
+	case "zen.spamhaus.org":
+		if ip[2] == 0 {
+			switch {
+			case ip[3] == 2:
+				return "SBL", true, ""
+			case ip[3] == 3:
+				return "CSS", true, ""
+			case ip[3] >= 4 && ip[3] <= 7:
+				return "XBL", true, ""
+			case ip[3] == 9:
+				return "DROP", true, ""
+			case ip[3] == 10 || ip[3] == 11:
+				return "PBL", true, ""
 			}
 		}
-		if listed {
-			out = append(out, MailDNSBL{Zone: zone.Zone, Name: zone.Name, Listed: true})
+		return "", false, "неизвестный ответ " + ip.String()
+	case mailDBLZone:
+		if ip[2] == 1 {
+			switch {
+			case ip[3] == 255:
+				return "", false, "DBL не принимает запросы IP-адресов"
+			case ip[3] >= 2 && ip[3] <= 99:
+				return "DBL", true, ""
+			case ip[3] >= 102 && ip[3] <= 199:
+				return "DBL", true, ""
+			}
+		}
+		return "", false, "неизвестный ответ " + ip.String()
+	}
+	if ip[2] == 0 && ip[3] >= 2 && ip[3] < 255 {
+		return "", true, ""
+	}
+	return "", false, "неизвестный ответ " + ip.String()
+}
+
+// dnsblQuery: одна зона; hit != nil — адрес (домен) в списке.
+func dnsblQuery(ctx context.Context, name, zone, label, target, kind string) (hit *MailDNSBL, errs []string) {
+	mctx, cancel := mailCtx(ctx)
+	addrs, err := mailAddr(mctx, name+"."+zone)
+	cancel()
+	if err != nil {
+		return nil, nil // NXDOMAIN — нет в списке; таймаут — как раньше, без тревоги
+	}
+	var lists, codes []string
+	listed := false
+	for _, a := range addrs {
+		list, ok, e := dnsblAnswer(zone, a)
+		if e != "" {
+			errs = append(errs, label+" ("+target+"): "+e)
+			continue
+		}
+		if !ok {
+			continue
+		}
+		listed = true
+		codes = append(codes, strings.TrimSpace(a))
+		if list != "" && !containsStr(lists, list) {
+			lists = append(lists, list)
+		}
+	}
+	if !listed {
+		return nil, errs
+	}
+	sort.Strings(codes)
+	h := &MailDNSBL{Zone: zone, Name: label, Listed: true, Target: target, Kind: kind,
+		Code: strings.Join(codes, ", "), List: strings.Join(lists, ", ")}
+	// PBL офиса — «адрес абонентского диапазона»: проблема, только если почта
+	// уходит прямо с него (тогда он же — MX-сервер клиента, kind=mx)
+	h.Soft = kind == "office" && h.List == "PBL"
+	return h, errs
+}
+
+// checkDNSBL: A-запись <rev-ip>.<зона> по всем спискам mailDNSBL. kind —
+// office (внешний IP офиса) или mx (собственный почтовый сервер клиента).
+func checkDNSBL(ctx context.Context, ip, kind string) (out []MailDNSBL, errs []string) {
+	v4 := net.ParseIP(ip).To4()
+	if v4 == nil {
+		return nil, nil
+	}
+	rev := fmt.Sprintf("%d.%d.%d.%d", v4[3], v4[2], v4[1], v4[0])
+	for _, zone := range mailDNSBL {
+		h, e := dnsblQuery(ctx, rev, zone.Zone, zone.Name, v4.String(), kind)
+		errs = append(errs, e...)
+		if h != nil {
+			out = append(out, *h)
+		}
+	}
+	return out, errs
+}
+
+// checkDBL: домен клиента в Spamhaus DBL.
+func checkDBL(ctx context.Context, domain string) (*MailDNSBL, []string) {
+	return dnsblQuery(ctx, domain, mailDBLZone, "Spamhaus", domain, "domain")
+}
+
+// mailServerIPs: публичные IPv4 собственных почтовых серверов клиента — MX,
+// чьё имя лежит в одном из доменов клиента (mail.romashka.by). MX чужих
+// почтовых служб (Яндекс, Google, Microsoft) не проверяются: их адреса —
+// общие, удалить их из списка клиент не может.
+func mailServerIPs(ctx context.Context, doms []MailDomain, office string) []string {
+	var out []string
+	for _, d := range doms {
+		for _, mx := range d.MX {
+			f := strings.Fields(mx)
+			if len(f) == 0 {
+				continue
+			}
+			host := strings.ToLower(strings.TrimSuffix(f[len(f)-1], "."))
+			own := false
+			for _, dd := range doms {
+				if host == dd.Domain || strings.HasSuffix(host, "."+dd.Domain) {
+					own = true
+				}
+			}
+			if !own {
+				continue
+			}
+			mctx, cancel := mailCtx(ctx)
+			addrs, err := mailAddr(mctx, host)
+			cancel()
+			if err != nil {
+				continue
+			}
+			for _, a := range addrs {
+				c := canonIP(a)
+				if c == "" || net.ParseIP(c).To4() == nil || c == office || containsStr(out, c) {
+					continue
+				}
+				out = append(out, c)
+				if len(out) >= mailMXIPsMax {
+					return out
+				}
+			}
 		}
 	}
 	return out
 }
 
+// MailDNSBL — адрес или домен в чёрном списке.
 type MailDNSBL struct {
 	Zone   string `json:"zone"`
 	Name   string `json:"name"`
 	Listed bool   `json:"listed"`
+	Target string `json:"target,omitempty"` // IP или домен (пусто в данных до 1.0.284 — IP офиса)
+	Kind   string `json:"kind,omitempty"`   // office, mx, domain
+	Code   string `json:"code,omitempty"`   // ответ DNSBL: 127.0.0.3
+	List   string `json:"list,omitempty"`   // подсписок Spamhaus: SBL, CSS, XBL, PBL, DROP, DBL
+	Soft   bool   `json:"soft,omitempty"`   // PBL у IP офиса — справочно, не тревога
+}
+
+// target: IP или домен листинга (для данных до 1.0.284 — IP офиса).
+func (b MailDNSBL) target(res *MailScanResult) string {
+	if b.Target != "" {
+		return b.Target
+	}
+	return res.IP
+}
+
+func (b MailDNSBL) title() string {
+	if b.List != "" {
+		return b.Name + " " + b.List
+	}
+	return b.Name
+}
+
+// dnsblProblem — строка тревоги о листинге.
+func dnsblProblem(res *MailScanResult, b MailDNSBL) string {
+	t := b.target(res)
+	switch b.Kind {
+	case "domain":
+		return fmt.Sprintf("домен %s в чёрном списке %s — письма со ссылками на него попадают в спам", t, b.title())
+	case "mx":
+		return fmt.Sprintf("почтовый сервер %s в чёрном списке %s — его письма попадают в спам или не доходят", t, b.title())
+	}
+	return fmt.Sprintf("IP %s в чёрном списке %s — письма с этого адреса не доходят", t, b.title())
+}
+
+// mailPTR: обратная запись (подменяется в тестах).
+var mailPTR = func(ctx context.Context, ip string) ([]string, error) {
+	return net.DefaultResolver.LookupAddr(ctx, ip)
 }
 
 func isDNSNotFound(err error) bool {
@@ -323,12 +526,48 @@ func scanMail(c *Client, source string) *MailScanResult {
 		res.Domains = append(res.Domains, mc)
 	}
 	if res.IP != "" {
-		mctx, cancel := mailCtx(ctx)
-		res.DNSBL = checkDNSBL(mctx, res.IP)
-		cancel()
-		res.Problems += len(res.DNSBL)
+		hits, errs := checkDNSBL(ctx, res.IP, "office")
+		res.DNSBL = append(res.DNSBL, hits...)
+		res.Errors = append(res.Errors, errs...)
 	}
+	res.MXIPs = mailServerIPs(ctx, res.Domains, res.IP)
+	for _, ip := range res.MXIPs {
+		hits, errs := checkDNSBL(ctx, ip, "mx")
+		res.DNSBL = append(res.DNSBL, hits...)
+		res.Errors = append(res.Errors, errs...)
+	}
+	for _, d := range res.Domains {
+		h, errs := checkDBL(ctx, d.Domain)
+		res.Errors = append(res.Errors, errs...)
+		if h != nil {
+			res.DNSBL = append(res.DNSBL, *h)
+		}
+	}
+	// обратные записи: у почтового сервера без PTR письма уходят в спам
+	for i, ip := range append([]string{res.IP}, res.MXIPs...) {
+		if ip == "" {
+			continue
+		}
+		mctx, cancel := mailCtx(ctx)
+		names, err := mailPTR(mctx, ip)
+		cancel()
+		if err == nil && len(names) > 0 {
+			if res.PTR == nil {
+				res.PTR = map[string]string{}
+			}
+			res.PTR[ip] = strings.TrimSuffix(names[0], ".")
+		} else if i > 0 && (err == nil || isDNSNotFound(err)) {
+			res.NoPTR = append(res.NoPTR, ip)
+		}
+	}
+	for _, b := range res.DNSBL {
+		if !b.Soft {
+			res.Problems++
+		}
+	}
+	res.Problems += len(res.NoPTR)
 	res.DurationMs = time.Since(started).Milliseconds()
+	res.Errors = uniqStrings(res.Errors)
 	if len(mailDomainList(c)) == 0 && res.IP == "" {
 		res.Problems = 0
 	}
@@ -336,10 +575,30 @@ func scanMail(c *Client, source string) *MailScanResult {
 }
 
 // applyMailScanLocked сохраняет результат, пишет в журнал и поднимает/закрывает
-// тревогу «почта» (как «Внешние порты»).
-func (a *App) applyMailScanLocked(c *Client, res *MailScanResult) {
+// тревогу «почта» (как «Внешние порты»). Возвращает листинги, которых не
+// было в прошлой проверке, — на них автоматически пишется письмо о выводе
+// (delistAuto, вне a.mu).
+func (a *App) applyMailScanLocked(c *Client, res *MailScanResult) (fresh []MailDNSBL) {
 	if a.mailScans == nil {
 		a.mailScans = map[string]*MailScanResult{}
+	}
+	prev := a.mailScans[c.ID]
+	seen := map[string]bool{}
+	if prev != nil {
+		for _, b := range prev.DNSBL {
+			seen[b.Name+"|"+b.target(prev)+"|"+b.List] = true
+		}
+		// история писем о выводе — за 90 дней
+		for _, d := range prev.Delist {
+			if time.Since(d.At) < 90*24*time.Hour {
+				res.Delist = append(res.Delist, d)
+			}
+		}
+	}
+	for _, b := range res.DNSBL {
+		if !b.Soft && !seen[b.Name+"|"+b.target(res)+"|"+b.List] {
+			fresh = append(fresh, b)
+		}
 	}
 	a.mailScans[c.ID] = res
 
@@ -355,8 +614,16 @@ func (a *App) applyMailScanLocked(c *Client, res *MailScanResult) {
 			probs = append(probs, d.Domain+": DKIM "+d.DKIM.Note)
 		}
 	}
+	listed := false
 	for _, b := range res.DNSBL {
-		probs = append(probs, fmt.Sprintf("IP %s в чёрном списке %s — письма с этого адреса не доходят", res.IP, b.Name))
+		if b.Soft {
+			continue
+		}
+		probs = append(probs, dnsblProblem(res, b))
+		listed = true
+	}
+	for _, ip := range res.NoPTR {
+		probs = append(probs, "почтовый сервер "+ip+": нет обратной записи DNS (PTR) — его письма уходят в спам; PTR настраивает провайдер, которому принадлежит адрес")
 	}
 
 	verb := "Автопроверка почты"
@@ -369,23 +636,35 @@ func (a *App) applyMailScanLocked(c *Client, res *MailScanResult) {
 		a.logLocked("info", c.ID, verb+": "+c.Name,
 			"Проблем не найдено: SPF, DMARC и DKIM настроены"+dnsblCleanNote(res)+".")
 	}
+	if len(res.Errors) > 0 {
+		a.logLocked("warning", c.ID, verb+": "+c.Name+" — проверка чёрных списков недостоверна", strings.Join(res.Errors, "; "))
+	}
 
 	key := "mail:" + c.ID
 	if len(probs) > 0 {
 		if c.IsPaused(time.Now()) {
 			return // обслуживание: как «Внешние порты», не поднимаем
 		}
+		hint := " Проверьте DNS у держателя домена."
+		if listed {
+			hint = " Письмо о выводе из чёрного списка подготовлено: карточка клиента → «Почта и репутация» → «✉ Письмо о выводе»." + hint
+		}
 		a.raiseLocked(alertSpec{Key: key, ClientID: c.ID, Severity: "warning",
 			Title:   c.Name + ": настройки почты",
-			Message: strings.Join(probs, "; ") + " Проверьте DNS у держателя домена."})
+			Message: strings.Join(probs, "; ") + "." + hint})
 	} else {
 		a.resolveLocked(key, c.Name+": настройки почты в порядке", false)
 	}
+	return fresh
 }
 
 func dnsblCleanNote(res *MailScanResult) string {
-	if res.IP != "" {
-		return "; IP " + res.IP + " не в чёрных списках"
+	if res.IP != "" || len(res.MXIPs) > 0 {
+		ips := append([]string{}, res.MXIPs...)
+		if res.IP != "" {
+			ips = append([]string{res.IP}, ips...)
+		}
+		return "; IP " + strings.Join(ips, ", ") + " не в чёрных списках"
 	}
 	return ""
 }
@@ -424,12 +703,16 @@ func (a *App) mailCheck(now time.Time) {
 	a.mu.Unlock()
 
 	res := scanMail(pick, "auto")
+	var fresh []MailDNSBL
 	a.mu.Lock()
 	if c := a.findClient(clientID); c != nil {
-		a.applyMailScanLocked(c, res)
+		fresh = a.applyMailScanLocked(c, res)
 	}
 	a.mu.Unlock()
 	a.requestSave()
+	if len(fresh) > 0 {
+		go a.delistAuto(clientID, fresh)
+	}
 }
 
 // apiMailScan: GET /api/mailscan?client=ID — последний результат (или null);
@@ -469,12 +752,16 @@ func (a *App) apiMailScan(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		res := scanMail(c, "manual")
+		var fresh []MailDNSBL
 		a.mu.Lock()
 		if c := a.findClient(req.ID); c != nil {
-			a.applyMailScanLocked(c, res)
+			fresh = a.applyMailScanLocked(c, res)
 		}
 		a.mu.Unlock()
 		a.requestSave()
+		if len(fresh) > 0 {
+			go a.delistAuto(req.ID, fresh)
+		}
 		writeJSON(w, res)
 	default:
 		writeErr(w, 405, "method not allowed")
