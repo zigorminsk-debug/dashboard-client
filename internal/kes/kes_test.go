@@ -48,7 +48,7 @@ func TestScriptPowerShell51(t *testing.T) {
 func TestScriptKESMasksAndTrusted(t *testing.T) {
 	for _, want := range []string{
 		`function Get-DirMask([string]$d) { return $d.TrimEnd('\') + '\' }`,
-		`$mask.InnerText = Get-DirMask $d`,
+		`$s.Node.InnerText = Get-DirMask $d`,
 		`if ($t -ieq $d.TrimEnd('\')) {`,
 		`$txt.IndexOf((Get-DirMask $d), [StringComparison]::OrdinalIgnoreCase)`,
 		"«Не контролировать активность приложения»",
@@ -64,9 +64,47 @@ func TestScriptKESMasksAndTrusted(t *testing.T) {
 	if strings.Contains(Script, "Не блокировать работу приложения") {
 		t.Error("такого флажка в KES нет — нужен «Не контролировать активность приложения»")
 	}
-	// инструкция о доверенных приложениях выводится и после авто-применения
-	if i, j := strings.Index(Script, "$kesAuto = $true"), strings.Index(Script, "Write-Host $trusted"); i < 0 || j < i {
-		t.Error("после авто-применения инструкция о доверенных приложениях должна выводиться")
+	// инструкция о доверенных приложениях — всегда, когда скрипт не добавил их сам
+	if !strings.Contains(Script, "if ($kesDir -and -not $kesTrustedAuto) {\n    Write-Host $trusted") {
+		t.Error("инструкция о доверенных приложениях должна выводиться, если они не добавлены автоматически")
+	}
+}
+
+// TestScriptKasperskyCommands — 1.0.283: команды avp.com по справке
+// Kaspersky. KES: «EXPORT <профиль> <файл>» (без профиля экспорт не работает,
+// support.kaspersky.ru/kes-for-windows/12.11/181299), все параметры —
+// профиль «product»; домашние версии — «EXPORT <файл>»; IMPORT у KES — с
+// /login и /password (12.11/181300). Пароль не попадает в журнал.
+func TestScriptKasperskyCommands(t *testing.T) {
+	for _, want := range []string{
+		`$variants += ,@('EXPORT', 'product', $file)`,
+		`$variants += ,@('EXPORT', $file)`,
+		`@('HELP', 'EXPORT')`,
+		`if ($kas.KES) { $a += ('/login=' + $script:kasLogin) }`,
+		`$a += ('/password=' + $script:kasPass)`,
+		`if ($a -like '/password=*') { $shown += '/password=***' }`,
+		`(@('IMPORT', $cfg) + (Get-KasAuthArgs $kas))`,
+		`(@('IMPORT', $backup) + (Get-KasAuthArgs $kas))`, // откат
+		`Read-Host 'Пароль Kaspersky' -AsSecureString`,
+		`([string]$v.Publisher -match 'Kaspersky')`, // KIS / Standard / Plus / Premium
+		`ZentrixCSL-Kaspersky-diag.txt`,
+		`Add-KasItems $l.Node $procs 'apps'`, // доверенные программы — тоже автоматически
+	} {
+		if !strings.Contains(Script, want) {
+			t.Errorf("в скрипте нет %q", want)
+		}
+	}
+	// старый вызов без профиля: KES его не принимает
+	if strings.Contains(Script, "& $avp EXPORT $tmp") {
+		t.Error("EXPORT без профиля — у KES не работает")
+	}
+	// в журнал диагностики пароль не пишется
+	if strings.Contains(Script, "Write-KasLog ($script:kasPass") || strings.Contains(Script, "Write-KasLog $script:kasPass") {
+		t.Error("пароль в журнале")
+	}
+	// Go raw string: обратных кавычек (экранирование PowerShell) в скрипте быть не может
+	if strings.Contains(Script, "`") {
+		t.Error("обратная кавычка в скрипте")
 	}
 }
 

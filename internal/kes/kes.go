@@ -5,21 +5,21 @@
 // 5.1 он ломает разбор: тернарный оператор, цепочки && и ||).
 package kes
 
-const Script = `# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.281)
+const Script = `# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.283)
 #
 # Зачем: Kaspersky Endpoint Security (KES) и другие антивирусы иногда
 # удаляют или блокируют файлы панели и агента (вмешательство в процессы,
 # съём экрана, службы) — владелец просил «чтобы не удалял программу и не
 # блочил её». Скрипт:
 #   1) Microsoft Defender — добавляет исключения автоматически;
-#   2) Kaspersky Endpoint Security — пробует применить АВТОМАТИЧЕСКИ:
-#      avp.com EXPORT конфигурации → добавление папок в «Исключения по
-#      маскам» (ExcludedMasks) каждого профиля → avp.com IMPORT → повторный
-#      экспорт и проверка. Если KES защищён паролем (импорт потребует его),
-#      скрипт спросит пароль; если конфигурация управляется политикой KSC
-#      или формат другой — честный откат к ручной инструкции (шаги + список
-#      в буфер обмена). НЕ правит ничего вслепую: узлы, которых нет в
-#      экспортированном конфиге, скрипт не изобретает.
+#   2) Kaspersky — KES и домашние KIS / Standard / Plus / Premium (1.0.283) —
+#      настраивает АВТОМАТИЧЕСКИ: avp.com EXPORT всех настроек в XML →
+#      папки — в исключения, exe — в доверенные программы → avp.com IMPORT
+#      (нужен пароль «Защиты паролем» Kaspersky) → повторный экспорт и
+#      проверка, иначе откат резервной копией. Если не вышло — ручная
+#      инструкция, список в буфер обмена и файл диагностики на рабочем столе.
+#      Узлы XML, которых нет в выгрузке, скрипт не изобретает (подробно —
+#      в разделе функций Kaspersky ниже).
 #
 # 1.0.280: маска папки в KES — с обратной косой чертой в конце
 # («C:\dir\» — все файлы папки; «C:\dir\test» — только ФАЙЛ test,
@@ -28,9 +28,9 @@ const Script = `# kes-exclusions.ps1 — исключения антивирус
 # исправляются. «Анализ поведения» (обнаружения PDM:…) следит за
 # активностью запущенной программы — для него нужен «Доверенное
 # приложение» с флажком «Не контролировать активность приложения»
-# (support.kaspersky.ru/kes-for-windows/12.8/123510). Формат доверенных
-# приложений в экспорте KES не документирован — их скрипт не правит, а
-# выводит точную инструкцию ВСЕГДА, и после успешного авто-применения.
+# (support.kaspersky.ru/kes-for-windows/12.8/123510). С 1.0.283 скрипт
+# добавляет и доверенные программы — копией уже существующей записи списка
+# (её флажки переносятся); если список пуст — выводит инструкцию.
 #
 # Запуск: PowerShell ОТ АДМИНИСТРАТОРА на машине с панелью и/или агентом
 #   powershell -ExecutionPolicy Bypass -File .\kes-exclusions.ps1
@@ -39,7 +39,9 @@ const Script = `# kes-exclusions.ps1 — исключения антивирус
 
 param(
     [switch]$PrintOnly,
-    [switch]$Yes
+    [switch]$Yes,
+    # проверка правки XML без Kaspersky (CI): файл экспорта → <файл>.out.xml
+    [string]$TestXml
 )
 
 $ErrorActionPreference = 'Continue'
@@ -144,6 +146,239 @@ $dirs = @($dirs | Sort-Object -Unique)
 # Маска папки для KES: «C:\dir\» (без «\» в конце KES считает путь файлом).
 function Get-DirMask([string]$d) { return $d.TrimEnd('\') + '\' }
 
+# --- Kaspersky (KES и домашние KIS / Standard / Plus / Premium): функции (1.0.283)
+# Факты из справки «Лаборатории Касперского», на которых всё держится:
+#   - KES: «avp.com EXPORT <профиль> <файл>» — без профиля команда не
+#     работает (support.kaspersky.ru/kes-for-windows/12.11/181299); все
+#     параметры — профиль «product» (support.kaspersky.ru/11336), список
+#     профилей — «avp.com HELP EXPORT». Формат файла — по расширению: .xml.
+#   - домашние версии: «avp.com EXPORT <файл>» (с 21.26 — только
+#     администратор).
+#   - IMPORT работает, ТОЛЬКО если в Kaspersky включена «Защита паролем»:
+#     KES — «avp.com IMPORT <файл> /login=<имя> /password=<пароль>»
+#     (support.kaspersky.ru/kes-for-windows/12.11/181300), домашние — пароль,
+#     заданный в интерфейсе.
+# До 1.0.283 скрипт вызывал «EXPORT <файл>» без профиля (у KES экспорт не
+# удавался — автонастройка не работала НИКОГДА) и IMPORT без /login.
+#
+# Схема XML-экспорта Kaspersky не опубликована, поэтому имена узлов скрипт
+# НЕ выдумывает: списки исключений и доверенных программ он находит по
+# содержимому — узел, в названии которого есть «exclu» или «trust», с
+# элементами-путями (C:\…, %переменная%\…, ?:\…). Новый элемент — копия
+# уже существующего элемента этого же списка (структура той же версии
+# Kaspersky), в которой заменён путь, обнулён хеш, выдан новый GUID и
+# комментарий «Zentrix CSL». Перед импортом — резервная копия настроек,
+# после импорта — повторный экспорт и проверка; не подтвердилось — откат
+# импортом резервной копии. Всё, что видел скрипт (без паролей), — в файле
+# ZentrixCSL-Kaspersky-diag.txt на рабочем столе.
+$script:kasLog = New-Object System.Collections.Generic.List[string]
+function Write-KasLog([string]$s) { [void]$script:kasLog.Add($s) }
+
+function Test-PathLike([string]$v) {
+    if (-not $v) { return $false }
+    return ($v.Trim() -match '^(?:[A-Za-z]:\\|\?:\\|%[^%\\]+%\\|\\\\[^\\]+\\)')
+}
+function Get-XLabel($el) {
+    $s = [string]$el.LocalName
+    if ($el.Attributes) {
+        foreach ($an in 'name', 'Name', 'id', 'key') {
+            $a = $el.Attributes.GetNamedItem($an)
+            if ($a) { $s += ' ' + $a.Value }
+        }
+    }
+    return $s.ToLowerInvariant()
+}
+function Test-XLeaf($el) {
+    foreach ($c in @($el.ChildNodes)) {
+        if ($c -and $c.NodeType -eq [System.Xml.XmlNodeType]::Element) { return $false }
+    }
+    return $true
+}
+# Значения-пути внутри узла: атрибуты и текст листовых элементов.
+function Get-PathSlots($root) {
+    $res = @()
+    $all = @($root)
+    foreach ($e in @($root.SelectNodes('.//*'))) { $all += $e }
+    foreach ($e in $all) {
+        if ($e.Attributes) {
+            foreach ($a in @($e.Attributes)) {
+                if (Test-PathLike $a.Value) { $res += New-Object PSObject -Property @{ Node = $a; Value = $a.Value.Trim() } }
+            }
+        }
+        if (Test-XLeaf $e) {
+            $t = $e.InnerText
+            if (Test-PathLike $t) { $res += New-Object PSObject -Property @{ Node = $e; Value = $t.Trim() } }
+        }
+    }
+    return ,$res
+}
+# Списки «исключения» / «доверенные программы»: ближайший предок пути с
+# «exclu» / «trust» в названии; элемент списка — его прямой потомок.
+function Find-KasLists($doc) {
+    $found = New-Object System.Collections.ArrayList
+    foreach ($slot in (Get-PathSlots $doc.DocumentElement)) {
+        $n = $slot.Node
+        if ($n -is [System.Xml.XmlAttribute]) { $n = $n.OwnerElement }
+        $p = $n.ParentNode
+        while ($p -and $p.NodeType -eq [System.Xml.XmlNodeType]::Element) {
+            if ((Get-XLabel $p) -match 'exclu|trust') { break }
+            $p = $p.ParentNode
+        }
+        if (-not $p -or $p.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
+        if (-not $found.Contains($p)) { [void]$found.Add($p) }
+    }
+    $lists = @()
+    foreach ($l in $found) {
+        $vals = @()
+        foreach ($s in (Get-PathSlots $l)) { $vals += $s.Value }
+        $lab = Get-XLabel $l
+        $exe = $vals.Count -gt 0
+        foreach ($v in $vals) { if ($v -notmatch '\.exe$') { $exe = $false } }
+        $kind = 'masks'
+        if (($lab -match 'trust') -and ($lab -notmatch 'exclu')) { $kind = 'apps' }
+        elseif ($exe -and ($lab -match 'app|proc')) { $kind = 'apps' }
+        $lists += New-Object PSObject -Property @{ Node = $l; Kind = $kind; Label = $lab; Count = $vals.Count }
+    }
+    return ,$lists
+}
+function Get-XPathName($el) {
+    $parts = @()
+    $e = $el
+    while ($e -and $e.NodeType -eq [System.Xml.XmlNodeType]::Element) {
+        $parts = ,(Get-XLabel $e) + $parts
+        $e = $e.ParentNode
+    }
+    return '/' + ($parts -join '/')
+}
+# Добавить пути в список: копия существующего элемента с одним путём.
+function Add-KasItems($list, [string[]]$want, [string]$kind) {
+    $items = @()
+    foreach ($c in @($list.ChildNodes)) { if ($c -and $c.NodeType -eq [System.Xml.XmlNodeType]::Element) { $items += $c } }
+    $have = @()
+    $sample = $null
+    $best = 100000
+    foreach ($it in $items) {
+        $slots = Get-PathSlots $it
+        foreach ($s in $slots) {
+            # запись прошлых версий скрипта — папка без «\» в конце: для KES это файл
+            if ($kind -eq 'masks') {
+                foreach ($d in $dirs) {
+                    $t = $s.Value
+                    if ($t -ieq $d.TrimEnd('\')) {
+                        $s.Node.InnerText = Get-DirMask $d
+                        $s.Value = Get-DirMask $d
+                        $script:kasChanged++
+                        Write-Host "Исправлена маска (была без «\» в конце — Kaspersky считал её файлом): $($s.Value)"
+                    }
+                }
+            }
+            $have += $s.Value.ToLowerInvariant()
+        }
+        if ($slots.Count -eq 1) {
+            $filled = 0
+            foreach ($e in @($it.SelectNodes('.//*'))) { if ((Test-XLeaf $e) -and $e.InnerText.Trim()) { $filled++ } }
+            if ($filled -lt $best) { $best = $filled; $sample = $it }
+        }
+    }
+    $added = 0
+    foreach ($w in $want) {
+        if ($have -contains $w.ToLowerInvariant()) { continue }
+        if (-not $sample) {
+            Write-KasLog ("нет образца элемента в списке " + (Get-XPathName $list))
+            break
+        }
+        $it = $sample.CloneNode($true)
+        $slots = Get-PathSlots $it
+        $slots[0].Node.InnerText = $w
+        $nodes = @($it)
+        foreach ($e in @($it.SelectNodes('.//*'))) { $nodes += $e }
+        foreach ($e in $nodes) {
+            $vals = @()
+            if ($e.Attributes) { foreach ($a in @($e.Attributes)) { $vals += $a } }
+            if (Test-XLeaf $e) { $vals += $e }
+            foreach ($x in $vals) {
+                $v = [string]$x.InnerText
+                # комментарий: элемент <Comment>…</Comment> или <… name="Comment" value="…"/>
+                $isComment = $false
+                if ($x -is [System.Xml.XmlAttribute]) {
+                    $an = $x.LocalName.ToLowerInvariant()
+                    $isComment = ($an -match 'comment|descr') -or (($an -eq 'value') -and ((Get-XLabel $x.OwnerElement) -match 'comment|descr'))
+                } else {
+                    $isComment = ((Get-XLabel $x) -match 'comment|descr') -and -not ($x.Attributes -and $x.Attributes.GetNamedItem('value'))
+                }
+                if ($v -match '^\{?[0-9A-Fa-f]{8}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{4}-[0-9A-Fa-f]{12}\}?$') {
+                    $g = [guid]::NewGuid().ToString()
+                    if ($v.StartsWith('{')) { $g = '{' + $g + '}' }
+                    if ($v -cmatch '[A-F]') { $g = $g.ToUpperInvariant() }
+                    $x.InnerText = $g
+                } elseif ($v -match '^[0-9A-Fa-f]{32,128}$') {
+                    $x.InnerText = ''
+                } elseif ($isComment -and -not (Test-PathLike $v)) {
+                    $x.InnerText = 'Zentrix CSL'
+                }
+            }
+        }
+        # номер элемента (<key name="3">) — следующий за наибольшим в списке
+        foreach ($an in 'name', 'Name', 'id', 'key') {
+            $a = $null
+            if ($it.Attributes) { $a = $it.Attributes.GetNamedItem($an) }
+            if ($a -and ($a.Value -match '^\d+$')) {
+                $mx = -1
+                foreach ($c in @($list.ChildNodes)) {
+                    if (-not $c -or $c.NodeType -ne [System.Xml.XmlNodeType]::Element -or -not $c.Attributes) { continue }
+                    $ca = $c.Attributes.GetNamedItem($an)
+                    if ($ca -and ($ca.Value -match '^\d+$') -and ([int64]$ca.Value -gt $mx)) { $mx = [int64]$ca.Value }
+                }
+                $a.Value = [string]($mx + 1)
+            }
+        }
+        [void]$list.AppendChild($it)
+        $have += $w.ToLowerInvariant()
+        $added++
+    }
+    return $added
+}
+# Правка экспортированной конфигурации: папки — в исключения, exe — в
+# доверенные программы. Возвращает, что сделано.
+function Edit-KasConfig($doc) {
+    $script:kasChanged = 0
+    $r = New-Object PSObject -Property @{ Masks = 0; Apps = 0; MaskLists = 0; AppLists = 0 }
+    $lists = Find-KasLists $doc
+    foreach ($l in $lists) {
+        Write-KasLog ("список " + $l.Kind + ": " + (Get-XPathName $l.Node) + " (путей: " + $l.Count + ")")
+        if ($l.Kind -eq 'apps') {
+            $r.AppLists++
+            $r.Apps += Add-KasItems $l.Node $procs 'apps'
+        } else {
+            $r.MaskLists++
+            $want = @()
+            foreach ($d in $dirs) { $want += (Get-DirMask $d) }
+            $r.Masks += Add-KasItems $l.Node $want 'masks'
+        }
+    }
+    $r.Masks += $script:kasChanged
+    return $r
+}
+# Скелет конфигурации для диагностики: пути узлов и найденные пути файлов,
+# без прочих значений (пароли, ключи, хеши не попадают).
+function Get-KasSkeleton($doc) {
+    $seen = @{}
+    $out = New-Object System.Collections.Generic.List[string]
+    foreach ($e in @($doc.SelectNodes('//*'))) {
+        $p = Get-XPathName $e
+        if ($p -match 'pass|pwd|hash|secret') { continue }
+        if ($seen.ContainsKey($p)) { $seen[$p]++; continue }
+        $seen[$p] = 1
+        if ($out.Count -lt 600) { [void]$out.Add($p) }
+    }
+    foreach ($s in (Get-PathSlots $doc.DocumentElement)) {
+        $n = $s.Node
+        if ($n -is [System.Xml.XmlAttribute]) { $n = $n.OwnerElement }
+        if ($out.Count -lt 900) { [void]$out.Add('ПУТЬ ' + (Get-XPathName $n) + ' = ' + $s.Value) }
+    }
+    return $out
+}
+
 # Программы для «Доверенных приложений»: exe панели и агента во всех
 # найденных папках (unins000.exe и прочее — не нужно).
 $procs = @()
@@ -154,6 +389,19 @@ foreach ($d in $dirs) {
     }
 }
 $procs = @($procs | Sort-Object -Unique)
+
+if ($TestXml) {
+    $dirs = @('C:\Program Files\Zentrix CSL Agent', 'C:\Users\u\AppData\Local\Programs\NetMonitor')
+    $procs = @('C:\Program Files\Zentrix CSL Agent\NetMonitorAgent.exe', 'C:\Users\u\AppData\Local\Programs\NetMonitor\ZentrixCSL.exe')
+    $doc = New-Object System.Xml.XmlDocument
+    $doc.PreserveWhitespace = $true
+    $doc.Load($TestXml)
+    $tr = Edit-KasConfig $doc
+    $doc.Save($TestXml + '.out.xml')
+    Write-Host ('TestXml: списков исключений ' + $tr.MaskLists + ', доверенных ' + $tr.AppLists + '; добавлено ' + $tr.Masks + ' / ' + $tr.Apps)
+    $script:kasLog | ForEach-Object { Write-Host $_ }
+    exit 0
+}
 
 Write-Host '=== Zentrix CSL: исключения для антивируса ===' -ForegroundColor Cyan
 Write-Host ''
@@ -192,159 +440,242 @@ if ($defenderOK) {
     Write-Host 'Готово: пути и процессы добавлены в исключения Defender.' -ForegroundColor Green
 }
 
-# --- Kaspersky Endpoint Security: авто-применение (EXPORT → правка → IMPORT)
-function Get-KesAvp {
-    # avp.exe/avp.com: сначала реестр (у KES записан путь установки), затем папки
-    $keys = @(
-        'HKLM:\SOFTWARE\KasperskyLab\protected\KES\env',
-        'HKLM:\SOFTWARE\WOW6432Node\KasperskyLab\protected\KES\env'
-    )
-    foreach ($k in $keys) {
+# --- Kaspersky: поиск установки (KES и домашние версии) ---
+function Get-KasInstall {
+    # 1) реестр KES (путь установки), 2) записи «Программы и компоненты»
+    # издателя Kaspersky, 3) папки Kaspersky Lab. Нужен avp.com.
+    $cand = @()
+    foreach ($k in 'HKLM:\SOFTWARE\KasperskyLab\protected\KES\env', 'HKLM:\SOFTWARE\WOW6432Node\KasperskyLab\protected\KES\env') {
         try {
             $v = (Get-ItemProperty -Path $k -ErrorAction Stop).InstallFolder
-            if ($v -and (Test-Path (Join-Path $v 'avp.exe'))) { return $v }
+            if ($v) { $cand += New-Object PSObject -Property @{ Dir = $v; Name = 'Kaspersky Endpoint Security' } }
         } catch { }
     }
-    $roots = @("$env:ProgramFiles\Kaspersky Lab", "${env:ProgramFiles(x86)}\Kaspersky Lab")
-    foreach ($r in $roots) {
-        if (Test-Path $r) {
-            $hit = Get-ChildItem $r -Filter 'avp.exe' -Recurse -ErrorAction SilentlyContinue | Select-Object -First 1
-            if ($hit) { return $hit.DirectoryName }
+    foreach ($r in 'HKLM:\SOFTWARE\Microsoft\Windows\CurrentVersion\Uninstall', 'HKLM:\SOFTWARE\WOW6432Node\Microsoft\Windows\CurrentVersion\Uninstall') {
+        foreach ($k in @(Get-ChildItem $r -ErrorAction SilentlyContinue)) {
+            $v = Get-ItemProperty -Path $k.PSPath -ErrorAction SilentlyContinue
+            if (-not $v) { continue }
+            if (([string]$v.Publisher -match 'Kaspersky') -and $v.InstallLocation) {
+                $cand += New-Object PSObject -Property @{ Dir = [string]$v.InstallLocation; Name = [string]$v.DisplayName }
+            }
+        }
+    }
+    foreach ($root in @("$env:ProgramFiles\Kaspersky Lab", "${env:ProgramFiles(x86)}\Kaspersky Lab")) {
+        if (Test-Path $root) {
+            foreach ($hit in @(Get-ChildItem $root -Filter 'avp.com' -Recurse -ErrorAction SilentlyContinue)) {
+                $cand += New-Object PSObject -Property @{ Dir = $hit.DirectoryName; Name = (Split-Path $hit.DirectoryName -Leaf) }
+            }
+        }
+    }
+    foreach ($c in $cand) {
+        $d = $c.Dir.Trim().Trim('"').TrimEnd('\')
+        $avp = Join-Path $d 'avp.com'
+        if (-not (Test-Path -LiteralPath $avp)) { continue }
+        $name = $c.Name
+        if (-not $name) { $name = Split-Path $d -Leaf }
+        $kes = ($name -match 'Endpoint') -or ((Split-Path $d -Leaf) -match '^KES|Endpoint')
+        $ver = ''
+        try { $ver = (Get-Item -LiteralPath (Join-Path $d 'avp.exe')).VersionInfo.ProductVersion } catch { }
+        return New-Object PSObject -Property @{ Dir = $d; Avp = $avp; Name = $name; KES = $kes; Version = $ver }
+    }
+    return $null
+}
+
+# Вызов avp.com: вывод и код возврата; пароль в журнал не пишется.
+function Invoke-Avp([string]$avp, [string[]]$avpArgs) {
+    $out = (& $avp @avpArgs 2>&1 | Out-String)
+    $code = $LASTEXITCODE
+    $shown = @()
+    foreach ($a in $avpArgs) {
+        if ($a -like '/password=*') { $shown += '/password=***' } else { $shown += $a }
+    }
+    Write-KasLog ('> avp.com ' + ($shown -join ' ') + '  [код ' + $code + ']')
+    foreach ($line in ($out -split '\r?\n')) { if ($line.Trim()) { Write-KasLog ('  ' + $line.TrimEnd()) } }
+    return New-Object PSObject -Property @{ Out = $out; Code = $code }
+}
+
+function Get-KasCreds($kas) {
+    if ($script:kasPassSet) { return }
+    Write-Host ''
+    Write-Host 'Импорт настроек Kaspersky разрешён только с паролем «Защиты паролем» Kaspersky.' -ForegroundColor Yellow
+    Write-Host 'Пароль используется только в локальном вызове avp.com и нигде не сохраняется.'
+    $script:kasLogin = ''
+    if ($kas.KES) {
+        $l = Read-Host 'Имя пользователя Защиты паролем KES (Enter — KLAdmin)'
+        if (-not $l) { $l = 'KLAdmin' }
+        $script:kasLogin = $l
+    }
+    $sec = Read-Host 'Пароль Kaspersky' -AsSecureString
+    $bstr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($sec)
+    $script:kasPass = [Runtime.InteropServices.Marshal]::PtrToStringBSTR($bstr)
+    [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($bstr)
+    $script:kasPassSet = $true
+}
+function Get-KasAuthArgs($kas) {
+    $a = @()
+    if ($kas.KES) { $a += ('/login=' + $script:kasLogin) }
+    $a += ('/password=' + $script:kasPass)
+    return ,$a
+}
+
+# Экспорт всех настроек в XML: какой вариант команды сработал, такой и
+# используется для проверки после импорта.
+function Export-KasConfig($kas, [string]$file) {
+    $variants = @()
+    if ($kas.KES) { $variants += ,@('EXPORT', 'product', $file) }
+    $variants += ,@('EXPORT', $file)
+    if (-not $kas.KES) { $variants += ,@('EXPORT', 'product', $file) }
+    # профили со списками исключений из «HELP EXPORT», если «product» нет
+    $help = Invoke-Avp $kas.Avp @('HELP', 'EXPORT')
+    foreach ($m in [regex]::Matches($help.Out, '(?im)^\s*([A-Za-z][A-Za-z0-9_.-]*(?:exclu|trust)[A-Za-z0-9_.-]*)\b')) {
+        $variants += ,@('EXPORT', $m.Groups[1].Value, $file)
+    }
+    foreach ($v in $variants) {
+        Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+        $r = Invoke-Avp $kas.Avp $v
+        if ((Test-Path -LiteralPath $file) -and ((Get-Item -LiteralPath $file).Length -gt 64)) {
+            try {
+                $x = New-Object System.Xml.XmlDocument
+                $x.Load($file)
+                return ,$v
+            } catch {
+                Write-KasLog ('  файл не XML: ' + $_.Exception.Message)
+            }
         }
     }
     return $null
 }
 
-function Add-KesExclusions {
-    param([string]$InstallDir)
-
-    $avp = Join-Path $InstallDir 'avp.com'
-    if (-not (Test-Path $avp)) { $avp = Join-Path $InstallDir 'avp.exe' }
-
+function Set-KasExclusions($kas) {
     Write-Host ''
-    Write-Host "Kaspersky Endpoint Security: $InstallDir" -ForegroundColor Cyan
-    Write-Host 'Попытка автоматического добавления исключений (экспорт конфигурации → правка → импорт)…'
+    Write-Host ("Kaspersky: " + $kas.Name + " " + $kas.Version + " — " + $kas.Dir) -ForegroundColor Cyan
+    Write-Host 'Автонастройка: экспорт настроек → исключения и доверенные программы → импорт → проверка…'
+    Write-KasLog ('Kaspersky: ' + $kas.Name + ' ' + $kas.Version + ' (KES: ' + $kas.KES + ') ' + $kas.Dir)
+    $work = Join-Path $env:ProgramData 'ZentrixCSL-Kaspersky'
+    New-Item -ItemType Directory -Path $work -Force -ErrorAction SilentlyContinue | Out-Null
     $stamp = Get-Date -Format 'yyyyMMddHHmmss'
-    $tmp = Join-Path $env:TEMP "kes-excl-$stamp.xml"
-    $chk = Join-Path $env:TEMP "kes-check-$stamp.xml"
+    $cfg = Join-Path $work "settings-$stamp.xml"
+    $backup = Join-Path $work "backup-$stamp.xml"
+    $chk = Join-Path $work "check-$stamp.xml"
+    $res = New-Object PSObject -Property @{ Masks = $false; Apps = $false }
 
-    # 1) экспорт текущей конфигурации
-    $out = & $avp EXPORT $tmp 2>&1
-    if (-not (Test-Path $tmp) -or (Get-Item $tmp).Length -lt 64) {
-        Write-Host "Экспорт конфигурации не удался: $out" -ForegroundColor Yellow
-        return $false
+    # 1) экспорт
+    $exp = Export-KasConfig $kas $cfg
+    $expAuth = $false
+    if (-not $exp) {
+        # экспорт тоже может быть под паролем
+        Get-KasCreds $kas
+        foreach ($v in @(@('EXPORT', 'product', $cfg), @('EXPORT', $cfg))) {
+            $r = Invoke-Avp $kas.Avp ($v + (Get-KasAuthArgs $kas))
+            if ((Test-Path -LiteralPath $cfg) -and ((Get-Item -LiteralPath $cfg).Length -gt 64)) { $exp = $v; $expAuth = $true; break }
+        }
     }
-
-    # 2) правка XML: папки — в каждый узел «ExcludedMasks» (исключения по
-    #    маскам), который есть в конфиге этой версии. Узлов, которых нет,
-    #    НЕ создаём: структура конфига зависит от версии KES.
+    if (-not $exp) {
+        Write-Host 'Kaspersky не выгрузил настройки (avp.com EXPORT) — подробности в файле диагностики.' -ForegroundColor Yellow
+        return $res
+    }
+    Copy-Item -LiteralPath $cfg -Destination $backup -Force
     $doc = New-Object System.Xml.XmlDocument
     $doc.PreserveWhitespace = $true
-    $doc.Load($tmp)
-    $nodes = @($doc.SelectNodes('//*[translate(local-name(), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz") = "excludedmasks"]'))
-    if ($nodes.Count -eq 0) {
-        Write-Host 'В конфигурации этой версии KES не найден узел «ExcludedMasks» — применяю вручную (список ниже).' -ForegroundColor Yellow
-        return $false
+    try {
+        $doc.Load($cfg)
+    } catch {
+        Write-KasLog ('выгрузка не XML: ' + $_.Exception.Message)
+        Write-Host 'Kaspersky выгрузил настройки не в XML — автонастройка невозможна (подробности в файле диагностики).' -ForegroundColor Yellow
+        return $res
     }
-    $added = 0
-    foreach ($n in $nodes) {
-        # образец существующего элемента — сохраняем namespace/префикс версии
-        $sample = $n.SelectSingleNode('./*[translate(local-name(), "ABCDEFGHIJKLMNOPQRSTUVWXYZ", "abcdefghijklmnopqrstuvwxyz") = "item"]')
-        $existing = @()
-        foreach ($c in @($n.ChildNodes)) {
-            if ($c.NodeType -ne [System.Xml.XmlNodeType]::Element) { continue }
-            $m = @($c.SelectNodes('./*') | Where-Object { $_.localName -ieq 'mask' }) | Select-Object -First 1
-            if (-not $m) { continue }
-            $t = $m.InnerText.Trim()
-            # запись прошлых версий скрипта — папка без «\» в конце: для KES это файл
-            foreach ($d in $dirs) {
-                if ($t -ieq $d.TrimEnd('\')) {
-                    $m.InnerText = Get-DirMask $d
-                    $t = $m.InnerText
-                    $added++
-                    Write-Host "Исправлена маска (была без «\» в конце — KES считал её файлом): $t"
-                }
-            }
-            $existing += $t.ToLowerInvariant()
-        }
-        foreach ($d in $dirs) {
-            if ($existing -contains (Get-DirMask $d).ToLowerInvariant()) { continue }
-            if ($sample) {
-                $it = $sample.CloneNode($true)
-                $mask = $it.SelectNodes('./*') | Where-Object { $_.localName -ieq 'mask' } | Select-Object -First 1
-                if (-not $mask) { continue }
-                $mask.InnerText = Get-DirMask $d
-            } else {
-                # Тернарный оператор из PowerShell 7 тут нельзя: в Windows PowerShell 5.1 он даёт ошибку разбора
-                $tag = 'Item'
-                if ($n.ChildNodes.Count -gt 0) { $tag = $n.ChildNodes[0].Name }
-                $it = $doc.CreateElement($tag)
-                $mask = $doc.CreateElement('Mask')
-                $mask.InnerText = Get-DirMask $d
-                [void]$it.AppendChild($mask)
-            }
-            [void]$n.AppendChild($it)
-            $added++
-        }
-    }
-    if ($added -eq 0) {
-        Write-Host 'Все исключения уже есть в конфигурации KES — импорт не нужен.' -ForegroundColor Green
-        Remove-Item $tmp -ErrorAction SilentlyContinue
-        return $true
-    }
-    $doc.Save($tmp)
+    foreach ($line in (Get-KasSkeleton $doc)) { Write-KasLog ('  ' + $line) }
 
-    # 3) импорт обратно (KES с парольной защитой потребует пароль)
-    Write-Host "Добавляю или исправляю $added исключений в конфигурации KES (защита KES перезапустится)…"
-    $out = (& $avp IMPORT $tmp 2>&1) -join ' '
-    if ($LASTEXITCODE -ne 0 -or $out -match 'парол|password') {
-        Write-Host 'KES запросил пароль защиты. Введите его (попадёт только в локальный вызов avp.com):' -ForegroundColor Yellow
-        $pwd2 = Read-Host 'Пароль KES' -AsSecureString
-        $plain = [Runtime.InteropServices.Marshal]::PtrToStringAuto([Runtime.InteropServices.Marshal]::SecureStringToBSTR($pwd2))
-        $out = (& $avp IMPORT $tmp "/password=$plain" 2>&1) -join ' '
-        $plain = $null
+    # 2) правка
+    $r = Edit-KasConfig $doc
+    Write-KasLog ('найдено списков: исключения ' + $r.MaskLists + ', доверенные ' + $r.AppLists + '; добавлено: ' + $r.Masks + ' / ' + $r.Apps)
+    if (($r.MaskLists + $r.AppLists) -eq 0) {
+        Write-Host 'В выгруженных настройках не найдено списков исключений и доверенных программ (их структура в этой версии другая или списки пусты).' -ForegroundColor Yellow
+        return $res
     }
-    if ($LASTEXITCODE -ne 0) {
-        Write-Host "Импорт не удался: $out" -ForegroundColor Yellow
-        Write-Host 'Частые причины: пароль (ввели неверный), конфигурация управляется политикой Kaspersky Security Center (локальный импорт перезаписывается политикой).'
-        return $false
+    if (($r.Masks + $r.Apps) -eq 0) {
+        Write-Host 'Всё уже есть в настройках Kaspersky — импорт не нужен.' -ForegroundColor Green
+        $res.Masks = $r.MaskLists -gt 0
+        $res.Apps = $r.AppLists -gt 0
+        Remove-Item -LiteralPath $cfg, $backup -ErrorAction SilentlyContinue
+        return $res
+    }
+    $doc.Save($cfg)
+
+    # 3) импорт (только с паролем Защиты паролем)
+    Get-KasCreds $kas
+    Write-Host ("Импорт: исключений папок +" + $r.Masks + ", доверенных программ +" + $r.Apps + " (защита Kaspersky применит настройки)…")
+    $imp = Invoke-Avp $kas.Avp (@('IMPORT', $cfg) + (Get-KasAuthArgs $kas))
+    if ($imp.Code -ne 0) {
+        Write-Host ("Импорт не удался (код " + $imp.Code + "): " + $imp.Out.Trim()) -ForegroundColor Yellow
+        Write-Host 'Причины: не включена «Защита паролем» (включите: Настройки → Интерфейс → Защита паролем, задайте пароль и запустите скрипт снова), неверное имя или пароль, настройки закрыты политикой Kaspersky Security Center.'
+        return $res
     }
 
-    # 4) проверка: повторный экспорт должен содержать наши папки
+    # 4) проверка повторным экспортом; не подтвердилось — откат
+    $v2 = @()
+    foreach ($a in $exp) { if ($a -eq $cfg) { $v2 += $chk } else { $v2 += $a } }
+    if ($expAuth) { $v2 += Get-KasAuthArgs $kas }
+    $null = Invoke-Avp $kas.Avp $v2
     $ok = $false
-    $out = & $avp EXPORT $chk 2>&1
-    if (Test-Path $chk) {
+    if (Test-Path -LiteralPath $chk) {
         $txt = [IO.File]::ReadAllText($chk)
         $ok = $true
-        foreach ($d in $dirs) {
-            if ($txt.IndexOf((Get-DirMask $d), [StringComparison]::OrdinalIgnoreCase) -lt 0) { $ok = $false }
+        if ($r.MaskLists -gt 0) {
+            foreach ($d in $dirs) {
+                if ($txt.IndexOf((Get-DirMask $d), [StringComparison]::OrdinalIgnoreCase) -lt 0) { $ok = $false; Write-KasLog ('нет после импорта: ' + (Get-DirMask $d)) }
+            }
+        }
+        if ($r.AppLists -gt 0) {
+            foreach ($p in $procs) {
+                if ($txt.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $ok = $false; Write-KasLog ('нет после импорта: ' + $p) }
+            }
         }
     }
-    Remove-Item $tmp, $chk -ErrorAction SilentlyContinue
-    if ($ok) {
-        Write-Host 'Готово: исключения папок применены и подтверждены повторным экспортом конфигурации.' -ForegroundColor Green
-        return $true
+    if (-not $ok) {
+        Write-Host 'Повторный экспорт не подтвердил изменения — возвращаю прежние настройки Kaspersky (резервная копия)…' -ForegroundColor Yellow
+        $null = Invoke-Avp $kas.Avp (@('IMPORT', $backup) + (Get-KasAuthArgs $kas))
+        return $res
     }
-    Write-Host 'Не удалось подтвердить исключения повторным экспортом — проверьте список в интерфейсе KES.' -ForegroundColor Yellow
-    return $false
+    Remove-Item -LiteralPath $cfg, $chk -ErrorAction SilentlyContinue
+    Write-Host ("Готово: подтверждено повторным экспортом. Резервная копия прежних настроек: " + $backup) -ForegroundColor Green
+    $res.Masks = $r.MaskLists -gt 0
+    $res.Apps = $r.AppLists -gt 0
+    return $res
 }
 
 $kesAuto = $false
-$kesDir = Get-KesAvp
-if ($kesDir) {
+$kesTrustedAuto = $false
+$kas = Get-KasInstall
+$kesDir = $null
+if ($kas) {
+    $kesDir = $kas.Dir
+    $go = $true
     if (-not $Yes) {
-        $ans = Read-Host 'Применить исключения к Kaspersky автоматически? (y/N)'
-        if ($ans -notmatch '^[YyДд]') {
-            Write-Host 'Автоприменение пропущено — ручная инструкция ниже.' -ForegroundColor DarkGray
-            $kesDir = $null
+        $ans = Read-Host 'Настроить Kaspersky автоматически? (Y/n)'
+        if ($ans -match '^[NnНн]') {
+            Write-Host 'Автонастройка пропущена — ручная инструкция ниже.' -ForegroundColor DarkGray
+            $go = $false
         }
     }
-    if ($kesDir -and (Add-KesExclusions -InstallDir $kesDir)) {
-        $kesAuto = $true
+    if ($go) {
+        $kr = Set-KasExclusions $kas
+        $kesAuto = $kr.Masks
+        $kesTrustedAuto = $kr.Apps
+        $script:kasPass = $null
+        $diag = Join-Path ([Environment]::GetFolderPath('Desktop')) 'ZentrixCSL-Kaspersky-diag.txt'
+        try {
+            $head = @('Zentrix CSL — диагностика автонастройки Kaspersky ' + (Get-Date -Format 'dd.MM.yyyy HH:mm'),
+                ('исключения папок: ' + $kesAuto + '; доверенные программы: ' + $kesTrustedAuto), '')
+            [IO.File]::WriteAllLines($diag, [string[]]($head + $script:kasLog), (New-Object Text.UTF8Encoding $true))
+            if (-not ($kesAuto -and $kesTrustedAuto)) {
+                Write-Host ("Файл диагностики (пришлите его разработчику, паролей в нём нет): " + $diag) -ForegroundColor Yellow
+            }
+        } catch { }
     }
 } elseif (-not $defenderOK) {
     Write-Host ''
-    Write-Host 'Kaspersky Endpoint Security не найден.' -ForegroundColor DarkGray
+    Write-Host 'Kaspersky (avp.com) не найден.' -ForegroundColor DarkGray
 }
 
 # --- «Доверенные приложения» KES: ВСЕГДА (скрипт их не правит) ---
@@ -353,10 +684,14 @@ if ($kesDir) {
 # не заменяет. Нужен флажок «Не контролировать активность приложения».
 $trusted = @"
 
-Kaspersky Endpoint Security — ДОВЕРЕННЫЕ ПРИЛОЖЕНИЯ (обязательно вручную):
+Kaspersky — ДОВЕРЕННЫЕ ПРИЛОЖЕНИЯ (скрипт не смог добавить их сам):
   KES → Параметры → «Параметры угроз и исключений» (KES 12: «Исключения и
   типы обнаруживаемых объектов») → «Доверенные приложения» → «Добавить» →
-  путь к программе из списка процессов выше. Отметьте:
+  путь к программе из списка процессов выше.
+  KIS / Standard / Plus / Premium → Настройки → «Параметры безопасности» →
+  «Угрозы и исключения» → «Указать доверенные программы» → «Добавить».
+  Если в списке уже есть хотя бы одна программа, следующий запуск скрипта
+  добавит остальные сам (новая запись — копия существующей). Отметьте:
     - «Не проверять открываемые файлы»
     - «Не контролировать активность приложения» — именно этот флажок
       отключает для программы «Анализ поведения» (обнаружения PDM:…),
@@ -379,12 +714,17 @@ Kaspersky Endpoint Security — ДОВЕРЕННЫЕ ПРИЛОЖЕНИЯ (об�
   перезаписывает.
 "@
 Write-Host ''
-if ($kesDir -or $kesAuto) {
+if ($kesDir -and -not $kesTrustedAuto) {
     Write-Host $trusted -ForegroundColor Yellow
 }
 $list = 'Исключения (папки):' + [Environment]::NewLine + (($dirs | ForEach-Object { Get-DirMask $_ }) -join [Environment]::NewLine) +
     [Environment]::NewLine + [Environment]::NewLine + 'Доверенные приложения:' + [Environment]::NewLine + ($procs -join [Environment]::NewLine)
 if ($kesAuto) {
+    if ($kesTrustedAuto) {
+        Write-Host 'Kaspersky настроен автоматически: исключения папок и доверенные программы.' -ForegroundColor Green
+        Write-Host 'Флажки доверенных программ скопированы с уже существующей записи списка — проверьте, что у ZentrixCSL.exe и NetMonitorAgent.exe отмечено «Не контролировать активность приложения».'
+        return
+    }
     try { Set-Clipboard -Value $list; Write-Host 'Список путей скопирован в буфер обмена.' } catch { }
     return  # папки добавлены автоматически; доверенные приложения — по инструкции выше
 }
