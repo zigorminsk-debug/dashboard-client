@@ -1,57 +1,82 @@
 package by.csl.zentrix;
 
-import android.Manifest;
 import android.app.Activity;
-import android.app.AlertDialog;
 import android.content.ActivityNotFoundException;
-import android.content.ClipData;
-import android.content.ClipboardManager;
-import android.content.ComponentName;
 import android.content.Intent;
-import android.content.pm.PackageManager;
-import android.graphics.Typeface;
 import android.net.Uri;
-import android.net.VpnService;
-import android.os.Build;
+import android.net.http.SslError;
 import android.os.Bundle;
-import android.provider.Settings;
-import android.text.InputType;
-import android.text.TextUtils;
+import android.os.Handler;
+import android.os.Looper;
+import android.os.SystemClock;
+import android.view.Gravity;
 import android.view.View;
 import android.view.ViewGroup;
+import android.webkit.CookieManager;
+import android.webkit.SslErrorHandler;
+import android.webkit.ValueCallback;
+import android.webkit.WebChromeClient;
+import android.webkit.WebResourceError;
+import android.webkit.WebResourceRequest;
+import android.webkit.WebResourceResponse;
+import android.webkit.WebSettings;
+import android.webkit.WebView;
+import android.webkit.WebViewClient;
 import android.widget.Button;
-import android.widget.EditText;
+import android.widget.FrameLayout;
+import android.widget.ImageView;
 import android.widget.LinearLayout;
-import android.widget.ScrollView;
-import android.widget.Switch;
+import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
-import com.wireguard.android.backend.Tunnel;
-
-import java.io.ByteArrayOutputStream;
-import java.io.InputStream;
+import java.net.InetSocketAddress;
+import java.net.Socket;
+import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
-import java.text.DateFormat;
-import java.util.Date;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 
 /**
- * Главный экран: адрес страницы тревог, конфиг WireGuard, разрешения и
- * кнопка «Открыть тревоги» (включает VPN и открывает страницу /m/ панели в
- * браузере — там уже подключён телефон и подписка на пуши).
+ * Главный экран — полная панель монитора Zentrix CSL, та же, что открывается
+ * в браузере на другом компьютере: порт рабочих мест сервера (8766, TLS),
+ * вход по ключу рабочего места (права «Просмотр» или «Полные» назначаются на
+ * сервере, каждое подключение с нового адреса сервер пишет в журнал).
+ *
+ * Сеть: перед загрузкой приложение включает туннель в уже настроенном
+ * приложении WireGuard (если VPN выключен и это разрешено) и ждёт, пока
+ * сервер станет доступен.
+ *
+ * Безопасность WebView: только адрес сервера из строки подключения, его
+ * самоподписанный сертификат проверяется по отпечатку (Pin), остальные
+ * ссылки открываются во внешнем браузере; нет доступа к файлам телефона и
+ * мостов JavaScript → Java.
  */
-public final class MainActivity extends Activity implements Vpn.Listener {
-    static final String ACTION_OPEN = "by.csl.zentrix.OPEN";
-    private static final int RQ_VPN = 1, RQ_FILE = 2, RQ_NOTIFY = 3;
+public final class MainActivity extends Activity {
+    static final String ACTION_ALERTS = "by.csl.zentrix.ALERTS";
+    private static final int RQ_FILE = 4;
+    private static final long PROBE_MS = 25_000;
 
-    private TextView status, cfgInfo;
-    private EditText url, minutes, word;
-    private Switch watch;
-    private Runnable afterVpnGrant;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final ExecutorService io = Executors.newSingleThreadExecutor();
+
+    private WebView web;
+    private LinearLayout cover;
+    private ProgressBar spin;
+    private TextView coverTitle, coverText, sub, dot;
+    private Button bRetry, bWg, bSetup;
+
+    private Conn conn;
+    private String connKey = "";
+    private boolean loaded, wantAlerts, setupOffered, failed, failNet;
+    private int gen;
+    private long lastTouch;
+    private ValueCallback<Uri[]> fileCb;
 
     @Override
     protected void onCreate(Bundle b) {
         super.onCreate(b);
+        Store.migrate(this);
         buildUi();
         handle(getIntent());
     }
@@ -63,365 +88,391 @@ public final class MainActivity extends Activity implements Vpn.Listener {
         handle(i);
     }
 
+    private void handle(Intent i) {
+        if (i != null && ACTION_ALERTS.equals(i.getAction())) {
+            wantAlerts = true;
+            if (loaded && conn != null) openAlerts();
+        }
+    }
+
     @Override
     protected void onResume() {
         super.onResume();
-        Vpn.setListener(this);
-        refresh();
+        web.onResume();
+        Conn c = Store.conn(this);
+        String key = c == null ? "" : c.base() + "|" + c.token + "|" + c.fp;
+        if (c == null) {
+            conn = null;
+            connKey = "";
+            loaded = false;
+            web.loadUrl("about:blank");
+            showCover(false, "Сервер не задан",
+                    "Вставьте строку подключения рабочего места в настройках приложения.", false, true);
+            if (!setupOffered) {
+                setupOffered = true;
+                startActivity(new Intent(this, SetupActivity.class));
+            }
+            return;
+        }
+        if (!key.equals(connKey)) {
+            conn = c;
+            connKey = key;
+            loaded = false;
+            failed = false;
+        }
+        // вернулись из WireGuard, где туннель включили вручную, — подключаемся сами
+        if (failed && failNet && Wg.vpnActive(this)) failed = false;
+        if (Store.ours(this)) Wg.scheduleOff(this); // пока панелью пользуются, таймер отодвигается
+        refreshBar();
+        if (!loaded && !failed) connect();
     }
 
     @Override
     protected void onPause() {
-        saveFields();
-        Vpn.setListener(null);
+        web.onPause();
         super.onPause();
     }
 
     @Override
-    public void vpnChanged(Tunnel.State state, String error) {
-        refresh();
-        if (error != null) toast(error);
+    protected void onDestroy() {
+        io.shutdownNow();
+        web.destroy();
+        super.onDestroy();
     }
 
-    // ---------- интерфейс ----------
-
-    private int dp(int v) {
-        return Math.round(v * getResources().getDisplayMetrics().density);
+    @Override
+    public void onUserInteraction() {
+        super.onUserInteraction();
+        long now = SystemClock.elapsedRealtime();
+        if (now - lastTouch > 60_000 && Store.ours(this)) {
+            lastTouch = now;
+            Wg.scheduleOff(this);
+        }
     }
 
-    private TextView text(LinearLayout root, String s, int sizeSp, boolean bold) {
-        TextView t = new TextView(this);
-        t.setText(s);
-        t.setTextSize(sizeSp);
-        if (bold) t.setTypeface(Typeface.DEFAULT_BOLD);
-        t.setPadding(0, dp(10), 0, dp(4));
-        root.addView(t);
+    @Override
+    public void onBackPressed() {
+        if (web.canGoBack()) {
+            web.goBack();
+            return;
+        }
+        super.onBackPressed();
+    }
+
+    // ---------------------------------------------------------------- UI
+
+    private void buildUi() {
+        getWindow().setStatusBarColor(Ui.BG2);
+        getWindow().setNavigationBarColor(Ui.BG);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setBackgroundColor(Ui.BG2);
+        Ui.insets(root);
+
+        // верхняя полоса — как боковое меню панели (--bg2, рамка --line)
+        LinearLayout bar = new LinearLayout(this);
+        bar.setOrientation(LinearLayout.HORIZONTAL);
+        bar.setGravity(Gravity.CENTER_VERTICAL);
+        bar.setBackgroundColor(Ui.BG2);
+        int p = Ui.dp(this, 10);
+        bar.setPadding(p, 0, Ui.dp(this, 4), 0);
+        ImageView logo = new ImageView(this);
+        logo.setImageResource(R.drawable.ic_fg); // щит монитора (передний план иконки)
+        bar.addView(logo, new LinearLayout.LayoutParams(Ui.dp(this, 40), Ui.dp(this, 40)));
+        LinearLayout titles = new LinearLayout(this);
+        titles.setOrientation(LinearLayout.VERTICAL);
+        titles.setPadding(p, 0, 0, 0);
+        titles.addView(Ui.text(this, "Zentrix CSL", 15, Ui.TEXT, true));
+        LinearLayout line = new LinearLayout(this);
+        line.setGravity(Gravity.CENTER_VERTICAL);
+        dot = Ui.text(this, "●", 11, Ui.MUTED, false);
+        line.addView(dot);
+        sub = Ui.text(this, "", 12, Ui.MUTED, false);
+        sub.setSingleLine(true);
+        sub.setPadding(Ui.dp(this, 4), 0, 0, 0);
+        line.addView(sub);
+        titles.addView(line);
+        bar.addView(titles, new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1));
+        bar.addView(barButton("⟳", "Обновить", v -> reconnect()));
+        bar.addView(barButton("🛡", "WireGuard", v -> toggleVpn()));
+        bar.addView(barButton("⚙", "Настройки приложения", v -> startActivity(new Intent(this, SetupActivity.class))));
+        root.addView(bar, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 52)));
+        View hr = new View(this);
+        hr.setBackgroundColor(Ui.LINE);
+        root.addView(hr, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, Ui.dp(this, 1)));
+
+        FrameLayout body = new FrameLayout(this);
+        body.setBackgroundColor(Ui.BG);
+        web = new WebView(this);
+        web.setBackgroundColor(Ui.BG);
+        setupWeb();
+        body.addView(web, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        cover = new LinearLayout(this);
+        cover.setOrientation(LinearLayout.VERTICAL);
+        cover.setGravity(Gravity.CENTER);
+        cover.setBackgroundColor(Ui.BG);
+        int cp = Ui.dp(this, 24);
+        cover.setPadding(cp, cp, cp, cp);
+        cover.setClickable(true);
+        spin = new ProgressBar(this);
+        spin.setIndeterminateTintList(android.content.res.ColorStateList.valueOf(Ui.ACCENT));
+        cover.addView(spin);
+        coverTitle = Ui.text(this, "", 18, Ui.TEXT, true);
+        coverTitle.setGravity(Gravity.CENTER);
+        cover.addView(coverTitle, Ui.wrap(this, 14));
+        coverText = Ui.text(this, "", 14, Ui.MUTED, false);
+        coverText.setGravity(Gravity.CENTER);
+        cover.addView(coverText, Ui.wrap(this, 8));
+        bRetry = Ui.button(this, cover, "Повторить", Ui.PRIMARY, v -> reconnect());
+        bWg = Ui.button(this, cover, "Открыть WireGuard", Ui.PLAIN, v -> openWireGuard());
+        bSetup = Ui.button(this, cover, "Настройки приложения", Ui.PLAIN,
+                v -> startActivity(new Intent(this, SetupActivity.class)));
+        body.addView(cover, new FrameLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        root.addView(body, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, 0, 1));
+        setContentView(root);
+    }
+
+    private TextView barButton(String s, String desc, View.OnClickListener l) {
+        TextView t = Ui.text(this, s, 20, Ui.TEXT, false);
+        t.setGravity(Gravity.CENTER);
+        t.setContentDescription(desc);
+        t.setBackground(new android.graphics.drawable.RippleDrawable(
+                android.content.res.ColorStateList.valueOf(0x33FFFFFF), null,
+                Ui.round(this, 0xFFFFFFFF, 0, 8)));
+        t.setOnClickListener(l);
+        t.setLayoutParams(new LinearLayout.LayoutParams(Ui.dp(this, 44), Ui.dp(this, 44)));
         return t;
     }
 
-    private Button button(LinearLayout root, String s, View.OnClickListener l) {
-        Button btn = new Button(this);
-        btn.setText(s);
-        btn.setAllCaps(false);
-        btn.setOnClickListener(l);
-        root.addView(btn, new LinearLayout.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT,
-                ViewGroup.LayoutParams.WRAP_CONTENT));
-        return btn;
+    private void refreshBar() {
+        boolean vpn = Wg.vpnActive(this);
+        dot.setTextColor(vpn ? Ui.OK : Ui.ERR);
+        String s = vpn ? "VPN включён" : "VPN выключен";
+        if (conn != null) s += " · " + conn.host;
+        sub.setText(s);
     }
 
-    private EditText field(LinearLayout root, String hint, int type) {
-        EditText e = new EditText(this);
-        e.setHint(hint);
-        e.setInputType(type);
-        e.setSingleLine(true);
-        root.addView(e);
-        return e;
+    private void showCover(boolean busy, String title, String text, boolean wg, boolean setup) {
+        cover.setVisibility(View.VISIBLE);
+        spin.setVisibility(busy ? View.VISIBLE : View.GONE);
+        coverTitle.setText(title);
+        coverText.setText(text);
+        bRetry.setVisibility(busy || conn == null ? View.GONE : View.VISIBLE);
+        bWg.setVisibility(wg ? View.VISIBLE : View.GONE);
+        bSetup.setVisibility(setup ? View.VISIBLE : View.GONE);
     }
 
-    private void buildUi() {
-        ScrollView sv = new ScrollView(this);
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setPadding(dp(16), dp(8), dp(16), dp(24));
-        sv.addView(root);
-
-        status = text(root, "", 15, true);
-
-        Button open = button(root, "▶ Открыть тревоги", v -> openAlarms());
-        open.setTextSize(18);
-        LinearLayout row = new LinearLayout(this);
-        row.setOrientation(LinearLayout.HORIZONTAL);
-        root.addView(row);
-        Button on = new Button(this);
-        on.setText("Включить VPN");
-        on.setAllCaps(false);
-        on.setOnClickListener(v -> withVpnPermission(() -> Vpn.up(this, false, false, null)));
-        Button off = new Button(this);
-        off.setText("Выключить VPN");
-        off.setAllCaps(false);
-        off.setOnClickListener(v -> Vpn.down(this));
-        LinearLayout.LayoutParams half = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
-        row.addView(on, half);
-        row.addView(off, new LinearLayout.LayoutParams(half));
-
-        text(root, "1. Адрес страницы тревог", 16, true);
-        text(root, "Адрес панели внутри VPN, как в ссылке подключения телефона, например https://10.8.0.1:8767/m/", 13, false);
-        url = field(root, "https://10.8.0.1:8767/m/", InputType.TYPE_CLASS_TEXT | InputType.TYPE_TEXT_VARIATION_URI);
-
-        text(root, "2. Конфиг WireGuard", 16, true);
-        text(root, "Файл .conf для этого телефона (выдаёт администратор VPN — на Ideco, MikroTik, сервере WireGuard). "
-                + "Хранится зашифрованным ключом Android Keystore и не попадает в резервные копии.", 13, false);
-        cfgInfo = text(root, "", 13, false);
-        button(root, "Загрузить из файла", v -> pickFile());
-        button(root, "Вставить из буфера обмена", v -> pasteConfig());
-        button(root, "Удалить конфиг", v -> new AlertDialog.Builder(this)
-                .setMessage("Удалить конфиг WireGuard с телефона?")
-                .setPositiveButton("Удалить", (d, w) -> {
-                    Vpn.down(this);
-                    Store.deleteConfig(this);
-                    refresh();
-                })
-                .setNegativeButton("Отмена", null).show());
-
-        text(root, "3. Разрешения", 16, true);
-        button(root, "Разрешить VPN", v -> withVpnPermission(this::refresh));
-        button(root, "Доступ к уведомлениям (VPN по пушу)", v -> {
-            try {
-                startActivity(new Intent(Settings.ACTION_NOTIFICATION_LISTENER_SETTINGS));
-            } catch (ActivityNotFoundException e) {
-                toast("Откройте Настройки → Уведомления → Доступ к уведомлениям → Zentrix CSL");
-            }
-        });
-        button(root, "Показывать уведомление «VPN включён»", v -> askNotify());
-
-        text(root, "4. Пуш-уведомления", 16, true);
-        watch = new Switch(this);
-        watch.setText("Включать VPN, когда приходит пуш панели");
-        watch.setPadding(0, dp(8), 0, dp(8));
-        root.addView(watch);
-        text(root, "Выключить VPN через, мин (0 — не выключать):", 13, false);
-        minutes = field(root, "15", InputType.TYPE_CLASS_NUMBER);
-        text(root, "Слово в уведомлении (необязательно, если адрес панели в уведомлении не виден):", 13, false);
-        word = field(root, "Zentrix CSL", InputType.TYPE_CLASS_TEXT);
-
-        text(root, "Пуши приходят в браузер, как раньше (страница /m/ панели). Приложение видит, что браузер показал "
-                + "уведомление панели, и сразу включает WireGuard: к моменту нажатия на уведомление сеть монитора "
-                + "уже доступна, страница тревог открывается и кнопки «Подтвердить» и «Закрыть» работают.", 12, false);
-
-        setContentView(sv);
-        url.setText(Store.url(this));
-        minutes.setText(String.valueOf(Store.minutes(this)));
-        word.setText(Store.word(this));
-        watch.setChecked(Store.watch(this));
-        watch.setOnCheckedChangeListener((v, on2) -> Store.setWatch(this, on2));
+    private void fail(String title, String text, boolean wg) {
+        failed = true;
+        failNet = wg;
+        loaded = false;
+        showCover(false, title, text, wg, true);
+        refreshBar();
     }
 
-    private void refresh() {
-        if (status == null) return;
-        StringBuilder sb = new StringBuilder();
-        Tunnel.State st = Vpn.state();
-        sb.append(st == Tunnel.State.UP ? "🟢 VPN включён" : "⚪ VPN выключен");
-        long off = Vpn.offAt();
-        if (st == Tunnel.State.UP && off > 0) {
-            sb.append(" (до ").append(DateFormat.getTimeInstance(DateFormat.SHORT).format(new Date(off))).append(')');
-        }
-        if (!Store.hasConfig(this)) sb.append("\n⚠ конфиг WireGuard не загружен");
-        if (VpnService.prepare(this) != null) sb.append("\n⚠ нет разрешения на VPN");
-        if (!listenerEnabled()) sb.append("\n⚠ нет доступа к уведомлениям — VPN по пушу не включится");
-        if (Store.url(this).isEmpty()) sb.append("\n⚠ не задан адрес страницы тревог");
-        long last = Store.last(this);
-        if (last > 0) {
-            sb.append("\nПоследний пуш панели: ")
-                    .append(DateFormat.getDateTimeInstance(DateFormat.SHORT, DateFormat.SHORT).format(new Date(last)));
-        }
-        String err = Vpn.lastError();
-        if (err != null) sb.append("\nОшибка: ").append(err);
-        status.setText(sb);
-        cfgInfo.setText(cfgSummary());
-    }
-
-    private String cfgSummary() {
-        if (!Store.hasConfig(this)) return "Конфиг не загружен.";
-        try {
-            String t = Store.loadConfig(this);
-            return t == null ? "Конфиг не загружен." : "Загружен: " + Vpn.summary(t);
-        } catch (Exception e) {
-            return "Конфиг не читается (" + Vpn.describe(e) + ") — загрузите заново.";
-        }
-    }
-
-    private boolean listenerEnabled() {
-        String flat = Settings.Secure.getString(getContentResolver(), "enabled_notification_listeners");
-        if (TextUtils.isEmpty(flat)) return false;
-        ComponentName me = new ComponentName(this, PushWatcher.class);
-        for (String s : flat.split(":")) {
-            ComponentName cn = ComponentName.unflattenFromString(s);
-            if (me.equals(cn)) return true;
-        }
-        return false;
-    }
-
-    private void toast(String s) {
-        Toast.makeText(this, s, Toast.LENGTH_LONG).show();
-    }
-
-    // ---------- действия ----------
-
-    /** Проверить и сохранить адрес; false — адрес плохой (показано сообщение). */
-    private boolean saveFields() {
-        if (url == null) return false;
-        try {
-            Store.setMinutes(this, Integer.parseInt(minutes.getText().toString().trim()));
-        } catch (NumberFormatException ignored) {
-        }
-        Store.setWord(this, word.getText().toString());
-        String u = url.getText().toString().trim();
-        if (u.isEmpty()) {
-            Store.setUrl(this, "");
-            return false;
-        }
-        Uri p = Uri.parse(u);
-        if (!"https".equalsIgnoreCase(p.getScheme()) || TextUtils.isEmpty(p.getHost())) {
-            toast("Адрес должен начинаться с https:// — страница тревог работает только по HTTPS");
-            return false;
-        }
-        Store.setUrl(this, u);
-        return true;
-    }
-
-    private void openAlarms() {
-        if (!saveFields()) {
-            if (Store.url(this).isEmpty()) toast("Укажите адрес страницы тревог");
-            return;
-        }
-        withVpnPermission(() -> Vpn.up(this, true, false, this::openUrl));
-    }
-
-    /** Страница /m/ — в том браузере, где подключён телефон (Chrome — по умолчанию). */
-    private void openUrl() {
-        Uri u = Uri.parse(Store.url(this));
-        Intent i = new Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE);
-        try {
-            startActivity(new Intent(i).setPackage("com.android.chrome"));
-        } catch (ActivityNotFoundException e) {
-            try {
-                startActivity(i);
-            } catch (ActivityNotFoundException e2) {
-                toast("Нет браузера для открытия " + u);
-            }
-        }
-    }
-
-    private void withVpnPermission(Runnable r) {
-        Intent i = VpnService.prepare(this);
+    private void openWireGuard() {
+        Intent i = Wg.launch(this);
         if (i == null) {
-            r.run();
+            startActivity(new Intent(this, SetupActivity.class));
             return;
         }
-        afterVpnGrant = r;
-        try {
-            startActivityForResult(i, RQ_VPN);
-        } catch (ActivityNotFoundException e) {
-            toast("Android не дал открыть запрос разрешения VPN");
-        }
+        startActivity(i);
     }
 
-    private void askNotify() {
-        if (Build.VERSION.SDK_INT >= 33
-                && checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-            requestPermissions(new String[]{Manifest.permission.POST_NOTIFICATIONS}, RQ_NOTIFY);
-        } else {
-            Intent i = new Intent(Settings.ACTION_APP_NOTIFICATION_SETTINGS)
-                    .putExtra(Settings.EXTRA_APP_PACKAGE, getPackageName());
-            try {
-                startActivity(i);
-            } catch (ActivityNotFoundException e) {
-                toast("Уведомления уже разрешены");
+    private void toggleVpn() {
+        if (Wg.vpnActive(this)) {
+            if (Wg.canControl(this)) {
+                Wg.down(this, true);
+                Toast.makeText(this, "Команда «выключить» отправлена в WireGuard", Toast.LENGTH_SHORT).show();
+                ui.postDelayed(this::refreshBar, 2000);
+            } else {
+                openWireGuard();
             }
-        }
-    }
-
-    private void pickFile() {
-        Intent i = new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*");
-        try {
-            startActivityForResult(i, RQ_FILE);
-        } catch (ActivityNotFoundException e) {
-            toast("Нет приложения для выбора файла");
-        }
-    }
-
-    private void pasteConfig() {
-        ClipboardManager cm = getSystemService(ClipboardManager.class);
-        ClipData cd = cm == null ? null : cm.getPrimaryClip();
-        if (cd == null || cd.getItemCount() == 0 || cd.getItemAt(0).coerceToText(this) == null) {
-            toast("Буфер обмена пуст");
             return;
         }
-        importConfig(cd.getItemAt(0).coerceToText(this).toString(), false);
+        reconnect();
     }
 
-    private String readUri(Uri u) {
-        try (InputStream in = getContentResolver().openInputStream(u)) {
-            if (in == null) return null;
-            ByteArrayOutputStream out = new ByteArrayOutputStream();
-            byte[] buf = new byte[8192];
-            int n;
-            while ((n = in.read(buf)) > 0) {
-                out.write(buf, 0, n);
-                if (out.size() > Store.MAX_CONFIG) {
-                    toast("Файл слишком большой для конфига WireGuard");
-                    return null;
+    // ---------------------------------------------------------------- connection
+
+    private void reconnect() {
+        failed = false;
+        loaded = false;
+        if (conn != null) connect();
+    }
+
+    /** VPN → проверка доступности сервера → вход по ключу. */
+    private void connect() {
+        final Conn c = conn;
+        if (c == null) return;
+        final int g = ++gen;
+        boolean vpnBefore = Wg.vpnActive(this);
+        boolean sent = false;
+        if (!vpnBefore) sent = Wg.up(this, false);
+        showCover(true, "Подключение к серверу…",
+                vpnBefore ? c.host + ":" + c.port
+                        : sent ? "Включаю туннель «" + Store.tunnel(this) + "» в WireGuard"
+                        : "VPN выключен — пробую без него", false, false);
+        final boolean sentF = sent;
+        io.execute(() -> {
+            long end = SystemClock.elapsedRealtime() + PROBE_MS;
+            boolean ok = false;
+            while (SystemClock.elapsedRealtime() < end && !Thread.currentThread().isInterrupted()) {
+                try (Socket s = new Socket()) {
+                    s.connect(new InetSocketAddress(c.host, c.port), 2000);
+                    ok = true;
+                    break;
+                } catch (Exception e) {
+                    try {
+                        Thread.sleep(1000);
+                    } catch (InterruptedException ie) {
+                        return;
+                    }
                 }
             }
-            return out.toString(StandardCharsets.UTF_8.name());
-        } catch (Exception e) {
-            toast("Не удалось прочитать файл: " + Vpn.describe(e));
-            return null;
-        }
+            final boolean okF = ok;
+            ui.post(() -> {
+                if (g != gen || isDestroyed()) return;
+                refreshBar();
+                if (okF) {
+                    login(c);
+                    return;
+                }
+                boolean vpn = Wg.vpnActive(this);
+                if (!vpn && sentF) {
+                    fail("WireGuard не включился",
+                            "Команда отправлена, но туннель не поднялся. В приложении WireGuard: ⋮ → Настройки → включите «Разрешить управление через внешние приложения». Проверьте имя туннеля «"
+                                    + Store.tunnel(this) + "» в настройках этого приложения.", true);
+                } else if (!vpn) {
+                    fail("VPN выключен",
+                            "Включите туннель в WireGuard вручную или разрешите приложению управлять им (Настройки приложения → WireGuard).", true);
+                } else {
+                    fail("Сервер недоступен",
+                            "VPN включён, но " + c.host + ":" + c.port + " не отвечает. Проверьте, что туннель ведёт в сеть сервера, а на сервере включено подключение рабочих мест.", true);
+                }
+            });
+        });
     }
 
-    /**
-     * Проверить и сохранить конфиг. external — пришёл от другого приложения
-     * («Открыть с помощью»): всегда спрашиваем подтверждение и показываем,
-     * куда пойдёт трафик.
-     */
-    private void importConfig(String text, boolean external) {
-        if (text == null) return;
-        if (text.length() > Store.MAX_CONFIG) {
-            toast("Слишком длинный текст для конфига WireGuard");
-            return;
+    private void login(Conn c) {
+        showCover(true, "Вход в панель…", c.host, false, false);
+        String key;
+        try {
+            key = URLEncoder.encode(c.token, "UTF-8");
+        } catch (java.io.UnsupportedEncodingException e) {
+            return; // UTF-8 есть всегда
         }
-        String err = Vpn.check(text);
-        if (err != null) {
-            toast("Это не конфиг WireGuard: " + err);
-            return;
-        }
-        Runnable save = () -> {
-            try {
-                Store.saveConfig(this, text);
-                Vpn.down(this); // следующий запуск — с новым конфигом
-                toast("Конфиг WireGuard сохранён");
-            } catch (Exception e) {
-                toast("Не удалось сохранить: " + Vpn.describe(e));
+        web.postUrl(c.base() + "/login", ("key=" + key).getBytes(StandardCharsets.UTF_8));
+    }
+
+    private void openAlerts() {
+        wantAlerts = false;
+        web.loadUrl(conn.base() + "/#/alerts");
+    }
+
+    // ---------------------------------------------------------------- WebView
+
+    private void setupWeb() {
+        WebSettings s = web.getSettings();
+        s.setJavaScriptEnabled(true); // панель — одностраничное приложение
+        s.setDomStorageEnabled(true);
+        s.setAllowFileAccess(false);
+        s.setAllowContentAccess(false);
+        s.setMixedContentMode(WebSettings.MIXED_CONTENT_NEVER_ALLOW);
+        s.setSupportMultipleWindows(false); // window.open (отчёты) — в этом же окне, «Назад» вернёт
+        s.setGeolocationEnabled(false);
+        s.setSaveFormData(false);
+        s.setTextZoom(100);
+        s.setUserAgentString(s.getUserAgentString() + " ZentrixCSL-Android/" + BuildConfig.VERSION_NAME);
+        CookieManager.getInstance().setAcceptCookie(true);
+        CookieManager.getInstance().setAcceptThirdPartyCookies(web, false);
+        web.setDownloadListener((url, ua, cd, mime, len) -> Toast.makeText(this,
+                "Скачивание файлов в приложении не поддерживается — откройте панель на компьютере",
+                Toast.LENGTH_LONG).show());
+        web.setWebChromeClient(new WebChromeClient() {
+            @Override
+            public boolean onShowFileChooser(WebView v, ValueCallback<Uri[]> cb, FileChooserParams fp) {
+                if (fileCb != null) fileCb.onReceiveValue(null);
+                fileCb = cb;
+                try {
+                    startActivityForResult(fp.createIntent(), RQ_FILE);
+                } catch (ActivityNotFoundException e) {
+                    fileCb = null;
+                    return false;
+                }
+                return true;
             }
-            refresh();
-        };
-        String msg = "Новый конфиг: " + Vpn.summary(text)
-                + (Store.hasConfig(this) ? "\n\nТекущий конфиг будет заменён." : "");
-        if (external) msg += "\n\nФайл передан другим приложением. Сохраняйте только конфиг, полученный от своего администратора.";
-        new AlertDialog.Builder(this).setTitle("Сохранить конфиг WireGuard?").setMessage(msg)
-                .setPositiveButton("Сохранить", (d, w) -> save.run())
-                .setNegativeButton("Отмена", null).show();
-    }
+        });
+        web.setWebViewClient(new WebViewClient() {
+            @Override
+            public boolean shouldOverrideUrlLoading(WebView v, WebResourceRequest r) {
+                Uri u = r.getUrl();
+                if (conn != null && conn.sameOrigin(u)) return false;
+                String sc = u.getScheme() == null ? "" : u.getScheme().toLowerCase();
+                if (sc.equals("https") || sc.equals("http") || sc.equals("mailto") || sc.equals("tel")) {
+                    try {
+                        startActivity(new Intent(Intent.ACTION_VIEW, u).addCategory(Intent.CATEGORY_BROWSABLE));
+                    } catch (ActivityNotFoundException ignored) {
+                    }
+                }
+                return true;
+            }
 
-    private void handle(Intent i) {
-        if (i == null) return;
-        String a = i.getAction();
-        if (ACTION_OPEN.equals(a)) {
-            openAlarms();
-        } else if (Intent.ACTION_VIEW.equals(a) && i.getData() != null) {
-            importConfig(readUri(i.getData()), true);
-        } else if (Intent.ACTION_SEND.equals(a)) {
-            Uri u = i.getParcelableExtra(Intent.EXTRA_STREAM);
-            if (u != null) importConfig(readUri(u), true);
-            else if (i.getStringExtra(Intent.EXTRA_TEXT) != null) importConfig(i.getStringExtra(Intent.EXTRA_TEXT), true);
-        }
-        // повторный поворот экрана не должен снова импортировать файл
-        i.setAction(Intent.ACTION_MAIN);
-        i.setData(null);
+            @Override
+            public void onReceivedSslError(WebView v, SslErrorHandler h, SslError e) {
+                // самоподписанный сертификат сервера: доверяем только отпечатку из строки подключения
+                if (conn != null && conn.sameOrigin(Uri.parse(e.getUrl())) && Pin.matches(e.getCertificate(), conn.fp)) {
+                    h.proceed();
+                    return;
+                }
+                h.cancel();
+                fail("Сертификат сервера не совпал",
+                        "Отпечаток сертификата не совпадает со строкой подключения. Если сертификат на сервере пересоздавали — вставьте новую строку подключения. Иначе это может быть подмена сервера: не продолжайте.", false);
+            }
+
+            @Override
+            public void onPageFinished(WebView v, String url) {
+                if (failed || conn == null || !conn.sameOrigin(Uri.parse(url))) return;
+                Uri u = Uri.parse(url);
+                if ("/login".equals(u.getPath())) return; // ответ разбирает onReceivedHttpError / страница входа
+                if (v.getCertificate() == null || !Pin.matches(v.getCertificate(), conn.fp)) {
+                    v.loadUrl("about:blank");
+                    fail("Сертификат сервера не совпал", "Страница остановлена: сертификат не тот, что в строке подключения.", false);
+                    return;
+                }
+                loaded = true;
+                cover.setVisibility(View.GONE);
+                if (wantAlerts) openAlerts();
+            }
+
+            @Override
+            public void onReceivedHttpError(WebView v, WebResourceRequest r, WebResourceResponse resp) {
+                if (!r.isForMainFrame()) return;
+                int code = resp.getStatusCode();
+                if (code == 401) {
+                    fail("Ключ доступа не подошёл",
+                            "Возможно, рабочее место удалено на сервере. Создайте новое (Настройки → «Сервер и рабочие места») и вставьте строку подключения заново.", false);
+                } else if (code == 403) {
+                    cover.setVisibility(View.GONE); // страница сервера сама объясняет причину
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView v, WebResourceRequest r, WebResourceError e) {
+                if (!r.isForMainFrame()) return;
+                fail("Нет связи с сервером", String.valueOf(e.getDescription()), true);
+            }
+        });
     }
 
     @Override
     protected void onActivityResult(int rq, int res, Intent data) {
         super.onActivityResult(rq, res, data);
-        if (rq == RQ_VPN) {
-            Runnable r = afterVpnGrant;
-            afterVpnGrant = null;
-            if (res == RESULT_OK && r != null) r.run();
-            else if (res != RESULT_OK) toast("Без разрешения VPN приложение не подключится к сети монитора");
-            refresh();
-        } else if (rq == RQ_FILE && res == RESULT_OK && data != null && data.getData() != null) {
-            importConfig(readUri(data.getData()), false);
+        if (rq == RQ_FILE && fileCb != null) {
+            fileCb.onReceiveValue(WebChromeClient.FileChooserParams.parseResult(res, data));
+            fileCb = null;
         }
     }
 }

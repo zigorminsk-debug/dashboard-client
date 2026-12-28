@@ -16,22 +16,31 @@ import javax.crypto.SecretKey;
 import javax.crypto.spec.GCMParameterSpec;
 
 /**
- * Настройки приложения. Конфиг WireGuard (в нём закрытый ключ) хранится
- * только зашифрованным: AES-256-GCM, ключ создаётся в Android Keystore и
- * не покидает его (на телефонах с TEE/StrongBox — аппаратно). Резервное
- * копирование отключено (allowBackup=false, no_backup.xml).
+ * Настройки приложения. Строка подключения к серверу (в ней ключ доступа
+ * рабочего места) хранится только зашифрованной: AES-256-GCM, ключ создаётся
+ * в Android Keystore и не покидает его (на телефонах с TEE/StrongBox —
+ * аппаратно). Резервное копирование отключено (allowBackup=false, no_backup.xml).
+ *
+ * Конфиг WireGuard приложение больше не хранит: туннелем управляет
+ * официальное приложение WireGuard, уже настроенное владельцем. Старый
+ * конфиг (версии 1.0.3 и раньше) стирается при первом запуске.
  */
 final class Store {
-    static final int MAX_CONFIG = 64 * 1024;
+    static final int MAX_CONN = 4096;
     private static final String ALIAS = "zentrix-wg";
-    private static final String K_CFG = "cfg", K_URL = "url", K_MIN = "min", K_WATCH = "watch",
-            K_WORD = "word", K_LAST = "last";
+    private static final String K_CONN = "conn", K_TUN = "tun", K_MIN = "min", K_WATCH = "watch",
+            K_WORD = "word", K_LAST = "last", K_PUSH = "url", K_OURS = "ours", K_OLD_CFG = "cfg";
 
     private Store() {
     }
 
     private static SharedPreferences p(Context c) {
         return c.getApplicationContext().getSharedPreferences("z", Context.MODE_PRIVATE);
+    }
+
+    /** Стирает конфиг встроенного туннеля прежних версий (в нём закрытый ключ). */
+    static void migrate(Context c) {
+        if (p(c).contains(K_OLD_CFG)) p(c).edit().remove(K_OLD_CFG).apply();
     }
 
     private static SecretKey key() throws Exception {
@@ -50,54 +59,73 @@ final class Store {
         return kg.generateKey();
     }
 
-    static void saveConfig(Context c, String text) throws Exception {
+    static void saveConn(Context c, String text) throws Exception {
         Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
         ci.init(Cipher.ENCRYPT_MODE, key());
         byte[] ct = ci.doFinal(text.getBytes(StandardCharsets.UTF_8));
         String v = Base64.encodeToString(ci.getIV(), Base64.NO_WRAP) + ":"
                 + Base64.encodeToString(ct, Base64.NO_WRAP);
-        p(c).edit().putString(K_CFG, v).apply();
+        p(c).edit().putString(K_CONN, v).apply();
     }
 
-    /** Расшифрованный конфиг или null, если он не загружен. */
-    static String loadConfig(Context c) throws Exception {
-        String v = p(c).getString(K_CFG, null);
+    /** Строка подключения nmsrv://… или null, если сервер не задан. */
+    static String loadConn(Context c) {
+        String v = p(c).getString(K_CONN, null);
         if (v == null) return null;
-        int i = v.indexOf(':');
-        if (i <= 0) return null;
-        byte[] iv = Base64.decode(v.substring(0, i), Base64.NO_WRAP);
-        byte[] ct = Base64.decode(v.substring(i + 1), Base64.NO_WRAP);
-        Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
-        ci.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, iv));
-        return new String(ci.doFinal(ct), StandardCharsets.UTF_8);
+        try {
+            int i = v.indexOf(':');
+            if (i <= 0) return null;
+            byte[] iv = Base64.decode(v.substring(0, i), Base64.NO_WRAP);
+            byte[] ct = Base64.decode(v.substring(i + 1), Base64.NO_WRAP);
+            Cipher ci = Cipher.getInstance("AES/GCM/NoPadding");
+            ci.init(Cipher.DECRYPT_MODE, key(), new GCMParameterSpec(128, iv));
+            return new String(ci.doFinal(ct), StandardCharsets.UTF_8);
+        } catch (Exception e) {
+            return null; // ключ Keystore утерян (сброс блокировки экрана и т.п.) — ввести заново
+        }
     }
 
-    static boolean hasConfig(Context c) {
-        return p(c).contains(K_CFG);
+    /** Разобранное подключение или null. */
+    static Conn conn(Context c) {
+        try {
+            String s = loadConn(c);
+            return s == null ? null : Conn.parse(s);
+        } catch (IllegalArgumentException e) {
+            return null;
+        }
     }
 
-    static void deleteConfig(Context c) {
-        p(c).edit().remove(K_CFG).apply();
+    static void deleteConn(Context c) {
+        p(c).edit().remove(K_CONN).apply();
     }
 
-    /** Адрес страницы тревог панели (https://<адрес в VPN>:8767/m/). */
-    static String url(Context c) {
-        return p(c).getString(K_URL, "");
+    /** Имя туннеля в приложении WireGuard (как в его списке). */
+    static String tunnel(Context c) {
+        return p(c).getString(K_TUN, "");
     }
 
-    static void setUrl(Context c, String url) {
-        p(c).edit().putString(K_URL, url).apply();
+    static void setTunnel(Context c, String t) {
+        p(c).edit().putString(K_TUN, t.trim()).apply();
     }
 
-    /** Хост панели из адреса — по нему узнаём её пуши; null — адрес не задан. */
-    static String host(Context c) {
-        String u = url(c);
+    /** Необязательный адрес страницы телефона /m/ (если пуши идут через другой адрес, например relay). */
+    static String pushUrl(Context c) {
+        return p(c).getString(K_PUSH, "");
+    }
+
+    static void setPushUrl(Context c, String u) {
+        p(c).edit().putString(K_PUSH, u.trim()).apply();
+    }
+
+    /** Хост страницы /m/ из pushUrl или null. */
+    static String pushHost(Context c) {
+        String u = pushUrl(c);
         if (u.isEmpty()) return null;
         String h = Uri.parse(u).getHost();
         return h == null || h.isEmpty() ? null : h.toLowerCase();
     }
 
-    /** Через сколько минут VPN, включённый пушем, выключится сам; 0 — не выключать. */
+    /** Через сколько минут туннель, включённый приложением, выключится сам; 0 — не выключать. */
     static int minutes(Context c) {
         return p(c).getInt(K_MIN, 15);
     }
@@ -114,7 +142,7 @@ final class Store {
         p(c).edit().putBoolean(K_WATCH, on).apply();
     }
 
-    /** Необязательное слово: уведомление браузера с ним тоже включает VPN. */
+    /** Необязательное слово: уведомление браузера с ним тоже включает туннель. */
     static String word(Context c) {
         return p(c).getString(K_WORD, "");
     }
@@ -130,5 +158,18 @@ final class Store {
 
     static void setLast(Context c, long t) {
         p(c).edit().putLong(K_LAST, t).apply();
+    }
+
+    /**
+     * true — туннель включило это приложение (до этого VPN был выключен):
+     * только такой туннель выключается по таймеру. Если владелец держит
+     * WireGuard включённым сам, приложение его не трогает.
+     */
+    static boolean ours(Context c) {
+        return p(c).getBoolean(K_OURS, false);
+    }
+
+    static void setOurs(Context c, boolean v) {
+        p(c).edit().putBoolean(K_OURS, v).apply();
     }
 }

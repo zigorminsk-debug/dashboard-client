@@ -17,10 +17,6 @@ android {
         targetSdk = 35
         versionCode = vc
         versionName = "1.0.$vc"
-        ndk {
-            // телефоны: 64- и 32-битный ARM (x86 — только эмуляторы)
-            abiFilters += listOf("arm64-v8a", "armeabi-v7a")
-        }
     }
 
     signingConfigs {
@@ -42,13 +38,10 @@ android {
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
-        isCoreLibraryDesugaringEnabled = true
     }
 
-    packaging {
-        jniLibs {
-            useLegacyPackaging = false
-        }
+    buildFeatures {
+        buildConfig = true // BuildConfig.VERSION_NAME — в User-Agent и в настройках
     }
 
     lint {
@@ -57,7 +50,5 @@ android {
     }
 }
 
-dependencies {
-    implementation("com.wireguard.android:tunnel:1.0.20250531")
-    coreLibraryDesugaring("com.android.tools:desugar_jdk_libs:2.1.5")
-}
+// Зависимостей нет: туннелем управляет официальное приложение WireGuard
+// (com.wireguard.android), панель открывается в системном WebView.
