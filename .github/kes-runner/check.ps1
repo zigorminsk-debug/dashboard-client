@@ -125,6 +125,11 @@ if ($env:KES_PASSWORD) {
         if ($len -gt 0 -and $f.EndsWith('.xml')) { Show-Xml $f }
     }
     Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'fm2.xml') -ErrorAction SilentlyContinue
+    # Контроль: заведомо неверный пароль и несуществующий логин — отличается ли ответ
+    foreach ($c in @(@('W1-неверный-пароль', $login, 'Wrong-Zx9-NotThePassword'), @('W2-нет-такого-логина', 'NoSuchUserZx9', $pw))) {
+        $r = Run-Raw ('EXPORT File_Monitoring ' + (Join-Path $dir 'w.xml') + ' /login=' + $c[1] + ' /password=' + $c[2])
+        Write-Host ("EXPORT " + $c[0] + ": код " + $r[0] + " ; " + (Last3 $r[1]))
+    }
     # Только имя файла (документация KES 12: файл кладётся в C:\Windows\SysWOW64).
     # Найденный файл переносится в $dir, из системных папок удаляется.
     foreach ($ext in 'xml', 'dat') {
