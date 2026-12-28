@@ -499,6 +499,7 @@ func (a *App) apiSecurityUsersReport(w http.ResponseWriter, r *http.Request) {
 	if clientID != "" {
 		cn = a.clientName(clientID)
 	}
+	head := partiesHead(a.partiesLocked(a.findClient(clientID)), "")
 	a.mu.RUnlock()
 	if clientID != "" && cn == "" {
 		writeErr(w, 404, "клиент не найден")
@@ -530,10 +531,10 @@ tr:last-child td{border-bottom:0}.mono{font-family:ui-monospace,Menlo,Consolas,m
 .muted{color:#5b6675}.deny{color:#b3261e}.tag{display:inline-block;background:#eef1f4;border-radius:6px;padding:1px 7px;font-size:12px;margin:1px 3px 1px 0}
 .foot{color:#8a94a1;font-size:11px;margin-top:24px}
 </style></head><body>
-`+string(senderHead(""))+`
+%s
 <h1>%s</h1>
 <div class="sub">сформирован %s (местное время)</div>
-`, e(title), e(title), e(now.Format("02.01.2006 15:04")))
+`, e(title), head, e(title), e(now.Format("02.01.2006 15:04")))
 
 	// summary
 	fmt.Fprintf(&b, `<div class="sum"><div class="card"><b>%d</b><span>объектов с отказами в доступе</span></div>

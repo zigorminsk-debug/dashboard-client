@@ -35,6 +35,7 @@ func (a *App) apiTrafficChartReport(w http.ResponseWriter, r *http.Request) {
 	evs, pts, from := a.trafficChartData(clientID, days, now)
 	a.mu.RLock()
 	cn := a.clientName(clientID)
+	head := partiesHead(a.partiesLocked(a.findClient(clientID)), "")
 	a.mu.RUnlock()
 	if cn == "" {
 		writeErr(w, 404, "клиент не найден")
@@ -82,10 +83,10 @@ tr:last-child td{border-bottom:0}.muted{color:#5b6675}
 .sv-info{background:#eaf2fd;color:#1d4f9e}.sv-ok{background:#e9f7ee;color:#1e7a3c}
 .foot{color:#8a94a1;font-size:11px;margin-top:24px}
 </style></head><body>
-`+string(senderHead(""))+`
+%s
 <h1>%s</h1>
 <div class="sub">период %s — %s · сформирован %s (местное время)</div>
-`, x(title), x(title), from.Format("02.01 15:04"), now.Format("02.01 15:04"), now.Format("02.01.2006 15:04"))
+`, x(title), head, x(title), from.Format("02.01 15:04"), now.Format("02.01 15:04"), now.Format("02.01.2006 15:04"))
 
 	fmt.Fprintf(&b, `<div class="sum"><div class="card"><b>%d</b><span>событий журнала</span></div>
 <div class="card"><b>%d</b><span>из них предупреждений</span></div>

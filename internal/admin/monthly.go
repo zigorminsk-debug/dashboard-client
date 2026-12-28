@@ -154,6 +154,7 @@ type reportData struct {
 	Version   string
 	Clients   []reportClient
 	Summary   bool
+	Parties   docParties // клиент (если отчёт по одному) и исполнитель (1.0.287)
 }
 
 var monthNames = []string{"", "январь", "февраль", "март", "апрель", "май", "июнь", "июль", "август", "сентябрь", "октябрь", "ноябрь", "декабрь"}
@@ -504,7 +505,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>Совет: в окне печати выберите «Сохранить как PDF»</span></div>
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Период: {{.Period}}</div></div>
-{{senderHead (print "сформирован " .Generated)}}</div>
+{{partiesHead .Parties (print "сформирован " .Generated)}}</div>
 {{range .Clients}}<div class="client">
 <h2>{{.Name}}</h2>{{if .Address}}<div class="muted">{{.Address}}</div>{{end}}
 <div class="kpis">
@@ -578,11 +579,13 @@ func (a *App) apiMonthlyReport(w http.ResponseWriter, r *http.Request) {
 	if id == "" || id == "all" {
 		data.Title = "Отчёт о работе ИТ-инфраструктуры"
 		data.Summary = true
+		data.Parties = a.partiesLocked(nil)
 		for _, c := range a.sortedClients() {
 			data.Clients = append(data.Clients, a.buildClientReportLocked(c, from, to))
 		}
 	} else if c := a.findClient(id); c != nil {
 		data.Title = "Отчёт о работе ИТ-инфраструктуры: " + c.Name
+		data.Parties = a.partiesLocked(c)
 		data.Clients = append(data.Clients, a.buildClientReportLocked(c, from, to))
 	}
 	a.mu.RUnlock()

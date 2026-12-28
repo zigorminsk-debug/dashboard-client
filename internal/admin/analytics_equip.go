@@ -1,6 +1,6 @@
 package admin
 
-// Выписка для заказа оборудования (1.0.279): по активным тревогам —
+// Пояснительная записка к счёту на оборудование (1.0.279, до 1.0.287 — «выписка»): по активным тревогам —
 // организация, сервер (модель и серийный номер — для подбора совместимой
 // детали), что заказать, модель детали, причина (уведомление) и пояснение,
 // почему заказ необходим. Модель детали берётся из последнего отчёта:
@@ -450,12 +450,25 @@ func (a *App) apiEquipmentReport(w http.ResponseWriter, r *http.Request) {
 	cid := r.URL.Query().Get("client")
 	a.mu.RLock()
 	items := a.equipmentLocked(cid, now)
-	org := a.data.Settings.OrgName
+	c := a.findClient(cid)
 	cname := ""
-	if c := a.findClient(cid); c != nil {
+	if c != nil {
 		cname = c.Name
 	}
+	parties := a.partiesLocked(c)
 	a.mu.RUnlock()
+	// номер и дата счёта (необязательно): пусто — поля «____» для заполнения от руки
+	inv := strings.TrimSpace(r.URL.Query().Get("inv"))
+	invDate := strings.TrimSpace(r.URL.Query().Get("invDate"))
+	if t, err := time.Parse("2006-01-02", invDate); err == nil {
+		invDate = t.Format("02.01.2006")
+	}
+	if len([]rune(inv)) > 40 {
+		inv = string([]rune(inv)[:40])
+	}
+	if len([]rune(invDate)) > 40 {
+		invDate = string([]rune(invDate)[:40])
+	}
 	if r.URL.Query().Get("format") == "csv" {
 		w.Header().Set("Content-Type", "text/csv; charset=utf-8")
 		w.Header().Set("Content-Disposition", `attachment; filename="equipment-order-`+now.Format("20060102")+`.csv"`)
@@ -492,12 +505,14 @@ func (a *App) apiEquipmentReport(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	data := struct {
-		Generated, Version, Org, Client string
-		Groups                          []group
-		Totals                          []anTotal
-		N, Crit, Orgs                   int
-		CSV                             string
-	}{now.Format("02.01.2006 15:04"), version.Version, org, cname, groups, anTotals(items), len(items), nCrit, len(groups),
+		Generated, Version, Client string
+		Parties                    docParties
+		Inv, InvDate               string
+		Groups                     []group
+		Totals                     []anTotal
+		N, Crit, Orgs              int
+		CSV                        string
+	}{now.Format("02.01.2006 15:04"), version.Version, cname, parties, inv, invDate, groups, anTotals(items), len(items), nCrit, len(groups),
 		"/api/analytics/equipment/report?format=csv&client=" + template.URLQueryEscaper(cid)}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := anEquipTmpl.Execute(w, data); err != nil {
@@ -517,7 +532,7 @@ var anEquipTmpl = template.Must(template.New("eq").Funcs(letterFuncs).Funcs(temp
 	"urg":  func(u string) string { return anUrgencyText[u] },
 	"date": func(t time.Time) string { return t.Local().Format("02.01.2006") },
 }).Parse(`<!doctype html>
-<html lang="ru"><head><meta charset="utf-8"><title>Выписка для заказа оборудования</title>
+<html lang="ru"><head><meta charset="utf-8"><title>Пояснительная записка к счёту{{if .Inv}} № {{.Inv}}{{end}}{{if .Client}} — {{.Client}}{{end}}</title>
 <style>
 *{box-sizing:border-box}body{font:13px/1.45 "Segoe UI",Arial,sans-serif;color:#1d2733;margin:0;background:#eef2f5}
 .page{max-width:1180px;margin:20px auto;background:#fff;padding:32px 40px;box-shadow:0 2px 12px rgba(0,0,0,.08)}
@@ -531,13 +546,17 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 .bar{position:sticky;top:0;background:#142a5c;color:#fff;padding:10px 20px;display:flex;gap:10px;align-items:center}
 .bar button,.bar a{background:#2ee8a5;color:#0a224a;border:0;border-radius:6px;padding:7px 16px;font-weight:600;cursor:pointer;text-decoration:none;font-size:13px}
 .head{display:flex;justify-content:space-between;align-items:flex-start}.logo{font-weight:700;color:#1fbf86}
+.title{text-align:center;margin:18px 0 4px}.title h1{font-size:21px}.title .fill{display:inline-block;min-width:90px;border-bottom:1px solid #1d2733;padding:0 4px}
+.title .fill:empty::before{content:"\00a0"}.title .muted{margin-top:4px}
+@media print{.title .fill{border-bottom-color:#000}}
 .sign{margin-top:34px;display:flex;justify-content:space-between;gap:30px}
 @media print{body{background:#fff}.page{box-shadow:none;margin:0;max-width:none;padding:0}.bar{display:none}tr{break-inside:avoid}}
 </style></head><body>
-<div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><a href="{{.CSV}}">⬇ Таблица для Excel (CSV)</a><span>Выписку можно передать в отдел закупок или организации</span></div>
+<div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><a href="{{.CSV}}">⬇ Таблица для Excel (CSV)</a><span>Номер и дату счёта можно вписать прямо на странице перед печатью</span></div>
 <div class="page">
-<div class="head"><div><h1>Выписка для заказа оборудования</h1><div class="muted">{{if .Client}}Организация: {{.Client}}{{else}}Все организации{{end}} · по уведомлениям системы мониторинга</div></div>
-{{senderHead (print "сформирована " .Generated)}}</div>
+{{if .Parties.Client}}{{partiesBlock .Parties}}{{else}}<div class="nm-parties" style="font:12.5px/1.5 'Segoe UI',Arial,sans-serif;margin:0 0 6px"><div style="font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;color:#6b7a8c">Клиент</div><div style="font-weight:700;font-size:14px">Все организации (сводная записка)</div></div>{{partiesBlock .Parties}}{{end}}
+<div class="title"><h1>Пояснительная записка к счёту № <span class="fill" contenteditable="true">{{.Inv}}</span> от <span class="fill" contenteditable="true">{{if .InvDate}}{{.InvDate}}{{else}}«___» ____________ 20___ г.{{end}}</span></h1>
+<div class="muted">обоснование замены и покупки оборудования по уведомлениям системы мониторинга · сформирована {{.Generated}}</div></div>
 {{if .N}}
 <div class="kpis"><div class="kpi"><b>{{.N}}</b><span>позиций к заказу</span></div><div class="kpi"><b style="color:#b3261e">{{.Crit}}</b><span>нужны немедленно</span></div><div class="kpi"><b>{{.Orgs}}</b><span>организаций</span></div></div>
 <h2>Итого к заказу</h2>
@@ -551,7 +570,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 <td>{{.Reason}}<div class="muted">с {{date .Since}}{{if gt .Repeats 1}} · повторялась {{.Repeats}} раз за 90 дней{{end}}</div></td>
 <td class="why">{{.Why}}</td><td><span class="u u-{{.Urgency}}">{{urg .Urgency}}</span></td></tr>{{end}}
 </table>{{end}}
-<div class="sign"><div>Составил: ____________________ / ____________ /</div><div>Дата: ____________</div></div>
+<div class="sign"><div>Исполнитель: <b>{{.Parties.Provider.Title}}</b><br><br>{{with .Parties.Provider.Signer}}{{.}} {{end}}____________________ / ____________ /<div class="muted" style="font-size:11px">подпись, Ф.И.О.</div></div><div>Дата: ____________</div></div>
 {{else}}
 <p style="margin-top:20px">Активных уведомлений, требующих замены или покупки оборудования, нет.</p>
 {{end}}

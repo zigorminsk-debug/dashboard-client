@@ -63,6 +63,7 @@ type invRepData struct {
 	Urgent, Year, Advice                      []modPlanRow
 	Deadlines                                 []invRepDL
 	Alerts                                    []invRepAlert
+	Parties                                   docParties // клиент и исполнитель в шапке (1.0.287)
 }
 
 var invRepTmpl = template.Must(template.New("invrep").Funcs(letterFuncs).Parse(`<!doctype html>
@@ -89,7 +90,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 <input id="nm-mail-to" placeholder="адрес получателя (пусто — из настроек)" value="{{.MailTo}}"><span>Письмо: отчёт в теле + таблица CSV.</span></div>{{end}}
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Клиент: {{.Client}}</div></div>
-{{senderHead (print "сформирован " .Generated)}}</div>
+{{partiesHead .Parties (print "сформирован " .Generated)}}</div>
 <div class="kpis">
 <div class="kpi"><b>{{.Total}}</b><span>единиц оборудования</span></div>
 <div class="kpi"><b>{{.Servers}}</b><span>серверов (с ESXi и iDRAC)</span></div>
@@ -154,6 +155,7 @@ var invGroupTitles = map[string]string{
 func (a *App) inventoryReportLocked(clientID string, now time.Time) invRepData {
 	d := invRepData{Generated: now.Format("02.01.2006 15:04"), Version: version.Version, ClientID: clientID}
 	c := a.findClient(clientID) // nil — отчёт по всем клиентам
+	d.Parties = a.partiesLocked(c)
 	if c != nil {
 		d.Client, d.ClientID = c.Name, c.ID
 		d.Title = "Инвентаризация — " + c.Name + " · " + now.Format("02.01.2006")

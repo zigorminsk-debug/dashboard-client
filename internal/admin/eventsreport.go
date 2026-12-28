@@ -23,6 +23,7 @@ func (a *App) apiClientEventsReport(w http.ResponseWriter, r *http.Request, clie
 	}
 	a.mu.RLock()
 	cn := a.clientName(clientID)
+	head := partiesHead(a.partiesLocked(a.findClient(clientID)), "")
 	var evs []LogEvent
 	if cn != "" {
 		for i := len(a.events) - 1; i >= 0; i-- { // свежие сверху
@@ -76,10 +77,10 @@ tr:last-child td{border-bottom:0}.muted{color:#5b6675}
 .tag{display:inline-block;background:#eef1f4;border-radius:6px;padding:1px 7px;font-size:12px}
 .foot{color:#8a94a1;font-size:11px;margin-top:24px}
 </style></head><body>
-`+string(senderHead(""))+`
+%s
 <h1>%s</h1>
 <div class="sub">сформирован %s (местное время) · событий в журнале: %d</div>
-`, x(title), x(title), now.Format("02.01.2006 15:04"), len(evs))
+`, x(title), head, x(title), now.Format("02.01.2006 15:04"), len(evs))
 
 	fmt.Fprintf(&b, `<div class="sum"><div class="card"><b>%d</b><span>всего событий</span></div>
 <div class="card"><b>%d</b><span>критических</span></div>

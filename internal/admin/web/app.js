@@ -790,7 +790,7 @@ function aiReportDownload(secs, a) {
   const host = a.hostname || a.id;
   const css = 'body{font-family:system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;margin:0;background:#0f141a;color:#e6edf3;padding:28px 22px}main{max-width:860px;margin:0 auto}h1{font-size:21px;margin:0 0 4px}.meta{color:#8b98a5;font-size:13px;margin-bottom:18px}details{background:#161d26;border:1px solid #232c38;border-radius:10px;margin:10px 0;padding:10px 16px}summary{cursor:pointer;font-weight:600;font-size:15px}ul,ol{margin:8px 0 6px;padding-left:22px}li{margin:5px 0;line-height:1.45}.air-p{margin:6px 0;line-height:1.5}.air-ioc li{font-family:ui-monospace,Menlo,Consolas,monospace;font-size:13px;word-break:break-all}footer{color:#8b98a5;font-size:12px;margin-top:22px;border-top:1px solid #232c38;padding-top:10px}';
   const doc = '<!doctype html><html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">' +
-    '<title>Разбор заражения — ' + esc(host) + '</title><style>' + css + '</style></head><body><main>' + docSender('', true) +
+    '<title>Разбор заражения — ' + esc(host) + '</title><style>' + css + '</style></head><body><main>' + docParties(a.clientId, '', true) +
     '<h1>🧠 Разбор заражения — ' + esc(host) + '</h1>' +
     '<div class="meta">Zentrix CSL · Google ИИ · ' + fmtTime(new Date().toISOString()) + '</div>' +
     aiReportSecsHTML(secs, true, false) +
@@ -1830,7 +1830,7 @@ table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #c
 .hd{color:#555;font-size:13px;margin-bottom:14px}.ft{color:#777;font-size:12px;margin-top:26px;border-top:1px solid #ddd;padding-top:8px}
 @media print{body{margin:10mm}}
 </style></head><body>
-${docSender('', false)}
+${docParties(c.id, '', false)}
 <h1>Отчёт по клиенту: ${escd(c.name)}</h1>
 <div class="hd">Составлен ${escd(now.toLocaleString('ru-RU'))} · панель Zentrix CSL · снимок текущего состояния</div>
 <div class="kv">
@@ -3712,6 +3712,7 @@ views.edit = {
           ${f('contract', 'Договор обслуживания', '№ 12/2025 от ...')}${f('sla', 'SLA / время реакции', '2 часа')}${f('externalIp', 'Внешний IP офиса')}
           ${f('rate', 'Ставка за час (для акта, необязательно)', '35', 'number')}${f('hoursBudget', 'Часов в месяц по договору (для «Учёта времени», необязательно)', '40', 'number')}</div>
       </div>
+      ${this.providerCard(c)}
       <div class="card section"><h2>Контактные лица</h2><div id="contacts"></div><button class="btn sm" id="add-contact">＋ Контакт</button></div>
       <div class="card section"><h2>Узлы для мониторинга (серверы, роутеры…)</h2>
         <p class="small muted">Если у узла нет белого IP, выберите подключение «Через VPN», укажите VPN (Radmin VPN, WireGuard, OpenVPN, Kerio, Ideco, ZeroTier, Tailscale, VPN-подключение Windows и др.) и адрес узла в этой сети — проверки пойдут через VPN-адаптер этого компьютера. Если туннелей одного типа несколько (например, WireGuard к разным офисам), укажите имя адаптера. Вариант «Белый IP, резерв — через VPN» сначала проверяет белый IP, а при недоступности — через VPN.</p>
@@ -3748,7 +3749,7 @@ views.edit = {
         <p class="small muted">Агент на сервере клиента находит самый свежий файл в папке (с подпапками) и сообщает, если копия старше нормы. Windows Server Backup и Veeam проверяются автоматически без настройки. Тип «Vinchin» — агент на сервере Vinchin (например, Rocky Linux 9.2) опрашивает API его консоли и проверяет каждый проект резервного копирования: последний запуск, ошибка, срок последней успешной копии.</p>
         <div id="brules"></div><button class="btn sm" id="add-br">＋ Папка или Vinchin</button></div>
       <div class="row" style="justify-content:flex-end"><button class="btn primary" id="save2">💾 Сохранить</button></div>`);
-    this.renderContacts(); this.renderHosts(); this.renderExtra();
+    this.renderContacts(); this.renderHosts(); this.renderExtra(); this.bindProvider();
     $('#add-mw').onclick = () => { this.collect(); this.c.maintenance.push({ days: [], from: '02:00', to: '04:00' }); this.renderExtra(); };
     $('#add-br').onclick = () => { this.collect(); this.c.backups.push({ maxAgeHours: 26 }); this.renderExtra(); };
     $('#sw-preset').onclick = () => {
@@ -3945,9 +3946,42 @@ views.edit = {
     });
     $$('[data-rm-host]').forEach(b => b.onclick = () => { this.collect(); this.c.hosts.splice(+b.dataset.rmHost, 1); this.renderHosts(); });
   },
+  // «Обслуживающая организация (исполнитель)» (1.0.287): кто указан исполнителем
+  // в актах, пояснительных записках, отчётах и письмах по клиенту. Пусто —
+  // по умолчанию (Настройки → «Учёт времени и акт» или «О программе»).
+  providerCard(c) {
+    const p = c.provider || {}, def = S.st?.provider || {};
+    const pf = (k, label, ph) => `<label class="f"><span>${label}</span><input data-p="${k}" value="${esc(p[k] || '')}" placeholder="${esc(ph || '')}"></label>`;
+    const others = (S.st?.clients || []).filter(x => x.id !== c.id && x.provider && (x.provider.name || x.provider.legal));
+    const seen = new Set(), opts = others.filter(x => { const k = JSON.stringify(x.provider); if (seen.has(k)) return false; seen.add(k); return true; });
+    return `<div class="card section" id="prov-card"><h2>Обслуживающая организация (исполнитель)</h2>
+      <p class="small muted">Указывается во всех актах и заключениях по клиенту: сверху «Клиент», под ним «Исполнитель» — акт работ, пояснительная записка к счёту, отчёты, письмо о температуре. Пусто — по умолчанию: <b>${esc(provTitle(def) || '—')}</b> (Настройки → «Учёт времени и акт» или «О программе»).</p>
+      <div class="grid3">${pf('name', 'Краткое название', def.name || 'CSL.BY')}${pf('legal', 'Юридическое лицо', def.legal || 'ООО «…»')}${pf('unp', 'УНП', '191234567')}
+        ${pf('address', 'Юридический адрес', def.address || 'г. Минск, ул. …')}${pf('phone', 'Телефон', def.phone || '+375 …')}${pf('email', 'E-mail', def.email || 'info@…')}
+        ${pf('site', 'Сайт', def.site || '')}${pf('bank', 'Банковские реквизиты (р/с, банк, БИК)', 'р/с BY… в ОАО «…», БИК …')}${pf('signer', 'Подписант (должность, Ф.И.О.)', 'Директор Иванов И. И.')}</div>
+      <div class="row" style="margin-top:10px;gap:8px">
+        <button class="btn sm" type="button" id="prov-def" title="Вписать организацию по умолчанию, чтобы дополнить УНП, реквизиты и подписанта">Заполнить по умолчанию</button>
+        ${opts.length ? `<select id="prov-copy" title="Взять данные исполнителя из карточки другого клиента"><option value="">Взять у клиента…</option>${opts.map(x => `<option value="${esc(x.id)}">${esc(x.name)} — ${esc(provTitle(x.provider))}</option>`).join('')}</select>` : ''}
+        <button class="btn sm" type="button" id="prov-clear" title="Очистить — в документах будет организация по умолчанию">Очистить</button></div></div>`;
+  },
+  bindProvider() {
+    const fill = p => $$('[data-p]').forEach(el => { el.value = (p && p[el.dataset.p]) || ''; el.dispatchEvent(new Event('input', { bubbles: true })); });
+    if ($('#prov-def')) $('#prov-def').onclick = () => fill(S.st?.provider || {});
+    if ($('#prov-clear')) $('#prov-clear').onclick = () => fill({});
+    if ($('#prov-copy')) $('#prov-copy').onchange = e => {
+      const x = (S.st?.clients || []).find(y => y.id === e.target.value);
+      if (x) fill(x.provider);
+      e.target.value = '';
+    };
+  },
   collect() {
     const c = this.c;
     $$('[data-k]').forEach(el => c[el.dataset.k] = el.type === 'checkbox' ? (el.dataset.inv ? !el.checked : el.checked) : el.type === 'number' ? (+el.value || 0) : el.value);
+    if ($$('[data-p]').length) {
+      const p = {};
+      $$('[data-p]').forEach(el => { const v = el.value.trim(); if (v) p[el.dataset.p] = v; });
+      c.provider = Object.keys(p).length ? p : null;
+    }
     if ($$('[data-chkcat]').length) c.checksOff = $$('[data-chkcat]').filter(el => !el.checked).map(el => el.dataset.chkcat);
     c.contacts = $$('.contact').map(row => { const o = {}; $$('[data-c]', row).forEach(el => o[el.dataset.c] = el.value.trim()); return o; });
     c.hosts = $$('.hostedit').map(el => {
@@ -4774,19 +4808,39 @@ const DEV = {
   services: [['Системное администрирование', 'administration/'], ['Заправка картриджей', 'print/'], ['Ремонт оргтехники', 'repair/'], ['Настройка АТС', 'telephony/'],
     ['Ремонт промышленной электроники', 'repair/electronics/'], ['Ремонт майнеров', 'repair/miners/'], ['Видеонаблюдение и СКУД', 'cctv/']],
 };
-// Бланк отправителя и подвал отчётов, которые панель собирает в браузере (1.0.282) —
-// то же, что senderHead / reportFoot в internal/admin/letterhead.go: данные DEV
-// («О программе»), внизу — строка о круглосуточном мониторинге. dark — для тёмных отчётов.
-function docSender(made, dark) {
-  const d = DEV, c1 = dark ? '#3ecf8e' : '#13915f', c2 = dark ? '#9fb0c2' : '#44546a';
-  return `<div class="nm-sender" style="float:right;text-align:right;font:11.5px/1.45 'Segoe UI',Arial,sans-serif;color:${c2};margin:0 0 10px 24px">` +
-    `<div style="font-weight:700;font-size:15px;color:${c1}">${esc(d.name)}</div><div>${esc(d.group)}</div><div>${esc(d.address)}</div>` +
-    `<div>тел. ${esc(d.phone)} · ${esc(d.email)} · ${esc(d.site.replace(/^https?:\/\//, ''))}</div>` +
-    (made ? `<div style="margin-top:4px;opacity:.85">${esc(made)}</div>` : '') + '</div>';
+// Шапка и подвал отчётов, которые панель собирает в браузере — то же, что
+// partiesHead / reportFoot в internal/admin/letterhead.go (1.0.287): справа
+// вверху «Клиент», под ним «Исполнитель» — обслуживающая организация из
+// карточки клиента (сервер подставляет её по умолчанию: Настройки или «О
+// программе»); внизу — строка о круглосуточном мониторинге и, продолжением,
+// разработчик (DEV). clientId пусто — сводный документ. dark — тёмные отчёты.
+function provTitle(p) {
+  if (!p) return '';
+  if (p.legal) return p.name && !p.legal.includes(p.name) ? p.legal + ' (' + p.name + ')' : p.legal;
+  return p.name || '';
+}
+function docParties(clientId, made, dark) {
+  const cl = clientId ? (S.st?.clients || []).find(c => c.id === clientId) : null;
+  const d = DEV, c1 = dark ? '#3ecf8e' : '#13915f', c2 = dark ? '#9fb0c2' : '#44546a', ct = dark ? '#e6edf3' : '#1d2733';
+  const p = (cl && cl.provider && (cl.provider.name || cl.provider.legal)) ? cl.provider : (S.st?.provider?.name || S.st?.provider?.legal) ? S.st.provider
+    : { name: d.name, legal: d.group, address: d.address, phone: d.phone, email: d.email, site: d.site.replace(/^https?:\/\//, '') };
+  const lbl = t => `<div style="font-size:10.5px;text-transform:uppercase;letter-spacing:.06em;opacity:.8">${esc(t)}</div>`;
+  const party = (label, title, lines, accent) => `<div class="nm-party" style="margin-bottom:8px">${lbl(label)}<div style="font-weight:700;font-size:14px;color:${accent ? c1 : ct}">${esc(title)}</div>` +
+    lines.filter(Boolean).map(l => `<div>${esc(l)}</div>`).join('') + '</div>';
+  let h = `<div class="nm-parties" style="float:right;text-align:right;max-width:46%;font:11.5px/1.45 'Segoe UI',Arial,sans-serif;color:${c2};margin:0 0 10px 24px">`;
+  if (cl) {
+    const t = cl.legalName && cl.legalName !== cl.name ? cl.legalName : cl.name;
+    h += party('Клиент', t, [t !== cl.name ? cl.name : '', cl.address, cl.contract ? 'Договор обслуживания ' + cl.contract : ''], false);
+  }
+  h += party('Исполнитель — обслуживающая организация', provTitle(p),
+    [p.unp ? 'УНП ' + p.unp : '', p.address, [p.phone ? 'тел. ' + p.phone : '', p.email, p.site].filter(Boolean).join(' · '), p.bank], true);
+  return h + (made ? `<div style="opacity:.85">${esc(made)}</div>` : '') + '</div>';
 }
 function docFoot(dark) {
+  const d = DEV;
   return `<div class="nm-rfoot" style="clear:both;margin-top:28px;padding-top:8px;border-top:1px solid ${dark ? '#2a3542' : '#d8e0e9'};font:12px/1.5 'Segoe UI',Arial,sans-serif;color:${dark ? '#9fb0c2' : '#44546a'}">` +
-    'Информация получена в результате круглосуточного мониторинга программным комплексом <b>Zentrix CSL.</b></div>';
+    'Информация получена в результате круглосуточного мониторинга программным комплексом <b>Zentrix CSL.</b> ' +
+    esc(`${d.group}, ${d.address}, тел. ${d.phone} · ${d.email} · ${d.site.replace(/^https?:\/\//, '')}`) + '</div>';
 }
 function devCard() {
   const d = DEV, cp = v => `<button class="link dev-cp" data-copy="${esc(v)}" title="Копировать">⧉</button>`;
@@ -5535,7 +5589,7 @@ table{border-collapse:collapse;width:100%;margin:8px 0}th,td{border:1px solid #c
 .note{background:#fff7e0;border:1px solid #e6d38a;border-radius:6px;padding:8px 12px;margin:10px 0}
 @media print{body{margin:10mm}}
 </style></head><body>
-${docSender('', false)}
+${docParties((cl && cl.id) || a.clientId, '', false)}
 <h1>Отчёт по узлу: ${esc(a.hostname || a.id)}</h1>
 <div class="hd">${cl ? esc(cl.name) + ' · ' : ''}${esc(HW_KINDS[x.source] || 'Оборудование')}${pver ? ' · агент-опылитель v' + esc(pver) : ''} · данные на ${esc(fmtTime(a.lastSeen, true))} (${esc(ago(a.lastSeen))}) · отчёт составлен ${esc(now.toLocaleString('ru-RU'))}</div>
 ${a.pollErr ? `<div class="note"><b>⚠ Последний опрос не удался:</b> ${esc(a.pollErr)} — таблицы ниже показывают данные последнего успешного опроса.</div>` : ''}
@@ -5863,7 +5917,7 @@ tr:hover td{background:#141c25}.sev{font-weight:700}.sev.critical{color:#ff6b6b}
 .muted{color:#8fa3b8}.mono{font-family:ui-monospace,monospace}
 @media print{body{background:#fff;color:#000}.ctl{display:none}th{position:static}}
 </style></head><body>
-<header>${docSender('', true)}<h1>Журнал инцидентов — интерактивный отчёт</h1>
+<header>${docParties('', '', true)}<h1>Журнал инцидентов — интерактивный отчёт</h1>
 <div class="ctl"><input id="q" placeholder="Поиск: событие, клиент, комментарий…" style="min-width:280px">
 <select id="sev"><option value="">все важности</option><option value="critical">критические</option><option value="warning">важные</option></select>
 <select id="st"><option value="">все статусы</option><option value="open">открытые</option><option value="closed">закрытые</option></select>

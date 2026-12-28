@@ -521,6 +521,10 @@ type Client struct {
 	Recurring   []RecurringTask `json:"recurring,omitempty"`
 	CreatedAt   time.Time       `json:"createdAt"`
 	UpdatedAt   time.Time       `json:"updatedAt"`
+
+	// Provider: обслуживающая организация (исполнитель) в актах и
+	// заключениях по клиенту (letterhead.go, 1.0.287); nil — по умолчанию.
+	Provider *ProviderInfo `json:"provider,omitempty"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual

@@ -545,6 +545,7 @@ func (a *App) apiRatingReport(w http.ResponseWriter, r *http.Request) {
 	now := time.Now()
 	a.mu.RLock()
 	out := a.ratingLocked(days, now)
+	parties := a.partiesLocked(nil)
 	a.mu.RUnlock()
 	b, err := json.Marshal(out) // < > & экранируются: </script> в данных невозможен
 	if err != nil {
@@ -555,8 +556,9 @@ func (a *App) apiRatingReport(w http.ResponseWriter, r *http.Request) {
 		Period, Generated, Version, Range string
 		Days                              int
 		JSON                              template.JS
+		Parties                           docParties
 	}{anPeriodName(days), out.Generated, version.Version,
-		out.From.Format("02.01.2006") + " — " + out.To.Format("02.01.2006"), days, template.JS(b)}
+		out.From.Format("02.01.2006") + " — " + out.To.Format("02.01.2006"), days, template.JS(b), parties}
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	if err := anReportTmpl.Execute(w, data); err != nil {
 		fmt.Fprintf(w, "<p>Ошибка: %s</p>", template.HTMLEscapeString(err.Error()))
@@ -581,7 +583,7 @@ h1{font-size:22px;margin:0 0 2px}.muted{color:#6b7a8c}
 <span>Щёлкните по организации или проблеме на графике — отчёт покажет подробности</span></div>
 <div class="page">
 <div class="head"><div><h1>Рейтинг стабильности организаций</h1><div class="muted">Период: {{.Period}} ({{.Range}})</div></div>
-{{senderHead (print "сформирован " .Generated)}}</div>
+{{partiesHead .Parties (print "сформирован " .Generated)}}</div>
 <div id="nm-analytics"></div>
 {{reportFoot}}
 </div>

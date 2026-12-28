@@ -667,6 +667,7 @@ type ispReportData struct {
 	Title, Period, Generated, Version string
 	Client                            *Client
 	Points                            []ispReportPoint
+	Parties                           docParties // клиент и исполнитель в шапке (1.0.287)
 }
 
 type ispReportPoint struct {
@@ -718,7 +719,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.n{text-ali
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>Отчёт можно приложить к обращению к провайдеру</span></div>
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Период: {{.Period}}</div></div>
-{{senderHead (print "сформирован " .Generated)}}</div>
+{{partiesHead .Parties (print "сформирован " .Generated)}}</div>
 {{with .Client}}<table style="margin-top:14px">
 <tr><th style="width:200px">Клиент</th><td>{{.Name}}</td></tr>
 {{if .Address}}<tr><th>Адрес подключения</th><td>{{.Address}}</td></tr>{{end}}
@@ -771,7 +772,7 @@ func (a *App) apiISPReport(w http.ResponseWriter, r *http.Request) {
 	}
 	cc := *c
 	data := ispReportData{Title: "Качество интернет-канала: " + c.Name, Generated: now.Format("02.01.2006 15:04"), Version: version.Version, Client: &cc,
-		Period: fmt.Sprintf("%s (%s — %s)", label, from.Format("02.01.2006 15:04"), end.Format("02.01.2006 15:04"))}
+		Period: fmt.Sprintf("%s (%s — %s)", label, from.Format("02.01.2006 15:04"), end.Format("02.01.2006 15:04")), Parties: a.partiesLocked(c)}
 	for _, st := range a.ispStatsLocked(c, from, to, true) {
 		p := ispReportPoint{ispStats: st, Days: st.days, Hours: st.hours}
 		outs := append([]ispOutage(nil), st.outages...)

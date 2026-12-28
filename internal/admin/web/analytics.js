@@ -236,9 +236,11 @@
     box.innerHTML = '<div class="card section" id="an-card"><div class="row"><h2 style="margin:0">🏆 Рейтинг организаций и самые распространённые проблемы</h2><span class="grow"></span>' +
       '<div class="chips" id="an-period">' + [[7, 'Неделя'], [30, 'Месяц'], [365, 'Год']].map(function (x) { return '<span class="chip ' + (x[0] === days ? 'active' : '') + '" data-an-days="' + x[0] + '">' + x[1] + '</span>'; }).join('') + '</div>' +
       '<button class="btn sm" id="an-open" title="Отдельный интерактивный отчёт с графиками и диаграммами — открыть, распечатать или сохранить в PDF">📄 Интерактивный отчёт</button></div><div id="an-body" class="muted small">Загрузка…</div></div>' +
-      '<div class="card section" id="eq-card"><div class="row"><h2 style="margin:0">🛒 Выписка для заказа оборудования</h2><span class="grow"></span>' +
+      '<div class="card section" id="eq-card"><div class="row"><h2 style="margin:0">🛒 Заказ оборудования — пояснительная записка к счёту</h2><span class="grow"></span>' +
       '<select id="eq-client" title="Организация"><option value="">Все организации</option>' + ((S.st && S.st.clients) || []).map(function (c) { return '<option value="' + h(c.id) + '">' + h(c.name) + '</option>'; }).join('') + '</select>' +
-      '<button class="btn sm" id="eq-open" title="Выписка для печати: итого к заказу и пояснения по каждой позиции">📄 Выписка</button><button class="btn sm" id="eq-csv" title="Таблица для Excel">⬇ CSV</button></div><div id="eq-body" class="muted small">Загрузка…</div></div>' +
+      '<input id="eq-inv" placeholder="№ счёта" style="width:110px" title="Номер счёта для заголовка «Пояснительная записка к счёту № … от …» (необязательно — можно вписать на странице)">' +
+      '<input id="eq-invdate" type="date" title="Дата счёта (необязательно)">' +
+      '<button class="btn sm" id="eq-open" title="Пояснительная записка к счёту: клиент, исполнитель, итого к заказу и обоснование по каждой позиции">📄 Пояснительная записка</button><button class="btn sm" id="eq-csv" title="Таблица для Excel">⬇ CSV</button></div><div id="eq-body" class="muted small">Загрузка…</div></div>' +
       '<div class="card section" id="rt-card"><div class="row"><h2 style="margin:0">🌡 Температура в серверных — письма организациям</h2><span class="grow"></span>' +
       '<div class="chips" id="rt-period">' + [[3, '3 дня'], [7, 'Неделя'], [14, '14 дней']].map(function (x) { return '<span class="chip ' + (x[0] === rdays ? 'active' : '') + '" data-rt-days="' + x[0] + '">' + x[1] + '</span>'; }).join('') + '</div></div><div id="rt-body" class="muted small">Загрузка…</div></div>';
     Array.prototype.forEach.call(box.querySelectorAll('[data-an-days]'), function (b) {
@@ -251,7 +253,11 @@
     var eqc = document.getElementById('eq-client');
     eqc.value = S.eqClient || '';
     eqc.onchange = function () { S.eqClient = eqc.value; loadEquip(); };
-    document.getElementById('eq-open').onclick = function () { window.open('/api/analytics/equipment/report?client=' + encodeURIComponent(eqc.value), '_blank'); };
+    document.getElementById('eq-open').onclick = function () {
+      window.open('/api/analytics/equipment/report?client=' + encodeURIComponent(eqc.value) +
+        '&inv=' + encodeURIComponent(document.getElementById('eq-inv').value.trim()) +
+        '&invDate=' + encodeURIComponent(document.getElementById('eq-invdate').value), '_blank');
+    };
     document.getElementById('eq-csv').onclick = function () { window.open('/api/analytics/equipment/report?format=csv&client=' + encodeURIComponent(eqc.value), '_blank'); };
 
     var link = function (id, name) { return '<a href="#/client/' + h(id) + '">' + h(name) + '</a>'; };
@@ -269,7 +275,7 @@
         el.classList.remove('muted', 'small');
         if (!it.length) { el.innerHTML = '<div class="muted">Активных уведомлений, требующих замены или покупки оборудования, нет. Сюда попадают: отказ и предсказанный отказ дисков, износ SSD, деградация RAID, батарея кэша RAID, контроллер, блоки питания, вентиляторы, память, батареи ИБП и перегрев серверной.</div>'; return; }
         var nc = it.filter(function (x) { return x.urgency === 'crit'; }).length;
-        el.innerHTML = '<div class="small muted" style="margin:4px 0 8px">Позиций: <b>' + it.length + '</b>' + (nc ? ', нужны немедленно: <b style="color:var(--err)">' + nc + '</b>' : '') + '. По активным тревогам; модели — из данных оборудования и агентов. «📄 Выписка» — документ для закупки с итогом и пояснениями.</div>' +
+        el.innerHTML = '<div class="small muted" style="margin:4px 0 8px">Позиций: <b>' + it.length + '</b>' + (nc ? ', нужны немедленно: <b style="color:var(--err)">' + nc + '</b>' : '') + '. По активным тревогам; модели — из данных оборудования и агентов. «📄 Пояснительная записка» — документ к счёту с итогом и пояснениями.</div>' +
           '<table><tr><th>Организация · сервер</th><th>Что заказать · модель</th><th>Причина</th><th>Пояснение необходимости</th><th>Срочность</th></tr>' +
           it.map(function (x) {
             var u = URG[x.urgency] || ['', x.urgency];
