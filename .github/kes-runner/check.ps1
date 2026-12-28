@@ -54,5 +54,34 @@ foreach ($t in @(@('File_Monitoring', 'cfg'), @('File_Monitoring', 'dat'), @('Fi
     }
     $msg = ($o -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' | '
     Write-Host ("EXPORT " + $t[0] + " ." + $t[1] + ": код " + $code + ", размер " + $len + ", байты " + $head + " ; " + $msg)
+    # Структура XML — только ИМЕНА элементов и атрибутов (схема KES), без значений:
+    # где лежат исключения и доверенные программы.
+    if ($t[1] -eq 'xml' -and $len -gt 0) {
+        try {
+            $x = New-Object Xml.XmlDocument
+            $x.Load($f)
+            $all = @($x.SelectNodes('//*'))
+            Write-Host ("XML элементов: " + $all.Count + ", корень: " + $x.DocumentElement.Name)
+            $names = $all | Group-Object Name | Sort-Object Count -Descending | Select-Object -First 60 | ForEach-Object { $_.Name + "=" + $_.Count }
+            Write-Host ("XML имена: " + ($names -join ', '))
+            $attrs = @($x.SelectNodes('//@*')) | Group-Object Name | Sort-Object Count -Descending | Select-Object -First 30 | ForEach-Object { $_.Name + "=" + $_.Count }
+            Write-Host ("XML атрибуты: " + ($attrs -join ', '))
+            $hits = @{}
+            foreach ($e in $all) {
+                if ($e.Name -match '(?i)exclu|trust|skip|except') {
+                    $path = $e.Name
+                    $p = $e.ParentNode
+                    $d = 0
+                    while ($p -and $p.NodeType -eq 'Element' -and $d -lt 4) { $path = $p.Name + '/' + $path; $p = $p.ParentNode; $d++ }
+                    $hits[$path] = 1 + [int]$hits[$path]
+                }
+            }
+            Write-Host ("XML пути исключений: " + $hits.Count)
+            foreach ($k in ($hits.Keys | Sort-Object | Select-Object -First 40)) { Write-Host ("::warning title=XML путь::" + $k + " x" + $hits[$k]) }
+        } catch { Write-Host ("XML не разобран: " + $_.Exception.Message) }
+    }
 }
+# Справка IMPORT (без выполнения)
+$hi = @((& $avp HELP IMPORT 2>&1 | Out-String) -split '\r?\n' | Where-Object { $_.Trim() })
+Write-Host ("HELP IMPORT: " + (($hi | Select-Object -First 25 | ForEach-Object { $_.Trim() }) -join ' | '))
 exit 0
