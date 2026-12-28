@@ -187,7 +187,7 @@ func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 		return s + `</propSet>`
 	}
 	spec := `<RetrieveProperties xmlns="urn:vim25">` + pcol.xml("_this") + `<specSet>` +
-		props("HostSystem", "name", "summary.hardware", "summary.config.product.fullName", "summary.overallStatus", "runtime.healthSystemRuntime", "summary.quickStats", "config.network.pnic") +
+		props("HostSystem", "name", "summary.hardware", "hardware.biosInfo", "summary.config.product.fullName", "summary.overallStatus", "runtime.healthSystemRuntime", "summary.quickStats", "config.network.pnic") +
 		props("VirtualMachine", "name", "config.uuid", "config.template", "runtime.powerState", "runtime.host", "snapshot", "config.hardware", "summary.quickStats", "runtime.consolidationNeeded") +
 		props("Datastore", "summary.name", "summary.type", "summary.capacity", "summary.freeSpace", "summary.accessible") +
 		`<objectSet>` + view.xml("obj") + `<skip>true</skip><selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet>` +
@@ -200,6 +200,9 @@ func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 	// диски за RAID, если CIM-провайдер их не отдал: esxcli ssacli, CIM по
 	// тикету, S.M.A.R.T.; журнал оборудования SEL; подсказки (esxi_raid.go)
 	e.raidExtras(ctx, t, hw, hosts, ext, apiType)
+	// материнская плата, шасси и модули памяти (1.0.285, board.go): IPMI FRU
+	// через esxcli и CIM по тикету — раз в 6 часов, только у одного хоста
+	e.boardInfo(ctx, hw, hosts, apiType)
 	// Лицензии и пробный режим (п.12 плана): LicenseManager с evaluation —
 	// конец пробного режима уходит в «Сроки». Отдельный запрос, ошибки не
 	// мешают основному сбору.
@@ -279,12 +282,16 @@ type esxiHost struct {
 	// сейчас — summary.quickStats.overallCpuUsage (МГц). Память и сетевые
 	// карты (1.0.212): memorySize (байт), overallMemoryUsage (МБ),
 	// config.network.pnic (линк — linkSpeed.speedMb, пусто = линка нет).
-	cpuModel               string
-	cpuSockets, cpuCores   int
-	cpuThreads, cpuMhz     int
-	cpuUsage               int
-	memBytes, memUsed      int
-	nics                   []report.HWNic
+	cpuModel             string
+	cpuSockets, cpuCores int
+	cpuThreads, cpuMhz   int
+	cpuUsage             int
+	memBytes, memUsed    int
+	nics                 []report.HWNic
+	// плата и BIOS (1.0.285): hardware.biosInfo, summary.hardware.uuid,
+	// otherIdentifyingInfo AssetTag
+	biosVendor, biosVersion, biosDate string
+	assetTag, uuid                    string
 }
 
 // esxiInt: число из строки узла (пусто или не число — 0).
@@ -351,13 +358,24 @@ func parseESXiHosts(hw *report.Hardware, objs []*xnode, apiType string) []*esxiH
 				h.cpuThreads = esxiInt(sh.path("numCpuThreads"))
 				h.cpuMhz = esxiInt(sh.path("cpuMhz"))
 				h.memBytes = esxiInt(sh.path("memorySize")) // байт (1.0.212)
+				h.uuid = sh.path("uuid")
 				for _, oi := range sh.kids("otherIdentifyingInfo") {
 					switch oi.path("identifierType", "key") {
+					case "AssetTag":
+						if h.assetTag == "" && !isStub(oi.path("identifierValue")) {
+							h.assetTag = strings.TrimSpace(oi.path("identifierValue"))
+						}
 					case "SerialNumberTag", "ServiceTag", "EnclosureSerialNumberTag":
 						if h.serial == "" && strings.TrimSpace(oi.path("identifierValue")) != "" && !strings.EqualFold(oi.path("identifierValue"), "unknown") {
 							h.serial = oi.path("identifierValue")
 						}
 					}
+				}
+			}
+			if bi := vals["hardware.biosInfo"]; bi != nil { // BIOS (1.0.285)
+				h.biosVendor, h.biosVersion = bi.path("vendor"), bi.path("biosVersion")
+				if tm, err := time.Parse(time.RFC3339, bi.path("releaseDate")); err == nil && tm.Year() > 1990 {
+					h.biosDate = tm.UTC().Format("2006-01-02")
 				}
 			}
 			if qs := vals["summary.quickStats"]; qs != nil {
@@ -444,6 +462,10 @@ func parseESXiHosts(hw *report.Hardware, objs []*xnode, apiType string) []*esxiH
 	if len(hostOrder) == 1 {
 		h := hosts[hostOrder[0]]
 		hw.Host, hw.Vendor, hw.Model, hw.Serial = h.name, h.vendor, h.model, h.serial
+		if h.biosVendor+h.biosVersion+h.biosDate+h.assetTag+h.uuid != "" {
+			hw.Board = &report.HWBoard{BIOSVendor: h.biosVendor, BIOSVersion: h.biosVersion, BIOSDate: h.biosDate, AssetTag: h.assetTag, UUID: h.uuid,
+				Sources: []string{"vSphere"}}
+		}
 		if h.product != "" {
 			hw.Product = h.product
 		}

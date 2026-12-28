@@ -77,6 +77,9 @@ type esxiCached struct {
 	note  string
 	ev    []report.HWEvent
 	disks []report.HWDisk
+	// плата и модули памяти (1.0.285, board.go)
+	board *report.HWBoard
+	dimms []report.HWDimm
 }
 
 var esxiCache = struct {
@@ -901,67 +904,11 @@ func (e *esxi) cimLSI(ctx context.Context, apiType string, h *esxiHost, out *rep
 		}
 		return n
 	}
-	// куда и какому сертификату можно отдать тикет
-	var host, pin256 string
-	direct := apiType == "HostAgent"
-	if direct {
-		hh, _, err := net.SplitHostPort(e.host)
-		if err != nil || e.c.seen == "" {
-			return 0, ""
-		}
-		host, pin256 = hh, e.c.seen
-	} else {
-		host = h.name
-		pin, err := e.hostCertPin(ctx, h.ref)
-		if err != nil {
-			var pe *permErr
-			if errors.As(err, &pe) {
-				return 0, note(strings.TrimPrefix(extDenied(key, what, err), what+": "), esxiDenyFor)
-			}
-			if transientErr(err) {
-				return 0, ""
-			}
-			pin = "" // старый vCenter без config.certificate — отпечаток из тикета
-		}
-		pin256 = pin
+	tg, n, ok := e.cimTicket(ctx, apiType, h, key, what, note)
+	if !ok {
+		return 0, n
 	}
-	body, err := e.extCall(ctx, 20*time.Second, `<AcquireCimServicesTicket xmlns="urn:vim25"><_this type="HostSystem">`+xmlEsc(h.ref)+`</_this></AcquireCimServicesTicket>`)
-	if err != nil {
-		if n := extDenied(key, what, err); n != "" {
-			return 0, note(strings.TrimPrefix(n, what+": "), esxiDenyFor)
-		}
-		if transientErr(err) {
-			return 0, ""
-		}
-		return 0, note("ESXi не выдал тикет для службы CIM: "+trimTo(err.Error(), 200), selEvery)
-	}
-	rv := body.find("returnval")
-	if rv == nil {
-		rv = &xnode{}
-	}
-	sid := strings.TrimSpace(rv.path("sessionId"))
-	if sid == "" || len(sid) > 512 {
-		return 0, note("ESXi не выдал тикет для службы CIM. Проверьте на хосте: esxcli system wbem get — служба должна быть включена (Enabled: true), "+
-			"а проверка входа — по паролю (password): тикет выдаётся только в этом режиме.", esxiDenyFor)
-	}
-	pin1 := ""
-	if !direct {
-		if th := strings.TrimSpace(rv.path("host")); th != "" && cimHostOK(th) {
-			host = th
-		}
-		pin1 = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rv.path("sslThumbprint")), ":", ""))
-		if len(pin1) != 40 {
-			pin1 = ""
-		}
-		if pin256 == "" && pin1 == "" {
-			return 0, note("vCenter не сообщил сертификат хоста — тикет не отправлен (без сертификата нельзя проверить, что это тот самый хост). "+
-				"Добавьте хост отдельным узлом с прямым подключением к ESXi.", esxiDenyFor)
-		}
-	}
-	if !cimHostOK(host) {
-		return 0, note("недопустимое имя хоста «"+trimTo(host, 60)+"» — добавьте хост отдельным узлом с прямым подключением к ESXi.", esxiDenyFor)
-	}
-	addr := net.JoinHostPort(host, cimPort)
+	addr, sid, pin256, pin1 := tg.addr, tg.sid, tg.pin256, tg.pin1
 	cctx, cancel, ok := extCtx(ctx, 20*time.Second)
 	if !ok {
 		return 0, ""
@@ -995,6 +942,77 @@ func (e *esxi) cimLSI(ctx context.Context, apiType string, h *esxiHost, out *rep
 		out.Disks = append(out.Disks, cimDisk(m, i))
 	}
 	return len(insts), ""
+}
+
+// cimTarget — куда и с каким тикетом обращаться к службе CIM хоста.
+type cimTarget struct{ addr, sid, pin256, pin1 string }
+
+// cimTicket — тикет AcquireCimServicesTicket и адрес службы CIM (общая часть
+// cimLSI и описи платы / памяти, 1.0.285). Тикет годится только для
+// сертификата, за который ручается vSphere (см. cimLSI). ok=false — тикет не
+// получен; n — заметка (через note, может быть пустой).
+func (e *esxi) cimTicket(ctx context.Context, apiType string, h *esxiHost, key, what string, note func(string, time.Duration) string) (cimTarget, string, bool) {
+	// куда и какому сертификату можно отдать тикет
+	var host, pin256 string
+	direct := apiType == "HostAgent"
+	if direct {
+		hh, _, err := net.SplitHostPort(e.host)
+		if err != nil || e.c.seen == "" {
+			return cimTarget{}, "", false
+		}
+		host, pin256 = hh, e.c.seen
+	} else {
+		host = h.name
+		pin, err := e.hostCertPin(ctx, h.ref)
+		if err != nil {
+			var pe *permErr
+			if errors.As(err, &pe) {
+				return cimTarget{}, note(strings.TrimPrefix(extDenied(key, what, err), what+": "), esxiDenyFor), false
+			}
+			if transientErr(err) {
+				return cimTarget{}, "", false
+			}
+			pin = "" // старый vCenter без config.certificate — отпечаток из тикета
+		}
+		pin256 = pin
+	}
+	body, err := e.extCall(ctx, 20*time.Second, `<AcquireCimServicesTicket xmlns="urn:vim25"><_this type="HostSystem">`+xmlEsc(h.ref)+`</_this></AcquireCimServicesTicket>`)
+	if err != nil {
+		if n := extDenied(key, what, err); n != "" {
+			return cimTarget{}, note(strings.TrimPrefix(n, what+": "), esxiDenyFor), false
+		}
+		if transientErr(err) {
+			return cimTarget{}, "", false
+		}
+		return cimTarget{}, note("ESXi не выдал тикет для службы CIM: "+trimTo(err.Error(), 200), selEvery), false
+	}
+	rv := body.find("returnval")
+	if rv == nil {
+		rv = &xnode{}
+	}
+	sid := strings.TrimSpace(rv.path("sessionId"))
+	if sid == "" || len(sid) > 512 {
+		return cimTarget{}, note("ESXi не выдал тикет для службы CIM. Проверьте на хосте: esxcli system wbem get — служба должна быть включена (Enabled: true), "+
+			"а проверка входа — по паролю (password): тикет выдаётся только в этом режиме.", esxiDenyFor), false
+	}
+	pin1 := ""
+	if !direct {
+		if th := strings.TrimSpace(rv.path("host")); th != "" && cimHostOK(th) {
+			host = th
+		}
+		pin1 = strings.ToLower(strings.ReplaceAll(strings.TrimSpace(rv.path("sslThumbprint")), ":", ""))
+		if len(pin1) != 40 {
+			pin1 = ""
+		}
+		if pin256 == "" && pin1 == "" {
+			return cimTarget{}, note("vCenter не сообщил сертификат хоста — тикет не отправлен (без сертификата нельзя проверить, что это тот самый хост). "+
+				"Добавьте хост отдельным узлом с прямым подключением к ESXi.", esxiDenyFor), false
+		}
+	}
+	if !cimHostOK(host) {
+		return cimTarget{}, note("недопустимое имя хоста «"+trimTo(host, 60)+"» — добавьте хост отдельным узлом с прямым подключением к ESXi.", esxiDenyFor), false
+	}
+	return cimTarget{addr: net.JoinHostPort(host, cimPort), sid: sid, pin256: pin256, pin1: pin1}, "", true
 }
 
 // hostCertPin — SHA-256 сертификата хоста, который знает vCenter

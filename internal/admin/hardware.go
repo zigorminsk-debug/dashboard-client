@@ -333,6 +333,9 @@ func (a *App) applyHWLocked(c *Client, h *Host, x *report.Hardware, errMsg, via 
 	}
 	rec.RemoteAddr = hwAddr(h)
 	rec.LastSeen = now
+	// заглушки производителя вместо модели и серийника (1.0.285): агенты до
+	// 1.0.285 присылают «Super Server» / «0123456789» как есть
+	hw.BoardIdentity(x)
 	rec.Report = hwReport(x)
 	for _, d := range rec.Report.Disks {
 		a.history.Add("agent:"+id+":diskused:"+d.Mount, now, float64(d.Total-d.Free)/(1<<30))

@@ -226,6 +226,13 @@ func collectRedfish(ctx context.Context, t Target) (*report.Hardware, error) {
 			if hw.Host == "" {
 				hw.Host = sys.str("Name")
 			}
+			// BIOS и модули памяти (1.0.285, board.go)
+			if v := sys.str("BiosVersion"); v != "" {
+				mergeBoard(hw, &report.HWBoard{BIOSVersion: v, Sources: []string{"Redfish"}})
+			}
+			if mp := sys.link("Memory"); mp != "" {
+				hw.DIMMs = r.dimms(ctx, mp)
+			}
 		}
 		hw.Overall = Worse(hw.Overall, Status(firstNonEmpty(sys.str("Status", "HealthRollup"), sys.str("Status", "Health"))))
 		got := false
@@ -270,6 +277,7 @@ func collectRedfish(ctx context.Context, t Target) (*report.Hardware, error) {
 		if chassis, err := r.members(ctx, cp); err == nil {
 			for _, ch := range chassis {
 				r.sensors(ctx, hw, ch)
+				rfChassisBoard(hw, ch)
 			}
 		}
 	}
@@ -588,4 +596,71 @@ func (r *redfish) memory(ctx context.Context, hw *report.Hardware, path string) 
 		n++
 	}
 	return n
+}
+
+// rfChassisBoard — плата и шасси из коллекции Chassis (1.0.285): элемент с
+// ChassisType «Card» — плата, первый корпус (RackMount, StandAlone, Blade,
+// Sled) — шасси; модель и серийник шасси не записываются, если совпадают с
+// системой.
+func rfChassisBoard(hw *report.Hardware, ch rfObj) {
+	if absent(ch) {
+		return
+	}
+	b := &report.HWBoard{Sources: []string{"Redfish"}}
+	switch typ := strings.ToLower(ch.str("ChassisType")); typ {
+	case "card":
+		b.Vendor, b.Model, b.Serial, b.Part = ch.str("Manufacturer"), ch.str("Model"), ch.str("SerialNumber"), ch.str("PartNumber")
+	case "rackmount", "standalone", "blade", "sled":
+		// корпус сервера; корзины дисков (Enclosure) и прочие — не шасси
+		if hw.Board != nil && hw.Board.ChassisModel+hw.Board.ChassisSerial != "" {
+			return
+		}
+		if m := firstNonEmpty(ch.str("Model"), ch.str("PartNumber")); !strings.EqualFold(m, hw.Model) {
+			b.ChassisModel = m
+		}
+		if sn := ch.str("SerialNumber"); !strings.EqualFold(sn, hw.Serial) {
+			b.ChassisSerial = sn
+		}
+		b.AssetTag = ch.str("AssetTag")
+	default:
+		return
+	}
+	mergeBoard(hw, b)
+}
+
+// dimms — опись модулей памяти (коллекция Memory, по запросу на модуль);
+// модули меняются редко — раз в 6 часов на адрес BMC.
+func (r *redfish) dimms(ctx context.Context, path string) []report.HWDimm {
+	key := "rfmem|" + r.base + "|" + path
+	if c, ok := esxiCacheGet(key); ok {
+		return append([]report.HWDimm(nil), c.dimms...)
+	}
+	list, err := r.members(ctx, path)
+	if err != nil {
+		return nil
+	}
+	var out []report.HWDimm
+	for _, m := range list {
+		if len(out) >= boardMaxDIMMs {
+			break
+		}
+		if absent(m) {
+			continue
+		}
+		mib, _ := m.num("CapacityMiB")
+		if mib <= 0 {
+			continue
+		}
+		d := report.HWDimm{Slot: trimTo(firstNonEmpty(m.str("DeviceLocator"), m.str("Name"), m.str("Id")), 60), SizeMB: int(mib),
+			Type: trimTo(m.str("MemoryDeviceType"), 20), Status: health(m)}
+		if v, ok := m.num("OperatingSpeedMhz"); ok {
+			d.SpeedMHz = int(v)
+		}
+		setIf(&d.Vendor, m.str("Manufacturer"))
+		setIf(&d.Part, m.str("PartNumber"))
+		setIf(&d.Serial, m.str("SerialNumber"))
+		out = append(out, d)
+	}
+	esxiCachePut(key, esxiCached{ok: true, dimms: out}, esxiDenyFor)
+	return out
 }
