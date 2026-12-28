@@ -274,6 +274,7 @@ type actRow struct {
 
 // actData: весь акт (actTmpl).
 type actData struct {
+	Parties                                                         docParties // клиент над исполнителем (1.0.287)
 	Title, Org, Client, Legal, Contract, Generated, Version, MailTo string
 	ClientID, MonthName, Period                                     string
 	Rows                                                            []actRow
@@ -317,19 +318,20 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}td.num{text-a
 {{if not .ForMail}}<div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><button id="nm-mail" class="mail" data-client="{{.ClientID}}" data-mail-url="/api/works/email" data-month="{{.Period}}">Отправить по почте</button>
 <input id="nm-mail-to" placeholder="адрес получателя (пусто — из настроек)" value="{{.MailTo}}"><span>Письмо: акт в теле письма.</span></div>{{end}}
 <div class="page">
-<div class="head"><div><h1>АКТ выполненных работ</h1><div style="text-align:center">за {{.MonthName}}{{if .Contract}}<div class="muted">к договору обслуживания {{.Contract}}</div>{{end}}</div></div>
-{{senderHead (print "сформирован " .Generated)}}</div>
+{{partiesBlock .Parties}}
+<h1>АКТ выполненных работ</h1><div style="text-align:center">за {{.MonthName}}{{if .Contract}}<div class="muted">к договору обслуживания {{.Contract}}</div>{{end}}</div>
 <div class="actdate"><span>г. ____________________</span><span>«___» ____________ 20___ г.</span></div>
-<div class="parties"><div><b>Исполнитель:</b> {{if .Org}}{{.Org}}{{else}}________________________{{end}}</div>
-<div style="text-align:right"><b>Заказчик:</b> {{if .Legal}}{{.Legal}}{{else}}{{.Client}}{{end}}</div></div>
+<div class="parties"><div><b>Клиент (заказчик):</b> {{if .Legal}}{{.Legal}}{{else}}{{.Client}}{{end}}</div>
+<div style="text-align:right"><b>Исполнитель:</b> {{.Org}}</div></div>
 <table><tr><th style="width:100px">Дата</th><th>Выполненные работы</th><th style="width:120px">Источник</th><th style="width:80px">Часы</th></tr>
 {{range .Rows}}<tr><td>{{.Date}}</td><td>{{.Title}}</td><td class="muted">{{.Source}}</td><td class="num">{{.Hours}}</td></tr>{{end}}
 <tr class="sum"><td colspan="3">Итого за {{.MonthName}}</td><td class="num">{{.Hours}}</td></tr></table>
 <p class="total">Выполнено работ: {{.Count}}. Затрачено времени: {{.HoursHuman}}{{if .Rate}} ({{.Hours}} ч × {{.Rate}} руб./ч){{end}}.</p>
 {{if .Rate}}<p class="total">Итого к оплате: <b>{{.Total}} руб.</b></p>{{else}}<p class="total">Итого к оплате: <b>{{.Hours}} ч</b> работы{{if .NoRate}} (стоимость — по условиям договора){{end}}.</p>{{end}}
 {{if .Budget}}<p class="total">Бюджет по договору: <b>{{.Budget}} ч</b> в месяц. Выполнено {{.Hours}} ч{{if .Over}} — <b>включено {{.Included}} ч, сверх договора {{.Over}} ч</b> (сверх — по ставке или условиям договора){{else}} — в пределах бюджета{{end}}.</p>{{end}}
-<div class="signs"><div>Исполнитель<br><br>_________________ / ______________________<div class="muted small">подпись, Ф.И.О.</div></div>
-<div>Заказчик<br><br>_________________ / ______________________<div class="muted small">подпись, Ф.И.О.</div></div></div>
+<div class="signs"><div>Клиент (заказчик)<br><b>{{if .Legal}}{{.Legal}}{{else}}{{.Client}}{{end}}</b><br><br>_________________ / ______________________<div class="muted small">подпись, Ф.И.О.</div></div>
+<div>Исполнитель<br><b>{{.Org}}</b>{{with .Parties.Provider.Signer}}<br>{{.}}{{end}}<br><br>_________________ / ______________________<div class="muted small">подпись, Ф.И.О.</div></div></div>
+<p class="muted small">сформирован {{.Generated}}</p>
 {{reportFoot}}
 </div><script src="/print.js"></script></body></html>`))
 
@@ -342,9 +344,12 @@ func buildAct(c *Client, y int, m time.Month, s Settings, now time.Time) (*actDa
 		total += ww.Minutes
 	}
 	monthName := actMonthName(y, m)
+	parties := partiesFor(c, s)
+	prov := parties.Provider
 	d := &actData{
+		Parties:    parties,
 		Title:      "Акт за " + monthName + " — " + c.Name,
-		Org:        strings.TrimSpace(s.OrgName),
+		Org:        prov.Title(),
 		Client:     c.Name,
 		Legal:      strings.TrimSpace(c.LegalName),
 		Contract:   strings.TrimSpace(c.Contract),

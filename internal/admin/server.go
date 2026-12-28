@@ -945,6 +945,11 @@ type clientView struct {
 	Maint     string     `json:"maint,omitempty"` // active maintenance window
 	// Instructions: «Что делать при сбое» of the client, shown in alerts (1.0.43)
 	Instructions string `json:"instructions,omitempty"`
+	// стороны документов, которые панель собирает в браузере (1.0.287):
+	// юр. лицо и договор клиента, исполнитель — с подстановкой по умолчанию
+	LegalName string       `json:"legalName,omitempty"`
+	Contract  string       `json:"contract,omitempty"`
+	Provider  ProviderInfo `json:"provider"`
 }
 
 func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
@@ -1146,6 +1151,7 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 	for _, c := range a.sortedClients() {
 		cv := clientView{ID: c.ID, Name: c.Name, Address: c.Address, Priority: c.Priority, Tags: c.Tags,
 			Paused: c.IsPaused(now), PausedTil: c.PausedUntil, State: "ok", Instructions: trimRunes(c.Instructions, 1000),
+			LegalName: c.LegalName, Contract: c.Contract, Provider: a.providerLocked(c),
 			Hosts: []hostView{}} // [] not null for a client without hosts (agents only): the UI reads hosts.length
 		if ok, desc := inWindows(c.Maintenance, now); ok {
 			cv.Maint = desc
@@ -1197,6 +1203,7 @@ func (a *App) stateJSONFor(viewer bool) interface{} {
 		"repo":      version.Repo,
 		"time":      now,
 		"clients":   clients,
+		"provider":  a.providerLocked(nil), // исполнитель сводных документов (1.0.287)
 		"agents":    agents,
 		"alerts":    alerts,
 		"vpn":       vpnState(),
@@ -1606,6 +1613,12 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 	c.Domains = strings.Join(splitList(c.Domains), ", ")
 	c.ChecksOff = cleanChecks(c.ChecksOff)
 	c.SWBanned, c.SWAllowed = cleanSWList(c.SWBanned), cleanSWList(c.SWAllowed)
+	if c.Provider != nil {
+		c.Provider.clean()
+		if *c.Provider == (ProviderInfo{}) {
+			c.Provider = nil
+		}
+	}
 	for _, h := range c.Hosts {
 		cleanHost(h)
 		if h.ID == "" {

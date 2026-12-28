@@ -305,7 +305,7 @@ func (a *App) apiRoomLetter(w http.ResponseWriter, r *http.Request) {
 	}
 	cc := *c
 	list := a.roomClientsLocked(c.ID, days, now)
-	org := a.data.Settings.OrgName
+	prov := a.providerLocked(c)
 	a.mu.RUnlock()
 	if len(list) == 0 {
 		http.Error(w, "У серверов этой организации нет датчика температуры воздуха на входе (inlet / ambient): данные приходят из опроса оборудования ESXi, iDRAC / iLO или SSH.", 404)
@@ -330,6 +330,7 @@ func (a *App) apiRoomLetter(w http.ResponseWriter, r *http.Request) {
 		Client             Client
 		Recipient          *Contact
 		Org, Date, Version string
+		Provider           ProviderInfo
 		Days               int
 		From, To           string
 		R                  anRoomClient
@@ -338,7 +339,7 @@ func (a *App) apiRoomLetter(w http.ResponseWriter, r *http.Request) {
 		From90             string
 		MaxAt              string
 		Urgent             bool
-	}{Client: cc, Recipient: anRecipient(&cc), Org: org, Date: now.Format("02.01.2006"), Version: version.Version, Days: days,
+	}{Client: cc, Recipient: anRecipient(&cc), Org: prov.Title(), Provider: prov, Date: now.Format("02.01.2006"), Version: version.Version, Days: days,
 		From: from.Format("02.01.2006"), To: now.Format("02.01.2006"), R: rc, Servers: srv,
 		Chart: anTempSVG(rc.Servers, false, thr, from, now), MaxAt: rc.MaxAt.Local().Format("02.01.2006 в 15:04"),
 		Urgent: rc.Max >= thr+5 || rc.Alert == "critical"}
@@ -373,7 +374,7 @@ table{width:100%;border-collapse:collapse;margin:8px 0 12px;font:12.5px "Segoe U
 </style></head><body>
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>Текст письма можно исправить прямо на странице (щёлкните по нему) — затем печать или PDF и отправка организации</span></div>
 <div class="page">
-<div class="top"><div contenteditable="true" class="nm-sender" style="font:12.5px/1.5 'Segoe UI',Arial,sans-serif">{{senderLines}}<br>Исх. № ______ от {{.Date}}</div>
+<div class="top"><div contenteditable="true" class="nm-sender" style="font:12.5px/1.5 'Segoe UI',Arial,sans-serif">{{providerLines .Provider}}<br>Исх. № ______ от {{.Date}}</div>
 <div class="to" contenteditable="true">Руководителю<br><b>{{if .Client.LegalName}}{{.Client.LegalName}}{{else}}{{.Client.Name}}{{end}}</b>{{if .Client.Address}}<br>{{.Client.Address}}{{end}}
 {{with .Recipient}}<br>{{if .Name}}{{.Name}}{{end}}{{if .Role}}{{if .Name}}, {{end}}{{.Role}}{{end}}{{if .Email}}<br>{{.Email}}{{end}}{{if .Phone}}<br>тел. {{.Phone}}{{end}}{{end}}</div></div>
 
@@ -409,7 +410,7 @@ table{width:100%;border-collapse:collapse;margin:8px 0 12px;font:12.5px "Segoe U
 <p>Графики температуры по данным мониторинга — в приложении.</p>
 </div>
 
-<div class="sign" contenteditable="true"><div>{{if .Org}}{{.Org}}{{else}}{{senderName}}{{end}}<br>____________________ / ____________________ /</div><div>{{.Date}}</div></div>
+<div class="sign" contenteditable="true"><div>{{.Org}}<br>{{with .Provider.Signer}}{{.}}<br>{{end}}____________________ / ____________________ /</div><div>{{.Date}}</div></div>
 
 <div class="att"><h3>Приложение 1. Температура воздуха на входе серверов, {{.From}} — {{.To}} (по часам)</h3>
 {{.Chart}}

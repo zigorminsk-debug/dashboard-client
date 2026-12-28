@@ -666,6 +666,7 @@ type modReportData struct {
 	C                         ModClient
 	Urgent, Year, Advice      []modPlanRow
 	Servers, PCs              int
+	Parties                   docParties // клиент и исполнитель в шапке (1.0.287)
 }
 
 var modTmpl = template.Must(template.New("mod").Funcs(letterFuncs).Funcs(template.FuncMap{
@@ -713,7 +714,7 @@ th{background:#f4f7f9;font-weight:600;font-size:12px;color:#44546a}
 <div class="bar"><button id="nm-print">Печать / сохранить в PDF</button><span>План можно отправить клиенту</span></div>
 <div class="page">
 <div class="head"><div><h1>{{.Title}}</h1><div class="muted">Клиент: {{.Client}}</div></div>
-{{senderHead (print "сформирован " .Generated)}}</div>
+{{partiesHead .Parties (print "сформирован " .Generated)}}</div>
 <div class="kpis">
 <div class="kpi"><b>{{.C.Computers}}</b><span>компьютеров (серверов: {{.Servers}}, рабочих мест: {{.PCs}})</span></div>
 <div class="kpi"><b class="{{if .C.OSExpired}}bad{{else}}good{{end}}">{{.C.OSExpired}}</b><span>с Windows без поддержки Microsoft</span></div>
@@ -749,8 +750,9 @@ func (a *App) apiModernizeReport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	items := a.modernizeLocked(c.ID, now)
+	parties := a.partiesLocked(c)
 	a.mu.RUnlock()
-	data := modReportData{Title: "План модернизации компьютеров", Generated: now.Format("02.01.2006 15:04"), Version: version.Version, Client: c.Name}
+	data := modReportData{Title: "План модернизации компьютеров", Generated: now.Format("02.01.2006 15:04"), Version: version.Version, Client: c.Name, Parties: parties}
 	if len(items) > 0 {
 		data.C = items[0]
 	}

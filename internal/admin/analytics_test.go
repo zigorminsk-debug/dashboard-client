@@ -164,10 +164,18 @@ func TestEquipmentOrder(t *testing.T) {
 	a.apiEquipmentReport(w, httptest.NewRequest("GET", "/api/analytics/equipment/report?client=c1", nil))
 	body := w.Body.String()
 	checkLetterhead(t, "выписка", body)
-	for _, want := range []string{"Выписка для заказа оборудования", "Организация: Альфа", "Итого к заказу", "ST600MM0208", "немедленно", `id="nm-print"`, "format=csv&amp;client=c1"} {
+	for _, want := range []string{"Пояснительная записка к счёту №", "«___» ____________ 20___ г.", "Клиент", "ООО «Сервис»", "Итого к заказу", "ST600MM0208", "немедленно", `id="nm-print"`, "format=csv&amp;client=c1"} {
 		if !strings.Contains(body, want) {
 			t.Errorf("выписка без %q", want)
 		}
+	}
+	if ci, pi := strings.Index(body, ">Клиент<"), strings.Index(body, ">Исполнитель"); ci < 0 || pi < ci {
+		t.Error("в записке клиент должен быть над исполнителем")
+	}
+	w = httptest.NewRecorder()
+	a.apiEquipmentReport(w, httptest.NewRequest("GET", "/api/analytics/equipment/report?client=c1&inv=17%2F2&invDate=2026-12-05", nil))
+	if body := w.Body.String(); !strings.Contains(body, `contenteditable="true">17/2</span> от <span class="fill" contenteditable="true">05.12.2026</span>`) {
+		t.Errorf("номер и дата счёта: %s", body[strings.Index(body, `class="title"`):][:400])
 	}
 	w = httptest.NewRecorder()
 	a.apiEquipmentReport(w, httptest.NewRequest("GET", "/api/analytics/equipment/report?format=csv", nil))
