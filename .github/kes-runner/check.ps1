@@ -53,10 +53,45 @@ if ($stdin) {
         Write-Host ("HELP2 " + $i + ": " + (($hl2[$i..([Math]::Min($i + 19, $hl2.Count - 1))] | ForEach-Object { $_.Trim() }) -join ' | '))
     }
 }
+# Признаки пароля без значения: пробелы/кавычки по краям или внутри ломают разбор аргументов
+if ($env:KES_PASSWORD) {
+    $pw = $env:KES_PASSWORD
+    Write-Host ("EXPORT пароль: пробелы по краям " + ($pw -ne $pw.Trim()) + ", перевод строки " + ($pw -match "[\r\n]") + ", пробел внутри " + ($pw.Trim() -match ' ') + ", кавычка " + ($pw -match '"') + ", не-ASCII " + ($pw -match '[^\x20-\x7E]'))
+}
+# Разбирает ли KES /login: только логин — должен спросить уже пароль, а не логин
+$fD = Join-Path $dir 'File_Monitoring-D.xml'
+$oD = Hide (& $avp EXPORT File_Monitoring $fD ('/login=' + $login) 2>&1 | Out-String)
+Write-Host ("EXPORT D-login-only: код " + $LASTEXITCODE + " ; " + (Last3 $oD))
+# Без PowerShell-обработки аргументов: Process с готовой строкой, stdin закрыт
+function Run-Raw([string]$argline) {
+    $psi = New-Object Diagnostics.ProcessStartInfo
+    $psi.FileName = $avp
+    $psi.Arguments = $argline
+    $psi.UseShellExecute = $false
+    $psi.RedirectStandardInput = $true
+    $psi.RedirectStandardOutput = $true
+    $psi.RedirectStandardError = $true
+    $pr = [Diagnostics.Process]::Start($psi)
+    $pr.StandardInput.Close()
+    $out = $pr.StandardOutput.ReadToEnd() + $pr.StandardError.ReadToEnd()
+    if (-not $pr.WaitForExit(90000)) { $pr.Kill(); $out += ' [timeout]' }
+    return @($pr.ExitCode, (Hide $out))
+}
+if ($env:KES_PASSWORD) {
+    foreach ($q in @('', '"')) {
+        $fG = Join-Path $dir ('File_Monitoring-G' + $q.Length + '.xml')
+        Remove-Item -LiteralPath $fG -ErrorAction SilentlyContinue
+        $r = Run-Raw ('EXPORT File_Monitoring "' + $fG + '" /login=' + $login + ' /password=' + $q + $env:KES_PASSWORD + $q)
+        $lenG = -1
+        if (Test-Path -LiteralPath $fG) { $lenG = (Get-Item -LiteralPath $fG).Length }
+        Write-Host ("EXPORT G-raw кавычки=" + $q.Length + ": код " + $r[0] + ", размер " + $lenG + " ; " + (Last3 $r[1]))
+    }
+    $fE = Join-Path $dir 'File_Monitoring-E.xml'
+    $r = Run-Raw ('EXPORT /login=' + $login + ' /password=' + $env:KES_PASSWORD + ' File_Monitoring "' + $fE + '"')
+    Write-Host ("EXPORT E-auth-first: код " + $r[0] + ", файл " + (Test-Path -LiteralPath $fE) + " ; " + (Last3 $r[1]))
+}
 $variants = @(
-    @('A-args', $true, $false),
-    @('B-stdin', $false, $true),
-    @('C-args+stdin', $true, $true)
+    @('A-args', $true, $false)
 )
 foreach ($v in $variants) {
     $t = @('File_Monitoring', 'xml')
