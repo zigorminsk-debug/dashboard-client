@@ -156,6 +156,7 @@ func Normalize(hw *report.Hardware) {
 		}
 	}
 	hw.Overall = normStatusOpt(hw.Overall)
+	boardIdentity(hw) // заглушки модели и серийника (1.0.285, board.go)
 	sort.SliceStable(hw.Disks, func(i, j int) bool { return natLess(hw.Disks[i].Name, hw.Disks[j].Name) })
 	sort.SliceStable(hw.Volumes, func(i, j int) bool { return natLess(hw.Volumes[i].Name, hw.Volumes[j].Name) })
 	sort.SliceStable(hw.Datastores, func(i, j int) bool { return hw.Datastores[i].Name < hw.Datastores[j].Name })

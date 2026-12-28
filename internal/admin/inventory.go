@@ -99,7 +99,7 @@ func (a *App) inventoryLocked(clientID string, withLan bool, now time.Time) []In
 				typ = "bmc"
 			}
 			add(InvItem{ClientID: rec.ClientID, Type: typ, Name: r.Hostname, Vendor: hw.Vendor,
-				Model: hw.Model, Serial: hw.Serial, Software: hw.Product, Details: hwDetails(hw, r.MemTotal, r.Cores),
+				Model: hw.ModelOrBoard(), Serial: hw.Serial, Software: hw.Product, Details: hwDetails(hw, r.MemTotal, r.Cores),
 				State: state, Seen: &seen, Link: "#/agent/" + rec.ID})
 			continue
 		}
@@ -254,6 +254,32 @@ func hostOf(addr string) string {
 	return addr
 }
 
+// dimmSummary — «8 × 32 ГБ DDR4» или «4 × 16 ГБ + 2 × 32 ГБ DDR4» (1.0.285).
+func dimmSummary(l []report.HWDimm) string {
+	cnt := map[int]int{}
+	var sizes []int
+	typ := ""
+	for _, d := range l {
+		if cnt[d.SizeMB] == 0 {
+			sizes = append(sizes, d.SizeMB)
+		}
+		cnt[d.SizeMB]++
+		if typ == "" {
+			typ = d.Type
+		}
+	}
+	sort.Ints(sizes)
+	var parts []string
+	for _, s := range sizes {
+		v := strconv.Itoa(s/1024) + " ГБ"
+		if s%1024 != 0 || s < 1024 {
+			v = strconv.Itoa(s) + " МБ"
+		}
+		parts = append(parts, strconv.Itoa(cnt[s])+" × "+v)
+	}
+	return strings.TrimSpace("модули памяти: " + strings.Join(parts, " + ") + " " + typ)
+}
+
 func hwDetails(hw *report.Hardware, mem uint64, cores int) string {
 	var det []string
 	if cores > 0 {
@@ -280,6 +306,18 @@ func hwDetails(hw *report.Hardware, mem uint64, cores int) string {
 	}
 	if mem > 0 {
 		det = append(det, fmt.Sprintf("ОЗУ %.0f ГБ", float64(mem)/(1<<30)))
+	}
+	// плата, BIOS и модули памяти (1.0.285)
+	if b := hw.Board; b != nil {
+		if b.Model != "" && hw.Model != "" {
+			det = append(det, "плата "+b.Model)
+		}
+		if b.BIOSVersion != "" {
+			det = append(det, strings.TrimSpace("BIOS "+b.BIOSVersion+" "+b.BIOSDate))
+		}
+	}
+	if len(hw.DIMMs) > 0 {
+		det = append(det, dimmSummary(hw.DIMMs))
 	}
 	for _, c := range hw.Controllers {
 		det = append(det, firstNonEmpty(c.Model, c.Name))

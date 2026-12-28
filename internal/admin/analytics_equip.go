@@ -76,7 +76,7 @@ func anServerModel(rec *AgentRec) string {
 	r := rec.Report
 	vendor, model, serial := r.Manufacturer, r.Model, r.Serial
 	if x := r.Hardware; x != nil {
-		vendor, model, serial = firstNonEmpty(x.Vendor, vendor), firstNonEmpty(x.Model, model), firstNonEmpty(x.Serial, serial)
+		vendor, model, serial = firstNonEmpty(x.Vendor, vendor), firstNonEmpty(x.ModelOrBoard(), model), firstNonEmpty(x.Serial, serial)
 	}
 	s := strings.TrimSpace(vendor + " " + model)
 	if strings.HasPrefix(strings.ToLower(model), strings.ToLower(vendor)) && vendor != "" {

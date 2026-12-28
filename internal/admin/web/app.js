@@ -282,6 +282,33 @@ function raidTasksHTML(c) {
     one('Проверка целостности', c.ccMode, c.ccState, c.ccIter, c.ccNext, 'Consistency Check: сверка чётности / зеркала массива');
 }
 // журнал оборудования iDRAC SEL / iLO IML (1.0.273): предупреждения и аварии за 7 дней
+// Материнская плата, BIOS, шасси и заглушки производителя (1.0.285): строки
+// для сетки .kv карточки «Сервер» и печатного отчёта; mut — класс серого текста.
+function hwBoardRows(x, mut) {
+  const b = x.board || {}, row = (k, v) => v ? `<div>${k}</div><div>${v}</div>` : '';
+  const small = t => t ? ` <span class="small ${mut}">${t}</span>` : '';
+  const stub = raw => `<span class="${mut}">не заполнено производителем</span>${small(raw ? `(в BIOS: «${esc(raw)}»)` : '')}`;
+  const ymd = d => /^\d{4}-\d{2}-\d{2}$/.test(d || '') ? d.split('-').reverse().join('.') : esc(d || '');
+  const boardSub = [b.serial && !b.serialFromBoard ? 's/n ' + esc(b.serial) : '', b.part && b.part !== b.model ? 'P/N ' + esc(b.part) : '', b.version ? 'ревизия ' + esc(b.version) : ''].filter(Boolean).join(' · ');
+  return row('Модель', x.model ? esc(x.model) : b.stubModel ? stub(b.stubModel) : '') +
+    row('Серийный №', x.serial ? esc(x.serial) + (b.serialFromBoard ? small('— серийник материнской платы' + (b.stubSerial ? `; серийник системы не заполнен производителем (в BIOS: «${esc(b.stubSerial)}»)` : '')) : '') : b.stubSerial ? stub(b.stubSerial) : '') +
+    row('Материнская плата', b.model ? esc([b.vendor, b.model].filter(Boolean).join(' ')) + small(boardSub) : '') +
+    row('BIOS', b.biosVersion ? esc([b.biosVendor, b.biosVersion].filter(Boolean).join(' ')) + (b.biosDate ? ' от ' + ymd(b.biosDate) : '') : '') +
+    row('Шасси', b.chassisModel || b.chassisSerial ? esc(b.chassisModel || '') + (b.chassisSerial ? small('s/n ' + esc(b.chassisSerial)) : '') : '') +
+    row('Инвентарный №', esc(b.assetTag || '')) +
+    row('UUID', b.uuid ? `<span class="small">${esc(b.uuid)}</span>` : '');
+}
+
+// Модули памяти (1.0.285): таблица; card — для карточки (значки состояния).
+function hwDimmsHTML(x, card) {
+  const l = x.dimms || [];
+  if (!l.length) return '';
+  const total = l.reduce((s, d) => s + (d.sizeMB || 0), 0);
+  const gbv = v => v >= 1024 ? (v / 1024).toFixed(v % 1024 ? 1 : 0) + ' ГБ' : v + ' МБ';
+  const st = d => card ? hwB(d.status || 'unknown') : esc(HWT[d.status] || d.status || '—');
+  return `<table><tr><th>Слот</th><th>Объём</th><th>Тип</th><th>Производитель / P/N</th><th>S/N</th><th>Состояние</th></tr>${l.map(d => `<tr><td><b>${esc(d.slot)}</b></td><td>${d.sizeMB ? gbv(d.sizeMB) : '—'}</td><td class="small">${esc([d.type, d.speedMHz ? d.speedMHz + ' МГц' : ''].filter(Boolean).join(' ') || '—')}</td><td class="small">${esc([d.vendor, d.part].filter(Boolean).join(' · ') || '—')}</td><td class="small">${esc(d.serial || '—')}</td><td>${st(d)}</td></tr>`).join('')}</table><div class="small ${card ? 'muted' : 'mut'}">Модулей: ${l.length}, всего ${gbv(total)}. Опись обновляется раз в 6 часов; сбои памяти в промежутке видны по датчикам и журналу оборудования.</div>`;
+}
+
 function selCardHTML(x) {
   if (!x || !x.eventsRead) return '';
   const ev = x.events || [];
@@ -5436,7 +5463,7 @@ function hwAgentPage(d, cl, sm) {
     </div>
     <div class="detail eq" style="margin-top:14px">
       <div>
-        <div class="card"><h2>Сервер</h2><div class="kv">${kv('Источник', HW_KINDS[x.source])}${kv('Система', x.product)}${kv('Имя хоста', x.host)}${kv('Производитель', x.vendor)}${kv('Модель', x.model)}${kv('Серийный №', x.serial)}${kv('Общее состояние', x.overall ? HWT[x.overall] : '')}
+        <div class="card"><h2>Сервер</h2><div class="kv">${kv('Источник', HW_KINDS[x.source])}${kv('Система', x.product)}${kv('Имя хоста', x.host)}${kv('Производитель', x.vendor)}${hwBoardRows(x, 'muted')}${kv('Общее состояние', x.overall ? HWT[x.overall] : '')}
           ${kv('Адрес', a.remoteAddr)}${kv('Опрос', a.via ? 'агентом Zentrix CSL «' + a.via + '»' : 'с этого компьютера')}${kv('Сертификат', a.hwPin ? a.hwPin.slice(0, 24) + '…' : '')}</div>
           ${cpuCard}
           ${memCard}
@@ -5453,6 +5480,7 @@ function hwAgentPage(d, cl, sm) {
       <div>
         <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}${raidTasksHTML(c)}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` + batteryDetailsHTML(c) : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         ${selCardHTML(x)}
+        ${(x.dimms || []).length ? `<div class="card"><h2>Модули памяти</h2>${hwDimmsHTML(x, true)}</div>` : ''}
         <div class="card"><h2>Логические диски (массивы)</h2>${vols.length ? `<table><tr><th>Массив</th><th>Уровень</th><th>Размер</th><th>Состояние</th></tr>${vols.map(v => `<tr><td><b>${esc(v.name)}</b></td><td>${esc(v.raid || '—')}</td><td>${size(v.size)}</td><td>${hwB(v.status, v.state && v.state !== 'Enabled' ? v.state : '')}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         <div class="card"><h2>Физические диски</h2>${disks.length ? `<table><tr><th>Диск</th><th>Тип</th><th>Размер</th><th>Состояние</th><th>Темп.</th><th>Ресурс</th></tr>${disks.map(k => `<tr><td><b>${esc(k.name)}</b><div class="small muted">${esc([k.model, k.serial].filter(Boolean).join(' · '))}</div></td><td>${esc(k.media || '—')}</td><td>${size(k.size)}</td><td>${hwB(k.status, k.state && k.state !== 'Enabled' ? k.state : '')}${k.predicted ? ' <span class="badge warn" title="Диск сам предсказывает отказ">прогноз отказа</span>' : ''}${diskTrendHTML(a, k.serial || k.id)}${smartCounters(k)}</td><td>${k.tempC ? k.tempC + ' °C' : '—'}</td><td class="${k.lifeLeft >= 0 && k.lifeLeft <= 10 ? 'warnc' : ''}">${k.lifeLeft >= 0 ? k.lifeLeft + '%' : '—'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
         ${(r.disks || []).length ? `<div class="card"><h2>Хранилища VMware</h2><table><tr><th>Хранилище</th><th>Тип</th><th style="width:40%">Заполнение</th><th>Свободно</th></tr>
@@ -5515,7 +5543,8 @@ ${a.pollErr ? `<div class="note"><b>⚠ Последний опрос не уд�
 <div class="kv">
 <div>Система</div><div>${esc(x.product || '—')}</div>
 <div>Имя хоста</div><div>${esc(x.host || '—')}</div>
-${x.vendor ? `<div>Производитель</div><div>${esc(x.vendor)}${x.model ? ' ' + esc(x.model) : ''}${x.serial ? ' (s/n ' + esc(x.serial) + ')' : ''}</div>` : ''}
+${x.vendor ? `<div>Производитель</div><div>${esc(x.vendor)}</div>` : ''}
+${hwBoardRows(x, 'mut')}
 ${x.overall ? `<div>Общее состояние</div><div>${esc(HWT[x.overall] || x.overall)}</div>` : ''}
 ${cpuLine ? `<div>Процессор</div><div>${cpuLine}</div>` : ''}
 ${x.cpuUsageMhz ? `<div>Потребление сейчас</div><div>${ghz(x.cpuUsageMhz)}${x.cpuReserveMhz ? ' (' + Math.round(x.cpuUsageMhz * 100 / x.cpuReserveMhz) + '% запаса)' : ''}${vms.length ? ` · выдано ${vcpuAll} vCPU на ${vms.length} ВМ${x.cpuThreads ? `, переподписка ×${(vcpuAll / x.cpuThreads).toFixed(2)} на поток` : ''}` : ''}</div>` : ''}
@@ -5523,6 +5552,7 @@ ${x.memoryMB ? `<div>Память</div><div>${mb(x.memoryMB)}${x.memoryUsageMB ?
 <div>Опрос</div><div>${a.via ? 'агентом «' + esc(a.via) + '»' : 'с компьютера панели'} · адрес узла ${esc(a.remoteAddr || '—')}</div>
 </div>
 ${nics.length ? '<h2>Сетевые карты</h2>' + tbl(['Карта', 'MAC', 'Состояние'], nics.map(n => [`<span class="mono">${esc(n.device)}</span>`, `<span class="mono">${esc(n.mac || '—')}</span>`, n.speed ? `<span class="ok">подключена</span>, ${n.speed >= 1000 ? (n.speed / 1000).toFixed(n.speed % 1000 ? 1 : 0) + ' Гбит/с' : n.speed + ' Мбит/с'}` : '<span class="crit">нет линка</span>'])) : ''}
+${(x.dimms || []).length ? '<h2>Модули памяти</h2>' + hwDimmsHTML(x, false) : ''}
 ${vms.length ? `<h2>Виртуальные машины (${vms.length})</h2>` + tbl(['ВМ', 'Питание', 'vCPU', 'Занято CPU', 'RAM', 'Снимки', 'Снимок'], vms.map(v => { const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return [esc(v.name) + (v.consolidate ? ' <span class="crit">⚠ требуется консолидация снимков</span>' : '') + (v.host ? `<div class="mut">${esc(v.host)}</div>` : ''), pw(v.power), v.vcpu || '—', v.cpuMhz ? ghz(v.cpuMhz) : '—', v.memMB ? mb(v.memMB) : '—', ss.length ? `${ss.length} · старейший ${od} дн.` : '—', v.snapshot && !isZeroT(v.snapshot) ? esc(fmtTime(v.snapshot)) : '—']; })) : ''}
 ${(r.disks || []).length ? `<h2>Хранилища</h2>` + tbl(['Хранилище', 'Тип', 'Свободно', 'Заполнение'], (r.disks || []).map(dk => [esc(dk.label || dk.mount), esc(dk.fs || ''), `${gb(dk.free)} из ${gb(dk.total)}`, `${dk.freePct.toFixed(1)}%`])) : ''}
 ${(x.datastores || []).filter(z => !z.ok).map(z => `<div class="note">Хранилище «${esc(z.name)}» недоступно</div>`).join('')}

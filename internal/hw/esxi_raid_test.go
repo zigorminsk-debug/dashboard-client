@@ -126,7 +126,9 @@ func TestESXiBlindRAIDAndRefresh(t *testing.T) {
 	if n := countCalls(calls, "FetchSystemEventLog"); n != 1 {
 		t.Fatalf("FetchSystemEventLog после отказа в правах повторяется: %d", n)
 	}
-	if countCalls(calls, "AcquireCimServicesTicket") != 1 {
+	// один тикет — диски LSI, второй — опись платы и памяти (1.0.285, раз в
+	// 6 часов: во втором опросе её нет)
+	if countCalls(calls, "AcquireCimServicesTicket") != 2 {
 		t.Fatalf("CIM по тикету для LSI при прямом подключении: %v", calls)
 	}
 }
@@ -158,7 +160,9 @@ func TestESXiSsacliViaEsxcli(t *testing.T) {
 	if strings.Contains(strings.Join(hw.Notes, " "), "CIM-провайдер") {
 		t.Fatalf("диски получены — заметка о провайдере не нужна: %v", hw.Notes)
 	}
-	if countCalls(calls, "AcquireCimServicesTicket") != 0 {
+	// CIM для дисков — только у LSI; единственный тикет — опись платы и
+	// памяти (1.0.285)
+	if countCalls(calls, "AcquireCimServicesTicket") != 1 {
 		t.Fatalf("CIM только для LSI: %v", calls)
 	}
 }

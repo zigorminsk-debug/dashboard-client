@@ -29,20 +29,26 @@ type Hardware struct {
 	// (сокеты/ядра/потоки, такт) и потребление хоста сейчас (summary.quickStats);
 	// по ВМ — назначенные vCPU (config.hardware) и их потребление. Поля
 	// omitempty: источники без этого (Redfish, SSH) шлют отчёт как раньше.
-	CPUModel     string `json:"cpuModel,omitempty"`
-	CPUSockets   int    `json:"cpuSockets,omitempty"`
-	CPUCores     int    `json:"cpuCores,omitempty"`
-	CPUThreads   int    `json:"cpuThreads,omitempty"`
-	CPUMhz       int    `json:"cpuMhz,omitempty"`       // такт одного ядра, МГц
-	CPUReserveMhz int   `json:"cpuReserveMhz,omitempty"` // запас: Σ (ядра × такт)
-	CPUUsageMHz  int    `json:"cpuUsageMhz,omitempty"`  // потребление хоста сейчас, МГц
+	CPUModel      string `json:"cpuModel,omitempty"`
+	CPUSockets    int    `json:"cpuSockets,omitempty"`
+	CPUCores      int    `json:"cpuCores,omitempty"`
+	CPUThreads    int    `json:"cpuThreads,omitempty"`
+	CPUMhz        int    `json:"cpuMhz,omitempty"`        // такт одного ядра, МГц
+	CPUReserveMhz int    `json:"cpuReserveMhz,omitempty"` // запас: Σ (ядра × такт)
+	CPUUsageMHz   int    `json:"cpuUsageMhz,omitempty"`   // потребление хоста сейчас, МГц
 	// Память и физические сетевые карты (ESXi/vCenter, 1.0.212): установлено
 	// и занято сейчас (summary.hardware.memorySize, quickStats.
 	// overallMemoryUsage), карты — config.network.pnic (Speed 0 = линка нет).
-	MemoryMB      int     `json:"memoryMB,omitempty"`
-	MemoryUsageMB int     `json:"memoryUsageMB,omitempty"`
-	Nics          []HWNic `json:"nics,omitempty"`
-	Licenses []HWLicense `json:"licenses,omitempty"`
+	MemoryMB      int         `json:"memoryMB,omitempty"`
+	MemoryUsageMB int         `json:"memoryUsageMB,omitempty"`
+	Nics          []HWNic     `json:"nics,omitempty"`
+	Licenses      []HWLicense `json:"licenses,omitempty"`
+	// Материнская плата, BIOS, шасси и модули памяти (1.0.285). ESXi:
+	// hardware.biosInfo, IPMI FRU («esxcli hardware ipmi fru list»), CIM
+	// OMC_Card / OMC_PhysicalMemory; Redfish: BiosVersion, Chassis, Memory.
+	// У vCenter с несколькими хостами не заполняется (как Vendor / Model).
+	Board *HWBoard `json:"board,omitempty"`
+	DIMMs []HWDimm `json:"dimms,omitempty"`
 	// Events — журнал оборудования BMC (iDRAC SEL, iLO IML): предупреждения
 	// и аварии за 7 дней (Redfish, 1.0.273; ESXi FetchSystemEventLog —
 	// 1.0.275); EventsRead — журнал прочитан.
@@ -55,6 +61,58 @@ type Hardware struct {
 	// key seen — remembered on the first poll, then required.
 	Pin         string    `json:"pin,omitempty"`
 	CollectedAt time.Time `json:"collectedAt"`
+}
+
+// HWBoard — материнская плата, BIOS и шасси (1.0.285). Заглушки
+// производителя («To be filled by O.E.M.», «Default string», «0123456789»,
+// «Super Server» у Supermicro) в поля не попадают: модель системы с
+// заглушкой убирается из Hardware.Model, а исходный текст остаётся в
+// StubModel / StubSerial, чтобы показать «не заполнено производителем».
+// SerialFromBoard — Hardware.Serial взят с платы (серийник системы —
+// заглушка или пуст).
+type HWBoard struct {
+	Vendor          string   `json:"vendor,omitempty"`
+	Model           string   `json:"model,omitempty"` // X12DPi-NT6, 0PHYDR …
+	Serial          string   `json:"serial,omitempty"`
+	Part            string   `json:"part,omitempty"`    // партномер
+	Version         string   `json:"version,omitempty"` // ревизия
+	Product         string   `json:"product,omitempty"` // модель системы по IPMI FRU
+	BIOSVendor      string   `json:"biosVendor,omitempty"`
+	BIOSVersion     string   `json:"biosVersion,omitempty"`
+	BIOSDate        string   `json:"biosDate,omitempty"` // ГГГГ-ММ-ДД
+	ChassisModel    string   `json:"chassisModel,omitempty"`
+	ChassisSerial   string   `json:"chassisSerial,omitempty"`
+	AssetTag        string   `json:"assetTag,omitempty"`
+	UUID            string   `json:"uuid,omitempty"`
+	StubModel       string   `json:"stubModel,omitempty"`
+	StubSerial      string   `json:"stubSerial,omitempty"`
+	SerialFromBoard bool     `json:"serialFromBoard,omitempty"`
+	Sources         []string `json:"sources,omitempty"` // «vSphere», «IPMI FRU», «CIM», «Redfish»
+}
+
+// ModelOrBoard — модель системы, а если она не заполнена производителем —
+// «плата <модель платы>» (1.0.285): для инвентаризации и заказов.
+func (h *Hardware) ModelOrBoard() string {
+	if h == nil {
+		return ""
+	}
+	if h.Model == "" && h.Board != nil && h.Board.Model != "" {
+		return "плата " + h.Board.Model
+	}
+	return h.Model
+}
+
+// HWDimm — модуль памяти (1.0.285): CIM OMC_PhysicalMemory (ESXi) или
+// Redfish Memory. Status — «ok», «warning», «critical» или «unknown».
+type HWDimm struct {
+	Slot     string `json:"slot"`
+	SizeMB   int    `json:"sizeMB,omitempty"`
+	Type     string `json:"type,omitempty"` // DDR4, DDR5 …
+	SpeedMHz int    `json:"speedMHz,omitempty"`
+	Vendor   string `json:"vendor,omitempty"`
+	Part     string `json:"part,omitempty"`
+	Serial   string `json:"serial,omitempty"`
+	Status   string `json:"status,omitempty"`
 }
 
 // HWNic is a physical network interface of a host (ESXi config.network.pnic).
