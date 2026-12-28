@@ -25,21 +25,32 @@ for ($i = 0; $i -lt $hl.Count; $i += 25) {
     Write-Host ("HELP " + $i + ": " + (($hl[$i..([Math]::Min($i + 24, $hl.Count - 1))] | ForEach-Object { $_.Trim() }) -join ' | '))
 }
 # Пробные выгрузки в папку на этом компьютере. В вывод — только код,
-# размер, первая строка-заголовок (без значений) и имена узлов XML.
+# размер и первые байты (без значений). Пароль защиты — из секрета
+# KES_PASSWORD (переменная окружения), в вывод не попадает.
+$auth = @()
+if ($env:KES_PASSWORD) {
+    $login = 'KLAdmin'
+    if ($env:KES_LOGIN) { $login = $env:KES_LOGIN }
+    $auth = @('/login=' + $login, '/password=' + $env:KES_PASSWORD)
+    Write-Host ("::notice title=Пароль KES::секрет KES_PASSWORD задан, логин " + $login)
+} else {
+    Write-Host "::warning title=Пароль KES::секрет KES_PASSWORD не задан или недоступен этому запуску — EXPORT без пароля"
+}
 $dir = Join-Path $env:ProgramData 'ZentrixCSL-Kaspersky\runner-test'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
-foreach ($t in @(@('product', 'xml'), @('product', 'txt'), @('File_Monitoring', 'xml'), @('File_Monitoring', 'txt'))) {
+foreach ($t in @(@('File_Monitoring', 'cfg'), @('File_Monitoring', 'dat'), @('File_Monitoring', 'txt'), @('File_Monitoring', 'xml'))) {
     $f = Join-Path $dir ($t[0] + '.' + $t[1])
     Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
-    $o = (& $avp EXPORT $t[0] $f 2>&1 | Out-String)
+    $o = (& $avp EXPORT $t[0] $f @auth 2>&1 | Out-String)
     $code = $LASTEXITCODE
+    if ($env:KES_PASSWORD) { $o = $o.Replace($env:KES_PASSWORD, '***') }
     $len = -1
     $head = ''
     if (Test-Path -LiteralPath $f) {
         $len = (Get-Item -LiteralPath $f).Length
         $b = [IO.File]::ReadAllBytes($f)
         $n = [Math]::Min(16, $b.Length)
-        $head = (($b[0..($n - 1)] | ForEach-Object { $_.ToString('X2') }) -join ' ')
+        if ($n -gt 0) { $head = (($b[0..($n - 1)] | ForEach-Object { $_.ToString('X2') }) -join ' ') }
     }
     $msg = ($o -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' | '
     Write-Host ("EXPORT " + $t[0] + " ." + $t[1] + ": код " + $code + ", размер " + $len + ", байты " + $head + " ; " + $msg)

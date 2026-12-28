@@ -3,7 +3,8 @@ name: KES runner — проверка связи
 # Проверка self-hosted runner'а на компьютере владельца с Kaspersky (метка
 # «kes»; пока — любой self-hosted). ТОЛЬКО ЧТЕНИЕ: учётная запись, права администратора, служба
 # runner'а, где стоит Kaspersky и его версия, список профилей «HELP EXPORT».
-# Настройки Kaspersky не выгружаются и не меняются. Запускается только
+# Пробная выгрузка (EXPORT) — в папку на этом компьютере, в лог только коды и
+# размеры. Настройки Kaspersky не меняются (IMPORT не выполняется). Запускается только
 # push'ем в рабочие ветки этого репозитория (не из форков, не по PR).
 # Репозиторий публичный — в вывод не попадает ничего, кроме перечисленного.
 on:
@@ -36,6 +37,11 @@ jobs:
       # блокировку антивирусом) cmd печатает построчно сообщениями.
       - name: Система и Kaspersky (только чтение)
         shell: cmd
+        # Пароль защиты KES — только из секрета репозитория; GitHub маскирует
+        # его в логе, скрипт его не печатает. Логин по умолчанию — KLAdmin.
+        env:
+          KES_PASSWORD: ${{ secrets.KES_PASSWORD }}
+          KES_LOGIN: ${{ secrets.KES_LOGIN }}
         run: |
           chcp 65001 > nul
           powershell -NoProfile -ExecutionPolicy Bypass -File "%GITHUB_WORKSPACE%\.github\kes-runner\check.ps1" > "%RUNNER_TEMP%\kes-check.txt" 2>&1
