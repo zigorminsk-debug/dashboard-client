@@ -36,14 +36,37 @@ if ($env:KES_PASSWORD) {
 } else {
     Write-Host "::warning title=Пароль KES::секрет KES_PASSWORD не задан или недоступен этому запуску — EXPORT без пароля"
 }
+# Ввод логина и пароля. KES 14.2 при включённой «Защите паролем» спрашивает
+# «Enter login:» даже у HELP/EXPORT — пробуем передать их через stdin.
+# Пароль — только из переменной окружения, из вывода вырезается.
+function Hide([string]$o) { if ($env:KES_PASSWORD) { $o = $o.Replace($env:KES_PASSWORD, '***') }; return $o }
+function Last3([string]$o) { return (($o -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' | ') }
+$stdin = ''
+if ($env:KES_PASSWORD) { $stdin = $login + "`r`n" + $env:KES_PASSWORD + "`r`n" }
 $dir = Join-Path $env:ProgramData 'ZentrixCSL-Kaspersky\runner-test'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
-foreach ($t in @(@('File_Monitoring', 'cfg'), @('File_Monitoring', 'dat'), @('File_Monitoring', 'txt'), @('File_Monitoring', 'xml'))) {
-    $f = Join-Path $dir ($t[0] + '.' + $t[1])
+if ($stdin) {
+    $help2 = Hide ($stdin | & $avp HELP EXPORT 2>&1 | Out-String)
+    $hl2 = @($help2 -split '\r?\n' | Where-Object { $_.Trim() })
+    Write-Host ("EXPORT HELP через stdin: код " + $LASTEXITCODE + ", строк " + $hl2.Count + " ; " + (($hl2 | Select-Object -Last 2) -join ' | '))
+    for ($i = 0; $i -lt $hl2.Count; $i += 20) {
+        Write-Host ("HELP2 " + $i + ": " + (($hl2[$i..([Math]::Min($i + 19, $hl2.Count - 1))] | ForEach-Object { $_.Trim() }) -join ' | '))
+    }
+}
+$variants = @(
+    @('A-args', $true, $false),
+    @('B-stdin', $false, $true),
+    @('C-args+stdin', $true, $true)
+)
+foreach ($v in $variants) {
+    $t = @('File_Monitoring', 'xml')
+    $f = Join-Path $dir ($t[0] + '-' + $v[0] + '.xml')
     Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
-    $o = (& $avp EXPORT $t[0] $f @auth 2>&1 | Out-String)
+    $a = @('EXPORT', $t[0], $f)
+    if ($v[1]) { $a += $auth }
+    if ($v[2] -and $stdin) { $o = ($stdin | & $avp @a 2>&1 | Out-String) } else { $o = (& $avp @a 2>&1 | Out-String) }
     $code = $LASTEXITCODE
-    if ($env:KES_PASSWORD) { $o = $o.Replace($env:KES_PASSWORD, '***') }
+    $o = Hide $o
     $len = -1
     $head = ''
     if (Test-Path -LiteralPath $f) {
@@ -52,11 +75,10 @@ foreach ($t in @(@('File_Monitoring', 'cfg'), @('File_Monitoring', 'dat'), @('Fi
         $n = [Math]::Min(16, $b.Length)
         if ($n -gt 0) { $head = (($b[0..($n - 1)] | ForEach-Object { $_.ToString('X2') }) -join ' ') }
     }
-    $msg = ($o -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Last 3) -join ' | '
-    Write-Host ("EXPORT " + $t[0] + " ." + $t[1] + ": код " + $code + ", размер " + $len + ", байты " + $head + " ; " + $msg)
+    Write-Host ("EXPORT " + $v[0] + " .xml: код " + $code + ", размер " + $len + ", байты " + $head + " ; " + (Last3 $o))
     # Структура XML — только ИМЕНА элементов и атрибутов (схема KES), без значений:
     # где лежат исключения и доверенные программы.
-    if ($t[1] -eq 'xml' -and $len -gt 0) {
+    if ($len -gt 0) {
         try {
             $x = New-Object Xml.XmlDocument
             $x.Load($f)
@@ -77,11 +99,12 @@ foreach ($t in @(@('File_Monitoring', 'cfg'), @('File_Monitoring', 'dat'), @('Fi
                 }
             }
             Write-Host ("XML пути исключений: " + $hits.Count)
-            foreach ($k in ($hits.Keys | Sort-Object | Select-Object -First 40)) { Write-Host ("::warning title=XML путь::" + $k + " x" + $hits[$k]) }
+            Write-Host ("XML пути: " + (($hits.Keys | Sort-Object | Select-Object -First 40 | ForEach-Object { $_ + " x" + $hits[$_] }) -join '; '))
         } catch { Write-Host ("XML не разобран: " + $_.Exception.Message) }
     }
+    if ($len -gt 0) { break }
 }
 # Справка IMPORT (без выполнения)
-$hi = @((& $avp HELP IMPORT 2>&1 | Out-String) -split '\r?\n' | Where-Object { $_.Trim() })
+$hi = @((Hide ($stdin | & $avp HELP IMPORT 2>&1 | Out-String)) -split '\r?\n' | Where-Object { $_.Trim() })
 Write-Host ("HELP IMPORT: " + (($hi | Select-Object -First 25 | ForEach-Object { $_.Trim() }) -join ' | '))
 exit 0
