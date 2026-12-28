@@ -58,11 +58,6 @@ if ($env:KES_PASSWORD) {
     $pw = $env:KES_PASSWORD
     Write-Host ("EXPORT пароль: пробелы по краям " + ($pw -ne $pw.Trim()) + ", перевод строки " + ($pw -match "[\r\n]") + ", пробел внутри " + ($pw.Trim() -match ' ') + ", кавычка " + ($pw -match '"') + ", не-ASCII " + ($pw -match '[^\x20-\x7E]'))
 }
-# Разбирает ли KES /login: только логин — должен спросить уже пароль, а не логин
-$fD = Join-Path $dir 'File_Monitoring-D.xml'
-$oD = Hide (& $avp EXPORT File_Monitoring $fD ('/login=' + $login) 2>&1 | Out-String)
-Write-Host ("EXPORT D-login-only: код " + $LASTEXITCODE + " ; " + (Last3 $oD))
-# Без PowerShell-обработки аргументов: Process с готовой строкой, stdin закрыт
 function Run-Raw([string]$argline) {
     $psi = New-Object Diagnostics.ProcessStartInfo
     $psi.FileName = $avp
@@ -77,67 +72,58 @@ function Run-Raw([string]$argline) {
     if (-not $pr.WaitForExit(90000)) { $pr.Kill(); $out += ' [timeout]' }
     return @($pr.ExitCode, (Hide $out))
 }
-if ($env:KES_PASSWORD) {
-    foreach ($q in @('', '"')) {
-        $fG = Join-Path $dir ('File_Monitoring-G' + $q.Length + '.xml')
-        Remove-Item -LiteralPath $fG -ErrorAction SilentlyContinue
-        $r = Run-Raw ('EXPORT File_Monitoring "' + $fG + '" /login=' + $login + ' /password=' + $q + $env:KES_PASSWORD + $q)
-        $lenG = -1
-        if (Test-Path -LiteralPath $fG) { $lenG = (Get-Item -LiteralPath $fG).Length }
-        Write-Host ("EXPORT G-raw кавычки=" + $q.Length + ": код " + $r[0] + ", размер " + $lenG + " ; " + (Last3 $r[1]))
-    }
-    $fE = Join-Path $dir 'File_Monitoring-E.xml'
-    $r = Run-Raw ('EXPORT /login=' + $login + ' /password=' + $env:KES_PASSWORD + ' File_Monitoring "' + $fE + '"')
-    Write-Host ("EXPORT E-auth-first: код " + $r[0] + ", файл " + (Test-Path -LiteralPath $fE) + " ; " + (Last3 $r[1]))
-}
-$variants = @(
-    @('A-args', $true, $false)
-)
-foreach ($v in $variants) {
-    $t = @('File_Monitoring', 'xml')
-    $f = Join-Path $dir ($t[0] + '-' + $v[0] + '.xml')
-    Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
-    $a = @('EXPORT', $t[0], $f)
-    if ($v[1]) { $a += $auth }
-    if ($v[2] -and $stdin) { $o = ($stdin | & $avp @a 2>&1 | Out-String) } else { $o = (& $avp @a 2>&1 | Out-String) }
-    $code = $LASTEXITCODE
-    $o = Hide $o
-    $len = -1
-    $head = ''
-    if (Test-Path -LiteralPath $f) {
-        $len = (Get-Item -LiteralPath $f).Length
-        $b = [IO.File]::ReadAllBytes($f)
-        $n = [Math]::Min(16, $b.Length)
-        if ($n -gt 0) { $head = (($b[0..($n - 1)] | ForEach-Object { $_.ToString('X2') }) -join ' ') }
-    }
-    Write-Host ("EXPORT " + $v[0] + " .xml: код " + $code + ", размер " + $len + ", байты " + $head + " ; " + (Last3 $o))
-    # Структура XML — только ИМЕНА элементов и атрибутов (схема KES), без значений:
-    # где лежат исключения и доверенные программы.
-    if ($len -gt 0) {
-        try {
-            $x = New-Object Xml.XmlDocument
-            $x.Load($f)
-            $all = @($x.SelectNodes('//*'))
-            Write-Host ("XML элементов: " + $all.Count + ", корень: " + $x.DocumentElement.Name)
-            $names = $all | Group-Object Name | Sort-Object Count -Descending | Select-Object -First 60 | ForEach-Object { $_.Name + "=" + $_.Count }
-            Write-Host ("XML имена: " + ($names -join ', '))
-            $attrs = @($x.SelectNodes('//@*')) | Group-Object Name | Sort-Object Count -Descending | Select-Object -First 30 | ForEach-Object { $_.Name + "=" + $_.Count }
-            Write-Host ("XML атрибуты: " + ($attrs -join ', '))
-            $hits = @{}
-            foreach ($e in $all) {
-                if ($e.Name -match '(?i)exclu|trust|skip|except') {
-                    $path = $e.Name
-                    $p = $e.ParentNode
-                    $d = 0
-                    while ($p -and $p.NodeType -eq 'Element' -and $d -lt 4) { $path = $p.Name + '/' + $path; $p = $p.ParentNode; $d++ }
-                    $hits[$path] = 1 + [int]$hits[$path]
-                }
+function Show-Xml([string]$f) {
+    try {
+        $x = New-Object Xml.XmlDocument
+        $x.Load($f)
+        $all = @($x.SelectNodes('//*'))
+        Write-Host ("XML элементов: " + $all.Count + ", корень: " + $x.DocumentElement.Name)
+        $names = $all | Group-Object Name | Sort-Object Count -Descending | Select-Object -First 60 | ForEach-Object { $_.Name + "=" + $_.Count }
+        Write-Host ("XML имена: " + ($names -join ', '))
+        $attrs = @($x.SelectNodes('//@*')) | Group-Object Name | Sort-Object Count -Descending | Select-Object -First 30 | ForEach-Object { $_.Name + "=" + $_.Count }
+        Write-Host ("XML атрибуты: " + ($attrs -join ', '))
+        $hits = @{}
+        foreach ($e in $all) {
+            if ($e.Name -match '(?i)exclu|trust|skip|except') {
+                $path = $e.Name
+                $p = $e.ParentNode
+                $d = 0
+                while ($p -and $p.NodeType -eq 'Element' -and $d -lt 4) { $path = $p.Name + '/' + $path; $p = $p.ParentNode; $d++ }
+                $hits[$path] = 1 + [int]$hits[$path]
             }
-            Write-Host ("XML пути исключений: " + $hits.Count)
-            Write-Host ("XML пути: " + (($hits.Keys | Sort-Object | Select-Object -First 40 | ForEach-Object { $_ + " x" + $hits[$_] }) -join '; '))
-        } catch { Write-Host ("XML не разобран: " + $_.Exception.Message) }
+        }
+        Write-Host ("XML пути: " + (($hits.Keys | Sort-Object | Select-Object -First 40 | ForEach-Object { $_ + " x" + $hits[$_] }) -join '; '))
+    } catch { Write-Host ("XML не разобран: " + $_.Exception.Message) }
+}
+if ($env:KES_PASSWORD) {
+    $pw = $env:KES_PASSWORD
+    # только да/нет — значение не выводится
+    Write-Host ("EXPORT пароль-форма: начинается с / " + $pw.StartsWith('/') + ", есть = " + $pw.Contains('=') + ", есть < " + $pw.Contains('<') + ", встречается в справке " + $help.Contains($pw))
+    $tests = @(
+        @('P1-programdata-без-кавычек', (Join-Path $dir 'fm1.xml'), $true),
+        @('P2-runner-temp', (Join-Path $env:RUNNER_TEMP 'fm2.xml'), $true),
+        @('P3-без-пароля', (Join-Path $dir 'fm3.xml'), $false),
+        @('P4-dat', (Join-Path $dir 'fm4.dat'), $true),
+        @('P5-txt', (Join-Path $dir 'fm5.txt'), $true)
+    )
+    foreach ($t in $tests) {
+        $f = $t[1]
+        Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
+        $line = 'EXPORT File_Monitoring ' + $f
+        if ($t[2]) { $line += ' /login=' + $login + ' /password=' + $pw }
+        $r = Run-Raw $line
+        $len = -1
+        $head = ''
+        if (Test-Path -LiteralPath $f) {
+            $len = (Get-Item -LiteralPath $f).Length
+            $b = [IO.File]::ReadAllBytes($f)
+            $n = [Math]::Min(12, $b.Length)
+            if ($n -gt 0) { $head = (($b[0..($n - 1)] | ForEach-Object { $_.ToString('X2') }) -join ' ') }
+        }
+        Write-Host ("EXPORT " + $t[0] + ": код " + $r[0] + ", размер " + $len + ", байты " + $head + " ; " + (Last3 $r[1]))
+        if ($len -gt 0 -and $f.EndsWith('.xml')) { Show-Xml $f }
     }
-    if ($len -gt 0) { break }
+    Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'fm2.xml') -ErrorAction SilentlyContinue
 }
 # Справка IMPORT (без выполнения)
 $hi = @((Hide ($stdin | & $avp HELP IMPORT 2>&1 | Out-String)) -split '\r?\n' | Where-Object { $_.Trim() })
