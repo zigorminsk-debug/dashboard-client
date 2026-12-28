@@ -46,4 +46,6 @@ jobs:
           chcp 65001 > nul
           powershell -NoProfile -ExecutionPolicy Bypass -File "%GITHUB_WORKSPACE%\.github\kes-runner\check.ps1" > "%RUNNER_TEMP%\kes-check.txt" 2>&1
           echo ::notice title=код PowerShell::%ERRORLEVEL%
+          rem GitHub показывает не больше 10 notice на шаг — итоги EXPORT отдельными warning
+          for /f "usebackq delims=" %%a in (`findstr /b /c:"EXPORT " "%RUNNER_TEMP%\kes-check.txt"`) do echo ::warning title=EXPORT::%%a
           for /f "usebackq delims=" %%a in ("%RUNNER_TEMP%\kes-check.txt") do echo ::notice title=вывод::%%a

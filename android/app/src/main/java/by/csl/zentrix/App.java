@@ -14,7 +14,7 @@ public final class App extends Application {
         NotificationManager nm = getSystemService(NotificationManager.class);
         NotificationChannel ch = new NotificationChannel(CH_VPN, "VPN к сети монитора",
                 NotificationManager.IMPORTANCE_DEFAULT);
-        ch.setDescription("WireGuard включён по пушу Zentrix CSL — нажмите, чтобы открыть тревоги");
+        ch.setDescription("WireGuard включён по пушу Zentrix CSL — нажмите, чтобы открыть тревоги в панели");
         ch.setShowBadge(false);
         nm.createNotificationChannel(ch);
     }

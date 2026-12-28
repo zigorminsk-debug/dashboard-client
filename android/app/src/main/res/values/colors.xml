@@ -1,4 +1,9 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <color name="ic_bg">#0F2A44</color>
+    <color name="ic_bg">#0D141D</color>
+    <color name="z_bg">#0D141D</color>
+    <color name="z_bg2">#121B26</color>
+    <color name="z_accent">#2EE8A5</color>
+    <color name="z_text">#E3EBF3</color>
+    <color name="z_muted">#8A9BB0</color>
 </resources>

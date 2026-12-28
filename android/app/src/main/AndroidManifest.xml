@@ -1,11 +1,22 @@
 <?xml version="1.0" encoding="utf-8"?>
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
 
-    <!-- WireGuard: туннель к сети главного монитора -->
+    <!-- панель монитора по сети (через туннель WireGuard) -->
     <uses-permission android:name="android.permission.INTERNET" />
+    <!-- узнать, включён ли VPN -->
     <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE" />
-    <!-- своё уведомление «VPN включён — открыть тревоги» (Android 13+) -->
+    <!-- своё уведомление «WireGuard включён — открыть тревоги» (Android 13+) -->
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <!-- Включать/выключать уже настроенный туннель в официальном приложении
+         WireGuard. Разрешение объявляет WireGuard (уровень dangerous): его
+         выдаёт владелец телефона, а в WireGuard ещё нужно включить «Разрешить
+         управление через внешние приложения». -->
+    <uses-permission android:name="com.wireguard.android.permission.CONTROL_TUNNELS" />
+
+    <!-- Android 11+: видеть установленное приложение WireGuard -->
+    <queries>
+        <package android:name="com.wireguard.android" />
+    </queries>
 
     <application
         android:name=".App"
@@ -15,44 +26,42 @@
         android:icon="@mipmap/ic_launcher"
         android:label="Zentrix CSL"
         android:supportsRtl="false"
-        android:theme="@android:style/Theme.Material.Light.DarkActionBar"
+        android:theme="@style/Zentrix"
         android:usesCleartextTraffic="false">
 
         <activity
             android:name=".MainActivity"
             android:exported="true"
+            android:configChanges="orientation|screenSize|screenLayout|smallestScreenSize|keyboardHidden|uiMode"
             android:launchMode="singleTask"
             android:windowSoftInputMode="adjustResize">
             <intent-filter>
                 <action android:name="android.intent.action.MAIN" />
                 <category android:name="android.intent.category.LAUNCHER" />
             </intent-filter>
-            <!-- «Открыть с помощью…» для файла .conf WireGuard. Импорт всегда
-                 подтверждает пользователь (чужое приложение не может молча
-                 подменить конфиг и завернуть трафик к себе). -->
-            <intent-filter>
-                <action android:name="android.intent.action.VIEW" />
-                <action android:name="android.intent.action.SEND" />
-                <category android:name="android.intent.category.DEFAULT" />
-                <data android:scheme="content" />
-                <data android:mimeType="*/*" />
-            </intent-filter>
         </activity>
+
+        <!-- Настройки: не экспортируется — чужое приложение не подсунет свою строку подключения. -->
+        <activity
+            android:name=".SetupActivity"
+            android:exported="false"
+            android:label="Настройки"
+            android:windowSoftInputMode="adjustResize" />
 
         <!-- Слушает уведомления браузера: пуш панели Zentrix CSL → включить
              WireGuard. Привязать может только система (BIND_NOTIFICATION_LISTENER_SERVICE). -->
         <service
             android:name=".PushWatcher"
             android:exported="true"
-            android:label="Zentrix CSL: VPN по пушу"
+            android:label="Zentrix CSL: WireGuard по пушу"
             android:permission="android.permission.BIND_NOTIFICATION_LISTENER_SERVICE">
             <intent-filter>
                 <action android:name="android.service.notification.NotificationListenerService" />
             </intent-filter>
         </service>
 
-        <!-- Кнопка «Выключить VPN» в уведомлении. Не экспортируется: вызвать
-             может только PendingIntent этого же приложения. -->
+        <!-- Таймер автоотключения и кнопка «Выключить VPN». Не экспортируется:
+             вызвать может только PendingIntent этого же приложения. -->
         <receiver
             android:name=".OffReceiver"
             android:exported="false" />

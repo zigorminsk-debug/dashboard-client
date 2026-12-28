@@ -12,9 +12,10 @@ import java.util.Set;
 /**
  * Пуш панели приходит в браузер (Web Push, доставка Google FCM, текст
  * зашифрован RFC 8291 — схема и ключи панели не меняются). Как только
- * браузер показал уведомление с адресом панели, приложение включает
- * WireGuard — к нажатию на уведомление сеть монитора уже доступна, и
- * страница тревог открывается сразу, кнопки «Подтвердить»/«Закрыть» работают.
+ * браузер показал уведомление с адресом сервера (или страницы /m/), приложение
+ * включает настроенный туннель в приложении WireGuard — к нажатию на
+ * уведомление сеть монитора уже доступна, кнопки «Подтвердить»/«Закрыть»
+ * работают. Само уведомление браузера приложение не трогает.
  *
  * Приложение читает только уведомления браузеров из списка ниже; текст
  * уведомлений никуда не сохраняется и не отправляется.
@@ -33,7 +34,9 @@ public final class PushWatcher extends NotificationListenerService {
     @Override
     public void onNotificationPosted(StatusBarNotification sbn) {
         if (sbn == null || !BROWSERS.contains(sbn.getPackageName())) return;
-        if (!Store.watch(this) || !Store.hasConfig(this)) return;
+        if (!Store.watch(this)) return;
+        Conn conn = Store.conn(this);
+        if (conn == null) return;
         Notification n = sbn.getNotification();
         if (n == null || (n.flags & Notification.FLAG_GROUP_SUMMARY) != 0) return;
         // Chrome кладёт адрес сайта в тег («p#https://хост:порт#…»), в канал
@@ -48,8 +51,9 @@ public final class PushWatcher extends NotificationListenerService {
             }
         }
         String s = hay.toString();
-        if (!Match.hasHost(s, Store.host(this)) && !Match.hasWord(s, Store.word(this))) return;
+        if (!Match.hasHost(s, conn.host) && !Match.hasHost(s, Store.pushHost(this))
+                && !Match.hasWord(s, Store.word(this))) return;
         Store.setLast(this, System.currentTimeMillis());
-        Vpn.up(this, true, true, null);
+        Wg.up(this, true);
     }
 }

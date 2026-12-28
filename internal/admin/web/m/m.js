@@ -294,7 +294,7 @@ async function settingsView(note, noteErr) {
     </div>
     <div class="card">
       <p class="small"><a class="btn" href="https://github.com/zigorminsk-debug/dashboard-client/raw/main/android/ZentrixCSL.apk" rel="noopener noreferrer">⬇ Приложение для Android</a></p>
-      <p class="small muted">Само включает WireGuard, когда приходит пуш панели: к нажатию на уведомление сеть монитора уже доступна. Нужен конфиг WireGuard для этого телефона. Ставьте только по этой ссылке.</p>
+      <p class="small muted">Полная панель монитора на телефоне через ваш WireGuard: приложение само включает туннель при пуше панели. Нужны приложение WireGuard с настроенным туннелем и строка подключения рабочего места (Настройки → «Сервер и рабочие места»). Ставьте только по этой ссылке.</p>
     </div>
     <div class="card">
       <p class="small"><a class="btn" href="/m/ca.crt">⬇ Сертификат панели</a></p>
