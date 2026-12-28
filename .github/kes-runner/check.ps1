@@ -63,6 +63,7 @@ function Run-Raw([string]$argline) {
     $psi.FileName = $avp
     $psi.Arguments = $argline
     $psi.UseShellExecute = $false
+    $psi.WorkingDirectory = (Get-Location).Path
     $psi.RedirectStandardInput = $true
     $psi.RedirectStandardOutput = $true
     $psi.RedirectStandardError = $true
@@ -124,6 +125,32 @@ if ($env:KES_PASSWORD) {
         if ($len -gt 0 -and $f.EndsWith('.xml')) { Show-Xml $f }
     }
     Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'fm2.xml') -ErrorAction SilentlyContinue
+    # Только имя файла (документация KES 12: файл кладётся в C:\Windows\SysWOW64).
+    # Найденный файл переносится в $dir, из системных папок удаляется.
+    foreach ($ext in 'xml', 'dat') {
+        $name = 'zentrix-fm-test.' + $ext
+        $places = @((Join-Path $dir $name), (Join-Path $env:windir ('SysWOW64\' + $name)), (Join-Path $env:windir ('System32\' + $name)), (Join-Path (Split-Path $avp) $name))
+        foreach ($pl in $places) { Remove-Item -LiteralPath $pl -ErrorAction SilentlyContinue }
+        $old = Get-Location
+        Set-Location $dir
+        $r = Run-Raw ('EXPORT File_Monitoring ' + $name + ' /login=' + $login + ' /password=' + $pw)
+        Set-Location $old
+        $found = @($places | Where-Object { Test-Path -LiteralPath $_ })
+        $where = ($found | ForEach-Object { $_ + ' (' + (Get-Item -LiteralPath $_).Length + ' байт)' }) -join ', '
+        Write-Host ("EXPORT P6-имя-" + $ext + ": код " + $r[0] + ", где: " + $where + " ; " + (Last3 $r[1]))
+        $local = Join-Path $dir ('P6.' + $ext)
+        Remove-Item -LiteralPath $local -ErrorAction SilentlyContinue
+        foreach ($fp in $found) {
+            if (-not (Test-Path -LiteralPath $local)) { Copy-Item -LiteralPath $fp -Destination $local }
+            if ($fp -ne (Join-Path $dir $name)) { Remove-Item -LiteralPath $fp -Force -ErrorAction SilentlyContinue }
+        }
+        if (Test-Path -LiteralPath $local) {
+            $b = [IO.File]::ReadAllBytes($local)
+            $n = [Math]::Min(12, $b.Length)
+            Write-Host ("EXPORT P6-" + $ext + " байты: " + (($b[0..($n - 1)] | ForEach-Object { $_.ToString('X2') }) -join ' '))
+            if ($ext -eq 'xml') { Show-Xml $local }
+        }
+    }
 }
 # Справка IMPORT (без выполнения)
 $hi = @((Hide ($stdin | & $avp HELP IMPORT 2>&1 | Out-String)) -split '\r?\n' | Where-Object { $_.Trim() })
