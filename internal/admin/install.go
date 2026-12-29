@@ -48,6 +48,7 @@ type installJob struct {
 	User     string // shown in the progress; the password is never kept
 	Auto     bool   // запущено автоустановкой (autoinstall.go), а не кнопкой
 	Linux    bool   // по SSH на Linux (install_ssh.go), а не через WMI
+	Light    bool   // лёгкая версия агента (только мониторинг, 1.0.295)
 	Created  time.Time
 }
 
@@ -62,6 +63,7 @@ type installView struct {
 	Main    string    `json:"main,omitempty"` // the main agent doing it
 	User    string    `json:"user,omitempty"`
 	Auto    bool      `json:"auto,omitempty"`    // автоустановка, а не ручная кнопка
+	Light   bool      `json:"light,omitempty"`   // лёгкая версия агента (1.0.295)
 	AgentID string    `json:"agentId,omitempty"` // the new agent when it is online
 	Agent   string    `json:"agent,omitempty"`
 }
@@ -201,8 +203,19 @@ func (a *App) pruneInstallsLocked() {
 	}
 }
 
-// startInstallLocked validates the request and queues the command.
-func (a *App) startInstallLocked(c *Client, d *LanDevice, user, password string) (*installView, error) {
+// installLightErr: главный агент не умеет ставить лёгкую версию (до 1.0.295
+// поле InstallTask.Light он не знает и поставил бы полную) — отказ, а не
+// молчаливая установка полной версии туда, где нужна только мониторинговая.
+func installLightErr(main *AgentRec, light bool) error {
+	if !light || main.Report.InstallLight {
+		return nil
+	}
+	return fmt.Errorf("главный агент %s версии %s не умеет ставить лёгкую версию агента — обновите его («⬆ Обновить агент» на его странице) или установите лёгкую версию скриптом с вкладки «Агент мониторинга»", main.Hostname, main.Report.AgentVersion)
+}
+
+// startInstallLocked validates the request and queues the command; light —
+// лёгкая версия агента (только мониторинг, 1.0.295).
+func (a *App) startInstallLocked(c *Client, d *LanDevice, user, password string, light bool) (*installView, error) {
 	user = strings.TrimSpace(user)
 	if err := a.installLoginErr(user, password); err != nil {
 		return nil, err
@@ -211,15 +224,18 @@ func (a *App) startInstallLocked(c *Client, d *LanDevice, user, password string)
 	if err != nil {
 		return nil, err
 	}
+	if err := installLightErr(main, light); err != nil {
+		return nil, err
+	}
 	id := newID()
-	arg, _ := json.Marshal(report.InstallTask{ID: id, Target: d.IP})
+	arg, _ := json.Marshal(report.InstallTask{ID: id, Target: d.IP, Light: light})
 	cl, cmd, err := a.queueLocked(main.ID, "install-agent", string(arg), &report.Credential{User: user, Password: password})
 	if err != nil {
 		return nil, err
 	}
 	a.pruneInstallsLocked()
-	a.installs[id] = &installJob{ID: id, ClientID: c.ID, MainID: main.ID, CmdID: cl.ID, Target: d.IP, User: user, Created: cmd.Created}
-	a.logLocked("info", c.ID, "Удалённая установка агента на "+devTitle(d),
+	a.installs[id] = &installJob{ID: id, ClientID: c.ID, MainID: main.ID, CmdID: cl.ID, Target: d.IP, User: user, Light: light, Created: cmd.Created}
+	a.logLocked("info", c.ID, "Удалённая установка "+lightWord(light)+" на "+devTitle(d),
 		fmt.Sprintf("Выполняет главный агент %s (учётная запись %s; пароль не сохраняется).", main.Hostname, user))
 	return a.installViewLocked(c, id), nil
 }
@@ -243,7 +259,7 @@ type installBatchResult struct {
 
 // startInstallBatchLocked queues the installation on several computers with
 // one login: one command per main agent with the list of its computers.
-func (a *App) startInstallBatchLocked(c *Client, devs []*LanDevice, user, password string) (*installBatchResult, error) {
+func (a *App) startInstallBatchLocked(c *Client, devs []*LanDevice, user, password string, light bool) (*installBatchResult, error) {
 	user = strings.TrimSpace(user)
 	if err := a.installLoginErr(user, password); err != nil {
 		return nil, err
@@ -292,7 +308,13 @@ func (a *App) startInstallBatchLocked(c *Client, devs []*LanDevice, user, passwo
 			}
 			continue
 		}
-		task := report.InstallTask{}
+		if err := installLightErr(g.main, light); err != nil {
+			for _, d := range g.devs {
+				out.Skipped = append(out.Skipped, installSkip{IP: d.IP, Name: d.Name, Why: err.Error()})
+			}
+			continue
+		}
+		task := report.InstallTask{Light: light}
 		ids := make([]string, len(g.devs))
 		for i, d := range g.devs {
 			ids[i] = newID()
@@ -312,18 +334,26 @@ func (a *App) startInstallBatchLocked(c *Client, devs []*LanDevice, user, passwo
 		}
 		names := make([]string, len(g.devs))
 		for i, d := range g.devs {
-			a.installs[ids[i]] = &installJob{ID: ids[i], ClientID: c.ID, MainID: g.main.ID, CmdID: cl.ID, Target: d.IP, User: user, Created: cmd.Created}
+			a.installs[ids[i]] = &installJob{ID: ids[i], ClientID: c.ID, MainID: g.main.ID, CmdID: cl.ID, Target: d.IP, User: user, Light: light, Created: cmd.Created}
 			names[i] = devTitle(d)
 			if v := a.installViewLocked(c, ids[i]); v != nil {
 				out.Started = append(out.Started, v)
 			}
 		}
 		out.Mains = append(out.Mains, g.main.Hostname)
-		a.logLocked("info", c.ID, fmt.Sprintf("Удалённая установка агента на %d компьютеров", len(g.devs)),
+		a.logLocked("info", c.ID, fmt.Sprintf("Удалённая установка %s на %d компьютеров", lightWord(light), len(g.devs)),
 			fmt.Sprintf("Выполняет главный агент %s (учётная запись %s; пароль не сохраняется): %s.", g.main.Hostname, user, trimRunes(strings.Join(names, ", "), 900)))
 	}
 	password = ""
 	return out, nil
+}
+
+// lightWord: «агента» или «лёгкой версии агента» — для журнала.
+func lightWord(light bool) string {
+	if light {
+		return "лёгкой версии агента (только мониторинг)"
+	}
+	return "агента"
 }
 
 func lanIPsHave(ips []string, ip string) bool {
@@ -353,7 +383,7 @@ func (a *App) installViewsLocked(c *Client) []*installView {
 		if j.ClientID != c.ID || time.Since(j.Created) > installJobKeep {
 			continue
 		}
-		v := &installView{ID: j.ID, Target: j.Target, Stage: "queued", At: j.Created, User: j.User, Auto: j.Auto}
+		v := &installView{ID: j.ID, Target: j.Target, Stage: "queued", At: j.Created, User: j.User, Auto: j.Auto, Light: j.Light}
 		if m := a.agents[j.MainID]; m != nil {
 			v.Main = m.Hostname
 			for _, cl := range m.Commands {

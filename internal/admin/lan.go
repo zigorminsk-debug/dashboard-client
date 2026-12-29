@@ -577,6 +577,8 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		// SMB → Linux по SSH, остальное — Windows), "win" — Windows (SMB/WMI),
 		// "linux" — Linux (SSH). Выбор в модалке установки (1.0.229).
 		Method string   `json:"method"`
+		// Light: лёгкая версия агента (только мониторинг) — Windows (1.0.295)
+		Light  bool     `json:"light"`
 		Name   string   `json:"name"`
 		Kind   string   `json:"kind"`
 		Note   string   `json:"note"`
@@ -608,7 +610,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 			case req.Method == "linux":
 				return a.startInstallBatchLinuxLocked(c, devs, req.Login, req.Password)
 			case req.Method == "win":
-				return a.startInstallBatchLocked(c, devs, req.Login, req.Password)
+				return a.startInstallBatchLocked(c, devs, req.Login, req.Password, req.Light)
 			default:
 				// Проверки уровня запроса — один раз и как раньше (иначе
 				// ошибка части уйдёт в Skipped и будет 200 вместо 400):
@@ -646,7 +648,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 					}
 				}
 				if len(win) > 0 {
-					if wr, err := a.startInstallBatchLocked(c, win, req.Login, req.Password); err != nil {
+					if wr, err := a.startInstallBatchLocked(c, win, req.Login, req.Password, req.Light); err != nil {
 						for _, d := range win {
 							out.Skipped = append(out.Skipped, installSkip{IP: d.IP, Name: d.Name, Why: err.Error()})
 						}
@@ -718,7 +720,7 @@ func (a *App) apiLan(w http.ResponseWriter, r *http.Request, seg []string) {
 		writeJSON(w, map[string]string{"via": via, "mac": d.MAC})
 	case len(seg) == 3 && seg[2] == "install" && r.Method == "POST":
 		// «Установить агента»: the login goes to the main agent once (install.go)
-		v, err := a.startInstallLocked(c, d, req.Login, req.Password)
+		v, err := a.startInstallLocked(c, d, req.Login, req.Password, req.Light)
 		req.Password = ""
 		if err != nil {
 			writeErr(w, 400, err.Error())

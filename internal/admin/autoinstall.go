@@ -126,7 +126,7 @@ func (a *App) autoInstallLocked(c *Client, d *LanDevice, monitored map[string]bo
 	t.N++
 	t.Last = time.Now()
 	s := a.data.Settings
-	v, err := a.startInstallLocked(c, d, s.AutoInstallUser, s.AutoInstallPass)
+	v, err := a.startInstallLocked(c, d, s.AutoInstallUser, s.AutoInstallPass, false)
 	if err != nil {
 		switch {
 		case strings.Contains(err.Error(), "уже выполняется"):

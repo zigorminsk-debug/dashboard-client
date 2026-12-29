@@ -108,8 +108,9 @@ type installer struct {
 	jobs map[string]*report.InstallState
 	sem  chan struct{} // installMax slots (made on first use)
 	ops  remoteOps
-	// setup returns the path of the verified agent installer (download)
-	setup func(ctx context.Context) (string, error)
+	// setup returns the path of the verified agent installer (download);
+	// light — установщик лёгкой версии (ZentrixCSL-Agent-Light-Setup, 1.0.295)
+	setup func(ctx context.Context, light bool) (string, error)
 	// localIP: the address of this computer the target reaches (localIPFor)
 	localIP func(target string) string
 	// linuxKeys: pinned SSH host keys of Linux targets (TOFU, 1.0.197,
@@ -225,12 +226,16 @@ func (in *installer) start(c report.Command, ri relayInfo) report.CommandResult 
 	for _, x := range run {
 		in.set(x.ID, x.Target, "pending", "", "")
 	}
-	go in.runBatch(run, cred, ri)
+	go in.runBatch(run, cred, ri, t.Light)
 	res.OK = true
+	what := "агента"
+	if t.Light {
+		what = "лёгкой версии агента (только мониторинг)"
+	}
 	if len(run) == 1 {
-		res.Output = "Установка агента на " + run[0].Target + " запущена"
+		res.Output = "Установка " + what + " на " + run[0].Target + " запущена"
 	} else {
-		res.Output = fmt.Sprintf("Установка агента на %d компьютеров запущена (по %d одновременно)", len(run), installMax)
+		res.Output = fmt.Sprintf("Установка %s на %d компьютеров запущена (по %d одновременно)", what, len(run), installMax)
 	}
 	if len(bad) > 0 {
 		res.Output += fmt.Sprintf("; пропущено недопустимых адресов: %d", len(bad))
@@ -250,7 +255,7 @@ func (in *installer) slots() chan struct{} {
 
 // runBatch takes the installer once and installs on the computers of the
 // batch, at most installMax at a time (together with other batches).
-func (in *installer) runBatch(tasks []report.InstallTarget, cred report.Credential, ri relayInfo) {
+func (in *installer) runBatch(tasks []report.InstallTarget, cred report.Credential, ri relayInfo, light bool) {
 	defer func() { cred = report.Credential{} }()
 	// a panic here must not kill the console process («Failed to fetch» on
 	// every request): the stack goes to agent.log, the jobs end with an error
@@ -262,12 +267,16 @@ func (in *installer) runBatch(tasks []report.InstallTarget, cred report.Credenti
 			}
 		}
 	}()
-	log.Printf("Удалённая установка агента: компьютеров %d (учётная запись %s)", len(tasks), cred.User)
+	kind := ""
+	if light {
+		kind = " (лёгкая версия)"
+	}
+	log.Printf("Удалённая установка агента%s: компьютеров %d (учётная запись %s)", kind, len(tasks), cred.User)
 	for _, t := range tasks {
 		in.set(t.ID, t.Target, "download", "", "")
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 15*time.Minute)
-	local, err := in.setup(ctx)
+	local, err := in.setup(ctx, light)
 	cancel()
 	if err != nil {
 		for _, t := range tasks {
@@ -395,28 +404,43 @@ func localIPFor(target string) string {
 // latestSetup: ZentrixCSL-Agent-Setup of the latest release, verified by the
 // release signature and checksum, cached in the agent folder. Releases also
 // keep the old names (NetMonitorAgent-Setup-…) as copies for installed
-// copies before 1.0.193.
-func latestSetup(ctx context.Context) (string, error) {
+// copies before 1.0.193. light (1.0.295): ZentrixCSL-Agent-Light-Setup —
+// лёгкая версия агента (только мониторинг), та же проверка подписи и суммы.
+func latestSetup(ctx context.Context, light bool) (string, error) {
 	rel, err := updater.Latest(ctx)
 	if err != nil {
 		return "", err
 	}
+	name, old := setupAsset(light)
 	dir := filepath.Join(Dir(), "install")
 	os.MkdirAll(dir, 0700)
-	dst := filepath.Join(dir, updater.VersionedName("ZentrixCSL-Agent-Setup.exe", rel.Version()))
+	dst := filepath.Join(dir, updater.VersionedName(name, rel.Version()))
 	if _, err := os.Stat(dst); err == nil {
 		return dst, nil
 	}
-	for _, pat := range []string{"ZentrixCSL-Agent-Setup*.exe", "NetMonitorAgent-Setup*.exe"} {
-		old, _ := filepath.Glob(filepath.Join(dir, pat))
-		for _, o := range old {
+	for _, pat := range old {
+		files, _ := filepath.Glob(filepath.Join(dir, pat))
+		for _, o := range files {
 			os.Remove(o)
 		}
 	}
-	if err := updater.Download(ctx, rel, "ZentrixCSL-Agent-Setup.exe", dst); err != nil {
+	if err := updater.Download(ctx, rel, name, dst); err != nil {
+		if light {
+			return "", fmt.Errorf("установщик лёгкой версии: %w", err)
+		}
 		return "", err
 	}
 	return dst, nil
+}
+
+// setupAsset: имя установщика в релизе (без номера версии) и маски прежних
+// скачанных копий этого же установщика (их можно удалить из кэша).
+// «ZentrixCSL-Agent-Setup*» не задевает «ZentrixCSL-Agent-Light-Setup*».
+func setupAsset(light bool) (string, []string) {
+	if light {
+		return "ZentrixCSL-Agent-Light-Setup.exe", []string{"ZentrixCSL-Agent-Light-Setup*.exe"}
+	}
+	return "ZentrixCSL-Agent-Setup.exe", []string{"ZentrixCSL-Agent-Setup*.exe", "NetMonitorAgent-Setup*.exe"}
 }
 
 // installErr: a failure with a plain explanation.

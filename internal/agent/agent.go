@@ -348,6 +348,7 @@ func Run(stop <-chan struct{}) error {
 		rep.Relay = rl.state()
 		inst.attach(rep)
 		rep.InstallBatch = !Light // accepts a list of computers in one command (install.go)
+		rep.InstallLight = !Light // installs the light version on request (InstallTask.Light, 1.0.295)
 		rep.Help = pendingHelp    // remote support session stream (help.go); cleared below
 		pendingHelp = nil
 		// logins of the local console from Zentrix CSL (consoleauth.go)
