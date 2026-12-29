@@ -187,6 +187,13 @@ func (m *LogonMonitor) before(t time.Time) (report.LogonEvent, bool) {
 	return report.LogonEvent{}, false
 }
 
+// history: копия истории входов (знаком ли адрес — inquiry.go).
+func (m *LogonMonitor) history() []report.LogonEvent {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	return append([]report.LogonEvent(nil), m.ring...)
+}
+
 // logonsKey is the identity of an event for the dedup on both sides.
 func logonsKey(t time.Time, user, kind, ip string) string {
 	return t.UTC().Format(time.RFC3339) + "|" + user + "|" + kind + "|" + ip

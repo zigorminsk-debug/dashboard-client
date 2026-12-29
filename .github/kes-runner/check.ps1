@@ -22,12 +22,52 @@ $auth = @(('/login=' + $login), ('/password=' + $env:KES_PASSWORD))
 Write-Host ("Пароль KES: задан, логин " + $login)
 $dir = Join-Path $env:ProgramData 'ZentrixCSL-Kaspersky\runner-test'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
+# Пункт А выполнен в прошлом запуске (обе обратные загрузки прошли; итог не
+# напечатался — «H» в PowerShell = псевдоним Get-History). IMPORT больше НЕ
+# выполняется: сравниваем оставшиеся файлы — какие настройки (имена) добавились,
+# пропали или изменились и сколько значений поменялось. Значения не выводятся.
+function Get-Sha([string]$f) { if (Test-Path -LiteralPath $f) { return (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }; return '' }
+function Get-Map([string]$f) {
+    $m = @{}
+    $x = New-Object Xml.XmlDocument
+    $x.Load($f)
+    foreach ($e in @($x.SelectNodes('//*[@name]'))) {
+        $path = $e.GetAttribute('name')
+        $p = $e.ParentNode
+        while ($p -and $p.NodeType -eq 'Element' -and $p.GetAttribute('name')) { $path = $p.GetAttribute('name') + '/' + $path; $p = $p.ParentNode }
+        $kids = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
+        $v = ''
+        if ($kids.Count -eq 0) { $v = $e.LocalName + ':' + $e.InnerText }
+        $m[$path] = $v
+    }
+    return $m
+}
+function Diff-Maps([string]$label, [string]$a, [string]$b) {
+    if (-not (Test-Path -LiteralPath $a) -or -not (Test-Path -LiteralPath $b)) { Write-Host ($label + ": файла нет"); return }
+    $ma = Get-Map $a
+    $mb = Get-Map $b
+    $add = @($mb.Keys | Where-Object { -not $ma.ContainsKey($_) } | Sort-Object)
+    $del = @($ma.Keys | Where-Object { -not $mb.ContainsKey($_) } | Sort-Object)
+    $chg = @($ma.Keys | Where-Object { $mb.ContainsKey($_) -and $ma[$_] -ne $mb[$_] } | Sort-Object)
+    $safe = { param($k) if ($k -match '^[A-Za-z0-9_/]{1,200}$') { $k } else { '<?>' } }
+    Write-Host ($label + ": " + (Get-Item -LiteralPath $a).Length + " → " + (Get-Item -LiteralPath $b).Length + " байт; добавлено " + $add.Count + ", пропало " + $del.Count + ", изменено значений " + $chg.Count)
+    if ($add.Count) { Write-Host ($label + " добавлено: " + (($add | Select-Object -First 30 | ForEach-Object { & $safe $_ }) -join ', ')) }
+    if ($del.Count) { Write-Host ($label + " пропало: " + (($del | Select-Object -First 30 | ForEach-Object { & $safe $_ }) -join ', ')) }
+    if ($chg.Count) { Write-Host ($label + " изменено: " + (($chg | Select-Object -First 30 | ForEach-Object { & $safe $_ }) -join ', ')) }
+}
+$bx = Join-Path $dir 'before.xml'
+$now = Join-Path $dir 'now.xml'
+Remove-Item -LiteralPath $now -ErrorAction SilentlyContinue
+$null = (& $avp EXPORT File_Monitoring $now @auth 2>&1 | Out-String)
+Diff-Maps 'A после IMPORT xml' $bx (Join-Path $dir 'after-xml.xml')
+Diff-Maps 'A после IMPORT dat' (Join-Path $dir 'after-xml.xml') (Join-Path $dir 'after-dat.xml')
+Diff-Maps 'A сейчас против исходной' $bx $now
 # Контроль: неверный пароль
 $o = Hide (& $avp EXPORT File_Monitoring (Join-Path $dir 'w.xml') ('/login=' + $login) '/password=Wrong-Zx9-NotIt' 2>&1 | Out-String)
 Write-Host ("Неверный пароль: код " + $LASTEXITCODE + " ; " + (Last2 $o))
 # Профили, где могут быть исключения / доверенные программы — только имена
 # элементов и число записей, без значений (пути, маски, программы не выводятся)
-foreach ($prof in 'File_Monitoring', 'Scan_My_Computer', 'BehaviorDetection', 'HipsTask', 'AMSI', 'Web_Monitoring') {
+foreach ($prof in 'File_Monitoring') {
     $f = Join-Path $dir ($prof + '.xml')
     Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
     $o = Hide (& $avp EXPORT $prof $f @auth 2>&1 | Out-String)

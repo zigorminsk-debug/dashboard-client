@@ -81,6 +81,16 @@ func aiReportPrompt(host, osName, ver string, journal []SecNote, threats []repor
 				line += " — " + t.Detail
 			}
 			b.WriteString(trimRunes(line, 200) + "\n")
+			// автоматическое расследование агента (1.0.289): вывод и первые факты
+			if t.Verdict != "" {
+				b.WriteString("   вывод агента: " + trimRunes(t.Verdict, 200) + "\n")
+			}
+			for i, f := range t.Facts {
+				if i == 4 {
+					break
+				}
+				b.WriteString("   • " + trimRunes(f, 160) + "\n")
+			}
 		}
 	}
 	if len(journal) > 0 {

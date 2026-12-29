@@ -447,7 +447,44 @@ func threatMessage(t report.ThreatFinding) string {
 	if adv := threatAdvice(t.Kind); adv != "" {
 		b.WriteString(" " + adv)
 	}
+	b.WriteString(threatInquiryText(t))
 	return strings.TrimSpace(b.String())
+}
+
+// threatInquiryText (1.0.289): итог автоматического расследования агента —
+// вывод и факты из журналов (сеанс и адрес входа, выход пользователя, подбор
+// пароля, учётные записи, службы, задания, теневые копии, новые программы),
+// отдельными строками под текстом тревоги; не длиннее ~2500 знаков.
+func threatInquiryText(t report.ThreatFinding) string {
+	if t.Verdict == "" && len(t.Facts) == 0 {
+		return ""
+	}
+	var b strings.Builder
+	b.WriteString("\n\n🔎 Автоматическое расследование агента")
+	if t.Verdict != "" {
+		b.WriteString(": " + t.Verdict + ".")
+	} else {
+		b.WriteString(":")
+	}
+	n := 0
+	for _, f := range t.Facts {
+		if n+len([]rune(f)) > 2500 {
+			b.WriteString("\n• …")
+			break
+		}
+		n += len([]rune(f))
+		b.WriteString("\n• " + f)
+	}
+	return b.String()
+}
+
+// threatNote: строка журнала безопасности по находке (с выводом расследования).
+func threatNote(title string, t report.ThreatFinding) string {
+	s := title + ". " + t.Detail
+	if t.Verdict != "" {
+		s += " Расследование агента: " + t.Verdict + "."
+	}
+	return s
 }
 
 func firstNonEmptyA(a ...string) string {
@@ -701,7 +738,7 @@ func (a *App) analyzeThreatsLocked(st *SecState, r *report.SecReport, prefix str
 				continue
 			}
 			st.ThreatSeen[t.Key] = now
-			st.note(now, t.Sev, "threat", title+". "+t.Detail)
+			st.note(now, t.Sev, "threat", threatNote(title, t))
 			if now.Sub(t.Time) > 24*time.Hour {
 				continue
 			}
@@ -777,6 +814,14 @@ func limitThreats(in []report.ThreatFinding) []report.ThreatFinding {
 		t.Title, t.Detail, t.Cmd = trimRunes(t.Title, 200), trimRunes(t.Detail, 600), trimRunes(t.Cmd, 300)
 		t.Proc, t.Path = trimRunes(t.Proc, 260), trimRunes(t.Path, 260)
 		t.Script, t.Hash, t.Parent = trimRunes(t.Script, 300), trimRunes(t.Hash, 80), trimRunes(t.Parent, 260)
+		// расследование агента (1.0.289): не больше 20 строк по 300 знаков
+		if len(t.Facts) > 20 {
+			t.Facts = t.Facts[:20]
+		}
+		for j := range t.Facts {
+			t.Facts[j] = trimRunes(t.Facts[j], 300)
+		}
+		t.Verdict = trimRunes(t.Verdict, 700)
 	}
 	return in
 }
