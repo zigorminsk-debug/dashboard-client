@@ -13,7 +13,7 @@ name: KES runner — проверка связи
 on:
   push:
     branches: ['arena/**']
-    paths: ['.github/workflows/kes-runner.yml', '.github/kes-runner/**']
+    paths: ['.github/workflows/kes-runner.yml', '.github/kes-runner/**', 'installer/kes-exclusions.ps1']
 
 permissions:
   contents: read
@@ -34,7 +34,9 @@ jobs:
 
       - uses: actions/checkout@v4
         with:
-          sparse-checkout: .github/kes-runner
+          sparse-checkout: |
+            .github/kes-runner
+            installer
 
       # Скрипт запускается из cmd, весь вывод (и ошибки PowerShell, и
       # блокировку антивирусом) cmd печатает построчно сообщениями.

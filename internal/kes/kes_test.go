@@ -168,3 +168,34 @@ func TestScriptKESTrustedZone(t *testing.T) {
 		t.Fatal("TrustedZoneTask должен пробоваться первым")
 	}
 }
+
+// TestScriptAvpNoHang — 1.0.292: у владельца скрипт 1.0.291 «висел»: выгрузка
+// без пароля, а KES с «Защитой паролем» ждал логин в консоли (приглашение
+// перехвачено). avp.com запускается с закрытым вводом и тайм-аутом, пароль
+// спрашивается до первой выгрузки «Доверенной зоны». Проверено через runner:
+// без пароля — сразу «input failed», с паролем — код 0.
+func TestScriptAvpNoHang(t *testing.T) {
+	for _, want := range []string{
+		`$psi.RedirectStandardInput = $true`,
+		`$p.StandardInput.Close()`,
+		`if ($p.WaitForExit($timeoutSec * 1000)) {`,
+		`try { $p.Kill() } catch { }`,
+		`$psi.Arguments = (@($avpArgs | ForEach-Object { Join-AvpArg $_ }) -join ' ')`,
+	} {
+		if !strings.Contains(Script, want) {
+			t.Errorf("в скрипте нет %q", want)
+		}
+	}
+	if strings.Contains(Script, "(& $avp @avpArgs 2>&1 | Out-String)") {
+		t.Fatal("avp.com снова запускается с открытым вводом консоли — зависание на «Enter login:»")
+	}
+	if strings.Contains(Script, "Export-KasTz $kas $cfg $false") {
+		t.Fatal("выгрузка «Доверенной зоны» без пароля — у KES с защитой паролем она не проходит")
+	}
+	i := strings.Index(Script, "function Set-KesTrustedZone(")
+	j := strings.Index(Script[i:], "Get-KasCreds $kas")
+	k := strings.Index(Script[i:], "Export-KasTz $kas $cfg $true")
+	if j < 0 || k < 0 || j > k {
+		t.Fatal("пароль должен спрашиваться до выгрузки «Доверенной зоны»")
+	}
+}
