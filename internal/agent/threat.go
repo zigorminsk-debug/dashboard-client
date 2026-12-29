@@ -406,21 +406,30 @@ var exploitWeb = map[string]bool{ // браузеры и почтовые кли
 	"iexplore.exe": true, "opera.exe": true, "brave.exe": true,
 	"thunderbird.exe": true,
 }
-var exploitShells = map[string]bool{ // чем эксплойт добивает систему (LOLBins)
-	"powershell.exe": true, "pwsh.exe": true,
-	"cmd.exe": true, "wscript.exe": true, "cscript.exe": true,
-	"mshta.exe": true, "rundll32.exe": true, "regsvr32.exe": true,
-	"wmic.exe": true, "certutil.exe": true, "bitsadmin.exe": true,
-	"msiexec.exe": true, "msbuild.exe": true, "installutil.exe": true,
-	"regasm.exe": true, "regsvcs.exe": true, "csi.exe": true,
-	"hh.exe": true, "verclsid.exe": true,
+
+// exploitShell: чем эксплойт добивает систему (LOLBins). Функция, а не
+// глобальная map: Go 1.20 (сборка для старых Windows) глобальные map не
+// выбрасывает, и в лёгкой версии агента (без монитора угроз) оставались бы
+// строки вроде имён установщиков (1.0.293).
+func exploitShell(name string) bool {
+	switch name {
+	case "powershell.exe", "pwsh.exe",
+		"cmd.exe", "wscript.exe", "cscript.exe",
+		"mshta.exe", "rundll32.exe", "regsvr32.exe",
+		"wmic.exe", "certutil.exe", "bitsadmin.exe",
+		"msiexec.exe", "msbuild.exe", "installutil.exe",
+		"regasm.exe", "regsvcs.exe", "csi.exe",
+		"hh.exe", "verclsid.exe":
+		return true
+	}
+	return false
 }
 
 // exploitRule: ребёнок-шелл, запущенный из документа или браузера. critical для
 // документов (так работают эксплойты Office/PDF), warning — для браузера.
 func exploitRule(c rawCmd, parent string) *cmdRule {
 	child := strings.ToLower(filepath.Base(winBase(c.Proc)))
-	if parent == "" || !exploitShells[child] {
+	if parent == "" || !exploitShell(child) {
 		return nil
 	}
 	sev := ""
