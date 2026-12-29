@@ -220,6 +220,9 @@ func (r *relay) state() *report.RelayState {
 	st := &report.RelayState{Port: r.port, Listening: r.srv != nil, Fingerprint: r.fp, Err: r.err,
 		Forwarded: r.forwarded, Rejected: r.rejected, LastReject: r.lastReject, Updates: r.updates, Peers: []report.RelayPeer{},
 		Nets: r.nets}
+	if r.cfg != nil {
+		st.Keys = len(r.cfg.RelayKeys)
+	}
 	if !r.netsBusy && time.Since(r.netsAt) > netsEvery {
 		// the profiles come from PowerShell: in the background, sent with a later report
 		r.netsBusy = true
@@ -302,9 +305,57 @@ func (r *relay) client(c *Config) *http.Client {
 // keyOK — Bearer-ключ клиента (как в forward): файлы папки WPI отдаём только
 // агенту, зарегистрированному на этом клиенте, и только из локальной сети.
 func (r *relay) keyOK(req *http.Request) bool {
-	c := r.current()
-	key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
-	return c != nil && c.Key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(c.Key)) == 1
+	return r.current().relayKeyOK(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer "))
+}
+
+// relayKeyOK: the key of an agent behind this main agent — its own key, or
+// one of the keys Zentrix CSL named for it (RelayKeys: the client's key and
+// the common key, 1.0.295). Before, only its own key passed: a main agent
+// with the common key refused the client's key with 403, though Zentrix CSL
+// accepts it. Zentrix CSL checks every forwarded report itself anyway.
+func (c *Config) relayKeyOK(key string) bool {
+	if c == nil || key == "" {
+		return false
+	}
+	ok := c.Key != "" && subtle.ConstantTimeCompare([]byte(key), []byte(c.Key)) == 1
+	h := []byte(report.RelayKeyHash(key))
+	for _, k := range c.RelayKeys {
+		if subtle.ConstantTimeCompare(h, []byte(k)) == 1 {
+			ok = true
+		}
+	}
+	return ok
+}
+
+// cleanRelayKeys: Reply.RelayKeys as stored in the config — 64 hex digits
+// each, at most 8, no duplicates.
+func cleanRelayKeys(in []string) []string {
+	var out []string
+	seen := map[string]bool{}
+	for _, k := range in {
+		k = strings.ToLower(strings.TrimSpace(k))
+		if len(k) != 64 || seen[k] || len(out) >= 8 {
+			continue
+		}
+		if _, err := hex.DecodeString(k); err != nil {
+			continue
+		}
+		seen[k] = true
+		out = append(out, k)
+	}
+	return out
+}
+
+func sameKeys(a, b []string) bool {
+	if len(a) != len(b) {
+		return false
+	}
+	for i := range a {
+		if a[i] != b[i] {
+			return false
+		}
+	}
+	return true
 }
 
 // rejectSlow — отказ + пауза по времени: частые неверные ключи на раздаче
@@ -323,11 +374,18 @@ func (r *relay) forward(w http.ResponseWriter, req *http.Request, ip string) {
 		return
 	}
 	c := r.current()
-	key := strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")
-	if c == nil || c.Key == "" || subtle.ConstantTimeCompare([]byte(key), []byte(c.Key)) != 1 {
+	if !c.relayKeyOK(strings.TrimPrefix(req.Header.Get("Authorization"), "Bearer ")) {
 		r.reject(ip, "неверный ключ агента")
 		time.Sleep(time.Second) // slow down key guessing
-		writeRelayJSON(w, 403, map[string]string{"error": "неверный ключ агента: агенты за главным агентом ставятся с ключом того же клиента"})
+		msg := "неверный ключ агента: главный агент принимает ключ своего клиента"
+		if c == nil || len(c.RelayKeys) == 0 {
+			// агент до 1.0.295 или ещё не получил список ключей от Zentrix CSL:
+			// пропускает только тот ключ, с которым установлен сам
+			msg += " (именно тот, с которым установлен сам главный агент: ключ клиента или общий ключ — обновите главного агента до 1.0.295, и он примет оба)"
+		} else {
+			msg += " или общий ключ"
+		}
+		writeRelayJSON(w, 403, map[string]string{"error": msg})
 		return
 	}
 	if enc := req.Header.Get("Content-Encoding"); enc != "" && enc != "gzip" {

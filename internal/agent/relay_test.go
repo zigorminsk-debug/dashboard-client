@@ -105,6 +105,33 @@ func TestRelayForwardsWithKeyOnly(t *testing.T) {
 	if st.Forwarded != 1 || st.Rejected != 1 || len(st.Peers) != 1 || st.Peers[0].IP != "127.0.0.1" || st.Peers[0].Reports != 1 {
 		t.Fatalf("state: %+v", st)
 	}
+	if st.Keys != 0 {
+		t.Fatalf("keys without RelayKeys: %d", st.Keys)
+	}
+
+	// Zentrix CSL named the common key for this main agent (Reply.RelayKeys,
+	// 1.0.295): it is let through as is, another key still is not
+	if code, body := post("common-key"); code != 403 || !strings.Contains(body, "обновите главного агента") {
+		t.Fatalf("common key before RelayKeys: %d %s", code, body)
+	}
+	c2 := *cfg
+	c2.RelayKeys = cleanRelayKeys([]string{report.RelayKeyHash("client-key"), strings.ToUpper(report.RelayKeyHash("common-key")), "junk"})
+	rl.setConfig(&c2)
+	if code, body := post("common-key"); code != 200 {
+		t.Fatalf("common key from RelayKeys: %d %s", code, body)
+	}
+	if code, body := post("other-key"); code != 403 || strings.Contains(body, "обновите") {
+		t.Fatalf("other key: %d %s", code, body)
+	}
+	mu.Lock()
+	if len(got) != 2 || got[1].Get("Authorization") != "Bearer common-key" {
+		t.Fatalf("forwarded: %d", len(got))
+	}
+	mu.Unlock()
+	st = rl.state()
+	if st.Keys != 2 || st.Forwarded != 2 || st.Rejected != 3 {
+		t.Fatalf("state with RelayKeys: %+v", st)
+	}
 
 	// ping answers as Zentrix CSL (the installer's check)
 	resp, err := cl.Get(base + "/api/v1/ping")
@@ -274,5 +301,34 @@ func TestRelayStateNets(t *testing.T) {
 	r.mu.Unlock()
 	if n != 1 {
 		t.Fatalf("read %d times within 10 minutes", n)
+	}
+}
+
+func TestRelayKeyOK(t *testing.T) {
+	var nilCfg *Config
+	if nilCfg.relayKeyOK("k") {
+		t.Fatal("nil config")
+	}
+	c := &Config{Key: "own"}
+	if !c.relayKeyOK("own") || c.relayKeyOK("") || c.relayKeyOK("other") || c.relayKeyOK("own ") {
+		t.Fatal("own key only")
+	}
+	c.RelayKeys = cleanRelayKeys([]string{report.RelayKeyHash("client"), report.RelayKeyHash("client")})
+	if len(c.RelayKeys) != 1 || !c.relayKeyOK("client") || !c.relayKeyOK("own") || c.relayKeyOK(report.RelayKeyHash("client")) {
+		t.Fatalf("RelayKeys: %v", c.RelayKeys)
+	}
+	(&Config{}).relayKeyOK("") // an empty config lets nothing through
+	if (&Config{RelayKeys: []string{report.RelayKeyHash("")}}).relayKeyOK("") {
+		t.Fatal("empty key let through")
+	}
+	many := make([]string, 0, 12)
+	for i := 0; i < 12; i++ {
+		many = append(many, report.RelayKeyHash(strconv.Itoa(i)))
+	}
+	if n := len(cleanRelayKeys(many)); n != 8 {
+		t.Fatalf("cleanRelayKeys kept %d", n)
+	}
+	if !sameKeys(nil, []string{}) || sameKeys([]string{"a"}, []string{"b"}) {
+		t.Fatal("sameKeys")
 	}
 }

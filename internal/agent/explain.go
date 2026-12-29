@@ -42,6 +42,9 @@ func ExplainSendError(err error, server string) (int, string) {
 		return LinkNotSet, "не указаны адрес сервера Zentrix CSL и ключ. Выполните: NetMonitorAgent.exe config --server АДРЕС --key КЛЮЧ (команда есть в Zentrix CSL: карточка клиента → «Агент мониторинга»)"
 	case strings.Contains(msg, "отпечаток сертификата"):
 		return LinkCert, msg + ". Если Zentrix CSL переустанавливали или перенесли на другой компьютер, у него новый сертификат: переустановите агент командой из карточки клиента (она содержит новый отпечаток) или выполните NetMonitorAgent.exe config --server " + server + " (без --fp — отпечаток запомнится заново)"
+	case strings.Contains(msg, "сервер ответил 403") && (strings.Contains(msg, "главным агентом") || strings.Contains(msg, "главный агент")):
+		// отказал главный агент сети (relay.go), а не Zentrix CSL
+		return LinkKey, msg + ". Ключ отклонил главный агент " + host + ": возьмите команду (или ключ) в Zentrix CSL на вкладке «Агент мониторинга» клиента этого главного агента — блок «через главного агента» — и выполните NetMonitorAgent.exe config --key КЛЮЧ"
 	case strings.Contains(msg, "сервер ответил 403"):
 		return LinkKey, msg + ". Ключ агента не подходит ни к одному клиенту и не совпадает с общим ключом: скопируйте ключ в Zentrix CSL (карточка клиента → «Агент мониторинга») и выполните NetMonitorAgent.exe config --key КЛЮЧ"
 	case strings.Contains(msg, "сервер ответил 400") && strings.Contains(low, "https server"):

@@ -1144,6 +1144,14 @@ type Reply struct {
 	// not a main agent, else the LAN port to accept other agents on (1.0.29).
 	RelaySet  bool `json:"relaySet,omitempty"`
 	RelayPort int  `json:"relayPort,omitempty"`
+	// RelayKeys: the keys Zentrix CSL accepts from the agents behind this
+	// main agent — the key of its client and the common key — as
+	// RelayKeyHash (1.0.295). Before, the main agent let through only its
+	// own key: a main agent installed with the common key refused the
+	// client's key (and vice versa) with 403, though Zentrix CSL accepts
+	// both. Hashes, not the keys: the common key is not handed to the
+	// computers of a client. Zentrix CSL still checks every report itself.
+	RelayKeys []string `json:"relayKeys,omitempty"`
 	// ResetID: another computer reports with the same MachineID (a VM cloned
 	// together with the agent); this one must draw a new identity (1.0.18).
 	ResetID  bool   `json:"resetId,omitempty"`
@@ -1349,6 +1357,9 @@ type RelayState struct {
 	Rejected    int64       `json:"rejected"`
 	LastReject  string      `json:"lastReject,omitempty"`
 	Updates     int64       `json:"updates,omitempty"` // update files given to the agents behind it
+	// Keys: how many keys besides its own the main agent accepts
+	// (Reply.RelayKeys, 1.0.295); 0 — an older agent: only its own key.
+	Keys int `json:"keys,omitempty"`
 	// Nets: the network adapters with their Windows network profile
 	// (Public / Private / DomainAuthenticated) — in «Public» the firewall
 	// rule of the main agent does not work (1.0.41; Windows 8 / 2012+).
@@ -1595,4 +1606,10 @@ type WHEACount struct {
 	Week int       `json:"week"`
 	Last time.Time `json:"last"`
 	Msg  string    `json:"msg,omitempty"`
+}
+
+// RelayKeyHash: the form of an agent key in Reply.RelayKeys (1.0.295).
+func RelayKeyHash(key string) string {
+	sum := sha256.Sum256([]byte("zentrix-relay-key\x00" + key))
+	return hex.EncodeToString(sum[:])
 }

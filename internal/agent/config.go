@@ -41,6 +41,11 @@ type Config struct {
 	// reports of other agents on this LAN port (relay.go); 0 — it is not.
 	// Set by the administrator in Zentrix CSL (Reply.RelaySet).
 	RelayPort int `json:"relayPort,omitempty"`
+	// RelayKeys: the keys (report.RelayKeyHash) Zentrix CSL accepts from the
+	// agents behind this main agent besides its own key — the client's key
+	// and the common key (Reply.RelayKeys, 1.0.295). Kept here: the config
+	// is reloaded before every report.
+	RelayKeys []string `json:"relayKeys,omitempty"`
 
 	dryRun bool // «check»: do not save the trusted fingerprint
 }

@@ -343,6 +343,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	reply.SecuritySet, reply.Security = true, a.secSettingsFor(client, s, rec)
 	reply.SecLog = a.secLogReplyLocked(rec, now)
 	reply.RelaySet, reply.RelayPort = true, rec.RelayPort
+	reply.RelayKeys = a.relayKeysLocked(rec)
 	reply.CommandsSet, reply.AllowCommands = true, s.AgentCommands
 	// Тип «ПК/сервер» (1.0.163): на серверах агент убирает ярлык
 	// «Позвать администратора» — он нужен только на рабочих ПК.
