@@ -45,64 +45,31 @@ $pathRe = '(?i)^([a-z]:\\|\\\\|%[a-z_]+%|\*\\|\*\.|[^\\/:*?"<>|\s]+\.(exe|dll|sy
 # Выгрузка всех 34 профилей выполнена в прошлом запуске: ExcludeList везде
 # пуст (и в реестре ...\File_Monitoring\settings\ExcludeList — 0 записей).
 # Значит, «Всего исключений: 2» хранятся в общем списке, не в профиле.
-# Общий список исключений KES 14.2: EXPORT TrustedZoneTask →
-# settings/localExclusionRules (хранилище EKA, не реестр и не ExcludeList
-# профилей). С согласия владельца:
-#  1) в лог — только числовые поля записей (triggers, scope, hashType) и формат
-#     имени записи; пути и маски НЕ выводятся;
-#  2) пробный IMPORT: копия первой записи с тестовой папкой → проверка, что
-#     записей стало на одну больше и тестовая на месте → IMPORT исходной
-#     выгрузки → проверка, что всё как было. Сравнение масок — без вывода.
-$testDir = Join-Path $env:ProgramData 'ZentrixCSL-Kaspersky\runner-test\zx-test\'
-New-Item -ItemType Directory -Path $testDir -Force | Out-Null
-function Tz-Export([string]$f) {
+# 1.0.292: проверка запуска avp.com из скрипта исключений — функции
+# Join-AvpArg и Invoke-Avp берутся из installer/kes-exclusions.ps1 как есть.
+# Только чтение (EXPORT). У владельца скрипт 1.0.291 «висел»: выгрузка без
+# пароля ждала ввода логина в консоли. Теперь ввод закрыт: без пароля — быстрая
+# ошибка, с паролем — выгрузка. Пароль в вывод не попадает.
+$src = [IO.File]::ReadAllText((Join-Path $env:GITHUB_WORKSPACE 'installer\kes-exclusions.ps1'), [Text.Encoding]::UTF8)
+$i1 = $src.IndexOf('function Join-AvpArg(')
+$i2 = $src.IndexOf('function Get-KasCreds(')
+if ($i1 -lt 0 -or $i2 -le $i1) { Write-Host "Функции Invoke-Avp в скрипте не найдены"; exit 0 }
+$script:kasLog = New-Object System.Collections.Generic.List[string]
+function Write-KasLog([string]$s) { [void]$script:kasLog.Add($s) }
+Invoke-Expression $src.Substring($i1, $i2 - $i1)
+Write-Host ("Join-AvpArg: " + (Join-AvpArg 'a b') + ' ' + (Join-AvpArg 'x"y') + ' ' + (Join-AvpArg 'c:\d e\') + ' ' + (Join-AvpArg '/k=v'))
+$f = Join-Path $dir 'tz-invoke.xml'
+foreach ($mode in 'без пароля', 'с паролем') {
     Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
-    $o = Hide (& $avp EXPORT TrustedZoneTask $f @auth 2>&1 | Out-String)
-    $c = $LASTEXITCODE
-    if (-not (Test-Path -LiteralPath $f)) { Write-Host ("EXPORT: код " + $c + ", файла нет ; " + (Last2 $o)); return $null }
-    $x = New-Object Xml.XmlDocument
-    $x.PreserveWhitespace = $true
-    $x.Load($f)
-    return $x
+    $a = @('EXPORT', 'TrustedZoneTask', $f)
+    if ($mode -eq 'с паролем') { $a += $auth }
+    $sw = [Diagnostics.Stopwatch]::StartNew()
+    $r = Invoke-Avp $avp $a 60
+    $sw.Stop()
+    $n = -1
+    if (Test-Path -LiteralPath $f) { try { $x = New-Object Xml.XmlDocument; $x.Load($f); $n = @($x.SelectSingleNode("//*[@name='localExclusionRules']").ChildNodes | Where-Object { $_.NodeType -eq 'Element' }).Count } catch { $n = -2 } }
+    Write-Host ("Invoke-Avp " + $mode + ": код " + $r.Code + ", " + [int]$sw.Elapsed.TotalSeconds + " с, файл " + (Test-Path -LiteralPath $f) + ", записей " + $n + " ; " + (Hide (Last2 $r.Out)))
 }
-function Tz-Rules($x) {
-    $r = $x.SelectSingleNode("//*[@name='TrustedZoneTask']/*[@name='settings']/*[@name='localExclusionRules']")
-    if (-not $r) { return $null }
-    return $r
-}
-function Tz-Items($rules) { return @($rules.ChildNodes | Where-Object { $_.NodeType -eq 'Element' }) }
-function Tz-Field($rec, [string]$n) { $e = $rec.SelectSingleNode("*[@name='" + $n + "']"); if ($e) { return $e.InnerText }; return $null }
-function Tz-Mask($rec) { $e = $rec.SelectSingleNode("*[@name='object']/*[@name='mask']"); if ($e) { return $e.InnerText }; return '' }
-function Tz-Masks($x) { $r = Tz-Rules $x; if (-not $r) { return @() }; return @(Tz-Items $r | ForEach-Object { (Tz-Mask $_).ToLowerInvariant() }) }
-function Name-Shape([string]$n) { if ($n -match '^\d{1,6}$') { return $n }; if ($n -match '^\{?[0-9a-fA-F-]{32,38}\}?$') { return 'GUID' }; return ('другое, длина ' + $n.Length) }
-
-# Пробный IMPORT выполнен в прошлом запуске (3 записи → возврат к 2, исходные
-# совпали). IMPORT больше НЕ выполняется. Теперь — скелет одной записи для
-# шаблона: числа и флаги как есть, маска → MASK, текст → TEXT/пусто, двоичные
-# поля → ZERO (все нули) или BIN<длина>. Сами пути не выводятся.
-$x0 = Tz-Export (Join-Path $dir 'tz-now.xml')
-if (-not $x0) { exit 0 }
-$r0 = Tz-Rules $x0
-$items = @(Tz-Items $r0)
-Write-Host ("Записей сейчас: " + $items.Count + "; тестовой нет " + (-not ((Tz-Masks $x0) -contains $testDir.ToLowerInvariant())))
-if ($items.Count) {
-    $sk = $items[0].CloneNode($true)
-    foreach ($e in @($sk.SelectNodes('.//*') )) {
-        $kids = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
-        if ($kids.Count) { continue }
-        $t = $e.InnerText
-        switch ($e.LocalName) {
-            'tSTRING' { if ($e.GetAttribute('name') -eq 'mask') { $e.InnerText = 'MASK' } elseif ($t) { $e.InnerText = 'TEXT' } }
-            'tBINARY' { if ($t -match '^0*$') { $e.InnerText = 'ZERO' + $t.Length } else { $e.InnerText = 'BIN' + $t.Length } }
-            default { if ($t -notmatch '^-?\d{1,10}$') { $e.InnerText = 'V' + $t.Length } }
-        }
-    }
-    $xml = $sk.OuterXml -replace '\s+', ' '
-    for ($p = 0; $p -lt $xml.Length -and $p -lt 1800; $p += 450) { Write-Host ("скелет " + ($p / 450 + 1) + ": " + $xml.Substring($p, [Math]::Min(450, $xml.Length - $p))) }
-    $set = $r0.ParentNode
-    $lf = $set.SelectSingleNode("*[@name='LockedFields']")
-    $ok = $set.SelectSingleNode("*[@name='allowUseLocalExclusionRules']")
-    Write-Host ("settings: LockedFields нули " + ($lf.InnerText -match '^0*$') + ", allowUseLocalExclusionRules=" + $ok.InnerText + ", localExclusionRules " + $r0.OuterXml.Substring(0, $r0.OuterXml.IndexOf('>') + 1))
-    Write-Host ("Начало файла: " + ($x0.FirstChild.NodeType) + " ; " + ($x0.DocumentElement.OuterXml.Substring(0, 60) -replace '\s+', ' '))
-}
+$pw = @($script:kasLog | Where-Object { $env:KES_PASSWORD -and $_.Contains($env:KES_PASSWORD) }).Count
+Write-Host ("Журнал Invoke-Avp: строк " + $script:kasLog.Count + ", с паролем в открытом виде " + $pw)
 exit 0

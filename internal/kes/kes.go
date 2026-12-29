@@ -629,9 +629,60 @@ function Get-KasInstall {
 }
 
 # Вызов avp.com: вывод и код возврата; пароль в журнал не пишется.
-function Invoke-Avp([string]$avp, [string[]]$avpArgs) {
-    $out = (& $avp @avpArgs 2>&1 | Out-String)
-    $code = $LASTEXITCODE
+# 1.0.292: avp.com запускается с ЗАКРЫТЫМ вводом и ограничением по времени.
+# KES с «Защитой паролем», вызванный без /login /password, спрашивает логин в
+# консоли («Enter login:») и ждёт; вывод перехвачен — приглашения не видно, и
+# скрипт «висел без движения» (KES 14.2, 1.0.291). С закрытым вводом avp.com
+# сразу завершается ошибкой («input failed»), зависшая команда снимается по
+# тайм-ауту. Аргументы собираются по правилам командной строки Windows (пароль
+# с пробелами, кавычками и «\» передаётся как есть).
+function Join-AvpArg([string]$a) {
+    if ($a -ne '' -and $a -notmatch '[\s"]') { return $a }
+    $sb = New-Object System.Text.StringBuilder
+    [void]$sb.Append('"')
+    $bs = 0
+    foreach ($ch in $a.ToCharArray()) {
+        if ($ch -eq [char]92) { $bs++; continue }
+        if ($ch -eq [char]34) { [void]$sb.Append([string]([char]92) * ($bs * 2 + 1)); [void]$sb.Append('"'); $bs = 0; continue }
+        if ($bs -gt 0) { [void]$sb.Append([string]([char]92) * $bs); $bs = 0 }
+        [void]$sb.Append($ch)
+    }
+    [void]$sb.Append([string]([char]92) * ($bs * 2))
+    [void]$sb.Append('"')
+    return $sb.ToString()
+}
+function Invoke-Avp([string]$avp, [string[]]$avpArgs, [int]$timeoutSec = 180) {
+    $out = ''
+    $code = -1
+    try {
+        $psi = New-Object System.Diagnostics.ProcessStartInfo
+        $psi.FileName = $avp
+        $psi.Arguments = (@($avpArgs | ForEach-Object { Join-AvpArg $_ }) -join ' ')
+        $psi.UseShellExecute = $false
+        $psi.CreateNoWindow = $true
+        $psi.RedirectStandardInput = $true
+        $psi.RedirectStandardOutput = $true
+        $psi.RedirectStandardError = $true
+        try {
+            $enc = [System.Text.Encoding]::GetEncoding([Globalization.CultureInfo]::CurrentCulture.TextInfo.OEMCodePage)
+            $psi.StandardOutputEncoding = $enc
+            $psi.StandardErrorEncoding = $enc
+        } catch { }
+        $p = [System.Diagnostics.Process]::Start($psi)
+        $p.StandardInput.Close()
+        $so = $p.StandardOutput.ReadToEndAsync()
+        $se = $p.StandardError.ReadToEndAsync()
+        if ($p.WaitForExit($timeoutSec * 1000)) {
+            $p.WaitForExit()
+            $code = $p.ExitCode
+        } else {
+            try { $p.Kill() } catch { }
+            $out = 'avp.com не ответил за ' + $timeoutSec + ' с — команда снята' + [Environment]::NewLine
+        }
+        $out += $so.Result + $se.Result
+    } catch {
+        $out = 'avp.com не запустился: ' + $_.Exception.Message
+    }
     $shown = @()
     foreach ($a in $avpArgs) {
         if ($a -like '/password=*') { $shown += '/password=***' } else { $shown += $a }
@@ -720,10 +771,13 @@ function Set-KesTrustedZone($kas) {
     $backup = Join-Path $work "tz-backup-$stamp.xml"
     $chk = Join-Path $work "tz-check-$stamp.xml"
     $res = New-Object PSObject -Property @{ Masks = $false; Apps = $false }
-    $doc = Export-KasTz $kas $cfg $false
+    # 1.0.292: пароль — сразу. Без него KES с «Защитой паролем» выгрузку не
+    # отдаёт, а загрузка (IMPORT) без него невозможна в любом случае.
+    Get-KasCreds $kas
+    Write-Host 'Выгрузка «Доверенной зоны»…'
+    $doc = Export-KasTz $kas $cfg $true
     if (-not $doc) {
-        Get-KasCreds $kas
-        $doc = Export-KasTz $kas $cfg $true
+        Write-Host 'KES не выгрузил «Доверенную зону» с этим паролем (код 3 «Cannot write to file, no permission» — неверное имя или пароль). Подробности — в файле диагностики.' -ForegroundColor Yellow
     }
     if (-not $doc) { Write-KasLog 'TrustedZoneTask не выгружен — общий способ'; return $null }
     Copy-Item -LiteralPath $cfg -Destination $backup -Force
