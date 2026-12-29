@@ -22,12 +22,43 @@ $auth = @(('/login=' + $login), ('/password=' + $env:KES_PASSWORD))
 Write-Host ("Пароль KES: задан, логин " + $login)
 $dir = Join-Path $env:ProgramData 'ZentrixCSL-Kaspersky\runner-test'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
+# Пункт А (с согласия владельца): пробная загрузка БЕЗ ИЗМЕНЕНИЙ — выгрузить
+# File_Monitoring и загрузить тот же файл обратно (XML, затем .dat); после
+# каждой загрузки — новая выгрузка и сравнение с исходной. В вывод — коды,
+# размеры и «совпало / не совпало», без значений настроек.
+function H([string]$f) { if (Test-Path -LiteralPath $f) { return (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }; return '' }
+function Exp([string]$f) {
+    Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
+    $o = Hide (& $avp EXPORT File_Monitoring $f @auth 2>&1 | Out-String)
+    $len = -1
+    if (Test-Path -LiteralPath $f) { $len = (Get-Item -LiteralPath $f).Length }
+    return @($LASTEXITCODE, $len, (Last2 $o))
+}
+$bx = Join-Path $dir 'before.xml'
+$bd = Join-Path $dir 'before.dat'
+$r1 = Exp $bx
+$r2 = Exp $bd
+Write-Host ("A: исходная выгрузка xml код " + $r1[0] + " (" + $r1[1] + " байт), dat код " + $r2[0] + " (" + $r2[1] + " байт)")
+if ($r1[1] -gt 0) {
+    $o = Hide (& $avp IMPORT $bx @auth 2>&1 | Out-String)
+    $ic = $LASTEXITCODE
+    $ax = Join-Path $dir 'after-xml.xml'
+    $r3 = Exp $ax
+    Write-Host ("A: IMPORT xml код " + $ic + " ; " + (Last2 $o) + " ; повторная выгрузка код " + $r3[0] + ", совпадает с исходной: " + ((H $ax) -eq (H $bx)))
+}
+if ($r2[1] -gt 0) {
+    $o = Hide (& $avp IMPORT $bd @auth 2>&1 | Out-String)
+    $ic = $LASTEXITCODE
+    $ax2 = Join-Path $dir 'after-dat.xml'
+    $r4 = Exp $ax2
+    Write-Host ("A: IMPORT dat код " + $ic + " ; " + (Last2 $o) + " ; повторная выгрузка код " + $r4[0] + ", совпадает с исходной: " + ((H $ax2) -eq (H $bx)))
+}
 # Контроль: неверный пароль
 $o = Hide (& $avp EXPORT File_Monitoring (Join-Path $dir 'w.xml') ('/login=' + $login) '/password=Wrong-Zx9-NotIt' 2>&1 | Out-String)
 Write-Host ("Неверный пароль: код " + $LASTEXITCODE + " ; " + (Last2 $o))
 # Профили, где могут быть исключения / доверенные программы — только имена
 # элементов и число записей, без значений (пути, маски, программы не выводятся)
-foreach ($prof in 'File_Monitoring', 'Scan_My_Computer', 'BehaviorDetection', 'HipsTask', 'AMSI', 'Web_Monitoring') {
+foreach ($prof in 'File_Monitoring') {
     $f = Join-Path $dir ($prof + '.xml')
     Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
     $o = Hide (& $avp EXPORT $prof $f @auth 2>&1 | Out-String)
