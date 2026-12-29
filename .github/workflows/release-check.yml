@@ -19,6 +19,13 @@ name: Проверка релиза
 on:
   release:
     types: [published, edited, prereleased]
+  # push правки этого файла в рабочую ветку — проверка последнего
+  # опубликованного релиза (ручной запуск из рабочих веток недоступен);
+  # так в 1.0.293 возвращены файлы лёгкой версии агента, удалённые прежним
+  # списком разрешённых имён
+  push:
+    branches: ['arena/**']
+    paths: ['.github/workflows/release-check.yml']
   workflow_dispatch:
     inputs:
       release_id:

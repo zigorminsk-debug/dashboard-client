@@ -258,6 +258,10 @@ type Report struct {
 	// InstallBatch: this agent accepts a list of computers in one
 	// «install-agent» command and queues them (1.0.40).
 	InstallBatch bool `json:"installBatch,omitempty"`
+	// InstallLight (1.0.295): this agent installs the light (monitoring-only)
+	// version on request (InstallTask.Light). Older main agents ignore the
+	// field and would install the full one — Zentrix CSL refuses then.
+	InstallLight bool `json:"installLight,omitempty"`
 	// SecLog: the local security log requested by Zentrix CSL (1.0.33).
 	SecLog *SecLogData `json:"secLog,omitempty"`
 	// Certs: certificates with a private key from the Windows certificate
@@ -1101,6 +1105,10 @@ type InstallTask struct {
 	// (ID and Target are empty then). Agents that do not set
 	// Report.InstallBatch do not understand it.
 	Batch []InstallTarget `json:"batch,omitempty"`
+	// Light (1.0.295): install the light version of the agent (monitoring
+	// only, ZentrixCSL-Agent-Light-Setup) instead of the full one. Only for
+	// main agents with Report.InstallLight.
+	Light bool `json:"light,omitempty"`
 }
 
 // InstallTarget: one computer of InstallTask.Batch.

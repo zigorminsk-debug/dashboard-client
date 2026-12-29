@@ -2300,7 +2300,7 @@ function instLine(i) {
   if (i.stage === 'error') return `<div class="small" style="color:var(--err)">✕ Установка агента: ${esc(i.error || 'ошибка')}</div>${i.hint ? `<div class="small muted">${esc(i.hint)}</div>` : ''}`;
   if (i.stage === 'online') return `<div class="small" style="color:var(--ok)">✓ Агент на связи${i.agentId ? `: <a href="#/agent/${esc(i.agentId)}">${esc(i.agent || 'открыть')}</a>` : ''}</div>`;
   const n = instStep(i.stage);
-  return `<div class="small inst-steps">${INST_STEPS.map(([, t], k) => `<span class="${k < n ? 'done' : k === n ? 'cur' : ''}">${k < n ? '✓ ' : k === n ? '⟳ ' : ''}${t}</span>`).join(' → ')}<span class="muted"> · ${esc(INST_STAGE[i.stage] || i.stage)}</span></div>`;
+  return `<div class="small inst-steps">${i.light ? '<span class="badge" title="Лёгкая версия агента — только мониторинг">Light</span> ' : ''}${INST_STEPS.map(([, t], k) => `<span class="${k < n ? 'done' : k === n ? 'cur' : ''}">${k < n ? '✓ ' : k === n ? '⟳ ' : ''}${t}</span>`).join(' → ')}<span class="muted"> · ${esc(INST_STAGE[i.stage] || i.stage)}</span></div>`;
 }
 // ticked computers for «Установить агента на выбранные» (1.0.40): kept apart
 // from the markup, the table is rebuilt with every refresh
@@ -2623,6 +2623,10 @@ function bindLan(c, v, reload) {
   const au = $('#lan-auto'); if (au) au.onclick = () => autoInstallModal(reload);
   const sc = $('#lan-scan'); if (sc) sc.onclick = () => act(() => api('POST', `agents/${v.installAgentId}/command`, { action: 'lan-scan' }), 'Сканирование сети запущено').then(reload);
   const sn = $('#lan-sel-none'); if (sn) sn.onclick = () => { sel.clear(); redraw(); };
+  // Лёгкая версия агента (1.0.295): галочка в окнах установки — только
+  // для Windows; по умолчанию включена, если у клиента уже есть лёгкие агенты
+  const lightDef = (S.st?.agents || []).some(a => a.clientId === c.id && a.light);
+  const lightChk = (on, note) => `<label class="chk" style="margin-top:8px" title="Только мониторинг: без удалённых команд, установки программ, RustDesk, удалённой помощи и самообновления — для организаций со строгой безопасностью"><input type="checkbox" id="li-light" ${on ? 'checked' : ''}> <b>Лёгкая версия агента (Light)</b> — только мониторинг сбоев и отказов оборудования, без удалённых команд и самообновления${note ? ' <span class="muted">' + note + '</span>' : ''}</label>`;
   const instMany = () => {
     const list = free.filter(d => sel.has(d.key));
     if (!list.length) return;
@@ -2639,13 +2643,14 @@ function bindLan(c, v, reload) {
         <option value="linux">Linux (по SSH)</option>
         <option value="win">Windows (SMB/WMI)</option>
       </select></label><span class="small muted">Сканер видит только порты — способ можно задать вручную</span></div>
+      ${lightChk(lightDef, '(для Windows; на Linux ставится обычный агент)')}
       <p class="small muted">Главный агент <b>${esc(v.installVia)}</b> один раз скачает установщик (последний релиз, подпись проверяется) и установит агента на компьютеры по очереди — <b>по 3 одновременно</b>: на Windows — через ADMIN$ и WMI (если WMI закрыт брандмауэром — через диспетчер служб, как PsExec), на Linux — по SSH. Ошибка на одном компьютере не останавливает остальные. Новые агенты передают данные через главного агента.</p>
       <div class="grid2"><label class="f"><span>Логин (Windows: ДОМЕН\\admin, Linux: root)</span><input id="li-user" autocomplete="off" placeholder="ДОМЕН\\admin или root"></label>
       <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
       <div class="small muted" style="margin-top:6px">🔒 Логин и пароль вводятся один раз для всех выбранных компьютеров, уходят главному агенту одной командой по защищённому каналу и <b>нигде не сохраняются</b>; агент забывает их, когда установка на последний компьютер закончится. Для Windows — учётная запись администратора (обычно администратор домена), на компьютерах — общий доступ к файлам (порт 445) и WMI; для Linux — root или sudo, вход по паролю разрешён, установлен curl или wget.</div>
       <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить на ${list.length}</button></div>`);
     $('#li-ok').onclick = async () => {
-      const body = { keys: list.map(d => d.key), login: $('#li-user').value.trim(), password: $('#li-pass').value, method: $('#li-os') ? $('#li-os').value : 'auto' };
+      const body = { keys: list.map(d => d.key), login: $('#li-user').value.trim(), password: $('#li-pass').value, method: $('#li-os') ? $('#li-os').value : 'auto', light: !!$('#li-light')?.checked };
       if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
       $('#li-pass').value = '';
       closeModal();
@@ -2678,7 +2683,7 @@ function bindLan(c, v, reload) {
     }
     // выбор Windows/Linux (1.0.229): авто — по данным сканирования (SSH без
     // SMB → Linux); сканер мог ошибиться — способ можно задать вручную
-    let m = 'auto';
+    let m = 'auto', light = lightDef;
     const render = () => {
       const prev = { u: $('#li-user') ? $('#li-user').value : '', p: $('#li-pass') ? $('#li-pass').value : '' };
       const lin = m === 'linux' || (m === 'auto' && linAuto);
@@ -2693,16 +2698,19 @@ function bindLan(c, v, reload) {
       <div class="grid2"><label class="f"><span>Логин (root или sudo)</span><input id="li-user" autocomplete="off" placeholder="root"></label>
       <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
       <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в Zentrix CSL, ни на агенте, ни в журналах. На сервере должен быть разрешён вход по паролю (PasswordAuthentication yes в /etc/ssh/sshd_config) и установлен curl или wget.</div>`
-      : `<p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. Главный агент <b>${esc(v.installVia)}</b> скопирует установщик агента (последний релиз, подпись проверяется) на компьютер через общий ресурс ADMIN$ и запустит его через WMI, а если WMI закрыт брандмауэром — через диспетчер служб. Новый агент будет передавать данные через главного агента — по локальной сети, без VPN.</p>
+      : `${lightChk(light, '')}
+      <p class="small muted">${esc(d.ip)}${d.vendor ? ' · ' + esc(d.vendor) : ''}. Главный агент <b>${esc(v.installVia)}</b> скопирует установщик ${light ? '<b>лёгкой версии</b> агента (ZentrixCSL-Agent-Light-Setup' : 'агента ('}, последний релиз, подпись проверяется) на компьютер через общий ресурс ADMIN$ и запустит его через WMI, а если WMI закрыт брандмауэром — через диспетчер служб. Новый агент будет передавать данные через главного агента — по локальной сети, без VPN.</p>
       <div class="grid2"><label class="f"><span>Администратор компьютера</span><input id="li-user" autocomplete="off" placeholder="ДОМЕН\\admin"></label>
       <label class="f"><span>Пароль</span><input id="li-pass" type="password" autocomplete="new-password"></label></div>
       <div class="small muted" style="margin-top:6px">🔒 Логин и пароль используются один раз: передаются главному агенту по защищённому каналу вместе с командой и <b>нигде не сохраняются</b> — ни в Zentrix CSL, ни на агенте, ни в журналах. Нужна учётная запись администратора этого компьютера (обычно администратор домена). На компьютере должны быть доступны общий доступ к файлам (порт 445) и WMI — в домене они обычно открыты.</div>`}
-      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить (${esc(label)})</button></div>`);
+      <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="li-ok">Установить${!lin && light ? ' Light' : ''} (${esc(label)})</button></div>`);
       if (prev.u) $('#li-user').value = prev.u;
       if (prev.p) $('#li-pass').value = prev.p;
       $('#li-os').onchange = e => { m = e.target.value; render(); };
+      const lc = $('#li-light'); if (lc) lc.onchange = e => { light = e.target.checked; render(); };
       $('#li-ok').onclick = () => {
         const body = { key: d.key, login: $('#li-user').value.trim(), password: $('#li-pass').value };
+        if (!lin) body.light = light;
         if (!body.login || !body.password) { toast('Укажите логин и пароль', 'err'); return; }
         $('#li-pass').value = '';
         closeModal();
@@ -2903,9 +2911,16 @@ function agentPS(o) {
     o.light ? `'Устанавливаю лёгкую версию агента (только мониторинг): прежняя версия агента будет заменена, настройки сохранятся'; if(1){[Net.ServicePointManager]::SecurityProtocol=3072`
       : `if(Test-Path $exe){'Агент уже установлен: записываю новые параметры'; & $exe config @cfg} else {[Net.ServicePointManager]::SecurityProtocol=3072`];
   if (o.relay) {
+    // gh: запасной путь (1.0.295) — главный агент не отдал установщик (лёгкий
+    // главный агент файлов не раздаёт — 404, у главного агента нет связи с
+    // GitHub) → установщик скачивается с GitHub самим компьютером, сумма —
+    // из SHA256SUMS.txt релиза на GitHub. Имя установщика полной версии —
+    // ZentrixCSL-Agent-Setup (копий NetMonitorAgent-Setup в релизе нет с 1.0.193).
+    const gh = !!(o.name && o.url && o.sums);
     L.push(`$b="$u/api/v1/release"`,
       `[Net.ServicePointManager]::ServerCertificateValidationCallback={param($s,$c) ${hex('$c.GetRawCertData()')} -eq $fp}.GetNewClosure()`,
-      `try{$w=New-Object Net.WebClient; $n=[regex]::Match($w.DownloadString("$b/latest"),'${o.light ? 'ZentrixCSL-Agent-Light-Setup' : 'NetMonitorAgent-Setup'}[^"/]*\\.exe').Value; if(!$n){throw 'главный агент не отдал установщик агента (нет связи с GitHub у главного агента${o.light ? ', или главный агент — сам лёгкой версии и файлов не раздаёт' : ''}?)'}; $f=Join-Path $env:TEMP $n; "Скачиваю $n с главного агента"; $w.DownloadFile("$b/asset/$n",$f); $sums=$w.DownloadString("$b/asset/SHA256SUMS.txt")} finally {[Net.ServicePointManager]::ServerCertificateValidationCallback=$null}`);
+      `$n=''; try{$w=New-Object Net.WebClient; $n=[regex]::Match($w.DownloadString("$b/latest"),'${o.light ? 'ZentrixCSL-Agent-Light-Setup' : '(ZentrixCSL-Agent|NetMonitorAgent)-Setup'}-[0-9][^"/]*\\.exe').Value; if(!$n){throw 'главный агент не отдал установщик агента (нет связи с GitHub у главного агента${o.light ? ', или главный агент — сам лёгкой версии и файлов не раздаёт' : ''}?)'}; $f=Join-Path $env:TEMP $n; "Скачиваю $n с главного агента"; $w.DownloadFile("$b/asset/$n",$f); $sums=$w.DownloadString("$b/asset/SHA256SUMS.txt")}${gh ? ` catch {"Главный агент не отдал установщик ($($_.Exception.Message)) — скачиваю с GitHub"; $n=''}` : ''} finally {[Net.ServicePointManager]::ServerCertificateValidationCallback=$null}`);
+    if (gh) L.push(`if(!$n){$w=New-Object Net.WebClient; $n=${psq(o.name)}; $f=Join-Path $env:TEMP $n; "Скачиваю $n с GitHub"; $w.DownloadFile(${psq(o.url)},$f); $sums=$w.DownloadString(${psq(o.sums)})}`);
   } else {
     L.push(`$w=New-Object Net.WebClient; $n=${psq(o.name)}; $f=Join-Path $env:TEMP $n; "Скачиваю $n с GitHub"; $w.DownloadFile(${psq(o.url)},$f); $sums=$w.DownloadString(${psq(o.sums)})`);
   }
@@ -3014,7 +3029,17 @@ const RELAY_PORT = 8767;
 const lanIP = ips => (ips || []).find(ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) || (ips || [])[0] || '';
 // the PowerShell line for a computer of the client network takes the setup from the main
 // agent itself (agentPS with relay: no internet, certificate pinned by the fingerprint)
-const relayPS = (srv, key, fp, light) => agentPS({ relay: true, srv, key, fp, light });
+// ghSetup: установщик релиза на GitHub (имя, ссылка, SHA256SUMS.txt) — запасной
+// путь скриптов через главного агента и единственный при лёгком главном агенте
+function ghSetup(light) {
+  const ai = S.st?.agentInfo || {};
+  const name = light ? ai.lightSetupName : ai.setupName, url = light ? ai.lightDownloadUrl : ai.downloadUrl;
+  return name && /\.exe$/i.test(url || '') ? { name, url, sums: url.replace(/[^/]+$/, 'SHA256SUMS.txt') } : {};
+}
+const relayPS = (srv, key, fp, light) => agentPS({ relay: true, srv, key, fp, light, ...ghSetup(light) });
+// relayGhPS: главный агент — лёгкой версии (файлов не раздаёт): установщик
+// скачивается с GitHub, а адрес и сертификат — главного агента (1.0.295)
+const relayGhPS = (srv, key, fp, light) => { const g = ghSetup(light); return g.url ? agentPS({ srv, key, fp, light, ...g }) : ''; };
 // isLightAgent: лёгкая версия агента (1.0.293) — только мониторинг
 const isLightAgent = r => /light$/.test((r && r.agentVariant) || '');
 // LIGHT_ABOUT: что такое лёгкая версия — общий текст для блоков установки
@@ -3025,7 +3050,13 @@ const LIGHT_ABOUT = '<p class="small">Для организаций со стр�
 function relayLight(a, sv, srv, key, fp) {
   const ai = S.st?.agentInfo || {};
   if (!ai.lightSetupName) return '';
-  if (sv.light || isLightAgent(a.report)) return `<h3 style="margin-top:14px">Лёгкая версия агента — только мониторинг (Light)</h3><p class="small muted">«${esc(a.hostname)}» — сам лёгкой версии и файлы установки не раздаёт: скачайте <a href="${esc(ai.lightDownloadUrl)}" target="_blank">${esc(ai.lightSetupName)}</a> и запустите на компьютере сети с параметрами <span class="mono">/SERVER=${esc(srv)} /KEY=… /FP=${esc(fp)}</span>.</p>`;
+  if (sv.light || isLightAgent(a.report)) {
+    const gps = relayGhPS(srv, key, fp, true);
+    return `<h3 style="margin-top:14px">Лёгкая версия агента — только мониторинг (Light)</h3>${LIGHT_ABOUT}
+    <p class="small">«${esc(a.hostname)}» — сам лёгкой версии и файлы установки не раздаёт: команда скачивает установщик <b>с GitHub</b> (компьютеру нужен доступ к github.com; файл проверяется по SHA256SUMS.txt релиза), а подключает агента к «${esc(a.hostname)}» (сертификат — по отпечатку).</p>
+    ${gps ? `<div class="code">${esc(gps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(gps)}">Копировать</button>` : ''}
+    <p class="small muted">Без интернета: скачайте <a href="${esc(ai.lightDownloadUrl)}" target="_blank">${esc(ai.lightSetupName)}</a> на другом компьютере и запустите с параметрами <span class="mono">/SERVER=${esc(srv)} /KEY=… /FP=${esc(fp)}</span>.</p>`;
+  }
   if (verLess(sv.version || a.version || '', '1.0.293')) return `<p class="small muted" style="margin-top:10px">Скрипт установки лёгкой версии агента (только мониторинг) через «${esc(a.hostname)}» появится, когда этот главный агент обновится до 1.0.293.</p>`;
   const ps = relayPS(srv, key, fp, true);
   return `<h3 style="margin-top:14px">Лёгкая версия агента — только мониторинг (Light)</h3>${LIGHT_ABOUT}
@@ -3068,8 +3099,13 @@ function relayCmds(a, key, ipSel) {
     <div class="code">${esc(relayLinux)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayLinux)}">Копировать</button>
     <p class="small muted">Первая сумма в команде — контрольная сумма самого скрипта (приходит из Zentrix CSL, поэтому первый curl можно без проверки сертификата); дальше скрипт сверяет сертификат «${esc(a.hostname)}» с отпечатком, скачивает архив у него же, проверяет сумму из SHA256SUMS.txt и ставит службу systemd, сам определив архитектуру (amd64/arm64). Агент будет передавать данные через «${esc(a.hostname)}», обновления получит через него.</p>`
     : (lver && rsha ? `<p class="small muted" style="margin-top:14px">Установка агента на Linux одной командой (без интернета — всё скачается у «${esc(a.hostname)}») появится, когда этот главный агент обновится до 1.0.198 (сейчас ${esc(rver || '?')}).</p>` : '');
-  return `<div class="relay-cmds">${pub}${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него.</p>
-    <div class="code">${esc(relayPS(srv, key, st.fingerprint))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayPS(srv, key, st.fingerprint))}">Копировать</button>
+  const lightMain = sv.light || isLightAgent(a.report);
+  const mainPS = lightMain ? relayGhPS(srv, key, st.fingerprint, false) : relayPS(srv, key, st.fingerprint);
+  const mainText = lightMain
+    ? `<div class="alert warning"><div>⚠</div><div class="small">«${esc(a.hostname)}» — <b>лёгкой версии</b> (только мониторинг): отчёты агентов сети он пересылает, но файлы установки и обновления не раздаёт. Команда ниже скачивает установщик полной версии <b>с GitHub</b> — компьютеру нужен доступ к github.com (файл проверяется по SHA256SUMS.txt релиза); подключается агент к «${esc(a.hostname)}» с проверкой сертификата по отпечатку. Без интернета — скачайте установщик на другом компьютере и запустите его с параметрами ниже. Обновления агенты за лёгким главным агентом сами не получат — для этого главному агенту нужна полная версия.</div></div>`
+    : '';
+  return `<div class="relay-cmds">${pub}${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div>${mainText}${lightMain ? '' : `<p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него. Если главный агент не отдаст установщик (например, у него нет связи с GitHub), команда скачает его с GitHub сама.</p>`}
+    ${mainPS ? `<div class="code">${esc(mainPS)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(mainPS)}">Копировать</button>` : ''}
     ${relayLight(a, sv, srv, key, st.fingerprint)}
     <p class="small muted" style="margin-top:8px">Или запустите скачанный установщик с параметрами:</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}

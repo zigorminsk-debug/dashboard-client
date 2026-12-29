@@ -9,6 +9,7 @@ import (
 	"log"
 	"net"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -105,7 +106,7 @@ func TestInstallerRuns(t *testing.T) {
 	defer log.SetOutput(os.Stderr)
 	ops := &fakeOps{}
 	in := &installer{jobs: map[string]*report.InstallState{}, ops: ops,
-		setup: func(context.Context) (string, error) { return "/tmp/setup.exe", nil }, localIP: func(string) string { return "192.168.0.9" }}
+		setup: func(context.Context, bool) (string, error) { return "/tmp/setup.exe", nil }, localIP: func(string) string { return "192.168.0.9" }}
 	ri := relayInfo{port: 8767, fp: "ab:12", key: "k1"}
 	secret := "S3cr3t-pass"
 	res := in.start(installCmd("i1", "127.0.0.1", &report.Credential{User: `CORP\admin`, Password: secret}), ri)
@@ -137,7 +138,7 @@ func TestInstallerRuns(t *testing.T) {
 
 func TestInstallerValidation(t *testing.T) {
 	in := &installer{jobs: map[string]*report.InstallState{}, ops: &fakeOps{},
-		setup: func(context.Context) (string, error) { return "x", nil }, localIP: func(string) string { return "192.168.0.9" }}
+		setup: func(context.Context, bool) (string, error) { return "x", nil }, localIP: func(string) string { return "192.168.0.9" }}
 	ri := relayInfo{port: 8767, fp: "ab", key: "k1"}
 	cred := &report.Credential{User: "a", Password: "b"}
 	cases := []struct {
@@ -164,7 +165,7 @@ func TestInstallerErrorsAndLimit(t *testing.T) {
 	ops := &fakeOps{failRun: errors.New("Сервер RPC недоступен. (Исключение из HRESULT: 0x800706BA)"), block: make(chan struct{}),
 		failSvc: &installErr{"компьютер 127.0.0.1 не отвечает ни по WMI, ни диспетчеру служб", wmiFirewallHint("127.0.0.1")}}
 	in := &installer{jobs: map[string]*report.InstallState{}, ops: ops,
-		setup: func(context.Context) (string, error) { return "x", nil }, localIP: func(string) string { return "192.168.0.9" }}
+		setup: func(context.Context, bool) (string, error) { return "x", nil }, localIP: func(string) string { return "192.168.0.9" }}
 	ri := relayInfo{port: 8767, fp: "ab", key: "k1"}
 	cred := &report.Credential{User: "a", Password: "b"}
 	for _, id := range []string{"e1", "e2", "e3"} {
@@ -195,7 +196,7 @@ func TestInstallerErrorsAndLimit(t *testing.T) {
 	}
 	// the download failed
 	in2 := &installer{jobs: map[string]*report.InstallState{}, ops: &fakeOps{},
-		setup: func(context.Context) (string, error) { return "", errors.New("нет связи") }, localIP: func(string) string { return "192.168.0.9" }}
+		setup: func(context.Context, bool) (string, error) { return "", errors.New("нет связи") }, localIP: func(string) string { return "192.168.0.9" }}
 	in2.start(installCmd("d1", "127.0.0.1", cred), ri)
 	if st := waitStage(t, in2, "d1", "error"); !strings.Contains(st.Error, "установщик") || !strings.Contains(st.Hint, "github") {
 		t.Fatalf("download error: %+v", st)
@@ -212,7 +213,7 @@ func TestInstallerBatch(t *testing.T) {
 	var setups int
 	var smu sync.Mutex
 	in := &installer{jobs: map[string]*report.InstallState{}, ops: ops,
-		setup: func(context.Context) (string, error) {
+		setup: func(context.Context, bool) (string, error) {
 			smu.Lock()
 			setups++
 			smu.Unlock()
@@ -296,7 +297,7 @@ func TestInstallerBatch(t *testing.T) {
 func TestInstallerSCMFallback(t *testing.T) {
 	ops := &fakeOps{failRun: errors.New("Сервер RPC недоступен. (Исключение из HRESULT: 0x800706BA)")}
 	in := &installer{jobs: map[string]*report.InstallState{}, ops: ops,
-		setup: func(context.Context) (string, error) { return "x", nil }, localIP: func(string) string { return "192.168.0.9" }}
+		setup: func(context.Context, bool) (string, error) { return "x", nil }, localIP: func(string) string { return "192.168.0.9" }}
 	ri := relayInfo{port: 8767, fp: "ab", key: "k1"}
 	cred := &report.Credential{User: "a", Password: "b"}
 	in.start(installCmd("f1", "192.168.0.23", cred), ri)
@@ -394,7 +395,7 @@ func TestExplainInstallTypedNil(t *testing.T) {
 // «Сеть вручную», а не безличное «недопустимый адрес».
 func TestInstallTypedNetworkHint(t *testing.T) {
 	in := &installer{jobs: map[string]*report.InstallState{}, ops: &fakeOps{},
-		setup:   func(context.Context) (string, error) { return "/tmp/setup.exe", nil },
+		setup:   func(context.Context, bool) (string, error) { return "/tmp/setup.exe", nil },
 		localIP: func(string) string { return "10.0.0.1" }}
 	ri := relayInfo{port: 8767, fp: "ab", key: "k1"}
 	cred := &report.Credential{User: `CORP\admin`, Password: "x"}
@@ -412,5 +413,44 @@ func TestInstallTypedNetworkHint(t *testing.T) {
 	res = in.start(installCmd("n3", "pc'; calc", cred), ri)
 	if res.OK || !strings.Contains(res.Output, "недопустимый адрес") {
 		t.Fatalf("junk: %+v", res)
+	}
+}
+
+// 1.0.295: InstallTask.Light — главный агент берёт установщик лёгкой версии
+// (setup с light=true) и сообщает об этом в ответе команды.
+func TestInstallerLight(t *testing.T) {
+	ops := &fakeOps{}
+	var got []bool
+	var mu sync.Mutex
+	in := &installer{jobs: map[string]*report.InstallState{}, ops: ops,
+		setup: func(_ context.Context, light bool) (string, error) {
+			mu.Lock()
+			got = append(got, light)
+			mu.Unlock()
+			return "/tmp/setup.exe", nil
+		}, localIP: func(string) string { return "192.168.0.9" }}
+	ri := relayInfo{port: 8767, fp: "ab:12", key: "k1"}
+	c := report.Command{ID: "c-l1", Action: "install-agent", Arg: `{"id":"l1","target":"127.0.0.1","light":true}`, Cred: &report.Credential{User: "admin", Password: "pw"}}
+	res := in.start(c, ri)
+	if !res.OK || !strings.Contains(res.Output, "лёгкой версии") {
+		t.Fatalf("start: %+v", res)
+	}
+	if st := waitStage(t, in, "l1", "installed", "error"); st.Stage != "installed" {
+		t.Fatalf("result: %+v", st)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if len(got) != 1 || !got[0] {
+		t.Fatalf("setup light: %v", got)
+	}
+	if n, old := setupAsset(true); n != "ZentrixCSL-Agent-Light-Setup.exe" || len(old) != 1 {
+		t.Fatalf("setupAsset(light): %s %v", n, old)
+	}
+	if n, old := setupAsset(false); n != "ZentrixCSL-Agent-Setup.exe" || len(old) != 2 {
+		t.Fatalf("setupAsset(full): %s %v", n, old)
+	}
+	// маска полной версии не задевает кэш лёгкой
+	if ok, _ := filepath.Match("ZentrixCSL-Agent-Setup*.exe", "ZentrixCSL-Agent-Light-Setup-1.0.295.exe"); ok {
+		t.Fatal("очистка кэша полной версии удалит установщик лёгкой")
 	}
 }
