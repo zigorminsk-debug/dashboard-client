@@ -714,7 +714,7 @@ type threatState struct {
 	// признак вируса (persist). Первый снимок — база, чтобы не залить находками.
 	Autoruns     map[string]string `json:"autoruns,omitempty"`     // ключ → значение
 	AutorunsSeen bool              `json:"autorunsSeen,omitempty"` // снимок снят хотя бы раз
-	// 1.0.288: число теневых копий при последнем расследовании — пропажа
+	// 1.0.289: число теневых копий при последнем расследовании — пропажа
 	// копий между расследованиями = признак шифровальщика (inquiry.go)
 	VSS   int       `json:"vss,omitempty"`
 	VSSAt time.Time `json:"vssAt,omitempty"`
@@ -748,7 +748,7 @@ type threatMonitor struct {
 	// logon history — «кто остановил службы»); nil where there is none
 	logonBefore func(t time.Time) (report.LogonEvent, bool)
 
-	// автоматическое расследование (1.0.288, inquiry.go): inquire — скрипт
+	// автоматическое расследование (1.0.289, inquiry.go): inquire — скрипт
 	// чтения журналов (nil вне Windows), logonHist — история входов агента
 	inquire   func(q inqQuery) *inqRaw
 	logonHist func() []report.LogonEvent
@@ -1343,7 +1343,7 @@ var backupSvcRe = regexp.MustCompile(`(?i)(veeam|backup|acronis|sql|mysql|postgr
 // backupStops: distinct backup / database / antivirus services stopped.
 // Личные службы пользователя («CDPUserSvc_1c707c2e9» и т.п.) Windows
 // останавливает при выходе из сеанса — это не службы бэкапа/баз/защиты; до
-// 1.0.288 суффикс сеанса, начинающийся с «1c», совпадал с правилом «1С» и
+// 1.0.289 суффикс сеанса, начинающийся с «1c», совпадал с правилом «1С» и
 // выход пользователя поднимал тревогу «остановлены службы…».
 func backupStops(ev []rawEvent) []string {
 	seen := map[string]bool{}

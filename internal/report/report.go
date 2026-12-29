@@ -594,7 +594,7 @@ type ThreatFinding struct {
 	// state that lasts while the finding is in the reports (since Time).
 	Event bool      `json:"event,omitempty"`
 	Time  time.Time `json:"time"`
-	// Facts, Verdict (1.0.288): автоматическое расследование агента — что
+	// Facts, Verdict (1.0.289): автоматическое расследование агента — что
 	// найдено в журналах и состоянии системы вокруг события (сеанс и адрес
 	// входа, выход пользователя, подбор пароля, новые учётные записи, службы,
 	// задания, очистка журналов, теневые копии, новые программы) и вывод

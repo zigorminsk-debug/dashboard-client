@@ -7,7 +7,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
-// Факты расследования агента (1.0.288) идут в текст тревоги отдельными
+// Факты расследования агента (1.0.289) идут в текст тревоги отдельными
 // строками; limitThreats держит их размер в пределах.
 func TestThreatMessageInquiry(t *testing.T) {
 	f := report.ThreatFinding{Key: "stops:x", Kind: "ransomware", Sev: "warning", Title: "Остановлены службы", Detail: "Veeam",

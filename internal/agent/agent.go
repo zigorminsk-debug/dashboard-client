@@ -206,7 +206,7 @@ func Run(stop <-chan struct{}) error {
 	secMon = sec
 	if sec.threat != nil {
 		sec.threat.logonBefore = lg.before // «кто остановил службы» → последний вход
-		sec.threat.logonHist = lg.history  // знаком ли адрес входа (расследование, 1.0.288)
+		sec.threat.logonHist = lg.history  // знаком ли адрес входа (расследование, 1.0.289)
 	}
 	go sec.Loop(stop)
 	// Windows Update (winupdate.go): объект создаётся всегда — его Wake читает

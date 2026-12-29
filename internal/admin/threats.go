@@ -451,7 +451,7 @@ func threatMessage(t report.ThreatFinding) string {
 	return strings.TrimSpace(b.String())
 }
 
-// threatInquiryText (1.0.288): итог автоматического расследования агента —
+// threatInquiryText (1.0.289): итог автоматического расследования агента —
 // вывод и факты из журналов (сеанс и адрес входа, выход пользователя, подбор
 // пароля, учётные записи, службы, задания, теневые копии, новые программы),
 // отдельными строками под текстом тревоги; не длиннее ~2500 знаков.
@@ -814,7 +814,7 @@ func limitThreats(in []report.ThreatFinding) []report.ThreatFinding {
 		t.Title, t.Detail, t.Cmd = trimRunes(t.Title, 200), trimRunes(t.Detail, 600), trimRunes(t.Cmd, 300)
 		t.Proc, t.Path = trimRunes(t.Proc, 260), trimRunes(t.Path, 260)
 		t.Script, t.Hash, t.Parent = trimRunes(t.Script, 300), trimRunes(t.Hash, 80), trimRunes(t.Parent, 260)
-		// расследование агента (1.0.288): не больше 20 строк по 300 знаков
+		// расследование агента (1.0.289): не больше 20 строк по 300 знаков
 		if len(t.Facts) > 20 {
 			t.Facts = t.Facts[:20]
 		}
