@@ -767,6 +767,7 @@ type agentSummary struct {
 	LastSeen   time.Time `json:"lastSeen"`
 	Online     bool      `json:"online"`
 	Version    string    `json:"version"`
+	Light      bool      `json:"light,omitempty"` // лёгкая версия агента (1.0.293)
 	OS         string    `json:"os"`
 	CPU        float64   `json:"cpu"`
 	Mem        float64   `json:"mem"`
@@ -959,6 +960,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 		v.Version, v.OS, v.CPU, v.Mem, v.Uptime, v.Reboot = rep.AgentVersion, rep.OS, rep.CPU, rep.MemPct, rep.UptimeSec, rep.PendingReboot
 		v.VMs, v.VMsUp = vmSummary(rep.HyperV)
 		v.HV = rep.HyperV != nil
+		v.Light = r.isLight()
 		v.PollErr = r.PollErr
 		// строки ВМ для страницы «VM» (1.0.190): Hyper-V — из отчёта агента,
 		// ESXi — из опроса оборудования (ЦП — % запаса хоста, как в журнале)
@@ -1288,7 +1290,10 @@ func (a *App) agentInfoLocked() map[string]interface{} {
 		"kesExeUrl":   kesExeURL(a.update.Latest),
 		"rejected":    a.rejectedListLocked(time.Now()),
 		"setupName":   agentSetupName(a.update.Latest),
-		"addresses":   agentAddresses(s.PublicAddress, ips),
+		// лёгкая версия агента — только мониторинг (1.0.293)
+		"lightSetupName":   agentLightSetupName(a.update.Latest),
+		"lightDownloadUrl": agentLightSetupURL(a.update.Latest),
+		"addresses":        agentAddresses(s.PublicAddress, ips),
 		// install-agent.sh релиза той же версии и его SHA-256 — команда
 		// «Агент для Linux» проверяет скачанный скрипт этой суммой (1.0.197)
 		"linuxScriptSha256": linuxScriptSHA256(),

@@ -61,6 +61,14 @@ func psB64Here(script string) string {
 	return b.String()
 }
 
+// psPlainStdin: текст stdin для «powershell -Command -» лёгкой сборки
+// (runPowerShellPlain): весь скрипт в одном блоке «& { … }» и пустая строка
+// в конце. Переводы строк — CRLF, как в консоли Windows.
+func psPlainStdin(script string) string {
+	body := strings.ReplaceAll(strings.ReplaceAll(script, "\r\n", "\n"), "\n", "\r\n")
+	return "& {\r\n" + body + "\r\n}\r\n\r\n"
+}
+
 const psIEX = "IEX ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($b -replace '\\s', ''))))\n"
 
 // psStdin: текст для stdin ключа «powershell -Command -» (runPowerShell):

@@ -190,7 +190,9 @@ func Run(stop <-chan struct{}) error {
 	col := NewCollector(stop)
 	prober, scanner := NewProber(), NewScanner()
 	go prober.Loop(stop)
-	go scanner.Loop(stop)
+	if !Light { // лёгкая сборка сеть не сканирует (light_on.go)
+		go scanner.Loop(stop)
+	}
 	lanScanRequest = func() {
 		select {
 		case scanner.ScanNow <- struct{}{}:
@@ -202,13 +204,21 @@ func Run(stop <-chan struct{}) error {
 	go meter.Loop(stop)
 	lg := newLogonMonitor(Dir()) // the logon history: console and RDP (logons.go)
 	lg.collect = collectLogonsOS
-	sec := newSecMonitor()
-	secMon = sec
-	if sec.threat != nil {
-		sec.threat.logonBefore = lg.before // «кто остановил службы» → последний вход
-		sec.threat.logonHist = lg.history  // знаком ли адрес входа (расследование, 1.0.289)
+	var sec *secMonitor
+	if Light {
+		// лёгкая сборка: без монитора безопасности (угрозы, канарейки, аудит
+		// процессов, журнал безопасности) — пустой монитор, attach молчит
+		sec = &secMonitor{Wake: make(chan struct{}, 1)}
+		sec.opts.Off = true
+	} else {
+		sec = newSecMonitor()
+		secMon = sec
+		if sec.threat != nil {
+			sec.threat.logonBefore = lg.before // «кто остановил службы» → последний вход
+			sec.threat.logonHist = lg.history  // знаком ли адрес входа (расследование, 1.0.289)
+		}
+		go sec.Loop(stop)
 	}
-	go sec.Loop(stop)
 	// Windows Update (winupdate.go): объект создаётся всегда — его Wake читает
 	// select основного цикла ниже, и nil-структура паниковала при старте
 	// (1.0.203: Linux-агенты в crash-loop, exit 2). Не запускается только
@@ -228,17 +238,27 @@ func Run(stop <-chan struct{}) error {
 	rl.setConfig(cfg)
 	rl.apply(cfg.RelayPort)
 	defer rl.apply(0)
-	inst := newInstaller()           // remote installation of agents (install.go)
-	go consoleBridge(stop, rl, inst) // the local console (console.go)
-	var shortcutMain atomic.Bool     // shortcuts of the console for the administrators (shortcuts.go)
+	inst := newInstaller()       // remote installation of agents (install.go)
+	var shortcutMain atomic.Bool // shortcuts of the console for the administrators (shortcuts.go)
 	shortcutMain.Store(cfg.RelayPort > 0)
-	go shortcutLoop(stop, &shortcutMain)
-	as := newAssist(Dir())         // «позвать администратора»: приёмник на 127.0.0.1 (assist.go)
-	hm := newHelpManager()         // remote support session (help.go, 1.0.67)
-	as.onAbort = hm.abort          // the user can stop remote control from the call page
-	as.rustDeskID = col.RustDeskID // RustDesk ID — в заявку, чтобы администратор подключился кликом (1.0.99)
-	as.help = hm                   // the worker registers and polls here
-	go as.Loop(stop)
+	if Light {
+		// лёгкая сборка: без локальной консоли и ярлыков; ярлыки, оставшиеся
+		// от полной версии (консоль, «Позвать администратора»), убираются
+		go RemoveShortcuts()
+	} else {
+		go consoleBridge(stop, rl, inst) // the local console (console.go)
+		go shortcutLoop(stop, &shortcutMain)
+	}
+	as := newAssist(Dir()) // «позвать администратора»: приёмник на 127.0.0.1 (assist.go)
+	hm := newHelpManager() // remote support session (help.go, 1.0.67)
+	as.onAbort = hm.abort  // the user can stop remote control from the call page
+	if !Light {
+		as.rustDeskID = col.RustDeskID // RustDesk ID — в заявку, чтобы администратор подключился кликом (1.0.99)
+	}
+	as.help = hm // the worker registers and polls here
+	if !Light {  // лёгкая сборка: без «Позвать администратора» и удалённой помощи
+		go as.Loop(stop)
+	}
 	var lastSend time.Time
 	interval := time.Duration(cfg.Interval) * time.Second
 	nextUpdate := time.Now().Add(2 * time.Minute)
@@ -305,8 +325,9 @@ func Run(stop <-chan struct{}) error {
 		} else {
 			rep = col.Collect(time.Duration(cfg.HeavyMin)*time.Minute, cfg.Name)
 		}
-		rep.CommandsEnabled = cfg.CommandsAllowed()
-		rep.HelpTargetOK = true
+		rep.CommandsEnabled = !Light && cfg.CommandsAllowed()
+		rep.HelpTargetOK = !Light
+		rep.AgentVariant = version.Variant
 		rep.DataDir = dataDirReport(time.Now())
 		rep.ExeSHA256 = selfHash()
 		rep.CommandResults = pending
@@ -326,11 +347,13 @@ func Run(stop <-chan struct{}) error {
 		rep.SecLog = secLogOut
 		rep.Relay = rl.state()
 		inst.attach(rep)
-		rep.InstallBatch = true // accepts a list of computers in one command (install.go)
-		rep.Help = pendingHelp  // remote support session stream (help.go); cleared below
+		rep.InstallBatch = !Light // accepts a list of computers in one command (install.go)
+		rep.Help = pendingHelp    // remote support session stream (help.go); cleared below
 		pendingHelp = nil
 		// logins of the local console from Zentrix CSL (consoleauth.go)
-		rep.ConsoleAuthOK, rep.ConsoleAuthRev = true, consoleAuthRev()
+		if !Light { // лёгкая сборка: локальной консоли нет
+			rep.ConsoleAuthOK, rep.ConsoleAuthRev = true, consoleAuthRev()
+		}
 		evs, evFiles := pendingConsoleEvents(time.Now())
 		rep.ConsoleEvents = evs
 		if failures > 0 {
@@ -378,9 +401,11 @@ func Run(stop <-chan struct{}) error {
 			// remote support session (help.go): apply the server's reply
 			// (screen request, inputs, terminal, chat, end) and queue the
 			// stream for the next report.
-			pendingHelp = hm.apply(reply.Help)
-			if pendingHelp != nil && (pendingHelp.Screen != "" || pendingHelp.Active) {
-				quick = true // deliver the screen frame and terminal output right away
+			if !Light { // лёгкая сборка: удалённой помощи нет
+				pendingHelp = hm.apply(reply.Help)
+				if pendingHelp != nil && (pendingHelp.Screen != "" || pendingHelp.Active) {
+					quick = true // deliver the screen frame and terminal output right away
+				}
 			}
 			if fresh {
 				fresh = false
@@ -397,10 +422,10 @@ func Run(stop <-chan struct{}) error {
 			if reply.WatchSet {
 				watch.apply(reply.Watch)
 			}
-			if reply.SecuritySet {
+			if !Light && reply.SecuritySet {
 				sec.apply(reply.Security)
 			}
-			if reply.SecLog != nil && (secLogOut == nil || secLogOut.ID != reply.SecLog.ID) {
+			if !Light && reply.SecLog != nil && (secLogOut == nil || secLogOut.ID != reply.SecLog.ID) {
 				secLogOut = sec.readLog(reply.SecLog)
 				log.Printf("Журнал безопасности: Zentrix CSL запросил записи за %d дн. — отправка %d", secLogOut.Days, len(secLogOut.Entries))
 				quick = true
@@ -421,12 +446,12 @@ func Run(stop <-chan struct{}) error {
 				}
 				quick = true // report CommandsEnabled right away
 			}
-			if reply.WorkstationSet {
+			if !Light && reply.WorkstationSet {
 				// сервер сообщает «ПК или сервер» (1.0.163): на серверах
 				// ярлык «Позвать администратора» убирается
 				setAssistPC(reply.Workstation)
 			}
-			if reply.ConsoleAuth != nil {
+			if !Light && reply.ConsoleAuth != nil {
 				// accounts of the local console: only from the server authenticated by
 				// its pinned certificate — never over plain http
 				if !consoleAuthTrusted(cfg) {
@@ -460,7 +485,7 @@ func Run(stop <-chan struct{}) error {
 			cands.due(cfg)
 			// a newer release is out: check now instead of waiting for the
 			// 6-hour timer (the agent's own auto-update, not a remote command)
-			if cfg.AutoUpdate && runtime.GOOS == "windows" && !updater.IsDev() && updateHint(reply.AgentLatest, version.Version, &hintAt, time.Now()) {
+			if !Light && cfg.AutoUpdate && runtime.GOOS == "windows" && !updater.IsDev() && updateHint(reply.AgentLatest, version.Version, &hintAt, time.Now()) {
 				log.Printf("Zentrix CSL сообщает о версии %s — проверка обновления", reply.AgentLatest)
 				nextUpdate = time.Now()
 			}
@@ -505,7 +530,10 @@ func Run(stop <-chan struct{}) error {
 			}
 			for _, c := range reply.Commands {
 				var res report.CommandResult
-				if !cfg.CommandsAllowed() {
+				if Light {
+					// лёгкая сборка: удалённых команд нет вообще (light_on.go)
+					res = report.CommandResult{ID: c.ID, Action: c.Action, Time: time.Now().UTC(), Output: LightNoCommands}
+				} else if !cfg.CommandsAllowed() {
 					res = report.CommandResult{ID: c.ID, Action: c.Action, Time: time.Now().UTC(),
 						Output: "Удалённые команды отключены на этом сервере (allowCommands=false или нет TLS)"}
 				} else {
@@ -542,7 +570,7 @@ func Run(stop <-chan struct{}) error {
 				quick = true // deliver the results right away
 			}
 		}
-		if cfg.AutoUpdate && time.Now().After(nextUpdate) {
+		if !Light && cfg.AutoUpdate && time.Now().After(nextUpdate) {
 			nextUpdate = time.Now().Add(time.Duration(cfg.UpdateHours) * time.Hour)
 			if updated, err := SelfUpdate(); err != nil {
 				log.Printf("Автообновление: %v", err)

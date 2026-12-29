@@ -60,9 +60,47 @@ Kerio, Ideco и др.). Ключ и команду установки можно
 скопировать в Zentrix CSL: карточка клиента → «Агент».
 `
 
+// usageLight: справка лёгкой сборки (1.0.293, agent.Light) — только
+// мониторинг: без команд консоли, «Позвать администратора», помощи и
+// самообновления.
+const usageLight = `Zentrix CSL Agent Light %s — только мониторинг
+
+Использование:
+  NetMonitorAgent.exe install   --server АДРЕС --key КЛЮЧ [--fp ОТПЕЧАТОК] [--name ИМЯ] [--interval 60]
+                                установить службу и запустить её
+  NetMonitorAgent.exe config    [--server ...] [--key ...] [--fp ...] [--name ...] [--interval N]
+                                изменить настройки и перезапустить службу
+  NetMonitorAgent.exe uninstall удалить службу
+  NetMonitorAgent.exe status    состояние службы и настройки
+  NetMonitorAgent.exe test      собрать данные и отправить один отчёт
+  NetMonitorAgent.exe check     [--server ...] [--key ...] [--fp ...]
+                                быстро проверить связь с Zentrix CSL и объяснить ошибку
+  NetMonitorAgent.exe collect   вывести собранные данные (JSON)
+  NetMonitorAgent.exe run       работать в консоли (отладка)
+
+Лёгкая версия собирает состояние сервера (ЦП, память, диски, S.M.A.R.T., RAID,
+температуры, журналы событий, Hyper-V, резервные копии) и отправляет его в
+Zentrix CSL. Удалённых команд, установки программ, удалённой помощи и
+самообновления в ней нет: новая версия ставится установщиком
+ZentrixCSL-Agent-Light-Setup поверх прежней (настройки сохраняются).
+`
+
+func usageText() string {
+	if agent.Light {
+		return usageLight
+	}
+	return usage
+}
+
+// lightOff: команда есть только в полной сборке — лёгкая объясняет и выходит.
+func lightOff(cmd string) {
+	fmt.Printf("Команда «%s» есть только в полной версии агента. Это лёгкая версия (только мониторинг).\n", cmd)
+	os.Exit(2)
+}
+
 func main() {
 	if len(os.Args) < 2 {
-		fmt.Printf(usage, version.Version)
+		fmt.Printf(usageText(), version.Version)
 		printStatus()
 		if winapi.Supported {
 			fmt.Print("\nНажмите Enter для выхода…")
@@ -214,6 +252,10 @@ func main() {
 		os.WriteFile(filepath.Join(agent.Dir(), "check.txt"), winapi.ToANSI(srv+": "+hint), 0o644)
 		os.Exit(code)
 	case "update":
+		if agent.Light {
+			lightOff(cmd)
+			return
+		}
 		agent.SetupLog(true)
 		updated, err := agent.SelfUpdate()
 		check(err)
@@ -225,6 +267,10 @@ func main() {
 			fmt.Println("Установлена последняя версия", version.Version)
 		}
 	case "console", "ui":
+		if agent.Light {
+			lightOff(cmd)
+			return
+		}
 		// the local console (agent/console.go): the agent folder and the
 		// service need administrator rights
 		needAdmin(cmd, args)
@@ -242,8 +288,16 @@ func main() {
 		go func() { <-sig; close(stop) }()
 		check(agent.RunConsole(agent.ConsoleOptions{Listen: fmt.Sprintf("127.0.0.1:%d", *port), OpenBrowser: !*noBrowser, Out: os.Stdout}, stop))
 	case "seclog", "journal":
+		if agent.Light {
+			lightOff(cmd)
+			return
+		}
 		printSecLog(args)
 	case "assist":
+		if agent.Light {
+			lightOff(cmd)
+			return
+		}
 		// «Позвать администратора» (assist.go): ярлык пользователя —
 		// снимок экрана и страница заявки; никаких прав администратора
 		agent.SetupLog(false)
@@ -251,6 +305,10 @@ func main() {
 			winapi.MessageBox(title, text, winapi.MbIconWarning|winapi.MbSetForeground|winapi.MbTopMost)
 		}))
 	case "help":
+		if agent.Light {
+			lightOff(cmd)
+			return
+		}
 		// remote support worker (1.0.67, agent/help_worker_windows.go): запускается
 		// службой в сеансе пользователя — снимает экран и вводит события
 		// мыши/клавиатуры для сессии «помощь». Сид — ид сессии.
@@ -263,7 +321,7 @@ func main() {
 	case "version", "--version", "-v":
 		fmt.Println("Zentrix CSL Agent", version.Version, version.Variant)
 	default:
-		fmt.Printf(usage, version.Version)
+		fmt.Printf(usageText(), version.Version)
 		os.Exit(2)
 	}
 }
@@ -308,7 +366,7 @@ func applyFlags(cmd string, cfg *agent.Config, args []string) {
 		cfg.AutoUpdate = *autoUpd == "true" || *autoUpd == "1"
 	}
 	if *cmds != "" {
-		cfg.AllowCommands = *cmds == "true" || *cmds == "1"
+		cfg.AllowCommands = (*cmds == "true" || *cmds == "1") && !agent.Light
 	}
 }
 

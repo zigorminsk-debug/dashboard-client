@@ -23,17 +23,17 @@ import (
 )
 
 var (
-	procOpenClipboard    = user32.NewProc("OpenClipboard")
-	procCloseClipboard   = user32.NewProc("CloseClipboard")
-	procGetClipboardData = user32.NewProc("GetClipboardData")
-	procSetClipboardData = user32.NewProc("SetClipboardData")
-	procEmptyClipboard   = user32.NewProc("EmptyClipboard")
-	procGlobalAlloc      = kernel32.NewProc("GlobalAlloc")
-	procGlobalLock       = kernel32.NewProc("GlobalLock")
-	procGlobalUnlock     = kernel32.NewProc("GlobalUnlock")
-	procGlobalFree       = kernel32.NewProc("GlobalFree")
-	procLstrlenW         = kernel32.NewProc("lstrlenW")
-	procRtlMoveMemory    = kernel32.NewProc("RtlMoveMemory")
+	procOpenClipboard    = &lazyProc{dll: "user32.dll", name: "OpenClipboard"}
+	procCloseClipboard   = &lazyProc{dll: "user32.dll", name: "CloseClipboard"}
+	procGetClipboardData = &lazyProc{dll: "user32.dll", name: "GetClipboardData"}
+	procSetClipboardData = &lazyProc{dll: "user32.dll", name: "SetClipboardData"}
+	procEmptyClipboard   = &lazyProc{dll: "user32.dll", name: "EmptyClipboard"}
+	procGlobalAlloc      = &lazyProc{dll: "kernel32.dll", name: "GlobalAlloc"}
+	procGlobalLock       = &lazyProc{dll: "kernel32.dll", name: "GlobalLock"}
+	procGlobalUnlock     = &lazyProc{dll: "kernel32.dll", name: "GlobalUnlock"}
+	procGlobalFree       = &lazyProc{dll: "kernel32.dll", name: "GlobalFree"}
+	procLstrlenW         = &lazyProc{dll: "kernel32.dll", name: "lstrlenW"}
+	procRtlMoveMemory    = &lazyProc{dll: "kernel32.dll", name: "RtlMoveMemory"}
 )
 
 const (

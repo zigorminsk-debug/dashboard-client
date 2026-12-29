@@ -196,6 +196,28 @@ func kesExeURL(latest string) string {
 	return "https://github.com/" + version.Repo + "/releases/download/v" + v + "/" + kesExeName(latest)
 }
 
+// lightFirst: первый релиз с лёгкой версией агента (1.0.293).
+const lightFirst = "1.0.293"
+
+// agentLightSetupName — установщик лёгкой версии агента (только мониторинг):
+// ZentrixCSL-Agent-Light-Setup-1.0.293.exe; "" — в релизе этой версии его нет.
+func agentLightSetupName(latest string) string {
+	v := agentSetupVersion(latest)
+	if v == "" || updater.Newer(lightFirst, v) {
+		return ""
+	}
+	return updater.VersionedName("ZentrixCSL-Agent-Light-Setup.exe", v)
+}
+
+// agentLightSetupURL — ссылка на установщик лёгкой версии в релизе.
+func agentLightSetupURL(latest string) string {
+	n := agentLightSetupName(latest)
+	if n == "" {
+		return ""
+	}
+	return "https://github.com/" + version.Repo + "/releases/download/v" + agentSetupVersion(latest) + "/" + n
+}
+
 // agentSetupURL: the agent installer of the same version as this Zentrix CSL
 // (a newer agent is installed by the agent's own auto-update). Without a
 // known version (a development build before the first update check) — the

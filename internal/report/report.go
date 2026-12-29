@@ -116,6 +116,10 @@ type AmsiStatus struct {
 // Report is the full snapshot sent by the agent.
 type Report struct {
 	AgentVersion string `json:"agentVersion"`
+	// AgentVariant (1.0.293): сборка агента — "" обычная, "legacy" для старых
+	// Windows, "light" / "legacy-light" — лёгкая (только мониторинг: без
+	// удалённых команд, установки и самообновления).
+	AgentVariant string `json:"agentVariant,omitempty"`
 	// Source is empty for Zentrix CSL Agent and "zabbix" for data polled from
 	// a Zabbix agent (see package zabbix).
 	Source        string     `json:"source,omitempty"`

@@ -17,7 +17,7 @@ import (
 
 // The script is compatible with PowerShell 2.0 (Windows Server 2008 R2) and
 // prints one record per line: SECTION<TAB>key=value<TAB>key=value...
-const psScript = `
+const psScriptHead = `
 $ErrorActionPreference = 'SilentlyContinue'
 try { [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false } catch {}
 function O($s, $h) { $l = $s; foreach ($k in $h.Keys) { $v = $h[$k]; if ($v -eq $null) { $v = '' }; $l += "` + "`t" + `" + $k + '=' + ([string]$v -replace "[` + "`t`r`n" + `]+", ' ') }; Write-Output $l }
@@ -136,7 +136,11 @@ try { $rd = Get-ItemProperty 'HKLM:\SYSTEM\CurrentControlSet\Control\Terminal Se
 # AMSI (1.0.169): провайдеры подключённого сканирования — их список в
 # HKLM\SOFTWARE\Microsoft\AMSI\Providers; пустой или удалённый ключ = AMSI выключено
 try { $am = Get-Item 'HKLM:\SOFTWARE\Microsoft\AMSI\Providers' -ErrorAction Stop; O 'AMSI' @{n=@($am.GetSubKeyNames()).Count} } catch { O 'AMSI' @{n=-1} }
-# ---- remote access IDs (1.0.90): RustDesk (config) and AnyDesk — the panel
+`
+
+// psRemoteIDs: RustDesk / AnyDesk ID — только в полной сборке (в лёгкой
+// конфигурация программ удалённого доступа не читается, light_on.go).
+const psRemoteIDs = `# ---- remote access IDs (1.0.90): RustDesk (config) and AnyDesk — the panel
 # shows them in «Система» as links that open the administrator's program
 # id: официальный сервис держит его в config\RustDesk.toml (1.0.110 — все
 # типовые пути и обе кавычки: раньше искали только в двух файлах без config\);
@@ -190,7 +194,9 @@ if (Test-Path -LiteralPath $adDir) {
 if (-not $aid) { try { $rv = Get-ItemProperty 'HKLM:\SOFTWARE\AnyDesk' -ErrorAction Stop; if ("$($rv.ID)" -match '^\d{6,12}$') { $aid = $rv.ID } } catch {} }
 if ($aid) { O 'AID' @{any=$aid} }
 
-foreach ($t in @(Get-WmiObject -Namespace root\wmi -Class MSAcpi_ThermalZoneTemperature)) { if ($t) { O 'TEMP' @{c=[math]::Round($t.CurrentTemperature / 10 - 273.15, 1)} } }
+`
+
+const psScriptTail = `foreach ($t in @(Get-WmiObject -Namespace root\wmi -Class MSAcpi_ThermalZoneTemperature)) { if ($t) { O 'TEMP' @{c=[math]::Round($t.CurrentTemperature / 10 - 273.15, 1)} } }
 
 Get-Process | Sort-Object WorkingSet64 -Descending | Select-Object -First 8 | ForEach-Object { O 'PROC' @{name=$_.ProcessName; mem=[math]::Round($_.WorkingSet64 / 1MB, 1)} }
 # ---- backups: Windows Server Backup
@@ -290,7 +296,20 @@ foreach ($s in $apps) {
 O 'END' @{ok=1}
 `
 
+// heavyScript: скрипт тяжёлого сбора. Лёгкая сборка (light_on.go) — без
+// чтения конфигурации RustDesk/AnyDesk; ветка отсекается при компиляции, и
+// текст этого раздела в exe лёгкого агента не попадает.
+func heavyScript() string {
+	if Light {
+		return psScriptHead + psScriptTail
+	}
+	return psScriptHead + psRemoteIDs + psScriptTail
+}
+
 func runPowerShell(script string, timeout time.Duration) ([]byte, error) {
+	if Light {
+		return runPowerShellPlain(script, timeout)
+	}
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
 	ps := filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`)
@@ -324,6 +343,30 @@ func runPowerShell(script string, timeout time.Duration) ([]byte, error) {
 	return fixEncoding(out.Bytes()), err
 }
 
+// runPowerShellPlain — запуск PowerShell в лёгкой сборке (1.0.293): текст
+// скрипта как есть через stdin («-Command -»), без -EncodedCommand, base64 и
+// Invoke-Expression — приёмов, по которым антивирусы узнают
+// скрипты-загрузчики. Весь скрипт обёрнут в «& { … }»: консольный режим
+// stdin читает построчно, а незакрытая скобка заставляет PowerShell
+// разобрать скрипт целиком (иначе «else» на следующей строке — ошибка).
+// Пустая строка в конце завершает ввод блока.
+func runPowerShellPlain(script string, timeout time.Duration) ([]byte, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), timeout)
+	defer cancel()
+	ps := filepath.Join(os.Getenv("SystemRoot"), `System32\WindowsPowerShell\v1.0\powershell.exe`)
+	if _, err := os.Stat(ps); err != nil {
+		ps = "powershell.exe"
+	}
+	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-")
+	cmd.Stdin = strings.NewReader(psPlainStdin(script))
+	cmd.WaitDelay = 5 * time.Second
+	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
+	var out bytes.Buffer
+	cmd.Stdout = &out
+	err := cmd.Run()
+	return fixEncoding(out.Bytes()), err
+}
+
 func mapEnum(v string, m map[string]string) string {
 	if s, ok := m[strings.TrimSpace(v)]; ok {
 		return s
@@ -341,7 +384,7 @@ var (
 func collectHeavy() *heavyData {
 	h := &heavyData{}
 	var sattrs []smartAttrs
-	out, err := runPowerShell(psWatchPrefix(watchServices())+psScript, 120*time.Second)
+	out, err := runPowerShell(psWatchPrefix(watchServices())+heavyScript(), 120*time.Second)
 	if err != nil && len(out) == 0 {
 		h.Errors = append(h.Errors, "PowerShell: "+err.Error())
 		return h
@@ -416,6 +459,9 @@ func collectHeavy() *heavyData {
 			h.AMSI = &report.AmsiStatus{Providers: int(inum(kv["n"]))}
 			h.AMSI.Enabled = h.AMSI.Providers > 0
 		case "RID":
+			if Light {
+				break // лёгкая сборка RustDesk не читает (и строк RID не выводит)
+			}
 			h.RustDeskID = kv["rust"]
 			if h.RustDeskID == "" {
 				h.RustDeskID = decryptRustDeskID(kv["enc"], kv["guid"], kv["pk"])

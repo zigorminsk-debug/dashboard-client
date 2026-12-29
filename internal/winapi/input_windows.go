@@ -18,8 +18,8 @@ import (
 )
 
 var (
-	procSendInput  = user32.NewProc("SendInput")
-	procVkKeyScanW = user32.NewProc("VkKeyScanW")
+	procSendInput  = &lazyProc{dll: "user32.dll", name: "SendInput"}
+	procVkKeyScanW = &lazyProc{dll: "user32.dll", name: "VkKeyScanW"}
 )
 
 const (
