@@ -344,12 +344,15 @@ func runPowerShell(script string, timeout time.Duration) ([]byte, error) {
 }
 
 // runPowerShellPlain — запуск PowerShell в лёгкой сборке (1.0.293): текст
-// скрипта как есть через stdin («-Command -»), без -EncodedCommand, base64 и
-// Invoke-Expression — приёмов, по которым антивирусы узнают
-// скрипты-загрузчики. Весь скрипт обёрнут в «& { … }»: консольный режим
-// stdin читает построчно, а незакрытая скобка заставляет PowerShell
-// разобрать скрипт целиком (иначе «else» на следующей строке — ошибка).
-// Пустая строка в конце завершает ввод блока.
+// скрипта как есть в командной строке («-Command <скрипт>»), без
+// -EncodedCommand, base64 и Invoke-Expression — приёмов, по которым
+// антивирусы узнают скрипты-загрузчики; антивирус и журнал процессов видят
+// ровно тот скрипт, что выполняется. Командная строка — UTF-16: кириллица в
+// скрипте (шаблоны поиска бэкапов, 1С) доходит без потерь, а stdin
+// («-Command -») читается построчно в кодировке консоли — пустые строки
+// внутри блока и кириллица там ломали скрипт сбора (проверка CI «сбор данных
+// как у полного»). Предел — 32767 символов (psPlainArgs); скрипты сбора лёгкой
+// версии в несколько раз меньше.
 func runPowerShellPlain(script string, timeout time.Duration) ([]byte, error) {
 	ctx, cancel := context.WithTimeout(context.Background(), timeout)
 	defer cancel()
@@ -357,13 +360,16 @@ func runPowerShellPlain(script string, timeout time.Duration) ([]byte, error) {
 	if _, err := os.Stat(ps); err != nil {
 		ps = "powershell.exe"
 	}
-	cmd := exec.CommandContext(ctx, ps, "-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "-")
-	cmd.Stdin = strings.NewReader(psPlainStdin(script))
+	args, err := psPlainArgs(ps, script)
+	if err != nil {
+		return nil, err
+	}
+	cmd := exec.CommandContext(ctx, ps, args...)
 	cmd.WaitDelay = 5 * time.Second
 	cmd.SysProcAttr = &syscall.SysProcAttr{HideWindow: true, CreationFlags: 0x08000000}
 	var out bytes.Buffer
 	cmd.Stdout = &out
-	err := cmd.Run()
+	err = cmd.Run()
 	return fixEncoding(out.Bytes()), err
 }
 

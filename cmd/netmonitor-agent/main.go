@@ -214,7 +214,8 @@ func main() {
 		col := agent.NewCollector(make(chan struct{}))
 		time.Sleep(2 * time.Second)
 		r := col.Collect(time.Minute, "")
-		b, _ := json.MarshalIndent(r, "", "  ")
+		b, err := json.MarshalIndent(r, "", "  ")
+		check(err)
 		fmt.Println(string(b))
 	case "test":
 		cfg, err := agent.LoadConfig()

@@ -5,18 +5,32 @@ import (
 	"testing"
 )
 
-// psPlainStdin (1.0.293): PowerShell лёгкой сборки получает скрипт текстом —
-// одним блоком «& { … }» с пустой строкой в конце, без base64 и
-// Invoke-Expression; переводы строк — CRLF.
-func TestPsPlainStdin(t *testing.T) {
-	got := psPlainStdin("if ($a) { 1 }\nelse { 2 }\r\n'x'")
-	want := "& {\r\nif ($a) { 1 }\r\nelse { 2 }\r\n'x'\r\n}\r\n\r\n"
-	if got != want {
-		t.Fatalf("got %q\nwant %q", got, want)
+// psPlainArgs (1.0.293): PowerShell лёгкой сборки получает скрипт открытым
+// текстом в командной строке — без base64, Invoke-Expression и
+// -EncodedCommand; кириллица и пустые строки сохраняются как есть; слишком
+// длинный скрипт — ошибка, а не обрезка.
+func TestPsPlainArgs(t *testing.T) {
+	script := "$a = 1\r\n\r\nif ($a) { 'бэкап' }\nelse { \"x\" }"
+	args, err := psPlainArgs(`C:\Windows\System32\WindowsPowerShell\v1.0\powershell.exe`, script)
+	if err != nil {
+		t.Fatal(err)
 	}
-	for _, bad := range []string{"IEX", "FromBase64String", "Invoke-Expression"} {
-		if strings.Contains(got, bad) {
-			t.Fatalf("в stdin лёгкой сборки не должно быть %q", bad)
+	want := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", "$a = 1\n\nif ($a) { 'бэкап' }\nelse { \"x\" }"}
+	if strings.Join(args, "|") != strings.Join(want, "|") {
+		t.Fatalf("got %q\nwant %q", args, want)
+	}
+	for _, a := range args {
+		for _, bad := range []string{"IEX", "FromBase64String", "Invoke-Expression", "EncodedCommand"} {
+			if strings.Contains(a, bad) {
+				t.Fatalf("в аргументах лёгкой сборки не должно быть %q", bad)
+			}
 		}
+	}
+	if _, err := psPlainArgs("powershell.exe", strings.Repeat("x", psCmdlineMax)); err == nil {
+		t.Fatal("скрипт длиннее командной строки должен давать ошибку")
+	}
+	// кавычки считаются с экранированием: 11 000 кавычек = 33 000 символов
+	if _, err := psPlainArgs("powershell.exe", strings.Repeat(`"`, 11000)); err == nil {
+		t.Fatal("длина с экранированием кавычек должна учитываться")
 	}
 }

@@ -2,6 +2,7 @@ package agent
 
 import (
 	"encoding/base64"
+	"fmt"
 	"strings"
 	"unicode/utf16"
 )
@@ -61,12 +62,22 @@ func psB64Here(script string) string {
 	return b.String()
 }
 
-// psPlainStdin: текст stdin для «powershell -Command -» лёгкой сборки
-// (runPowerShellPlain): весь скрипт в одном блоке «& { … }» и пустая строка
-// в конце. Переводы строк — CRLF, как в консоли Windows.
-func psPlainStdin(script string) string {
-	body := strings.ReplaceAll(strings.ReplaceAll(script, "\r\n", "\n"), "\n", "\r\n")
-	return "& {\r\n" + body + "\r\n}\r\n\r\n"
+// psPlainArgs: аргументы powershell.exe лёгкой сборки (runPowerShellPlain) —
+// скрипт открытым текстом последним аргументом «-Command». Длина командной
+// строки оценивается с запасом (кавычки экранируются «\"», обратные слэши
+// перед ними удваиваются): не влезает — ошибка, а не обрезанный скрипт.
+func psPlainArgs(exe, script string) ([]string, error) {
+	script = strings.ReplaceAll(script, "\r\n", "\n")
+	args := []string{"-NoProfile", "-NonInteractive", "-ExecutionPolicy", "Bypass", "-Command", script}
+	n := len(exe) + 2
+	for _, a := range args[:len(args)-1] {
+		n += len(a) + 1
+	}
+	n += len(utf16.Encode([]rune(script))) + 3 + 2*strings.Count(script, `"`) + strings.Count(script, `\`)
+	if n > psCmdlineMax {
+		return nil, fmt.Errorf("скрипт PowerShell слишком длинный для командной строки (%d из %d символов)", n, psCmdlineMax)
+	}
+	return args, nil
 }
 
 const psIEX = "IEX ([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String(($b -replace '\\s', ''))))\n"

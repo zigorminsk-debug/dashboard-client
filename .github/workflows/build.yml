@@ -268,8 +268,9 @@ jobs:
         shell: bash
         run: |
           keys='to_entries | map(select(.value != null and .value != "" and .value != [] and .value != {} and .value != false)) | map(.key) | .[]'
-          ./dist/NetMonitorAgent.exe collect > full.json
-          ./dist/NetMonitorAgent-light.exe collect > light.json
+          ./dist/NetMonitorAgent.exe collect > full.json 2> full.err || { echo "::error title=полный агент collect::$(head -c 400 full.err)"; exit 1; }
+          ./dist/NetMonitorAgent-light.exe collect > light.json 2> light.err || { echo "::error title=лёгкий агент collect::$(head -c 400 light.err)"; exit 1; }
+          echo "::notice title=collect::полная $(stat -c %s full.json) байт, лёгкая $(stat -c %s light.json) байт"
           jq -r "$keys" full.json | grep -vE '^(rustdeskId|anydeskId|collectedAt|topProcs|sessions|sessionsOk|cpu|cpuMax|errors)$' | sort > full.keys
           jq -r "$keys" light.json | sort > light.keys
           echo "полная: $(wc -l < full.keys) полей, лёгкая: $(wc -l < light.keys)"
@@ -283,7 +284,7 @@ jobs:
             echo "::error title=лёгкий агент::число дисков в отчётах разное"; exit 1
           fi
           jq -r '.errors[]?' light.json | head -10 | sed 's/^/::warning title=лёгкий агент, ошибки сбора::/'
-          rm -f full.json light.json full.keys light.keys
+          rm -f full.json light.json full.keys light.keys full.err light.err
 
       # Агент для Linux-серверов (1.0.192): Rocky Linux 9.2 и другие
       # x86_64/aarch64 — метрики ОС + мониторинг заданий Vinchin Backup
