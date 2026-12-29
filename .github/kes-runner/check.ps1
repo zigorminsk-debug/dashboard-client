@@ -126,6 +126,30 @@ if ($env:KES_PASSWORD) {
         if ($len -gt 0 -and $f.EndsWith('.xml')) { Show-Xml $f }
     }
     Remove-Item -LiteralPath (Join-Path $env:RUNNER_TEMP 'fm2.xml') -ErrorAction SilentlyContinue
+    # Как вызывает агент (1.0.283): через PowerShell «& $avp ... @auth»
+    $fA = Join-Path $dir 'fmA.xml'
+    Remove-Item -LiteralPath $fA -ErrorAction SilentlyContinue
+    $oA = Hide (& $avp EXPORT File_Monitoring $fA @auth 2>&1 | Out-String)
+    Write-Host ("EXPORT PS-вызов: код " + $LASTEXITCODE + ", файл " + (Test-Path -LiteralPath $fA) + " ; " + (Last3 $oA))
+    $oA2 = Hide ($null | & $avp EXPORT File_Monitoring $fA @auth 2>&1 | Out-String)
+    Write-Host ("EXPORT PS-вызов-stdin-null: код " + $LASTEXITCODE + ", файл " + (Test-Path -LiteralPath $fA) + " ; " + (Last3 $oA2))
+    # Устройство списков исключений — только имена элементов и число записей
+    $fx = Join-Path $dir 'fm1.xml'
+    if (Test-Path -LiteralPath $fx) {
+        $x = New-Object Xml.XmlDocument
+        $x.Load($fx)
+        foreach ($nm in 'ExcludeList', 'ExcludeByMask', 'ExcludeByVerdictMaskList', 'UseTrustedProcessManager', 'UseExcludes') {
+            $n = $x.SelectSingleNode('//File_Monitoring/settings/' + $nm)
+            if (-not $n) { Write-Host ("EXPORT XML " + $nm + ": нет"); continue }
+            $sub = @($n.SelectNodes('.//*'))
+            $kids = @($n.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
+            $an = (@($n.Attributes) | ForEach-Object { $_.Name }) -join ','
+            $tree = ($sub | Group-Object Name | ForEach-Object { $_.Name + '=' + $_.Count }) -join ','
+            Write-Host ("EXPORT XML " + $nm + ": атрибуты [" + $an + "], детей " + $kids.Count + ", поддерево " + $tree)
+        }
+        # Общие исключения KES 12+ — ищем профили со словом Exclu/Trust в имени (кроме File_Monitoring)
+        Write-Host ("EXPORT XML профили: " + ((@($x.SelectNodes('//profiles/*')) | ForEach-Object { $_.Name }) -join ','))
+    }
     # Контроль: заведомо неверный пароль и несуществующий логин — отличается ли ответ
     foreach ($c in @(@('W1-неверный-пароль', $login, 'Wrong-Zx9-NotThePassword'), @('W2-нет-такого-логина', 'NoSuchUserZx9', $pw))) {
         $r = Run-Raw ('EXPORT File_Monitoring ' + (Join-Path $dir 'w.xml') + ' /login=' + $c[1] + ' /password=' + $c[2])
