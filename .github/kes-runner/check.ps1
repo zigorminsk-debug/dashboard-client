@@ -45,34 +45,50 @@ $pathRe = '(?i)^([a-z]:\\|\\\\|%[a-z_]+%|\*\\|\*\.|[^\\/:*?"<>|\s]+\.(exe|dll|sy
 # Выгрузка всех 34 профилей выполнена в прошлом запуске: ExcludeList везде
 # пуст (и в реестре ...\File_Monitoring\settings\ExcludeList — 0 записей).
 # Значит, «Всего исключений: 2» хранятся в общем списке, не в профиле.
-# 3. Реестр KES: непустые разделы, в имени которых есть признаки списка
-# исключений. Печатаются только имена разделов и ИМЕНА параметров первой
-# записи с типом; данные параметров НЕ читаются и не выводятся.
-$re = '(?i)exclu|trust|scope|zone|skip|ignore|white|allow|except'
-$rk = @()
-$cnt = 0
-foreach ($root in 'HKLM:\SOFTWARE\WOW6432Node\KasperskyLab', 'HKLM:\SOFTWARE\KasperskyLab') {
-    if (-not (Test-Path $root)) { continue }
-    foreach ($k in @(Get-ChildItem -Path $root -Recurse -ErrorAction SilentlyContinue | Select-Object -First 60000)) {
-        $cnt++
-        $leaf = Split-Path $k.Name -Leaf
-        if ($leaf -notmatch $re) { continue }
-        if ($k.SubKeyCount -eq 0 -and $k.ValueCount -eq 0) { continue }
-        $nm = ($k.Name -replace '^HKEY_LOCAL_MACHINE\\SOFTWARE\\(WOW6432Node\\)?KasperskyLab\\protected\\', '' -replace '^HKEY_LOCAL_MACHINE\\SOFTWARE\\', '')
-        if ($nm -notmatch '^[A-Za-z0-9_\\ .()-]{1,220}$') { $nm = '<?>' }
-        $info = $nm + ' (разделов ' + $k.SubKeyCount + ', параметров ' + $k.ValueCount + ')'
-        try {
-            $src = $k
-            $subs = @($k.GetSubKeyNames())
-            if ($subs.Count -gt 0) { $src = $k.OpenSubKey($subs[0]) }
-            $vn = @($src.GetValueNames() | Select-Object -First 15 | ForEach-Object { (Safe-Name $_) + ':' + $src.GetValueKind($_) })
-            $sn = @($src.GetSubKeyNames() | Select-Object -First 8 | ForEach-Object { Safe-Name $_ })
-            $info += ' ; первая запись: ' + ($vn -join ',') + ' / ' + ($sn -join ',')
-        } catch { $info += ' ; ' + $_.Exception.GetType().Name }
-        $rk += $info
+# Реестр показал раздел profiles\TrustedZoneTask («Доверенная зона», общий
+# список исключений; в HELP EXPORT его нет). Его устройство: дерево разделов,
+# ИМЕНА параметров и их тип. Данные параметров не читаются.
+$tz = $null
+foreach ($root in 'HKLM:\SOFTWARE\WOW6432Node\KasperskyLab\protected\KES.14.2\profiles\TrustedZoneTask', 'HKLM:\SOFTWARE\KasperskyLab\protected\KES.14.2\profiles\TrustedZoneTask') {
+    if (-not $tz -and (Test-Path $root)) { $tz = Get-Item $root }
+}
+$lines = New-Object System.Collections.ArrayList
+function Walk($k, [string]$rel, [int]$depth) {
+    $subs = @($k.GetSubKeyNames())
+    $vn = @($k.GetValueNames() | ForEach-Object { (Safe-Name $_) + ':' + $k.GetValueKind($_) })
+    $label = $rel
+    if (-not $label) { $label = 'TrustedZoneTask' }
+    [void]$lines.Add($label + ' [разделов ' + $subs.Count + '] ' + ($vn -join ','))
+    if ($depth -ge 7) { return }
+    $i = 0
+    foreach ($s in $subs) {
+        $i++
+        # в списках (0000, 0001 …) подробно — только первые две записи
+        if ($s -match '^\d+$' -and $i -gt 2) { continue }
+        $c = $k.OpenSubKey($s)
+        if ($c) { Walk $c ($rel + '\' + (Safe-Name2 $s)) ($depth + 1) }
     }
 }
-Write-Host ("Реестр KES: просмотрено разделов " + $cnt + ", непустых с признаками списка " + $rk.Count)
-$rk | Select-Object -First 30 | ForEach-Object { Write-Host $_ }
-if ($rk.Count -gt 30) { Write-Host ("… ещё " + ($rk.Count - 30)) }
+function Safe-Name2([string]$n) { if ($n -match '^[A-Za-z0-9_]{1,48}$') { return $n }; return '<?>' }
+if ($tz) { Walk $tz '' 0 } else { [void]$lines.Add('TrustedZoneTask: раздела нет') }
+Write-Host ("TrustedZoneTask: строк " + $lines.Count)
+$lines | Select-Object -First 26 | ForEach-Object { Write-Host ($_ -replace '^\\', '') }
+if ($lines.Count -gt 26) { Write-Host ("… ещё " + ($lines.Count - 26)) }
+
+# Пробная выгрузка TrustedZoneTask (EXPORT — только чтение): код, размер и
+# структура XML по именам узлов; значения не выводятся.
+$f = Join-Path $dir 'TrustedZoneTask.xml'
+Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
+$o = Hide (& $avp EXPORT TrustedZoneTask $f @auth 2>&1 | Out-String)
+$code = $LASTEXITCODE
+if (-not (Test-Path -LiteralPath $f)) { Write-Host ("EXPORT TrustedZoneTask: код " + $code + ", файла нет ; " + (Last2 $o)) } else {
+    $x = New-Object Xml.XmlDocument
+    $x.Load($f)
+    $kn = @()
+    foreach ($e in @($x.SelectNodes('//*[@name]'))) {
+        $kids = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
+        if ($kids.Count -gt 0) { $kn += ((Node-Path $e) + '(' + $kids.Count + ')') }
+    }
+    Write-Host ("EXPORT TrustedZoneTask: код " + $code + ", " + (Get-Item -LiteralPath $f).Length + " байт; узлы: " + (($kn | Select-Object -First 40) -join ' ; '))
+}
 exit 0
