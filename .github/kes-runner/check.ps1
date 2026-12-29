@@ -45,50 +45,42 @@ $pathRe = '(?i)^([a-z]:\\|\\\\|%[a-z_]+%|\*\\|\*\.|[^\\/:*?"<>|\s]+\.(exe|dll|sy
 # Выгрузка всех 34 профилей выполнена в прошлом запуске: ExcludeList везде
 # пуст (и в реестре ...\File_Monitoring\settings\ExcludeList — 0 записей).
 # Значит, «Всего исключений: 2» хранятся в общем списке, не в профиле.
-# Реестр показал раздел profiles\TrustedZoneTask («Доверенная зона», общий
-# список исключений; в HELP EXPORT его нет). Его устройство: дерево разделов,
-# ИМЕНА параметров и их тип. Данные параметров не читаются.
-$tz = $null
-foreach ($root in 'HKLM:\SOFTWARE\WOW6432Node\KasperskyLab\protected\KES.14.2\profiles\TrustedZoneTask', 'HKLM:\SOFTWARE\KasperskyLab\protected\KES.14.2\profiles\TrustedZoneTask') {
-    if (-not $tz -and (Test-Path $root)) { $tz = Get-Item $root }
-}
-$lines = New-Object System.Collections.ArrayList
-function Walk($k, [string]$rel, [int]$depth) {
-    $subs = @($k.GetSubKeyNames())
-    $vn = @($k.GetValueNames() | ForEach-Object { (Safe-Name $_) + ':' + $k.GetValueKind($_) })
-    $label = $rel
-    if (-not $label) { $label = 'TrustedZoneTask' }
-    [void]$lines.Add($label + ' [разделов ' + $subs.Count + '] ' + ($vn -join ','))
-    if ($depth -ge 7) { return }
-    $i = 0
-    foreach ($s in $subs) {
-        $i++
-        # в списках (0000, 0001 …) подробно — только первые две записи
-        if ($s -match '^\d+$' -and $i -gt 2) { continue }
-        $c = $k.OpenSubKey($s)
-        if ($c) { Walk $c ($rel + '\' + (Safe-Name2 $s)) ($depth + 1) }
-    }
-}
-function Safe-Name2([string]$n) { if ($n -match '^[A-Za-z0-9_]{1,48}$') { return $n }; return '<?>' }
-if ($tz) { Walk $tz '' 0 } else { [void]$lines.Add('TrustedZoneTask: раздела нет') }
-Write-Host ("TrustedZoneTask: строк " + $lines.Count)
-$lines | Select-Object -First 26 | ForEach-Object { Write-Host ($_ -replace '^\\', '') }
-if ($lines.Count -gt 26) { Write-Host ("… ещё " + ($lines.Count - 26)) }
-
-# Пробная выгрузка TrustedZoneTask (EXPORT — только чтение): код, размер и
-# структура XML по именам узлов; значения не выводятся.
+# Общий список исключений найден: EXPORT TrustedZoneTask →
+# settings/localExclusionRules (2 записи — те самые «Всего исключений: 2»).
+# Настройки хранятся в хранилище EKA (useEkaStorage), а не в реестре — потому
+# в реестре списка не было. Теперь устройство: ИМЕНА и ТИПЫ полей, без значений.
 $f = Join-Path $dir 'TrustedZoneTask.xml'
 Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
 $o = Hide (& $avp EXPORT TrustedZoneTask $f @auth 2>&1 | Out-String)
-$code = $LASTEXITCODE
-if (-not (Test-Path -LiteralPath $f)) { Write-Host ("EXPORT TrustedZoneTask: код " + $code + ", файла нет ; " + (Last2 $o)) } else {
-    $x = New-Object Xml.XmlDocument
-    $x.Load($f)
-    $kn = @()
-    foreach ($e in @($x.SelectNodes('//*[@name]'))) {
-        $kids = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
-        if ($kids.Count -gt 0) { $kn += ((Node-Path $e) + '(' + $kids.Count + ')') }
-    }
-    Write-Host ("EXPORT TrustedZoneTask: код " + $code + ", " + (Get-Item -LiteralPath $f).Length + " байт; узлы: " + (($kn | Select-Object -First 40) -join ' ; '))
+Write-Host ("EXPORT TrustedZoneTask: код " + $LASTEXITCODE)
+if (-not (Test-Path -LiteralPath $f)) { Write-Host (Last2 $o); exit 0 }
+$x = New-Object Xml.XmlDocument
+$x.Load($f)
+$st = $x.SelectSingleNode("//*[@name='TrustedZoneTask']/*[@name='settings']")
+function Desc($e) {
+    $kids = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
+    $an = (@($e.Attributes) | Where-Object { $_.Name -ne 'name' } | ForEach-Object { $_.Name }) -join '|'
+    $t = $e.LocalName + ':' + (Safe-Name $e.GetAttribute('name'))
+    if ($an) { $t += '{' + $an + '}' }
+    if ($kids.Count) { $t += '(' + $kids.Count + ')' } elseif ($e.InnerText) { $t += '=…' + $e.InnerText.Length } else { $t += '=пусто' }
+    return $t
 }
+if ($st) {
+    Write-Host ("settings: " + ((@($st.ChildNodes | Where-Object { $_.NodeType -eq 'Element' }) | ForEach-Object { Desc $_ }) -join ', '))
+    $rules = $st.SelectSingleNode("*[@name='localExclusionRules']")
+    $n = 0
+    foreach ($r in @($rules.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })) {
+        $n++
+        Write-Host ("запись " + $n + " " + (Desc $r) + ": " + ((@($r.ChildNodes | Where-Object { $_.NodeType -eq 'Element' }) | ForEach-Object { Desc $_ }) -join ', '))
+        foreach ($c in @($r.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.ChildNodes.Count -gt 0 -and @($_.ChildNodes | Where-Object { $_.NodeType -eq 'Element' }).Count -gt 0 })) {
+            Write-Host ("  " + (Safe-Name $c.GetAttribute('name')) + ": " + ((@($c.SelectNodes('.//*')) | ForEach-Object { Desc $_ }) -join ', '))
+        }
+    }
+    # все прочие списки в settings (доверенные программы и т.п.) — тоже только имена
+    foreach ($c in @($st.ChildNodes | Where-Object { $_.NodeType -eq 'Element' -and $_.GetAttribute('name') -ne 'localExclusionRules' -and @($_.ChildNodes | Where-Object { $_.NodeType -eq 'Element' }).Count -gt 0 })) {
+        Write-Host ((Safe-Name $c.GetAttribute('name')) + ": " + ((@($c.SelectNodes('.//*')) | Select-Object -First 30 | ForEach-Object { Desc $_ }) -join ', '))
+    }
+}
+# сам тег записи и корень — чтобы собрать новую запись по образцу
+Write-Host ("корень " + $x.DocumentElement.LocalName + " {" + ((@($x.DocumentElement.Attributes) | ForEach-Object { $_.Name }) -join ',') + "}, XML " + $x.FirstChild.OuterXml.Length + " знаков объявления")
 exit 0
