@@ -141,12 +141,14 @@ if ($env:KES_PASSWORD) {
         $x.Load($fx)
         foreach ($nm in 'ExcludeList', 'ExcludeByMask', 'ExcludeByVerdictMaskList', 'UseTrustedProcessManager', 'UseExcludes') {
             $n = $x.SelectSingleNode("//*[local-name()='File_Monitoring']/*[local-name()='settings']/*[local-name()='" + $nm + "']")
-            if (-not $n) { Write-Host ("EXPORT XML " + $nm + ": нет"); continue }
+            if ($null -eq $n) { Write-Host ("EXPORT XML " + $nm + ": нет"); continue }
             $sub = @($n.SelectNodes('.//*'))
             $kids = @($n.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
             $an = (@($n.Attributes) | ForEach-Object { $_.Name }) -join ','
             $tree = ($sub | Group-Object Name | ForEach-Object { $_.Name + '=' + $_.Count }) -join ','
-            Write-Host ("EXPORT XML " + $nm + ": атрибуты [" + $an + "], детей " + $kids.Count + ", поддерево " + $tree)
+            $txt = 'пусто'
+            if ($n.InnerText) { $txt = 'есть текст' }
+            Write-Host ("EXPORT XML " + $nm + ": атрибуты [" + $an + "], детей " + $kids.Count + ", " + $txt + ", поддерево " + $tree)
         }
         # Общие исключения KES 12+ — ищем профили со словом Exclu/Trust в имени (кроме File_Monitoring)
         Write-Host ("EXPORT XML корень-ns: '" + $x.DocumentElement.NamespaceURI + "'; профили: " + ((@($x.SelectNodes("//*[local-name()='profiles']/*")) | ForEach-Object { $_.Name }) -join ','))
