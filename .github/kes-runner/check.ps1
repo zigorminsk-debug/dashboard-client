@@ -1,6 +1,14 @@
-﻿# Проверка runner'а с KES — только чтение (см. .github/workflows/kes-runner.yml)
+﻿# Проверка runner'а с KES — ТОЛЬКО ЧТЕНИЕ (см. .github/workflows/kes-runner.yml)
 # Логин/пароль — из секретов KES_LOGIN / KES_PASSWORD; значения в вывод не попадают.
 # Вывод компактный: GitHub показывает не больше 50 аннотаций на задание.
+#
+# Поиск, где KES 14.2 хранит исключения: в окне «Защита от файловых угроз →
+# Исключения» видно «Всего исключений: 2», а ExcludeList профилей
+# File_Monitoring / Scan_My_Computer / AMSI пуст. Выгружаются ВСЕ профили из
+# HELP EXPORT (и выгрузка без профиля), в каждом ищутся непустые списки с
+# exclu/trust/scope в имени и узлы, где значение похоже на путь или маску.
+# В вывод — только служебные имена узлов (буквы, цифры, _), их типы и число
+# записей. Сами пути, маски и прочие значения НЕ выводятся.
 $ErrorActionPreference = 'Continue'
 trap { Write-Host ("Ошибка PowerShell: " + $_.Exception.Message + " (строка " + $_.InvocationInfo.ScriptLineNumber + ")"); continue }
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -17,91 +25,92 @@ function Last2([string]$o) { return (($o -split '\r?\n' | Where-Object { $_.Trim
 if (-not $env:KES_PASSWORD) { Write-Host "Пароль KES: секрет KES_PASSWORD недоступен"; exit 0 }
 $login = 'KLAdmin'
 if ($env:KES_LOGIN) { $login = $env:KES_LOGIN }
-# каждый аргумент отдельно: в PowerShell запятая связывает сильнее «+»
 $auth = @(('/login=' + $login), ('/password=' + $env:KES_PASSWORD))
-Write-Host ("Пароль KES: задан, логин " + $login)
-$dir = Join-Path $env:ProgramData 'ZentrixCSL-Kaspersky\runner-test'
+$dir = Join-Path $env:ProgramData 'ZentrixCSL-Kaspersky\runner-test\all'
 New-Item -ItemType Directory -Path $dir -Force | Out-Null
-# Пункт А выполнен в прошлом запуске (обе обратные загрузки прошли; итог не
-# напечатался — «H» в PowerShell = псевдоним Get-History). IMPORT больше НЕ
-# выполняется: сравниваем оставшиеся файлы — какие настройки (имена) добавились,
-# пропали или изменились и сколько значений поменялось. Значения не выводятся.
-function Get-Sha([string]$f) { if (Test-Path -LiteralPath $f) { return (Get-FileHash -LiteralPath $f -Algorithm SHA256).Hash }; return '' }
-function Get-Map([string]$f) {
-    $m = @{}
-    $x = New-Object Xml.XmlDocument
-    $x.Load($f)
-    foreach ($e in @($x.SelectNodes('//*[@name]'))) {
-        $path = $e.GetAttribute('name')
-        $p = $e.ParentNode
-        while ($p -and $p.NodeType -eq 'Element' -and $p.GetAttribute('name')) { $path = $p.GetAttribute('name') + '/' + $path; $p = $p.ParentNode }
-        $kids = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
-        $v = ''
-        if ($kids.Count -eq 0) { $v = $e.LocalName + ':' + $e.InnerText }
-        $m[$path] = $v
-    }
-    return $m
-}
-function Diff-Maps([string]$label, [string]$a, [string]$b) {
-    if (-not (Test-Path -LiteralPath $a) -or -not (Test-Path -LiteralPath $b)) { Write-Host ($label + ": файла нет"); return }
-    $ma = Get-Map $a
-    $mb = Get-Map $b
-    $add = @($mb.Keys | Where-Object { -not $ma.ContainsKey($_) } | Sort-Object)
-    $del = @($ma.Keys | Where-Object { -not $mb.ContainsKey($_) } | Sort-Object)
-    $chg = @($ma.Keys | Where-Object { $mb.ContainsKey($_) -and $ma[$_] -ne $mb[$_] } | Sort-Object)
-    $safe = { param($k) if ($k -match '^[A-Za-z0-9_/]{1,200}$') { $k } else { '<?>' } }
-    Write-Host ($label + ": " + (Get-Item -LiteralPath $a).Length + " → " + (Get-Item -LiteralPath $b).Length + " байт; добавлено " + $add.Count + ", пропало " + $del.Count + ", изменено значений " + $chg.Count)
-    if ($add.Count) { Write-Host ($label + " добавлено: " + (($add | Select-Object -First 30 | ForEach-Object { & $safe $_ }) -join ', ')) }
-    if ($del.Count) { Write-Host ($label + " пропало: " + (($del | Select-Object -First 30 | ForEach-Object { & $safe $_ }) -join ', ')) }
-    if ($chg.Count) { Write-Host ($label + " изменено: " + (($chg | Select-Object -First 30 | ForEach-Object { & $safe $_ }) -join ', ')) }
-}
-$bx = Join-Path $dir 'before.xml'
-$now = Join-Path $dir 'now.xml'
-Remove-Item -LiteralPath $now -ErrorAction SilentlyContinue
-$null = (& $avp EXPORT File_Monitoring $now @auth 2>&1 | Out-String)
-Diff-Maps 'A после IMPORT xml' $bx (Join-Path $dir 'after-xml.xml')
-Diff-Maps 'A после IMPORT dat' (Join-Path $dir 'after-xml.xml') (Join-Path $dir 'after-dat.xml')
-Diff-Maps 'A сейчас против исходной' $bx $now
-# Контроль: неверный пароль
-$o = Hide (& $avp EXPORT File_Monitoring (Join-Path $dir 'w.xml') ('/login=' + $login) '/password=Wrong-Zx9-NotIt' 2>&1 | Out-String)
-Write-Host ("Неверный пароль: код " + $LASTEXITCODE + " ; " + (Last2 $o))
-# Профили, где могут быть исключения / доверенные программы — только имена
-# элементов и число записей, без значений (пути, маски, программы не выводятся)
-foreach ($prof in 'File_Monitoring') {
-    $f = Join-Path $dir ($prof + '.xml')
-    Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
-    $o = Hide (& $avp EXPORT $prof $f @auth 2>&1 | Out-String)
-    $code = $LASTEXITCODE
-    if (-not (Test-Path -LiteralPath $f)) { Write-Host ($prof + ": код " + $code + ", файла нет ; " + (Last2 $o)); continue }
-    $len = (Get-Item -LiteralPath $f).Length
+
+# Безопасное имя узла: только служебные идентификаторы, остальное — «<?>»
+function Safe-Name([string]$n) { if ($n -match '^[A-Za-z_][A-Za-z0-9_]{0,48}$') { return $n }; return '<?>' }
+function Node-Path($e) {
     $parts = @()
+    $p = $e
+    while ($p -and $p.NodeType -eq 'Element' -and $p.GetAttribute('name')) { $parts = @(Safe-Name $p.GetAttribute('name')) + $parts; $p = $p.ParentNode }
+    # Product/profiles/<Профиль>/settings — общее начало, сокращаем
+    $s = $parts -join '/'
+    return ($s -replace '^Product/profiles/[^/]+/settings/', '~/' -replace '^Product/', '')
+}
+# Значение похоже на путь, маску или имя файла (сами значения не печатаются)
+$pathRe = '(?i)^([a-z]:\\|\\\\|%[a-z_]+%|\*\\|\*\.|[^\\/:*?"<>|\s]+\.(exe|dll|sys|com|bat|cmd|ps1|log|tmp|db|mdf|ldf|vhdx?|vmdk)$)'
+
+# 1. Список профилей
+$help = (& $avp HELP EXPORT 2>&1 | Out-String)
+$profiles = @()
+foreach ($line in ($help -split '\r?\n')) {
+    $t = $line.Trim()
+    if ($t -match '^([A-Za-z][A-Za-z0-9_]{2,40})(\s|$)') {
+        $w = $Matches[1]
+        if ($w -notmatch '^(HELP|EXPORT|IMPORT|Usage|avp|Examples?|Profile|Profiles|Task|Tasks|Available|The|Options?|Parameters?|Kaspersky|Copyright|Note|Syntax|filename)$') { $profiles += $w }
+    }
+}
+$profiles = @($profiles | Select-Object -Unique)
+Write-Host ("Профили HELP EXPORT (" + $profiles.Count + "): " + ($profiles -join ', '))
+
+# 2. Выгрузка каждого профиля + без профиля
+$sizes = @()
+$hits = @()
+$targets = @($profiles) + @('(без профиля)')
+foreach ($prof in $targets) {
+    $nm = $prof
+    if ($prof -eq '(без профиля)') { $nm = '_none' }
+    $f = Join-Path $dir ($nm + '.xml')
+    Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
+    if ($nm -eq '_none') { $o = Hide (& $avp EXPORT $f @auth 2>&1 | Out-String) } else { $o = Hide (& $avp EXPORT $prof $f @auth 2>&1 | Out-String) }
+    $code = $LASTEXITCODE
+    if (-not (Test-Path -LiteralPath $f)) { $sizes += ($prof + '=нет(' + $code + ')'); continue }
+    $sizes += ($prof + '=' + (Get-Item -LiteralPath $f).Length)
     try {
         $x = New-Object Xml.XmlDocument
         $x.Load($f)
-        # имя настройки — в атрибуте name (тег у всех одинаковый). В вывод — только
-        # служебные имена полей (буквы/цифры/_), всё прочее (пути, маски) — «<?>»
-        $tags = (@($x.SelectNodes('//*')) | Group-Object LocalName | ForEach-Object { $_.Name + '=' + $_.Count }) -join ','
+        # а) непустые списки exclu/trust/scope: путь, тип и число дочерних записей
         foreach ($e in @($x.SelectNodes('//*[@name]'))) {
-            $nm = $e.GetAttribute('name')
-            if ($nm -notmatch '(?i)exclu|trust') { continue }
+            $n = $e.GetAttribute('name')
+            if ($n -notmatch '(?i)exclu|trust|scope|skip|allow') { continue }
             $kids = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
-            $sub = (@($e.SelectNodes('.//*')) | ForEach-Object { $k = $_.GetAttribute('name'); if ($k -match '^[A-Za-z_][A-Za-z0-9_]{0,40}$') { $_.LocalName + ':' + $k } else { $_.LocalName + ':<?>' } } | Group-Object | ForEach-Object { $_.Name + '=' + $_.Count }) -join ','
-            $kind = 'пусто'
-            if ($kids.Count -gt 0) { $kind = 'вложенных ' + $kids.Count + ' [' + $sub + ']' } elseif ($e.InnerText) { $kind = 'значение' }
-            $an = (@($e.Attributes) | ForEach-Object { $_.Name }) -join ','
-            $parts += ($nm + ' <' + $e.LocalName + ' ' + $an + '>: ' + $kind)
+            if ($kids.Count -eq 0) { continue }
+            # структура первой записи: тип:имя дочерних узлов (без значений)
+            $first = $kids[0]
+            $sub = (@($first.SelectNodes('.//*')) | ForEach-Object { $_.LocalName + ':' + (Safe-Name $_.GetAttribute('name')) } | Select-Object -First 25) -join ','
+            $hits += ($prof + ': ' + (Node-Path $e) + ' <' + $e.LocalName + '> записей ' + $kids.Count + ' [' + $first.LocalName + ':' + (Safe-Name $first.GetAttribute('name')) + ' → ' + $sub + ']')
         }
-        $parts = @('теги ' + $tags) + $parts
-        Write-Host ($prof + ": код " + $code + ", " + $len + " байт, корень " + $x.DocumentElement.LocalName + " ns '" + $x.DocumentElement.NamespaceURI + "' ; " + ($parts -join ' ; '))
-    } catch { Write-Host ($prof + ": код " + $code + ", " + $len + " байт, XML не разобран: " + $_.Exception.Message) }
+        # б) узлы со значением, похожим на путь или маску: где лежат (имена), сколько
+        $pp = @{}
+        foreach ($e in @($x.SelectNodes('//*[@name]'))) {
+            $k = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
+            if ($k.Count -gt 0) { continue }
+            if ($e.InnerText -and $e.InnerText.Trim() -match $pathRe) {
+                $key = (Node-Path $e.ParentNode) + '/' + $e.LocalName + ':' + (Safe-Name $e.GetAttribute('name'))
+                if ($pp.ContainsKey($key)) { $pp[$key]++ } else { $pp[$key] = 1 }
+            }
+        }
+        if ($pp.Count) { $hits += ($prof + ' пути: ' + (($pp.Keys | Sort-Object | Select-Object -First 12 | ForEach-Object { $_ + '×' + $pp[$_] }) -join ' ; ')) }
+    } catch { $hits += ($prof + ': XML не разобран (' + $code + '): ' + $_.Exception.Message) }
 }
-# Двоичная выгрузка (только она принимается IMPORT в 14.2)
-$fd = Join-Path $dir 'File_Monitoring.dat'
-Remove-Item -LiteralPath $fd -ErrorAction SilentlyContinue
-$o = Hide (& $avp EXPORT File_Monitoring $fd @auth 2>&1 | Out-String)
-$dl = -1
-if (Test-Path -LiteralPath $fd) { $dl = (Get-Item -LiteralPath $fd).Length }
-Write-Host ("File_Monitoring.dat: код " + $LASTEXITCODE + ", " + $dl + " байт")
-$hi = @((& $avp HELP IMPORT 2>&1 | Out-String) -split '\r?\n' | Where-Object { $_.Trim() } | Select-Object -Skip 2 -First 6 | ForEach-Object { $_.Trim() })
-Write-Host ("HELP IMPORT: " + ($hi -join ' | '))
+Write-Host ("Размеры: " + ($sizes -join ', '))
+if ($hits.Count -eq 0) { Write-Host "Ни в одном профиле непустых списков исключений и путей нет" }
+$hits | Select-Object -First 30 | ForEach-Object { Write-Host $_ }
+if ($hits.Count -gt 30) { Write-Host ("… ещё " + ($hits.Count - 30)) }
+
+# 3. Реестр KES: только имена разделов с exclu/trust (значения не читаются)
+$rk = @()
+foreach ($root in 'HKLM:\SOFTWARE\WOW6432Node\KasperskyLab', 'HKLM:\SOFTWARE\KasperskyLab') {
+    if (-not (Test-Path $root)) { continue }
+    try {
+        foreach ($k in @(Get-ChildItem -Path $root -Recurse -ErrorAction SilentlyContinue | Select-Object -First 20000)) {
+            $leaf = Split-Path $k.Name -Leaf
+            if ($leaf -match '(?i)exclu|trust') { $rk += (($k.Name -replace '^HKEY_LOCAL_MACHINE\\SOFTWARE\\', '') + ' (' + $k.SubKeyCount + '/' + $k.ValueCount + ')') }
+        }
+    } catch { $rk += ($root + ': ' + $_.Exception.Message) }
+}
+$rk = @($rk | ForEach-Object { if ($_ -match '^[A-Za-z0-9_\\ ./()-]{1,200}$') { $_ } else { '<?>' } } | Select-Object -Unique)
+Write-Host ("Реестр (exclu/trust, разделов " + $rk.Count + "): " + (($rk | Select-Object -First 8) -join ' ; '))
 exit 0
