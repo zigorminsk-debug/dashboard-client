@@ -35,6 +35,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/jsonlimit"
 	"github.com/zigorminsk-debug/dashboard-client/internal/kes"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
 	"github.com/zigorminsk-debug/dashboard-client/internal/winapi"
@@ -2163,6 +2164,10 @@ func (a *App) agentHandler() http.Handler {
 		writeJSON(w, map[string]interface{}{"service": "Zentrix CSL", "version": version.Version, "standby": a.standby != nil, "server": true})
 	})
 	mux.HandleFunc("/api/v1/report", a.handleAgentReport)
+	// зеркало релиза для агентов (mirror.go, 1.0.296): лёгкий главный агент
+	// берёт здесь обновления для агентов своей сети (в том числе Linux)
+	mux.HandleFunc(updater.RelayLatestPath, a.handleAgentRelease)
+	mux.HandleFunc(updater.RelayAssetPath, a.handleAgentRelease)
 	mux.Handle("/", a.remoteHandler()) // workstations and browsers of other administrators
 	return mux
 }

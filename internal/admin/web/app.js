@@ -3047,10 +3047,16 @@ const LIGHT_ABOUT = '<p class="small">Для организаций со стр�
 // relayLight: второй скрипт — лёгкая версия агента (1.0.293) через главного
 // агента. Установщик раздаёт только главный агент полной версии 1.0.293+
 // (лёгкий главный агент файлов не раздаёт — там установщик скачивается вручную).
+// lightNoFiles: лёгкий главный агент до 1.0.296 файлы не раздаёт; с 1.0.296
+// он передаёт файлы релиза из зеркала Zentrix CSL (mirror.go) — установка и
+// обновления агентов сети (Windows и Linux) идут через него, как через полного
+function lightNoFiles(a, sv) {
+  return (sv.light || isLightAgent(a.report)) && verLess(sv.version || a.version || a.report?.agentVersion || '', '1.0.296');
+}
 function relayLight(a, sv, srv, key, fp) {
   const ai = S.st?.agentInfo || {};
   if (!ai.lightSetupName) return '';
-  if (sv.light || isLightAgent(a.report)) {
+  if (lightNoFiles(a, sv)) {
     const gps = relayGhPS(srv, key, fp, true);
     return `<h3 style="margin-top:14px">Лёгкая версия агента — только мониторинг (Light)</h3>${LIGHT_ABOUT}
     <p class="small">«${esc(a.hostname)}» — сам лёгкой версии и файлы установки не раздаёт: команда скачивает установщик <b>с GitHub</b> (компьютеру нужен доступ к github.com; файл проверяется по SHA256SUMS.txt релиза), а подключает агента к «${esc(a.hostname)}» (сертификат — по отпечатку).</p>
@@ -3099,7 +3105,8 @@ function relayCmds(a, key, ipSel) {
     <div class="code">${esc(relayLinux)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayLinux)}">Копировать</button>
     <p class="small muted">Первая сумма в команде — контрольная сумма самого скрипта (приходит из Zentrix CSL, поэтому первый curl можно без проверки сертификата); дальше скрипт сверяет сертификат «${esc(a.hostname)}» с отпечатком, скачивает архив у него же, проверяет сумму из SHA256SUMS.txt и ставит службу systemd, сам определив архитектуру (amd64/arm64). Агент будет передавать данные через «${esc(a.hostname)}», обновления получит через него.</p>`
     : (lver && rsha ? `<p class="small muted" style="margin-top:14px">Установка агента на Linux одной командой (без интернета — всё скачается у «${esc(a.hostname)}») появится, когда этот главный агент обновится до 1.0.198 (сейчас ${esc(rver || '?')}).</p>` : '');
-  const lightMain = sv.light || isLightAgent(a.report);
+  const lightMain = lightNoFiles(a, sv);
+  const lightMirror = !lightMain && (sv.light || isLightAgent(a.report));
   // соответствие ключей (1.0.295): главный агент до 1.0.295 пропускает только
   // тот ключ, с которым установлен сам; с 1.0.295 Zentrix CSL сообщает ему
   // ключ клиента и общий ключ (Reply.RelayKeys, в виде хешей) — подходят оба
@@ -3109,9 +3116,9 @@ function relayCmds(a, key, ipSel) {
     : `<div class="alert warning"><div>⚠</div><div class="small">Главный агент «${esc(a.hostname)}»${sv.version || a.version ? ' (версия ' + esc(sv.version || a.version) + ')' : ''} принимает <b>только ${ownWord}</b> — тот, с которым установлен сам; с другим ключом установщик ответит «сервер ответил 403: неверный ключ агента». Команды ниже уже содержат нужный ключ; при ручном вводе в установщике укажите именно его: <span class="mono">${esc(key)}</span>. Обновите главного агента до 1.0.295 (кнопка «Обновить агент» на его странице) — он будет принимать и ключ клиента, и общий ключ.</div></div>`;
   const mainPS = lightMain ? relayGhPS(srv, key, st.fingerprint, false) : relayPS(srv, key, st.fingerprint);
   const mainText = lightMain
-    ? `<div class="alert warning"><div>⚠</div><div class="small">«${esc(a.hostname)}» — <b>лёгкой версии</b> (только мониторинг): отчёты агентов сети он пересылает, но файлы установки и обновления не раздаёт. Команда ниже скачивает установщик полной версии <b>с GitHub</b> — компьютеру нужен доступ к github.com (файл проверяется по SHA256SUMS.txt релиза); подключается агент к «${esc(a.hostname)}» с проверкой сертификата по отпечатку. Без интернета — скачайте установщик на другом компьютере и запустите его с параметрами ниже. Обновления агенты за лёгким главным агентом сами не получат — для этого главному агенту нужна полная версия.</div></div>`
+    ? `<div class="alert warning"><div>⚠</div><div class="small">«${esc(a.hostname)}» — <b>лёгкой версии</b> (только мониторинг): отчёты агентов сети он пересылает, но файлы установки и обновления не раздаёт. Команда ниже скачивает установщик полной версии <b>с GitHub</b> — компьютеру нужен доступ к github.com (файл проверяется по SHA256SUMS.txt релиза); подключается агент к «${esc(a.hostname)}» с проверкой сертификата по отпечатку. Без интернета — скачайте установщик на другом компьютере и запустите его с параметрами ниже. Обновите «${esc(a.hostname)}» до лёгкой версии 1.0.296 (установщиком нового релиза): с ней он передаёт агентам сети файлы установки и обновлений (Windows и Linux) из зеркала релиза Zentrix CSL — тогда и агенты за ним обновляются сами.</div></div>`
     : '';
-  return `<div class="relay-cmds">${pub}${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div>${keyNote}${mainText}${lightMain ? '' : `<p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него. Если главный агент не отдаст установщик (например, у него нет связи с GitHub), команда скачает его с GitHub сама.</p>`}
+  return `<div class="relay-cmds">${pub}${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div>${keyNote}${mainText}${lightMirror ? `<div class="small muted" style="margin-bottom:6px">«${esc(a.hostname)}» — лёгкой версии: своей связи с GitHub у него нет, файлы установки и обновлений (Windows и Linux) он передаёт из зеркала релиза Zentrix CSL — Zentrix CSL нужен доступ к github.com.</div>` : ''}${lightMain ? '' : `<p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него. Если главный агент не отдаст установщик (например, у него нет связи с GitHub), команда скачает его с GitHub сама.</p>`}
     ${mainPS ? `<div class="code">${esc(mainPS)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(mainPS)}">Копировать</button>` : ''}
     ${relayLight(a, sv, srv, key, st.fingerprint)}
     <p class="small muted" style="margin-top:8px">Или запустите скачанный установщик с параметрами:</p>

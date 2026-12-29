@@ -68,3 +68,29 @@ func TestDownloadThroughRelayVerified(t *testing.T) {
 		t.Fatal("downloaded without the pinned client")
 	}
 }
+
+func TestAgentAssetAndKey(t *testing.T) {
+	for n, want := range map[string]bool{"ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz": true, "ZentrixCSL-Agent-Light-Setup-1.0.296.exe": true,
+		"SHA256SUMS.txt": true, SigAsset: true, "install-agent.sh": true, "ZentrixCSL-Setup-1.0.296.exe": false, "ZentrixCSL.exe": false,
+		"ZentrixCSL-Agent/../x.exe": false, "zentrixcsl-agent\\x.exe": false, "data.json": false} {
+		if AgentAsset(n) != want {
+			t.Fatalf("%s: %v", n, !want)
+		}
+	}
+	for u, gh := range map[string]bool{"https://api.github.com/x": true, "https://github.com/a/b": true, "https://objects.githubusercontent.com/x": true,
+		"https://10.0.0.15:8767/api/v1/release/latest": false, "https://evilgithub.com/x": false} {
+		if toGitHub(u) != gh {
+			t.Fatalf("%s: %v", u, !gh)
+		}
+	}
+	var got string
+	srv := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { got = r.Header.Get("Authorization") }))
+	defer srv.Close()
+	ctx := WithKey(WithClient(context.Background(), srv.Client()), "k1")
+	if resp, err := get(ctx, srv.URL+"/x"); err == nil {
+		resp.Body.Close()
+	}
+	if got != "Bearer k1" {
+		t.Fatalf("key not sent: %q", got)
+	}
+}

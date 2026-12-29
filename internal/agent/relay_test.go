@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"io"
 	"net"
 	"net/http"
@@ -13,6 +14,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -330,5 +332,94 @@ func TestRelayKeyOK(t *testing.T) {
 	}
 	if !sameKeys(nil, []string{}) || sameKeys([]string{"a"}, []string{"b"}) {
 		t.Fatal("sameKeys")
+	}
+}
+
+// viaServer (1.0.296): the release files from the mirror of Zentrix CSL —
+// with the main agent's own key over its pinned channel; an older Zentrix
+// CSL (no mirror header) is named; the full main agent falls back to it when
+// GitHub fails.
+func TestRelayViaServer(t *testing.T) {
+	t.Setenv("NM_AGENT_DIR", t.TempDir())
+	var auth atomic.Value
+	var mirror atomic.Bool
+	mirror.Store(true)
+	nm := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		auth.Store(r.Header.Get("Authorization"))
+		if !mirror.Load() {
+			w.WriteHeader(403)
+			w.Write([]byte(`{"error":"требуется вход"}`))
+			return
+		}
+		w.Header().Set(updater.MirrorHeader, "1")
+		switch r.URL.Path {
+		case updater.RelayLatestPath:
+			w.Write([]byte(`{"tag_name":"v1.0.296","assets":[{"name":"ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz","browser_download_url":"/api/v1/release/asset/ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz"}]}`))
+		case updater.RelayAssetPath + "ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz":
+			w.Write([]byte("archive"))
+		default:
+			w.WriteHeader(404)
+			w.Write([]byte(`{"error":"в релизе нет файла"}`))
+		}
+	}))
+	defer nm.Close()
+	sum := sha256.Sum256(nm.Certificate().Raw)
+	rl := newRelay("main-mid")
+	rl.setConfig(&Config{Server: nm.URL, Key: "main-key", Fingerprint: hex.EncodeToString(sum[:]), dryRun: true})
+	// GitHub «failed» a moment ago: the full main agent goes to Zentrix CSL at once
+	rl.relErr, rl.relErrAt = errors.New("нет связи с GitHub"), time.Now()
+	port := freePort(t)
+	rl.apply(port)
+	defer rl.apply(0)
+	base := "https://127.0.0.1:" + strconv.Itoa(port)
+	cl := pinnedClient(rl.state().Fingerprint)
+
+	ctx := updater.WithClient(context.Background(), cl)
+	rel, err := updater.LatestVia(ctx, base)
+	if err != nil || rel.Tag != "v1.0.296" || len(rel.Assets) != 1 {
+		t.Fatalf("latest via main agent: %v %+v", err, rel)
+	}
+	if auth.Load() != "Bearer main-key" {
+		t.Fatalf("Zentrix CSL got %v", auth.Load())
+	}
+	resp, err := updater.Fetch(ctx, &rel.Assets[0])
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if string(b) != "archive" {
+		t.Fatalf("archive: %q", b)
+	}
+	if st := rl.state(); st.Updates != 1 {
+		t.Fatalf("updates: %d", st.Updates)
+	}
+	// not an agent file: not even asked
+	r2, _ := cl.Get(base + updater.RelayAssetPath + "ZentrixCSL-Setup-1.0.296.exe")
+	r2.Body.Close()
+	if r2.StatusCode != 404 {
+		t.Fatalf("panel installer: %d", r2.StatusCode)
+	}
+	// a file that is not in the release: 404 from the mirror passed on
+	r3, _ := cl.Get(base + updater.RelayAssetPath + "ZentrixCSL-Agent-9.exe")
+	r3.Body.Close()
+	if r3.StatusCode != 404 {
+		t.Fatalf("missing file: %d", r3.StatusCode)
+	}
+	// an older Zentrix CSL: no mirror
+	mirror.Store(false)
+	r4, _ := cl.Get(base + updater.RelayLatestPath)
+	body, _ := io.ReadAll(r4.Body)
+	r4.Body.Close()
+	if r4.StatusCode != 502 || !strings.Contains(string(body), "обновите Zentrix CSL") {
+		t.Fatalf("old Zentrix CSL: %d %s", r4.StatusCode, body)
+	}
+	// no pinned TLS to Zentrix CSL: nothing is passed
+	rl.setConfig(&Config{Server: "http://127.0.0.1:1", Key: "main-key", dryRun: true})
+	r5, _ := cl.Get(base + updater.RelayLatestPath)
+	body, _ = io.ReadAll(r5.Body)
+	r5.Body.Close()
+	if r5.StatusCode != 502 || !strings.Contains(string(body), "нет защищённой связи") {
+		t.Fatalf("plain http: %d %s", r5.StatusCode, body)
 	}
 }

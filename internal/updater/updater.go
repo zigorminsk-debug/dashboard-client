@@ -87,6 +87,26 @@ func WithClient(ctx context.Context, cl *http.Client) context.Context {
 	return context.WithValue(ctx, clientKey{}, cl)
 }
 
+type keyKey struct{}
+
+// WithKey: requests made with ctx carry the agent key (Authorization:
+// Bearer) — Zentrix CSL gives the release files on its agent port only to
+// its agents (1.0.296). The key never goes to GitHub: only to URLs that are
+// not on github.com (the server or main agent the agent reports to).
+func WithKey(ctx context.Context, key string) context.Context {
+	return context.WithValue(ctx, keyKey{}, key)
+}
+
+// toGitHub: GitHub and its download hosts — no agent key there.
+func toGitHub(url string) bool {
+	u, err := neturl.Parse(url)
+	if err != nil {
+		return true
+	}
+	h := strings.ToLower(u.Hostname())
+	return h == "github.com" || strings.HasSuffix(h, ".github.com") || strings.HasSuffix(h, ".githubusercontent.com")
+}
+
 func get(ctx context.Context, url string) (*http.Response, error) {
 	req, err := http.NewRequestWithContext(ctx, "GET", url, nil)
 	if err != nil {
@@ -95,6 +115,9 @@ func get(ctx context.Context, url string) (*http.Response, error) {
 	req.Header.Set("User-Agent", "ZentrixCSL/"+version.Version)
 	if strings.HasPrefix(url, "https://api.github.com/") {
 		req.Header.Set("Accept", "application/vnd.github+json")
+	}
+	if k, _ := ctx.Value(keyKey{}).(string); k != "" && strings.HasPrefix(url, "https://") && !toGitHub(url) {
+		req.Header.Set("Authorization", "Bearer "+k)
 	}
 	cl := client
 	if c, ok := ctx.Value(clientKey{}).(*http.Client); ok && c != nil {
@@ -167,11 +190,47 @@ func LatestVia(ctx context.Context, base string) (*Release, error) {
 	return &r, nil
 }
 
-// Paths of the update relay of a main agent.
+// Paths of the update relay of a main agent — and, since 1.0.296, of the
+// agent port of Zentrix CSL itself (the release mirror: a light main agent
+// passes the files from there, it has no access to GitHub of its own).
 const (
 	RelayLatestPath = "/api/v1/release/latest"
 	RelayAssetPath  = "/api/v1/release/asset/"
 )
+
+// MirrorHeader marks the answers of the release mirror of Zentrix CSL
+// (1.0.296), errors included: without it the server is older and does not
+// give the files at all.
+const MirrorHeader = "X-ZentrixCSL-Mirror"
+
+// AgentAsset: the release files passed to agents through a main agent or the
+// mirror of Zentrix CSL — the agent files only, never the installers of the
+// panel. SHA256SUMS.txt is still verified by its signature and every file by
+// its checksum on the agent itself.
+func AgentAsset(name string) bool {
+	n := strings.ToLower(name)
+	if n == "sha256sums.txt" || n == strings.ToLower(SigAsset) {
+		return true
+	}
+	// install-agent.sh — установка агента на Linux одной командой через
+	// главного агента (1.0.198): скрипт скачивается у релея, чтобы интернет
+	// на Linux-сервере не был нужен (панель подставляет --from релея).
+	if n == "install-agent.sh" {
+		return true
+	}
+	if strings.ContainsAny(n, "/\\") || strings.Contains(n, "..") {
+		return false
+	}
+	// Windows-агенты и Linux-агенты обновляются через главного: exe-файлы
+	// агента и архивы …-linux-<arch>-<версия>.tar.gz; бренд ZentrixCSL-Agent
+	// (1.0.193) и прежние имена NetMonitorAgent-… (копии-алиасы релиза).
+	// Установщики панели (…-Setup-…) через релей не идут.
+	brand := strings.HasPrefix(n, "zentrixcsl-agent") && (strings.HasSuffix(n, ".exe") ||
+		strings.HasSuffix(n, ".tar.gz"))
+	old := strings.HasPrefix(n, "netmonitoragent") && (strings.HasSuffix(n, ".exe") ||
+		strings.HasSuffix(n, ".tar.gz"))
+	return brand || old
+}
 
 // Fetch streams an asset of a release (the main agent passes it on).
 func Fetch(ctx context.Context, a *Asset) (*http.Response, error) { return get(ctx, a.URL) }

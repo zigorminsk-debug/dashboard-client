@@ -85,6 +85,8 @@ type relay struct {
 	clFor      string
 	rel        *updater.Release
 	relAt      time.Time
+	relErr     error               // the last failure of GitHub: the next tries go to Zentrix CSL at once
+	relErrAt   time.Time           // (relErrFor, 1.0.296)
 	nets       []report.NetProfile // network profiles of the adapters (netsEvery)
 	netsAt     time.Time
 	netsBusy   bool
@@ -255,8 +257,12 @@ func (r *relay) serve(w http.ResponseWriter, req *http.Request) {
 		writeRelayJSON(w, 200, map[string]interface{}{"service": "Zentrix CSL", "version": version.Version, "relay": true})
 	case req.URL.Path == "/api/v1/report":
 		r.forward(w, req, ip.String())
-	// лёгкая сборка (light_on.go): главный агент только пересылает отчёты —
-	// файлы релиза и установщики WPI не раздаёт
+	// лёгкая сборка (light_on.go): своей связи с GitHub у неё нет — файлы
+	// релиза (обновления агентов сети, в том числе Linux) она берёт у
+	// Zentrix CSL по своему защищённому каналу (зеркало релиза, 1.0.296);
+	// установщики WPI не раздаёт
+	case Light && (req.URL.Path == updater.RelayLatestPath || strings.HasPrefix(req.URL.Path, updater.RelayAssetPath)) && req.Method == "GET":
+		r.viaServer(w, req, req.URL.Path)
 	case !Light && req.URL.Path == updater.RelayLatestPath && req.Method == "GET":
 		r.latest(w, req)
 	case !Light && strings.HasPrefix(req.URL.Path, updater.RelayAssetPath) && req.Method == "GET":
@@ -520,51 +526,42 @@ func (r *relay) peerFailed(ip, msg string) {
 }
 
 // relayAsset: the release files passed to the agents behind a main agent.
-func relayAsset(name string) bool {
-	n := strings.ToLower(name)
-	if n == "sha256sums.txt" || n == strings.ToLower(updater.SigAsset) {
-		return true
-	}
-	// install-agent.sh — установка агента на Linux одной командой через
-	// главного агента (1.0.198): скрипт скачивается у релея, чтобы интернет
-	// на Linux-сервере не был нужен (панель подставляет --from релея).
-	if n == "install-agent.sh" {
-		return true
-	}
-	// Windows-агенты и Linux-агенты обновляются через главного: exe-файлы
-	// агента и архивы …-linux-<arch>-<версия>.tar.gz; бренд ZentrixCSL-Agent
-	// (1.0.193) и прежние имена NetMonitorAgent-… (копии-алиасы релиза).
-	// Установщики панели (…-Setup-…) через релей не идут.
-	brand := strings.HasPrefix(n, "zentrixcsl-agent") && (strings.HasSuffix(n, ".exe") ||
-		strings.HasSuffix(n, ".tar.gz"))
-	old := strings.HasPrefix(n, "netmonitoragent") && (strings.HasSuffix(n, ".exe") ||
-		strings.HasSuffix(n, ".tar.gz"))
-	return brand || old
-}
+func relayAsset(name string) bool { return updater.AgentAsset(name) }
+
+// relErrFor: after a failure of GitHub the main agent takes the release
+// from Zentrix CSL for this long without asking GitHub again (every file
+// of an update would otherwise wait for the GitHub timeout first).
+const relErrFor = 5 * time.Minute
 
 func (r *relay) release(ctx context.Context) (*updater.Release, error) {
 	r.mu.Lock()
-	rel, at := r.rel, r.relAt
+	rel, at, lastErr, errAt := r.rel, r.relAt, r.relErr, r.relErrAt
 	r.mu.Unlock()
 	if rel != nil && time.Since(at) < 10*time.Minute {
 		return rel, nil
 	}
+	if lastErr != nil && time.Since(errAt) < relErrFor {
+		return nil, lastErr
+	}
 	ctx, cancel := context.WithTimeout(ctx, time.Minute)
 	defer cancel()
 	rel, err := updater.Latest(ctx)
+	r.mu.Lock()
+	defer r.mu.Unlock()
 	if err != nil {
+		r.relErr, r.relErrAt = err, time.Now()
 		return nil, err
 	}
-	r.mu.Lock()
-	r.rel, r.relAt = rel, time.Now()
-	r.mu.Unlock()
+	r.rel, r.relAt, r.relErr = rel, time.Now(), nil
 	return rel, nil
 }
 
 func (r *relay) latest(w http.ResponseWriter, req *http.Request) {
 	rel, err := r.release(req.Context())
 	if err != nil {
-		writeRelayJSON(w, 502, map[string]string{"error": "главный агент: " + err.Error()})
+		// нет связи с GitHub у главного агента: файлы релиза — у Zentrix CSL
+		// (зеркало релиза на порту агентов, 1.0.296)
+		r.viaServer(w, req, updater.RelayLatestPath)
 		return
 	}
 	out := *rel
@@ -584,7 +581,7 @@ func (r *relay) asset(w http.ResponseWriter, req *http.Request, name string) {
 	}
 	rel, err := r.release(req.Context())
 	if err != nil {
-		writeRelayJSON(w, 502, map[string]string{"error": "главный агент: " + err.Error()})
+		r.viaServer(w, req, updater.RelayAssetPath+name) // нет GitHub — у Zentrix CSL
 		return
 	}
 	var a *updater.Asset
@@ -615,6 +612,94 @@ func (r *relay) asset(w http.ResponseWriter, req *http.Request, name string) {
 	}
 	w.Header().Set("Content-Type", "application/octet-stream")
 	if _, err := io.Copy(w, io.LimitReader(resp.Body, 512<<20)); err == nil && strings.HasSuffix(strings.ToLower(name), ".exe") {
+		r.mu.Lock()
+		r.updates++
+		r.mu.Unlock()
+	}
+}
+
+// viaServer passes a release file from Zentrix CSL (its release mirror on
+// the agent port, 1.0.296) to an agent of the network: the light main agent
+// always (it has no access to GitHub of its own), the full one when GitHub
+// does not answer. Only over the pinned TLS channel of this agent and with
+// its own key; only the agent files (relayAsset). The agent behind checks
+// the signature of SHA256SUMS.txt and the checksum of every file itself, so
+// neither the main agent nor Zentrix CSL can slip in a file of their own.
+// Nothing is written to disk here: the file is streamed.
+func (r *relay) viaServer(w http.ResponseWriter, req *http.Request, path string) {
+	c := r.current()
+	if c == nil || c.Key == "" || !strings.HasPrefix(NormalizeServer(c.Server), "https://") || c.Fingerprint == "" {
+		writeRelayJSON(w, 502, map[string]string{"error": "главный агент: нет защищённой связи с Zentrix CSL (https с закреплённым сертификатом) — файлы обновлений не передаются"})
+		return
+	}
+	limit := int64(8 << 20)
+	isAsset := path != updater.RelayLatestPath
+	name := strings.TrimPrefix(path, updater.RelayAssetPath)
+	if isAsset {
+		if !strings.HasPrefix(path, updater.RelayAssetPath) || !relayAsset(name) {
+			http.NotFound(w, req)
+			return
+		}
+		limit = 512 << 20
+		select {
+		case r.dl <- struct{}{}:
+			defer func() { <-r.dl }()
+		default:
+			writeRelayJSON(w, 503, map[string]string{"error": "главный агент уже передаёт обновления, повтор позже"})
+			return
+		}
+	}
+	ctx, cancel := context.WithTimeout(req.Context(), 15*time.Minute)
+	defer cancel()
+	out, err := http.NewRequestWithContext(ctx, "GET", NormalizeServer(c.Server)+path, nil)
+	if err != nil {
+		writeRelayJSON(w, 502, map[string]string{"error": "главный агент: " + err.Error()})
+		return
+	}
+	out.Header.Set("Authorization", "Bearer "+c.Key)
+	out.Header.Set("User-Agent", "ZentrixCSL-Agent/"+version.Version)
+	cl := *r.client(c) // the pinned client; a large file takes longer than its timeout
+	cl.Timeout = 0
+	resp, err := cl.Do(out)
+	if err != nil {
+		writeRelayJSON(w, 502, map[string]string{"error": "главный агент: нет связи с Zentrix CSL: " + err.Error()})
+		return
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != 200 {
+		var e struct {
+			Error string `json:"error"`
+		}
+		b, _ := io.ReadAll(io.LimitReader(resp.Body, 4096))
+		json.Unmarshal(b, &e)
+		mirror := resp.Header.Get(updater.MirrorHeader) != ""
+		msg := fmt.Sprintf("главный агент: Zentrix CSL ответил %d", resp.StatusCode)
+		if !mirror {
+			msg += " — Zentrix CSL до 1.0.296 не раздаёт файлы релиза агентам: обновите Zentrix CSL"
+		} else if e.Error != "" {
+			msg += ": " + trimStr(e.Error, 300)
+		}
+		status := http.StatusBadGateway
+		if resp.StatusCode == 404 && mirror {
+			status = 404 // the file is not in the release
+		}
+		writeRelayJSON(w, status, map[string]string{"error": msg})
+		return
+	}
+	if resp.ContentLength > limit {
+		writeRelayJSON(w, 502, map[string]string{"error": "главный агент: файл от Zentrix CSL слишком большой"})
+		return
+	}
+	if resp.ContentLength > 0 {
+		w.Header().Set("Content-Length", strconv.FormatInt(resp.ContentLength, 10))
+	}
+	if isAsset {
+		w.Header().Set("Content-Type", "application/octet-stream")
+	} else {
+		w.Header().Set("Content-Type", "application/json")
+	}
+	n := strings.ToLower(name)
+	if _, err := io.Copy(w, io.LimitReader(resp.Body, limit)); err == nil && isAsset && (strings.HasSuffix(n, ".exe") || strings.HasSuffix(n, ".tar.gz")) {
 		r.mu.Lock()
 		r.updates++
 		r.mu.Unlock()
