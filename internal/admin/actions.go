@@ -390,6 +390,13 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 		return nil, nil, fmt.Errorf("недопустимая команда")
 	}
 	var pwd string
+	if action == "rustdesk-install" && a.rustDeskOffLocked(rec) {
+		name := ""
+		if c := a.findClient(rec.ClientID); c != nil {
+			name = c.Name
+		}
+		return nil, nil, fmt.Errorf("у клиента «%s» распространение RustDesk выключено — включите флажок «Устанавливать RustDesk» в карточке клиента", name)
+	}
 	if action == "rustdesk-install" {
 		// payload arg: «url|server|key» — ссылка (пусто = официальный MSI с
 		// сайта разработчика), адрес корпоративного сервера и ключ из Настроек;

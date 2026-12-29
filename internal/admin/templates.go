@@ -43,6 +43,7 @@ func templateFromClient(c *Client) *Client {
 		SecOff:         c.SecOff,
 		SecCanaryOff:   c.SecCanaryOff,
 		LanScanOff:     c.LanScanOff,
+		RustDeskOff:    c.RustDeskOff,
 		LanAlerts:      c.LanAlerts,
 		SWBanned:       c.SWBanned,
 		SWAllowed:      c.SWAllowed,
