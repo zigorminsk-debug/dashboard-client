@@ -76,60 +76,33 @@ function Tz-Mask($rec) { $e = $rec.SelectSingleNode("*[@name='object']/*[@name='
 function Tz-Masks($x) { $r = Tz-Rules $x; if (-not $r) { return @() }; return @(Tz-Items $r | ForEach-Object { (Tz-Mask $_).ToLowerInvariant() }) }
 function Name-Shape([string]$n) { if ($n -match '^\d{1,6}$') { return $n }; if ($n -match '^\{?[0-9a-fA-F-]{32,38}\}?$') { return 'GUID' }; return ('другое, длина ' + $n.Length) }
 
-$orig = Join-Path $dir 'tz-orig.xml'
-$x0 = Tz-Export $orig
+# Пробный IMPORT выполнен в прошлом запуске (3 записи → возврат к 2, исходные
+# совпали). IMPORT больше НЕ выполняется. Теперь — скелет одной записи для
+# шаблона: числа и флаги как есть, маска → MASK, текст → TEXT/пусто, двоичные
+# поля → ZERO (все нули) или BIN<длина>. Сами пути не выводятся.
+$x0 = Tz-Export (Join-Path $dir 'tz-now.xml')
 if (-not $x0) { exit 0 }
-Copy-Item -LiteralPath $orig -Destination (Join-Path $dir ('tz-orig-' + (Get-Date -Format 'yyyyMMdd-HHmmss') + '.xml')) -Force
 $r0 = Tz-Rules $x0
 $items = @(Tz-Items $r0)
-$n0 = $items.Count
-$masks0 = Tz-Masks $x0
-$k = 0
-foreach ($rec in $items) {
-    $k++
-    Write-Host ("запись " + $k + ": имя " + (Name-Shape $rec.GetAttribute('name')) + ", triggers=" + (Tz-Field $rec 'triggers') + ", scope=" + (Tz-Field $rec 'scope') + ", hashType=" + (Tz-Field $rec 'hashType') + ", enable=" + (Tz-Field $rec 'enable') + ", recurse=" + $rec.SelectSingleNode("*[@name='object']/*[@name='recurse']").InnerText)
+Write-Host ("Записей сейчас: " + $items.Count + "; тестовой нет " + (-not ((Tz-Masks $x0) -contains $testDir.ToLowerInvariant())))
+if ($items.Count) {
+    $sk = $items[0].CloneNode($true)
+    foreach ($e in @($sk.SelectNodes('.//*') )) {
+        $kids = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
+        if ($kids.Count) { continue }
+        $t = $e.InnerText
+        switch ($e.LocalName) {
+            'tSTRING' { if ($e.GetAttribute('name') -eq 'mask') { $e.InnerText = 'MASK' } elseif ($t) { $e.InnerText = 'TEXT' } }
+            'tBINARY' { if ($t -match '^0*$') { $e.InnerText = 'ZERO' + $t.Length } else { $e.InnerText = 'BIN' + $t.Length } }
+            default { if ($t -notmatch '^-?\d{1,10}$') { $e.InnerText = 'V' + $t.Length } }
+        }
+    }
+    $xml = $sk.OuterXml -replace '\s+', ' '
+    for ($p = 0; $p -lt $xml.Length -and $p -lt 1800; $p += 450) { Write-Host ("скелет " + ($p / 450 + 1) + ": " + $xml.Substring($p, [Math]::Min(450, $xml.Length - $p))) }
+    $set = $r0.ParentNode
+    $lf = $set.SelectSingleNode("*[@name='LockedFields']")
+    $ok = $set.SelectSingleNode("*[@name='allowUseLocalExclusionRules']")
+    Write-Host ("settings: LockedFields нули " + ($lf.InnerText -match '^0*$') + ", allowUseLocalExclusionRules=" + $ok.InnerText + ", localExclusionRules " + $r0.OuterXml.Substring(0, $r0.OuterXml.IndexOf('>') + 1))
+    Write-Host ("Начало файла: " + ($x0.FirstChild.NodeType) + " ; " + ($x0.DocumentElement.OuterXml.Substring(0, 60) -replace '\s+', ' '))
 }
-if ($n0 -lt 1) { Write-Host "Записей нет — пробный IMPORT пропущен"; exit 0 }
-if ($masks0 -contains $testDir.ToLowerInvariant()) { Write-Host "Тестовая запись уже есть (прошлый запуск не вернул настройки) — IMPORT пропущен"; exit 0 }
-$names = @($items | ForEach-Object { $_.GetAttribute('name') })
-$numeric = @($names | Where-Object { $_ -match '^\d{1,6}$' }).Count -eq $names.Count
-if (-not $numeric) { Write-Host "Имена записей не числовые — IMPORT пропущен до разбора"; exit 0 }
-$w = $names[0].Length
-$next = ([int](($names | ForEach-Object { [int]$_ } | Measure-Object -Maximum).Maximum) + 1).ToString().PadLeft($w, '0')
-
-# 2a. Добавить тестовую запись — копию первой
-$x1 = Tz-Export (Join-Path $dir 'tz-base.xml')
-$r1 = Tz-Rules $x1
-$src = @(Tz-Items $r1)[0]
-$new = $src.CloneNode($true)
-$new.SetAttribute('name', $next)
-$new.SelectSingleNode("*[@name='object']/*[@name='mask']").InnerText = $testDir
-$new.SelectSingleNode("*[@name='object']/*[@name='recurse']").InnerText = '1'
-$d = $new.SelectSingleNode("*[@name='description']"); if ($d) { $d.InnerText = 'Zentrix CSL runner test' }
-[void]$r1.AppendChild($new)
-$testXml = Join-Path $dir 'tz-test.xml'
-$x1.Save($testXml)
-$o = Hide (& $avp IMPORT $testXml @auth 2>&1 | Out-String)
-Write-Host ("IMPORT с тестовой записью: код " + $LASTEXITCODE + " ; " + (Last2 $o))
-$x2 = Tz-Export (Join-Path $dir 'tz-after.xml')
-if ($x2) {
-    $m2 = Tz-Masks $x2
-    Write-Host ("После: записей " + $m2.Count + " (было " + $n0 + "), тестовая на месте " + ($m2 -contains $testDir.ToLowerInvariant()) + ", прежние на месте " + (@($masks0 | Where-Object { $m2 -notcontains $_ }).Count -eq 0))
-    $t = @(Tz-Items (Tz-Rules $x2) | Where-Object { (Tz-Mask $_).ToLowerInvariant() -eq $testDir.ToLowerInvariant() })
-    if ($t.Count) { Write-Host ("Тестовая после IMPORT: имя " + (Name-Shape $t[0].GetAttribute('name')) + ", triggers=" + (Tz-Field $t[0] 'triggers') + ", scope=" + (Tz-Field $t[0] 'scope') + ", enable=" + (Tz-Field $t[0] 'enable') + ", описание сохранено " + ((Tz-Field $t[0] 'description') -eq 'Zentrix CSL runner test')) }
-}
-
-# 2b. Вернуть исходные настройки
-$same = $false
-for ($try = 1; $try -le 2; $try++) {
-    $o = Hide (& $avp IMPORT $orig @auth 2>&1 | Out-String)
-    Write-Host ("IMPORT исходной выгрузки (попытка " + $try + "): код " + $LASTEXITCODE + " ; " + (Last2 $o))
-    $x3 = Tz-Export (Join-Path $dir 'tz-restored.xml')
-    if (-not $x3) { continue }
-    $m3 = Tz-Masks $x3
-    $same = ($m3.Count -eq $n0) -and (@($masks0 | Where-Object { $m3 -notcontains $_ }).Count -eq 0) -and -not ($m3 -contains $testDir.ToLowerInvariant())
-    Write-Host ("Возврат: записей " + $m3.Count + " (исходно " + $n0 + "), тестовой нет " + (-not ($m3 -contains $testDir.ToLowerInvariant())) + ", исходные совпали " + $same)
-    if ($same) { break }
-}
-if (-not $same) { Write-Host "ВНИМАНИЕ: исходный список не восстановлен — удалите тестовое исключение zx-test вручную в KES" }
 exit 0
