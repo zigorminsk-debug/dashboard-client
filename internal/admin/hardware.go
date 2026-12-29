@@ -55,6 +55,12 @@ func (r *AgentRec) isHW() bool { return r.Source == "hardware" }
 // hardware of a server): no commands, no updates, no network data.
 func (r *AgentRec) isVirtual() bool { return r.Source != "" }
 
+// isLight: лёгкая версия агента (1.0.293, сборка «light» / «legacy-light») —
+// только мониторинг: удалённых команд, установки и самообновления в ней нет.
+func (r *AgentRec) isLight() bool {
+	return r.Report != nil && strings.HasSuffix(r.Report.AgentVariant, "light")
+}
+
 func hwRecID(clientID, hostID string) string {
 	sum := sha1.Sum([]byte("hw|" + clientID + "|" + hostID))
 	return hex.EncodeToString(sum[:8])

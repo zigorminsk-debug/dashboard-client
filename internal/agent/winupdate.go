@@ -38,9 +38,9 @@ const (
 // OS hooks (replaced in tests).
 var (
 	wuScanFn    = wuScanOS
-	wuInstallFn = wuInstallOS
-	wuRebootFn  = wuRebootOS
-	wuAbortFn   = wuAbortOS
+	wuInstallFn = wuInstallHook()
+	wuRebootFn  = wuRebootHook()
+	wuAbortFn   = wuAbortHook()
 	wuUptimeFn  = winapi.Uptime
 )
 
@@ -286,6 +286,31 @@ func (m *wuMonitor) due() bool {
 	}
 	return true
 }
+
+// Лёгкая сборка (light_on.go) обновления Windows только проверяет: установка,
+// перезагрузка и отмена в exe не попадают (заглушки ниже).
+func wuInstallHook() func() (string, error) {
+	if Light {
+		return func() (string, error) { return "", errWULight }
+	}
+	return wuInstallOS
+}
+
+func wuRebootHook() func(int, string) (string, error) {
+	if Light {
+		return func(int, string) (string, error) { return "", errWULight }
+	}
+	return wuRebootOS
+}
+
+func wuAbortHook() func() (string, error) {
+	if Light {
+		return func() (string, error) { return "", errWULight }
+	}
+	return wuAbortOS
+}
+
+var errWULight = fmt.Errorf("лёгкая версия агента обновления Windows не устанавливает")
 
 // install runs the job.
 func (m *wuMonitor) install() {

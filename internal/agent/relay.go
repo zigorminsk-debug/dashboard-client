@@ -252,11 +252,13 @@ func (r *relay) serve(w http.ResponseWriter, req *http.Request) {
 		writeRelayJSON(w, 200, map[string]interface{}{"service": "Zentrix CSL", "version": version.Version, "relay": true})
 	case req.URL.Path == "/api/v1/report":
 		r.forward(w, req, ip.String())
-	case req.URL.Path == updater.RelayLatestPath && req.Method == "GET":
+	// лёгкая сборка (light_on.go): главный агент только пересылает отчёты —
+	// файлы релиза и установщики WPI не раздаёт
+	case !Light && req.URL.Path == updater.RelayLatestPath && req.Method == "GET":
 		r.latest(w, req)
-	case strings.HasPrefix(req.URL.Path, updater.RelayAssetPath) && req.Method == "GET":
+	case !Light && strings.HasPrefix(req.URL.Path, updater.RelayAssetPath) && req.Method == "GET":
 		r.asset(w, req, strings.TrimPrefix(req.URL.Path, updater.RelayAssetPath))
-	case strings.HasPrefix(req.URL.Path, "/api/v1/wpi/file/") && req.Method == "GET":
+	case !Light && strings.HasPrefix(req.URL.Path, "/api/v1/wpi/file/") && req.Method == "GET":
 		// Установщик из папки WPI (1.0.172): гейт как у отчётов — LAN + ключ
 		// клиента; файл отдаёт serveWPIFile (wpi.go), только базовое имя.
 		if !r.keyOK(req) {
@@ -363,7 +365,9 @@ func (r *relay) forward(w http.ResponseWriter, req *http.Request, ip string) {
 		}
 		r.peerSeen(ip, status, reply)
 		if status == 200 {
-			reply = r.consoleCommands(ip, reply) // commands from the local console
+			if !Light { // лёгкая сборка: локальной консоли и команд нет
+				reply = r.consoleCommands(ip, reply) // commands from the local console
+			}
 		}
 		w.Header().Set("Content-Type", "application/json")
 		w.WriteHeader(status)

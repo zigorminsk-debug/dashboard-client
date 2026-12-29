@@ -20,17 +20,16 @@ import (
 )
 
 var (
-	gdi32                  = syscall.NewLazyDLL("gdi32.dll")
-	procSetProcessDPIAware = user32.NewProc("SetProcessDPIAware")
-	procGetDC              = user32.NewProc("GetDC")
-	procReleaseDC          = user32.NewProc("ReleaseDC")
-	procCreateCompatibleDC = gdi32.NewProc("CreateCompatibleDC")
-	procDeleteDC           = gdi32.NewProc("DeleteDC")
-	procCreateCompatibleBM = gdi32.NewProc("CreateCompatibleBitmap")
-	procCreateDIBSection   = gdi32.NewProc("CreateDIBSection")
-	procSelectObject       = gdi32.NewProc("SelectObject")
-	procDeleteObject       = gdi32.NewProc("DeleteObject")
-	procBitBlt             = gdi32.NewProc("BitBlt")
+	procSetProcessDPIAware = &lazyProc{dll: "user32.dll", name: "SetProcessDPIAware"}
+	procGetDC              = &lazyProc{dll: "user32.dll", name: "GetDC"}
+	procReleaseDC          = &lazyProc{dll: "user32.dll", name: "ReleaseDC"}
+	procCreateCompatibleDC = &lazyProc{dll: "gdi32.dll", name: "CreateCompatibleDC"}
+	procDeleteDC           = &lazyProc{dll: "gdi32.dll", name: "DeleteDC"}
+	procCreateCompatibleBM = &lazyProc{dll: "gdi32.dll", name: "CreateCompatibleBitmap"}
+	procCreateDIBSection   = &lazyProc{dll: "gdi32.dll", name: "CreateDIBSection"}
+	procSelectObject       = &lazyProc{dll: "gdi32.dll", name: "SelectObject"}
+	procDeleteObject       = &lazyProc{dll: "gdi32.dll", name: "DeleteObject"}
+	procBitBlt             = &lazyProc{dll: "gdi32.dll", name: "BitBlt"}
 )
 
 const (

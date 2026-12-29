@@ -18,12 +18,16 @@ import (
 // Set-Content -Encoding UTF8 в обёртке CSL) роняют службу: интерфейс
 // закрывается сразу после запуска (1.0.99).
 
-// rustdeskManagedKeys: the keys this code owns in RustDesk2.toml; everything
+// rustdeskManagedKey: the keys this code owns in RustDesk2.toml; everything
 // else in the file (id, options…) is kept as is.
-var rustdeskManagedKeys = map[string]bool{
-	"custom-rendezvous-server": true,
-	"relay-server":             true,
-	"key":                      true,
+// Функция, а не карта: карта инициализировалась бы при старте любого
+// агента, и её строки оставались бы в exe лёгкой сборки (light_on.go).
+func rustdeskManagedKey(k string) bool {
+	switch k {
+	case "custom-rendezvous-server", "relay-server", "key":
+		return true
+	}
+	return false
 }
 
 // rustdeskBOM: UTF-8 BOM, который добавляет PowerShell 5.1.
@@ -45,7 +49,7 @@ func mergeRustDeskConfig(path, server, key string) error {
 		for _, ln := range strings.Split(s, "\n") {
 			t := strings.TrimSpace(ln)
 			if i := strings.Index(t, "="); i > 0 {
-				if rustdeskManagedKeys[strings.TrimSpace(t[:i])] {
+				if rustdeskManagedKey(strings.TrimSpace(t[:i])) {
 					continue // replaced below
 				}
 			}

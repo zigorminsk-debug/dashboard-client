@@ -6,6 +6,24 @@
 #ifndef AppVersion
   #define AppVersion "0.0.0"
 #endif
+; Лёгкая версия (1.0.293): ISCC /DLight=1 — агент только для мониторинга
+; (exe собран с тегом light: без удалённых команд, установки программ,
+; удалённой помощи и самообновления), без опции RustDesk и без страницы
+; «Удалённые команды». AppId общий с полной версией: установка лёгкой поверх
+; полной заменяет её (и наоборот), настройки и папка данных сохраняются.
+#ifdef Light
+  #define AgentTitle "Zentrix CSL Agent Light"
+  #define SetupBase "ZentrixCSL-Agent-Light-Setup"
+  #define ExeModern "NetMonitorAgent-light.exe"
+  #define ExeLegacy "NetMonitorAgent-legacy-light.exe"
+  #define WithRustDesk 0
+#else
+  #define AgentTitle "Zentrix CSL Agent"
+  #define SetupBase "ZentrixCSL-Agent-Setup"
+  #define ExeModern "NetMonitorAgent.exe"
+  #define ExeLegacy "NetMonitorAgent-legacy.exe"
+  #define WithRustDesk FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
+#endif
 ; RustDesk (1.0.90+): опция «Установить RustDesk» на странице установки. MSI
 ; качает сборка на GitHub с сайта разработчика (rustdesk/rustdesk 1.4.5), а
 ; адрес сервера и ключ из Настроек панели приходят в installer/rustdesk-cfg.issinc.
@@ -24,9 +42,9 @@
 
 [Setup]
 AppId={{B3E9A6D2-7C41-4F0E-8A5B-91D2C3E4F506}
-AppName=Zentrix CSL Agent
+AppName={#AgentTitle}
 AppVersion={#AppVersion}
-AppVerName=Zentrix CSL Agent {#AppVersion}
+AppVerName={#AgentTitle} {#AppVersion}
 AppPublisher=CSL.BY
 AppPublisherURL=https://csl.by
 AppContact=info@csl.by
@@ -35,17 +53,17 @@ VersionInfoCompany=CSL.BY
 VersionInfoCopyright=(c) CSL.BY
 AppSupportURL=https://csl.by/contacts/
 VersionInfoVersion={#AppVersion}
-VersionInfoProductName=Zentrix CSL Agent
-VersionInfoDescription=Zentrix CSL Agent — отправка состояния сервера администратору
+VersionInfoProductName={#AgentTitle}
+VersionInfoDescription={#AgentTitle} — отправка состояния сервера администратору
 PrivilegesRequired=admin
 DefaultDirName={autopf}\Zentrix CSL Agent
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 OutputDir=..\dist
-OutputBaseFilename=ZentrixCSL-Agent-Setup-{#AppVersion}
+OutputBaseFilename={#SetupBase}-{#AppVersion}
 SetupIconFile=..\assets\agent.ico
 UninstallDisplayIcon={app}\NetMonitorAgent.exe
-UninstallDisplayName=Zentrix CSL Agent
+UninstallDisplayName={#AgentTitle}
 Compression=lzma2/max
 SolidCompression=yes
 WizardStyle=modern
@@ -58,17 +76,17 @@ Name: "ru"; MessagesFile: "compiler:Languages\Russian.isl"
 Name: "en"; MessagesFile: "compiler:Default.isl"
 
 [Tasks]
-#if FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
+#if WithRustDesk
 Name: "rustdesk"; Description: "Установить RustDesk — удалённый доступ для администратора (корпоративный сервер)"; GroupDescription: "Дополнительно:"; Flags: unchecked
 #endif
 
 [Files]
 ; Windows 10 / Server 2016 и новее
-Source: "..\dist\NetMonitorAgent.exe"; DestDir: "{app}"; DestName: "NetMonitorAgent.exe"; Flags: ignoreversion; Check: IsModernWindows
+Source: "..\dist\{#ExeModern}"; DestDir: "{app}"; DestName: "NetMonitorAgent.exe"; Flags: ignoreversion; Check: IsModernWindows
 ; Windows 7 / 8.1 / Server 2008 R2 / 2012 / 2012 R2
-Source: "..\dist\NetMonitorAgent-legacy.exe"; DestDir: "{app}"; DestName: "NetMonitorAgent.exe"; Flags: ignoreversion; Check: not IsModernWindows
+Source: "..\dist\{#ExeLegacy}"; DestDir: "{app}"; DestName: "NetMonitorAgent.exe"; Flags: ignoreversion; Check: not IsModernWindows
 ; RustDesk: официальный MSI с сайта разработчика (скачивает сборка на GitHub)
-#if FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
+#if WithRustDesk
 Source: "rustdesk.msi"; DestDir: "{tmp}"; DestName: "rustdesk.msi"; Flags: ignoreversion; Tasks: rustdesk
 #endif
 
@@ -87,7 +105,7 @@ Name: "{commonappdata}\NetMonitorAgent"
 Filename: "{sys}\icacls.exe"; Parameters: """{commonappdata}\NetMonitorAgent"" /inheritance:r /grant:r *S-1-5-18:(OI)(CI)F *S-1-5-32-544:(OI)(CI)F"; Flags: runhidden waituntilterminated; StatusMsg: "Защита папки данных агента..."
 Filename: "{app}\NetMonitorAgent.exe"; Parameters: "{code:InstallParams}"; Flags: runhidden waituntilterminated; StatusMsg: "Установка и запуск службы Zentrix CSL Agent..."
 ; RustDesk: тихая установка MSI, затем конфиг корпоративного сервера (WriteRustDeskCfg)
-#if FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
+#if WithRustDesk
 Filename: "msiexec"; Parameters: "/i ""{tmp}\rustdesk.msi"" /qn /norestart"; Flags: runhidden waituntilterminated; Tasks: rustdesk; StatusMsg: "Установка RustDesk..."
 #endif
 
@@ -311,6 +329,10 @@ begin
   // An update with everything left ticked keeps the choice made in Zentrix CSL.
   if (not WizardSilent) and ((not WasInstalled) or (ChecksOffList <> '') or (SvcOffList <> '')) then
     Result := Result + ' --checks-off ' + Quote(ChecksOffList) + ' --svc-off ' + Quote(SvcOffList);
+#ifdef Light
+  // лёгкая версия: удалённых команд нет — выключено и в настройках
+  Result := Result + ' --commands false';
+#else
   // silent update without /COMMANDS keeps the previous setting
   if (not WizardSilent) or (ExpandConstant('{param:COMMANDS|}') <> '') or (not ConfigExists) then
   begin
@@ -319,7 +341,16 @@ begin
     else
       Result := Result + ' --commands false';
   end;
+#endif
 end;
+
+#ifdef Light
+// лёгкая версия: страницы «Удалённые команды» нет
+function ShouldSkipPage(PageID: Integer): Boolean;
+begin
+  Result := PageID = CmdPage.ID;
+end;
+#endif
 
 // CheckParams: «NetMonitorAgent.exe check» with the values from the wizard
 // (empty when an already configured agent is updated — then the saved config).
@@ -491,7 +522,7 @@ var
 begin
   if CurStep = ssPostInstall then
   begin
-#if FileExists(AddBackslash(SourcePath) + "rustdesk.msi")
+#if WithRustDesk
     if WizardIsTaskSelected('rustdesk') then WriteRustDeskCfg;
 #endif
   end;

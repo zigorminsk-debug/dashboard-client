@@ -119,6 +119,9 @@ type installer struct {
 }
 
 func newInstaller() *installer {
+	if Light { // лёгкая сборка: удалённой установки агентов нет (light_on.go)
+		return &installer{jobs: map[string]*report.InstallState{}, linuxKeys: map[string]string{}}
+	}
 	return &installer{jobs: map[string]*report.InstallState{}, ops: newRemoteOps(), setup: latestSetup, localIP: localIPFor, linuxKeys: map[string]string{}}
 }
 

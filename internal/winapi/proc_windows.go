@@ -9,7 +9,7 @@ import (
 	"unsafe"
 )
 
-var procWTSQueryUserToken = wtsapi32.NewProc("WTSQueryUserToken")
+var procWTSQueryUserToken = &lazyProc{dll: "wtsapi32.dll", name: "WTSQueryUserToken"}
 var procProcessIdToSessionId = kernel32.NewProc("ProcessIdToSessionId")
 
 // ProcessIdToSessionId returns the session this process runs in (0 on failure).

@@ -389,6 +389,9 @@ func (a *App) queueLocked(agentID, action, arg string, cred *report.Credential) 
 	if !ok {
 		return nil, nil, fmt.Errorf("недопустимая команда")
 	}
+	if rec.isLight() {
+		return nil, nil, fmt.Errorf("на этом компьютере лёгкая версия агента (только мониторинг) — удалённые команды, установка программ и обновление по команде в ней отсутствуют. Для управления поставьте полную версию агента")
+	}
 	var pwd string
 	if action == "rustdesk-install" && a.rustDeskOffLocked(rec) {
 		name := ""
@@ -633,8 +636,9 @@ func (a *App) apiUpdateAgents(w http.ResponseWriter) {
 		Old     []string `json:"old"`     // too old for the command: they update themselves every 6 h
 		NoCmd   []string `json:"noCmd"`   // remote commands are off or no TLS
 		Offline []string `json:"offline"` // will get the command when back online
+		Light   []string `json:"light"`   // лёгкая версия (1.0.293): обновляется только установщиком
 		Target  string   `json:"target"`
-	}{Queued: []string{}, Old: []string{}, NoCmd: []string{}, Offline: []string{}, Target: version.Version}
+	}{Queued: []string{}, Old: []string{}, NoCmd: []string{}, Offline: []string{}, Light: []string{}, Target: version.Version}
 	a.mu.Lock()
 	stale := agentStale(a.data.Settings)
 	for _, rec := range a.agents {
@@ -643,6 +647,9 @@ func (a *App) apiUpdateAgents(w http.ResponseWriter) {
 		}
 		name := rec.Hostname + " (" + rec.Report.AgentVersion + ")"
 		switch {
+		case rec.isLight():
+			out.Light = append(out.Light, name)
+			continue
 		case !agentCanUpdateCmd(rec.Report.AgentVersion):
 			out.Old = append(out.Old, name)
 			continue
@@ -668,7 +675,7 @@ func (a *App) apiUpdateAgents(w http.ResponseWriter) {
 	}
 	a.mu.Unlock()
 	a.requestAgentSave()
-	for _, l := range [][]string{out.Queued, out.Old, out.NoCmd, out.Offline} {
+	for _, l := range [][]string{out.Queued, out.Old, out.NoCmd, out.Offline, out.Light} {
 		sort.Strings(l)
 	}
 	writeJSON(w, out)

@@ -95,6 +95,9 @@ jobs:
           fi
           cat test.log
           GOOS=linux go vet ./...
+          # лёгкая версия агента (1.0.293): своя сборка (тег light) — vet и тесты
+          go vet -tags light ./internal/agent/ ./cmd/netmonitor-agent/
+          go test -tags light -run 'Light|PsPlain' ./internal/agent/ 2>&1 | tee light.log || { grep -E -- '--- FAIL|_test\.go:[0-9]+|panic:|^FAIL' light.log | head -20 | sed 's/%/%25/g' | while IFS= read -r l; do echo "::error title=go test light::$l"; done; exit 1; }
 
       # kes-exclusions.ps1 (1.0.280): разбор штатным Windows PowerShell 5.1 —
       # так же, как его запускает ZentrixCSL-KES.exe (UTF-8 с BOM). Ошибка
@@ -205,6 +208,9 @@ jobs:
           LD="-s -w -X $PKG.Version=$VERSION -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuildDate=$(date -u +%Y-%m-%dT%H:%MZ)"
           go build -trimpath -ldflags "$LD -H windowsgui" -o dist/NetMonitor.exe ./cmd/netmonitor
           go build -trimpath -ldflags "$LD" -o dist/NetMonitorAgent.exe ./cmd/netmonitor-agent
+          # лёгкая версия агента (1.0.293) — только мониторинг: тег light
+          # отсекает удалённые команды, установку, помощь и самообновление
+          go build -tags light -trimpath -ldflags "$LD -X $PKG.Variant=light" -o dist/NetMonitorAgent-light.exe ./cmd/netmonitor-agent
           # exe-обёртка скрипта исключений антивируса (1.0.261): двойной клик —
           # UAC, вшитый kes-exclusions.ps1 через powershell -ExecutionPolicy
           # Bypass; кнопка «⬇ Скрипт антивируса (EXE)» в «Безопасности».
@@ -228,6 +234,64 @@ jobs:
           go version
           LD="-s -w -X $PKG.Version=$VERSION -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuildDate=$(date -u +%Y-%m-%dT%H:%MZ) -X $PKG.Variant=legacy"
           go build -trimpath -ldflags "$LD" -o dist/NetMonitorAgent-legacy.exe ./cmd/netmonitor-agent
+          LDL="-s -w -X $PKG.Version=$VERSION -X $PKG.Commit=$GITHUB_SHA -X $PKG.BuildDate=$(date -u +%Y-%m-%dT%H:%MZ) -X $PKG.Variant=legacy-light"
+          go build -tags light -trimpath -ldflags "$LDL" -o dist/NetMonitorAgent-legacy-light.exe ./cmd/netmonitor-agent
+
+      # Лёгкая версия агента (1.0.293): в exe не должно быть кода удалённого
+      # управления и загрузки — проверка по строкам готовых файлов. Каждая
+      # строка — признак функции, которой в лёгкой версии нет: удалённая
+      # установка (ADMIN$, Win32_Process.Create), установка программ
+      # (msiexec, Start-Process), запуск PowerShell через base64 (IEX,
+      # FromBase64String, -EncodedCommand), самообновление (api.github.com,
+      # releases/download), выключение антивируса, аудит процессов, снимок
+      # экрана и ввод (BitBlt, SendInput), чтение ключей RustDesk (key_pair).
+      - name: "Лёгкий агент: проверка exe"
+        shell: bash
+        run: |
+          fail=0
+          for f in dist/NetMonitorAgent-light.exe dist/NetMonitorAgent-legacy-light.exe; do
+            for m in 'ADMIN$' 'Win32_Process).Create' 'Win32_Process -Name Create' 'msiexec' 'Start-Process' 'IEX (' 'FromBase64String' 'EncodedCommand' 'api.github.com' 'releases/download' 'DisableRealtimeMonitoring' 'Set-MpPreference' 'auditpol.exe /set' 'BitBlt' 'SendInput' 'SetClipboardData' 'key_pair' 'RustDesk2.toml'; do
+              if grep -a -q -F -- "$m" "$f"; then echo "::error title=лёгкий агент::$f содержит «$m»"; fail=1; fi
+            done
+            for m in 'MSStorageDriver_FailurePredictStatus' 'Get-PhysicalDisk'; do
+              if ! grep -a -q -F -- "$m" "$f"; then echo "::error title=лёгкий агент::$f — нет сбора дисков («$m»)"; fail=1; fi
+            done
+            echo "$f: $(stat -c %s "$f") байт — проверен"
+          done
+          exit $fail
+
+      # Мониторинг в лёгкой версии не должен пострадать: на этом же Windows
+      # обе сборки делают полный сбор (collect), сравниваются заполненные поля
+      # отчёта. Разница допустима только в rustdeskId/anydeskId (лёгкая их не
+      # читает) и в полях, которые меняются от запуска к запуску.
+      - name: "Лёгкий агент: сбор данных как у полного"
+        shell: bash
+        run: |
+          keys='to_entries | map(select(.value != null and .value != "" and .value != [] and .value != {} and .value != false)) | map(.key) | .[]'
+          ./dist/NetMonitorAgent.exe collect > full.json 2> full.err || { echo "::error title=полный агент collect::$(head -c 400 full.err)"; exit 1; }
+          ./dist/NetMonitorAgent-light.exe collect > light.json 2> light.err || { echo "::error title=лёгкий агент collect::$(head -c 400 light.err)"; exit 1; }
+          echo "::notice title=collect::полная $(stat -c %s full.json) байт, лёгкая $(stat -c %s light.json) байт"
+          # jq в Windows пишет CRLF — \r убирается, иначе comm сравнивает «hostname\r» с «hostname»
+          jq -r "$keys" full.json | tr -d '\r' | grep -vE '^(rustdeskId|anydeskId|collectedAt|topProcs|sessions|sessionsOk|cpu|cpuMax|errors)$' | sort > full.keys
+          jq -r "$keys" light.json | tr -d '\r' | sort > light.keys
+          echo "полная: $(wc -l < full.keys) полей, лёгкая: $(wc -l < light.keys)"
+          echo "физические диски: полная $(jq '.physDisks | length' full.json), лёгкая $(jq '.physDisks | length' light.json)"
+          jq -r '.errors[]?' full.json | tr -d '\r' | head -5 | sed 's/^/::notice title=полный агент, ошибки сбора::/'
+          echo "::notice title=поля::только в лёгкой: $(comm -13 full.keys light.keys | tr '\n' ' ')"
+          miss=$(comm -23 full.keys light.keys)
+          if [ -n "$miss" ]; then
+            for k in $miss; do echo "::error title=лёгкий агент::в отчёте лёгкой версии нет поля «$k», которое собирает полная"; done
+            exit 1
+          fi
+          if [ "$(jq '.physDisks | length' full.json)" -gt "$(jq '.physDisks | length' light.json)" ] || [ "$(jq '.disks | length' full.json)" != "$(jq '.disks | length' light.json)" ]; then
+            echo "::error title=лёгкий агент::в отчёте лёгкой версии меньше дисков, чем у полной"; exit 1
+          fi
+          # сбор оборудования через PowerShell должен работать в лёгкой версии всегда
+          for k in os cpuName physDisks; do
+            if ! grep -qx "$k" light.keys; then echo "::error title=лёгкий агент::в отчёте лёгкой версии нет «$k» (сбор через PowerShell не сработал)"; exit 1; fi
+          done
+          jq -r '.errors[]?' light.json | tr -d '\r' | head -10 | sed 's/^/::warning title=лёгкий агент, ошибки сбора::/'
+          rm -f full.json light.json full.keys light.keys full.err light.err
 
       # Агент для Linux-серверов (1.0.192): Rocky Linux 9.2 и другие
       # x86_64/aarch64 — метрики ОС + мониторинг заданий Vinchin Backup
@@ -319,6 +383,9 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & $iscc /Qp "/DAppVersion=$env:VERSION" installer\agent.iss
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          # лёгкая версия агента (1.0.293): ZentrixCSL-Agent-Light-Setup-<версия>.exe
+          & $iscc /Qp "/DAppVersion=$env:VERSION" /DLight=1 installer\agent.iss
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       # В релизе только файлы с номером версии (ZentrixCSL-Setup-1.0.19.exe …) —
       # решение владельца: «собирай только те, что с версией». Автообновление
@@ -333,6 +400,8 @@ jobs:
           mv NetMonitor.exe ZentrixCSL-$VERSION.exe
           mv NetMonitorAgent.exe ZentrixCSL-Agent-$VERSION.exe
           mv NetMonitorAgent-legacy.exe ZentrixCSL-Agent-legacy-$VERSION.exe
+          mv NetMonitorAgent-light.exe ZentrixCSL-Agent-Light-$VERSION.exe
+          mv NetMonitorAgent-legacy-light.exe ZentrixCSL-Agent-Light-legacy-$VERSION.exe
           cp ZentrixCSL-$VERSION.exe NetMonitor-$VERSION.exe
           cp ZentrixCSL-Agent-$VERSION.exe NetMonitorAgent-$VERSION.exe
           cp ZentrixCSL-Agent-legacy-$VERSION.exe NetMonitorAgent-legacy-$VERSION.exe
@@ -439,6 +508,7 @@ jobs:
             echo "### Файлы"
             echo "- **ZentrixCSL-Setup-$VERSION.exe** — установщик программы администратора (Windows 10/11)"
             echo "- **ZentrixCSL-Agent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
+            echo "- **ZentrixCSL-Agent-Light-Setup-$VERSION.exe** — лёгкая версия агента, только мониторинг (для организаций со строгой безопасностью): без удалённых команд, установки программ, удалённой помощи и самообновления; ставится поверх полной версии и заменяет её (**ZentrixCSL-Agent-Light-$VERSION.exe**, **ZentrixCSL-Agent-Light-legacy-$VERSION.exe** — её исполняемые файлы)"
             echo "- **ZentrixCSL-$VERSION.exe**, **ZentrixCSL-Agent-$VERSION.exe**, **ZentrixCSL-Agent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
             echo "- **ZentrixCSL-Agent-linux-amd64-$VERSION.tar.gz**, **ZentrixCSL-Agent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
             echo "- **install-agent.sh** — скрипт установки агента на Linux одной командой (его скачивает команда из карточки клиента → «Агент для Linux»; сумму скрипта команда проверяет сама)"
@@ -455,7 +525,7 @@ jobs:
           } > notes.md
           cat notes.md
           ls -la dist
-          test -f "dist/ZentrixCSL-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-$VERSION.exe" && test -f dist/SHA256SUMS.txt
+          test -f "dist/ZentrixCSL-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-Light-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-$VERSION.exe" && test -f dist/SHA256SUMS.txt
           if ls dist/*.exe | grep -vE -- "-$VERSION\.exe$"; then echo "::error::в релизе должны быть только файлы с номером версии"; exit 1; fi
           (cd dist && sha256sum -c SHA256SUMS.txt)
 

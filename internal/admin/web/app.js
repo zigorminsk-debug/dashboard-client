@@ -2898,11 +2898,14 @@ function agentPS(o) {
     `$log=Join-Path $env:TEMP 'nm-setup.log'`,
     `$cfg=@('--server',$u,'--key',$k); if($fp){$cfg+=@('--fp',$fp)}`,
     `$set=@('/VERYSILENT',"/SERVER=$u","/KEY=$k",('/LOG="' + $log + '"')); if($fp){$set+="/FP=$fp"}`,
-    `if(Test-Path $exe){'Агент уже установлен: записываю новые параметры'; & $exe config @cfg} else {[Net.ServicePointManager]::SecurityProtocol=3072`];
+    // лёгкая версия (1.0.293): установщик ставится всегда — он заменяет полную
+    // версию агента (или обновляет лёгкую), настройки сохраняются
+    o.light ? `'Устанавливаю лёгкую версию агента (только мониторинг): прежняя версия агента будет заменена, настройки сохранятся'; if(1){[Net.ServicePointManager]::SecurityProtocol=3072`
+      : `if(Test-Path $exe){'Агент уже установлен: записываю новые параметры'; & $exe config @cfg} else {[Net.ServicePointManager]::SecurityProtocol=3072`];
   if (o.relay) {
     L.push(`$b="$u/api/v1/release"`,
       `[Net.ServicePointManager]::ServerCertificateValidationCallback={param($s,$c) ${hex('$c.GetRawCertData()')} -eq $fp}.GetNewClosure()`,
-      `try{$w=New-Object Net.WebClient; $n=[regex]::Match($w.DownloadString("$b/latest"),'NetMonitorAgent-Setup[^"/]*\\.exe').Value; if(!$n){throw 'главный агент не отдал установщик агента (нет связи с GitHub у главного агента?)'}; $f=Join-Path $env:TEMP $n; "Скачиваю $n с главного агента"; $w.DownloadFile("$b/asset/$n",$f); $sums=$w.DownloadString("$b/asset/SHA256SUMS.txt")} finally {[Net.ServicePointManager]::ServerCertificateValidationCallback=$null}`);
+      `try{$w=New-Object Net.WebClient; $n=[regex]::Match($w.DownloadString("$b/latest"),'${o.light ? 'ZentrixCSL-Agent-Light-Setup' : 'NetMonitorAgent-Setup'}[^"/]*\\.exe').Value; if(!$n){throw 'главный агент не отдал установщик агента (нет связи с GitHub у главного агента${o.light ? ', или главный агент — сам лёгкой версии и файлов не раздаёт' : ''}?)'}; $f=Join-Path $env:TEMP $n; "Скачиваю $n с главного агента"; $w.DownloadFile("$b/asset/$n",$f); $sums=$w.DownloadString("$b/asset/SHA256SUMS.txt")} finally {[Net.ServicePointManager]::ServerCertificateValidationCallback=$null}`);
   } else {
     L.push(`$w=New-Object Net.WebClient; $n=${psq(o.name)}; $f=Join-Path $env:TEMP $n; "Скачиваю $n с GitHub"; $w.DownloadFile(${psq(o.url)},$f); $sums=$w.DownloadString(${psq(o.sums)})`);
   }
@@ -2931,6 +2934,14 @@ function installCmds(key, srv) {
   const psArgs = `'/VERYSILENT','/SERVER=${srv}','/KEY=${key}'${fp ? `,'/FP=${fp}'` : ''}`;
   const setup = ai.setupName || 'NetMonitorAgent-Setup.exe';
   const ps = /\.exe$/i.test(ai.downloadUrl || '') ? agentPS({ srv, key, fp, name: setup, url: ai.downloadUrl, sums: ai.downloadUrl.replace(/[^/]+$/, 'SHA256SUMS.txt') }) : '';
+  // лёгкая версия агента (1.0.293): второй скрипт установки
+  const lsetup = ai.lightSetupName || '';
+  const lps = lsetup && /\.exe$/i.test(ai.lightDownloadUrl || '') ? agentPS({ srv, key, fp, light: true, name: lsetup, url: ai.lightDownloadUrl, sums: ai.lightDownloadUrl.replace(/[^/]+$/, 'SHA256SUMS.txt') }) : '';
+  const lightBlock = lps ? `<h3>Лёгкая версия агента — только мониторинг (Light)</h3>${LIGHT_ABOUT}
+    <p class="small">Одна команда PowerShell (от администратора) на сервере клиента: скачает <a href="${esc(ai.lightDownloadUrl)}" target="_blank">${esc(lsetup)}</a> с GitHub, сверит контрольную сумму с SHA256SUMS.txt релиза, установит лёгкую версию с этими параметрами и проверит связь.</p>
+    <div class="code">${esc(lps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(lps)}">Копировать</button>
+    <p class="small muted">Или скачайте установщик и запустите с параметрами:</p>
+    <div class="code">${esc(setupCmd(lsetup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(lsetup, args))}">Копировать</button>` : '';
   const cli = `& "C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe" config --server ${srv} --key ${key}${fp ? ' --fp ' + fp : ''}`;
   const chk = `& "C:\\Program Files\\Zentrix CSL Agent\\NetMonitorAgent.exe" check`;
   // Агент для Linux (1.0.192): ссылки на архивы релиза той же версии, что и
@@ -2952,6 +2963,7 @@ function installCmds(key, srv) {
     ${ps ? `<h3>Вариант 2 — одна команда PowerShell (от администратора) на сервере клиента</h3>
     <p class="small">Команда сама скачает установщик агента с GitHub, сверит его контрольную сумму с SHA256SUMS.txt релиза, установит агента с этими параметрами и проверит связь. Если агент уже установлен — запишет ему эти параметры (служба перезапустится) и проверит связь.</p>
     <div class="code">${esc(ps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(ps)}">Копировать</button>` : ''}
+    ${lightBlock}
     <h3>Изменить настройки уже установленного агента</h3>
     <div class="code">${esc(cli)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(cli)}">Копировать</button>${PS_HINT}
     <h3>Агент не появляется в списке?</h3>
@@ -3002,7 +3014,24 @@ const RELAY_PORT = 8767;
 const lanIP = ips => (ips || []).find(ip => /^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)/.test(ip)) || (ips || [])[0] || '';
 // the PowerShell line for a computer of the client network takes the setup from the main
 // agent itself (agentPS with relay: no internet, certificate pinned by the fingerprint)
-const relayPS = (srv, key, fp) => agentPS({ relay: true, srv, key, fp });
+const relayPS = (srv, key, fp, light) => agentPS({ relay: true, srv, key, fp, light });
+// isLightAgent: лёгкая версия агента (1.0.293) — только мониторинг
+const isLightAgent = r => /light$/.test((r && r.agentVariant) || '');
+// LIGHT_ABOUT: что такое лёгкая версия — общий текст для блоков установки
+const LIGHT_ABOUT = '<p class="small">Для организаций со строгой политикой безопасности: агент только собирает состояние сервера (ЦП, память, диски, S.M.A.R.T., RAID, температуры, журналы событий, Hyper-V, резервные копии) и отправляет его в Zentrix CSL. <b>В нём нет</b> удалённых команд, установки программ и RustDesk, удалённой установки агентов на другие компьютеры, сканирования сети, монитора угроз, удалённой помощи и самообновления — того, на что реагируют антивирусы. Обновление — тем же установщиком новой версии (настройки сохраняются). Установка поверх полной версии заменяет её; обратно — установщиком полной версии.</p>';
+// relayLight: второй скрипт — лёгкая версия агента (1.0.293) через главного
+// агента. Установщик раздаёт только главный агент полной версии 1.0.293+
+// (лёгкий главный агент файлов не раздаёт — там установщик скачивается вручную).
+function relayLight(a, sv, srv, key, fp) {
+  const ai = S.st?.agentInfo || {};
+  if (!ai.lightSetupName) return '';
+  if (sv.light || isLightAgent(a.report)) return `<h3 style="margin-top:14px">Лёгкая версия агента — только мониторинг (Light)</h3><p class="small muted">«${esc(a.hostname)}» — сам лёгкой версии и файлы установки не раздаёт: скачайте <a href="${esc(ai.lightDownloadUrl)}" target="_blank">${esc(ai.lightSetupName)}</a> и запустите на компьютере сети с параметрами <span class="mono">/SERVER=${esc(srv)} /KEY=… /FP=${esc(fp)}</span>.</p>`;
+  if (verLess(sv.version || a.version || '', '1.0.293')) return `<p class="small muted" style="margin-top:10px">Скрипт установки лёгкой версии агента (только мониторинг) через «${esc(a.hostname)}» появится, когда этот главный агент обновится до 1.0.293.</p>`;
+  const ps = relayPS(srv, key, fp, true);
+  return `<h3 style="margin-top:14px">Лёгкая версия агента — только мониторинг (Light)</h3>${LIGHT_ABOUT}
+    <p class="small">Команда для PowerShell от администратора: установщик лёгкой версии скачивается у «${esc(a.hostname)}» (интернет не нужен, сертификат — по отпечатку, файл — по SHA256SUMS.txt).</p>
+    <div class="code">${esc(ps)}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(ps)}">Копировать</button>`;
+}
 function relayCmds(a, key, ipSel) {
   const st = a.relay || a.report?.relay || {};
   // the summary (S.st.agents) carries the addresses ordered by the client's LAN (relay.go) and the
@@ -3041,6 +3070,7 @@ function relayCmds(a, key, ipSel) {
     : (lver && rsha ? `<p class="small muted" style="margin-top:14px">Установка агента на Linux одной командой (без интернета — всё скачается у «${esc(a.hostname)}») появится, когда этот главный агент обновится до 1.0.198 (сейчас ${esc(rver || '?')}).</p>` : '');
   return `<div class="relay-cmds">${pub}${sel}<div class="small" style="margin-bottom:6px">Адрес для агентов: <b class="mono">${esc(srv)}</b> — локальный адрес главного агента «${esc(a.hostname)}»</div><p class="small">На другом компьютере сети выполните в PowerShell от имени администратора — команда сама скачает установщик агента у «${esc(a.hostname)}» (интернет не нужен; сертификат главного агента проверяется по отпечатку, установщик — по контрольной сумме из SHA256SUMS.txt релиза), установит агента с этими параметрами и проверит связь. Если агент на компьютере уже установлен, команда ничего не скачивает: записывает ему эти параметры (переключает на «${esc(a.hostname)}») и проверяет связь. Агент будет передавать данные через «${esc(a.hostname)}», обновления он тоже получит через него.</p>
     <div class="code">${esc(relayPS(srv, key, st.fingerprint))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(relayPS(srv, key, st.fingerprint))}">Копировать</button>
+    ${relayLight(a, sv, srv, key, st.fingerprint)}
     <p class="small muted" style="margin-top:8px">Или запустите скачанный установщик с параметрами:</p>
     <div class="code">${esc(setupCmd(setup, args))}</div><button class="btn sm" style="margin-top:6px" data-copy="${esc(setupCmd(setup, args))}">Копировать</button>${SETUP_HINT}
     <p class="small muted" style="margin-top:8px">Уже установленный агент переключается на главного агента командой (от администратора):</p>
@@ -3220,7 +3250,8 @@ function agentTable(agents, withClient, foldKey) {
     const tog = kind === 'main' ? `<span class="ag-tog${open ? ' open' : ''}">▸</span>` : '';
     const name = kind === 'main' ? `<a href="#/agent/${a.id}" class="ag-name" title="Открыть страницу агента"><b>${esc(a.hostname)}</b></a>`
       : kind === 'kid' ? `<span class="ag-arrow">↳</span><b>${esc(a.hostname)}</b>${a.viaRelay ? ' <span class="small muted">через главного агента</span>' : a.parentVia ? ' <span class="small muted">через агента</span>' : ''}` : `<b>${esc(a.hostname)}</b>`;
-    const ver = a.version && !a.source ? ` <span class="badge info" title="Версия агента (релиз)">v${esc(String(a.version).replace(/^Zabbix /, ''))}</span>` : '';
+    const ver = (a.version && !a.source ? ` <span class="badge info" title="Версия агента (релиз)">v${esc(String(a.version).replace(/^Zabbix /, ''))}</span>` : '')
+      + (a.light ? ' <span class="badge" title="Лёгкая версия агента — только мониторинг: без удалённых команд, установки и самообновления">Light</span>' : '');
     const sum = kind === 'main' ? ` <span class="badge ${nBad ? 'err' : 'muted'} ag-cnt" title="Оборудование и Zabbix-узлы этого клиента, которые показываются под этим агентом. Щёлкните строку, чтобы ${open ? 'свернуть' : 'развернуть'}">${open ? '▾' : '▸'} за ним: ${ks.length}${nBad ? ` · с проблемами: ${nBad}` : ''}</span>` : '';
     const cls = kind === 'main' ? 'clickable ag-main' : kind === 'kid' ? `clickable ag-kid${AG_OPEN.has(a.parent) ? '' : ' ag-hid'}` : 'clickable';
     return `<tr class="${cls}" data-agent="${a.id}"${kind === 'main' ? ` data-kids="${a.id}"` : ''}${kind === 'kid' ? ` data-par="${a.parent}"` : ''}><td data-sort="${a.online ? (bad(a) ? 1 : 2) : a.pc ? (a.stale ? 1 : 3) : 0}">${tog}${agDot(a)}</td>
@@ -4099,7 +4130,7 @@ views.agent = {
           ${sessCard(r, a, sm)}
           ${logonsCard(r, sm)}
           <div class="card"><h2>Система</h2><div class="kv">${kv('ОС', r.os)}${kv('Версия', r.osVersion)}${osLifeKv(d.osLife)}${kv('Домен', r.domain)}${kv('Производитель', r.manufacturer)}${kv('Модель', r.model)}${rdpKv(r.rdp)}${amsiKv(r.amsi)}${remoteKv(r)}${kv('Серийный №', r.serial)}${kv('UUID платы', r.hwUuid)}${a.source === 'zabbix' ? '' : kv('ID агента', a.machineId ? a.machineId.slice(0, 12) : 'по имени компьютера (агент до 1.0.18)')}${kv('Процессор', r.cpuName)}
-            ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion)}
+            ${kv('IP-адреса', (r.ips || []).join(', '))}${kv('VPN', (r.vpns || []).map(v => `${v.title}${v.name && v.name !== v.title ? ' (' + v.name + ')' : ''}: ${v.ip}`).join(', ') || (r.radminIp ? 'Radmin VPN: ' + r.radminIp : ''))}${kv('Обновления', r.lastUpdate)}${kv('Агент', r.agentVersion ? r.agentVersion + (isLightAgent(r) ? ' · Light (только мониторинг)' : '') : '')}
             ${r.antivirus ? kv('Антивирус', `${r.antivirus.name}: ${r.antivirus.realTime ? 'защита включена' : 'ЗАЩИТА ВЫКЛЮЧЕНА'}, базы ${r.antivirus.sigAgeDays} дн.`) : ''}
             ${r.temps?.length ? kv('Температура', r.temps.map(t => t + ' °C').join(', ')) : ''}</div></div>
           ${netCard(a)}
@@ -4387,7 +4418,7 @@ views.agents = {
   refresh() {
     if (document.activeElement && document.activeElement.tagName === 'SELECT') return;
     const ag = S.st?.agents || [];
-    const old = ag.filter(a => !a.source && agentOld(a.version));
+    const old = ag.filter(a => !a.source && !a.light && agentOld(a.version));
     $('#ag-old').textContent = old.length ? `устаревших агентов: ${old.length} (текущая версия ${S.st.version})` : '';
     const rej = S.st?.agentInfo?.rejected || [];
     const rejHtml = rej.length ? `<div class="alert warning"><div>⚠</div><div><div class="t">Отклонённые подключения агентов за сутки: ${rej.length}</div>
@@ -6321,7 +6352,8 @@ async function updateAllAgents() {
   const r = await act(() => api('POST', 'agents/update-all'));
   const li = (t, l) => l.length ? `<h3>${t}: ${l.length}</h3><ul class="small">${l.map(x => `<li>${esc(x)}</li>`).join('')}</ul>` : '';
   modal(`<h2>Обновление агентов до ${esc(r.target)}</h2>
-    ${r.queued.length + r.old.length + r.noCmd.length ? '' : '<p>Все агенты уже последней версии.</p>'}
+    ${r.queued.length + r.old.length + r.noCmd.length + (r.light || []).length ? '' : '<p>Все агенты уже последней версии.</p>'}
+    ${li('Лёгкая версия (только мониторинг) — сама не обновляется: запустите на сервере установщик лёгкой версии нового релиза (скрипт — в карточке клиента, вкладка «Агент мониторинга»)', r.light || [])}
     ${li('Команда поставлена в очередь', r.queued)}${r.offline.length ? `<p class="small muted">Из них сейчас не на связи: ${r.offline.length} — обновятся, когда выйдут на связь.</p>` : ''}
     ${li('Старше 1.0.12 — обновятся сами (через 2 минуты после запуска службы и каждые 6 часов) или после перезапуска службы NetMonitorAgent', r.old)}
     ${li('Удалённые команды на сервере выключены (так по умолчанию при установке) или нет TLS — команду поставить нельзя, но агент обновится сам', r.noCmd)}${r.noCmd.length ? `<p class="small muted">Автообновление агента не зависит от удалённых команд. Агенты 1.0.38 и новее узнают о новой версии из ответа Zentrix CSL и обновляются в течение получаса после её выхода (агенты за главным агентом — тоже, файлы берутся через него). Более старые проверяют обновление раз в 6 часов и через 2 минуты после запуска службы — чтобы обновить сразу, перезапустите службу NetMonitorAgent или выполните на сервере <code>NetMonitorAgent.exe update</code>. Разрешить команды: переустановить агент с галочкой «Разрешить удалённые команды» или <code>NetMonitorAgent.exe config --commands true</code>.</p>` : ''}
@@ -6737,6 +6769,7 @@ function agentExtras(a, r, verdicts, brEdit) {
         ${stoppedBtns ? `<div class="row" style="margin-top:8px"><span class="small muted">Запустить остановленные:</span>${stoppedBtns}</div>` : ''}
         ${agentOld(r.agentVersion) && verLess(r.agentVersion || '', '1.0.12') ? `<p class="small" style="color:var(--warn)">Агент ${esc(r.agentVersion)} старше Zentrix CSL ${esc(S.st.version)}. Кнопки «Обновить агент» в этой версии ещё нет — агент обновляется сам с GitHub через 2 минуты после запуска службы и затем каждые 6 часов. Чтобы ускорить: перезапустите службу NetMonitorAgent (Перезапустить службу… → NetMonitorAgent) или переустановите агент.</p>` : ''}
         <p class="small muted">${isLinux ? 'Linux-сервер: доступны «⟳ Обновить данные» и «⬆ Обновить агент», остальные действия — Windows-only.' : 'Фиксированный набор безопасных действий; произвольные команды агент не выполняет — исключение: «⌨ PowerShell-консоль» (команды, логин и пароль вводите вы в открытом окне; учётные данные уходят с каждой командой и нигде не сохраняются).'} Команда выполняется при следующем отчёте агента.</p>`
+        : isLightAgent(r) ? `<div class="small"><span class="badge">Light</span> На этом компьютере <b>лёгкая версия агента</b> — только мониторинг: удалённых команд, установки программ и самообновления в ней нет. Обновление — установщиком лёгкой версии нового релиза (вкладка «Агент мониторинга» в карточке клиента); для управления поставьте полную версию.</div>`
         : `<div class="muted small">Удалённые команды недоступны: нужен агент версии 1.0.3+, подключённый по TLS, с разрешёнными командами (<span class="mono">NetMonitorAgent.exe config --commands=true</span>).</div>`}
       ${cmds ? `<h3>Последние команды</h3><div class="tw"><table>${moreBlock(cmds, 'команды', 4)}</table></div>` : ''}</div>`}`
   };
