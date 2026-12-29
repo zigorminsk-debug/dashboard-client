@@ -49,6 +49,11 @@ func TestExplainSendError(t *testing.T) {
 	if c.Fingerprint == "" {
 		t.Fatal("trust on first use still fills the fingerprint in memory")
 	}
+	// 403 from a main agent of the network (relay.go): the hint names it
+	relayErr := errors.New("сервер ответил 403: неверный ключ агента: главный агент принимает ключ своего клиента или общий ключ")
+	if code, hint := ExplainSendError(relayErr, "https://10.146.100.15:8767"); code != LinkKey || !strings.Contains(hint, "отклонил главный агент 10.146.100.15") {
+		t.Fatalf("relay 403: %d %s", code, hint)
+	}
 
 	// another server's certificate
 	c = &Config{Server: srv.URL, Key: "k", Fingerprint: strings.Repeat("ab", 32)}

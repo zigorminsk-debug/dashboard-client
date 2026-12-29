@@ -19,9 +19,11 @@ import (
 // X-ZentrixCSL-Relay-Peer (the LAN address of the sender). The headers are
 // believed only when they are consistent with what Zentrix CSL knows itself:
 //
-//   - the report carries the key the main agent itself uses: the key of its
-//     client, or the common key when the main agent was installed with it and
-//     assigned to the client by hand (1.0.30);
+//   - the report carries the key of the main agent's client or the common
+//     key (the main agent itself may use either: the common key when it was
+//     installed with it and assigned to the client by hand, 1.0.30). Before
+//     1.0.295 only the key the main agent itself uses counted — but the main
+//     agent now lets both through (Reply.RelayKeys);
 //   - the administrator made that agent the main one (RelayPort > 0);
 //   - the request comes from the address the main agent itself reports from.
 //
@@ -44,12 +46,30 @@ func (a *App) relayOfLocked(client *Client, global bool, remote, mid, peer strin
 		return nil, ""
 	}
 	for _, r := range a.agents {
-		sameKey := client != nil && r.ClientID == client.ID && !r.ViaGlobalKey || global && r.ViaGlobalKey && r.ClientID != ""
+		sameKey := client != nil && r.ClientID == client.ID || global && r.ClientID != ""
 		if sameKey && r.Source == "" && r.MachineID == mid && r.RelayPort > 0 && r.RemoteAddr == remote {
 			return r, ip.String()
 		}
 	}
 	return nil, ""
+}
+
+// relayKeysLocked: Reply.RelayKeys — the keys this main agent may let
+// through: the key of its client and the common key (an agent with the
+// common key behind it is attached to its client). Zentrix CSL checks the
+// key of every forwarded report itself (handleReportVia).
+func (a *App) relayKeysLocked(rec *AgentRec) []string {
+	if rec.RelayPort <= 0 || rec.ClientID == "" || rec.Source != "" {
+		return nil
+	}
+	var out []string
+	if c := a.findClient(rec.ClientID); c != nil && c.AgentKey != "" {
+		out = append(out, report.RelayKeyHash(c.AgentKey))
+	}
+	if k := a.data.Settings.AgentKey; k != "" {
+		out = append(out, report.RelayKeyHash(k))
+	}
+	return out
 }
 
 // relayStateOf: the listener of a main agent from its last report.

@@ -78,10 +78,11 @@ func TestRelayHeadersBelievedOnlyFromMainAgent(t *testing.T) {
 	if n := agentByHost(a, "NVV-PC"); n.RelayID != "" {
 		t.Fatal("main agent of another client believed")
 	}
-	// the common key
+	// the common key behind a client-key main agent (1.0.295: the main agent
+	// lets it through — Reply.RelayKeys): the computer is in its network
 	a.handleReportVia("global", "26.231.82.248", "mid-dc", "192.168.0.31", relayReport("G-PC", "mid-g"))
-	if g := agentByHost(a, "G-PC"); g.RelayID != "" || g.RemoteAddr != "26.231.82.248" {
-		t.Fatal("common key believed")
+	if g := agentByHost(a, "G-PC"); g.RelayID != dc.ID || g.RemoteAddr != "192.168.0.31" || g.ClientID != "c1" {
+		t.Fatalf("common key behind the main agent: %+v", g)
 	}
 	// a garbage peer address
 	a.handleReportVia("k1", "26.231.82.248", "mid-dc", "<script>", relayReport("BUH-PC", "mid-buh"))
@@ -254,11 +255,23 @@ func TestRelayWithCommonKey(t *testing.T) {
 	if buh.RelayID != dc.ID || buh.ClientID != "c1" || buh.RemoteAddr != "192.168.0.20" {
 		t.Fatalf("agent behind a common-key main agent: relay %q client %q remote %q", buh.RelayID, buh.ClientID, buh.RemoteAddr)
 	}
-	// a client key behind a common-key main agent is not believed (the main
-	// agent accepts only its own key, so this is somebody else)
-	a.handleReportVia("k1", "26.231.82.248", "mid-dc", "192.168.0.21", relayReport("X-PC", "mid-x"))
-	if x := agentByHost(a, "X-PC"); x.RelayID != "" {
-		t.Fatal("client key believed behind a common-key main agent")
+	// the client's key behind a common-key main agent (1.0.295: the main
+	// agent lets through the keys of Reply.RelayKeys)
+	rep, _ := a.handleReportVia("k1", "26.231.82.248", "mid-dc", "192.168.0.21", relayReport("X-PC", "mid-x"))
+	if x := agentByHost(a, "X-PC"); x.RelayID != dc.ID || x.ClientID != "c1" || x.RemoteAddr != "192.168.0.21" {
+		t.Fatalf("client key behind a common-key main agent: relay %q client %q remote %q", x.RelayID, x.ClientID, x.RemoteAddr)
+	}
+	if len(rep.RelayKeys) != 0 {
+		t.Fatal("RelayKeys sent to an agent that is not main")
+	}
+	// another client's key through this main agent: not its network
+	a.handleReportVia("k2", "26.231.82.248", "mid-dc", "192.168.0.23", relayReport("Z-PC", "mid-z"))
+	if z := agentByHost(a, "Z-PC"); z.RelayID != "" || z.ClientID != "c2" {
+		t.Fatalf("another client's key believed behind the main agent: %+v", z)
+	}
+	mainRep, _ := a.handleReport("global", "26.231.82.248", relayReport("SRV-DC01", "mid-dc"))
+	if len(mainRep.RelayKeys) != 2 || mainRep.RelayKeys[0] != report.RelayKeyHash("k1") || mainRep.RelayKeys[1] != report.RelayKeyHash("global") {
+		t.Fatalf("RelayKeys of a common-key main agent: %v", mainRep.RelayKeys)
 	}
 	// the common key from another address
 	a.handleReportVia("global", "5.5.5.5", "mid-dc", "192.168.0.22", relayReport("Y-PC", "mid-y"))
@@ -346,5 +359,48 @@ func TestRelayNetHints(t *testing.T) {
 	}
 	if h := relayNetHints(nil); h == nil || len(h) != 0 {
 		t.Fatal("nil state")
+	}
+}
+
+// A main agent with the client's key: the common key behind it is believed
+// and the agent is attached to the client (1.0.295); the main agent gets the
+// hashes of both keys and nothing else.
+func TestRelayKeysClientKeyMain(t *testing.T) {
+	a := newTestApp(t)
+	a.mu.Lock()
+	a.data.Clients = []*Client{{ID: "c1", Name: "Т", AgentKey: "k1"}, {ID: "c2", Name: "Н", AgentKey: "k2"}}
+	a.data.Settings.AgentKey = "global"
+	a.mu.Unlock()
+	a.handleReport("k1", "10.0.0.15", relayReport("SRV-RDP01", "mid-rdp"))
+	m := agentByHost(a, "SRV-RDP01")
+	a.mu.Lock()
+	m.RelayPort = 8767
+	a.mu.Unlock()
+	rep, _ := a.handleReport("k1", "10.0.0.15", relayReport("SRV-RDP01", "mid-rdp"))
+	want := []string{report.RelayKeyHash("k1"), report.RelayKeyHash("global")}
+	if len(rep.RelayKeys) != 2 || rep.RelayKeys[0] != want[0] || rep.RelayKeys[1] != want[1] {
+		t.Fatalf("RelayKeys: %v", rep.RelayKeys)
+	}
+	for _, k := range rep.RelayKeys {
+		if strings.Contains(k, "k1") || strings.Contains(k, "global") || len(k) != 64 {
+			t.Fatalf("not a hash: %q", k)
+		}
+	}
+	a.handleReportVia("global", "10.0.0.15", "mid-rdp", "10.0.0.11", relayReport("SRV-FS", "mid-fs"))
+	fs := agentByHost(a, "SRV-FS")
+	if fs.RelayID != m.ID || fs.ClientID != "c1" || fs.RemoteAddr != "10.0.0.11" {
+		t.Fatalf("common key behind a client-key main agent: relay %q client %q remote %q", fs.RelayID, fs.ClientID, fs.RemoteAddr)
+	}
+	// the common key, forged headers from another address: not believed
+	a.handleReportVia("global", "5.5.5.5", "mid-rdp", "10.0.0.12", relayReport("Y-PC", "mid-y"))
+	if y := agentByHost(a, "Y-PC"); y.RelayID != "" || y.ClientID != "" {
+		t.Fatalf("forged headers with the common key: %+v", y)
+	}
+	// no longer main: no keys
+	a.mu.Lock()
+	m.RelayPort = 0
+	a.mu.Unlock()
+	if rep, _ := a.handleReport("k1", "10.0.0.15", relayReport("SRV-RDP01", "mid-rdp")); len(rep.RelayKeys) != 0 {
+		t.Fatalf("RelayKeys after the main role was removed: %v", rep.RelayKeys)
 	}
 }

@@ -439,6 +439,19 @@ func Run(stop <-chan struct{}) error {
 				rl.apply(cfg.RelayPort)
 				quick = true // report the listener (fingerprint) right away
 			}
+			// ключи агентов за главным агентом (1.0.295): копия конфига —
+			// прежний читает relay в своих горутинах
+			if keys := cleanRelayKeys(reply.RelayKeys); reply.RelaySet && !sameKeys(keys, cfg.RelayKeys) {
+				nc := *cfg
+				nc.RelayKeys = keys
+				cfg = &nc
+				rl.setConfig(cfg)
+				if err := cfg.Save(); err != nil {
+					log.Printf("Главный агент: ключи агентов сети не сохранены: %v", err)
+				} else if cfg.RelayPort > 0 {
+					log.Printf("Главный агент: принимает ключей от Zentrix CSL — %d (ключ клиента и общий ключ)", len(keys))
+				}
+			}
 			if cfg.applyCommandsSet(reply) {
 				if err := cfg.Save(); err != nil {
 					log.Printf("Настройка «удалённые команды» не сохранена: %v", err)
