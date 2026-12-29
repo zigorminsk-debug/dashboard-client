@@ -8,6 +8,9 @@ name: Проверка релиза
 #     команда «Агент для Linux» из панели, 1.0.197), SHA256SUMS.txt и
 #     SHA256SUMS.txt.sig — в первую очередь случайно прикреплённый закрытый
 #     ключ netmonitor-sign.key;
+#     (лёгкая версия агента ZentrixCSL-Agent-Light-… разрешена с 1.0.293);
+#     файлы из SHA256SUMS.txt, которых в релизе нет, возвращает из артефакта
+#     той же сборки (сумма сверяется);
 #  2. возвращает метку vX.Y.Z, если релиз опубликован с «untagged-…»;
 #  3. у опубликованного релиза проверяет подпись (ключами из программы этой
 #     версии) и контрольные суммы всех exe — ту же проверку, что делают
@@ -24,6 +27,9 @@ on:
 
 permissions:
   contents: write
+  # actions: read — скачать артефакт сборки, чтобы вернуть в релиз удалённые
+  # по ошибке файлы (шаг «Файлы сборки в релизе»)
+  actions: read
 
 concurrency:
   group: release-check-${{ github.event.release.id || inputs.release_id || 'latest' }}
@@ -57,7 +63,8 @@ jobs:
           # имена — копии-алиасы релиза для установленных копий до 1.0.192;
           # kes-exclusions.ps1 (1.0.252) — скрипт исключений антивируса,
           # его скачивают из релиза по инструкции из панели
-          allowed="^((ZentrixCSL|ZentrixCSL-KES|ZentrixCSL-Agent|ZentrixCSL-Agent-legacy|ZentrixCSL-Setup|ZentrixCSL-Agent-Setup|NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|ZentrixCSL-Agent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|NetMonitorAgent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|ZentrixCSL-Extension-${ver//./[.]}[.]zip|install-agent[.]sh|kes-exclusions[.]ps1|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
+          # 1.0.293: лёгкая версия агента — ZentrixCSL-Agent-Light(-legacy|-Setup)
+          allowed="^((ZentrixCSL|ZentrixCSL-KES|ZentrixCSL-Agent|ZentrixCSL-Agent-legacy|ZentrixCSL-Setup|ZentrixCSL-Agent-Setup|ZentrixCSL-Agent-Light|ZentrixCSL-Agent-Light-legacy|ZentrixCSL-Agent-Light-Setup|NetMonitor|NetMonitorAgent|NetMonitorAgent-legacy|NetMonitor-Setup|NetMonitorAgent-Setup)-${ver//./[.]}[.]exe|ZentrixCSL-Agent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|NetMonitorAgent-linux-(amd64|arm64)-${ver//./[.]}[.]tar[.]gz|ZentrixCSL-Extension-${ver//./[.]}[.]zip|install-agent[.]sh|kes-exclusions[.]ps1|SHA256SUMS[.]txt|SHA256SUMS[.]txt[.]sig)$"
           leaked=false
           while IFS=$'\t' read -r id an; do
             [ -n "$id" ] || continue
@@ -121,6 +128,42 @@ jobs:
           gh release upload "$TAG" "ZentrixCSL-Extension-$VER.zip" --clobber
           echo "::notice title=Расширение добавлено::ZentrixCSL-Extension-$VER.zip прикреплён к релизу $VER"
           echo "- ✅ добавлен ZentrixCSL-Extension-$VER.zip" >> "$GITHUB_STEP_SUMMARY"
+
+      # Файлы сборки, которых нет в опубликованном релизе (1.0.293: прежний
+      # список разрешённых имён не знал лёгкую версию агента и удалил
+      # ZentrixCSL-Agent-Light-*): берутся из артефакта той же сборки (ссылка
+      # на неё — в описании релиза) и прикрепляются, только если сумма файла
+      # совпадает с SHA256SUMS.txt релиза — подпись остаётся действительной.
+      - name: Файлы сборки в релизе
+        if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
+        shell: bash
+        env:
+          VER: ${{ steps.rel.outputs.ver }}
+          TAG: ${{ steps.rel.outputs.tag }}
+        run: |
+          set -uo pipefail
+          mkdir -p sums && gh release download "$TAG" -R "$REPO" -p SHA256SUMS.txt -D sums --clobber || { echo "::notice title=Файлы сборки::в релизе нет SHA256SUMS.txt"; exit 0; }
+          have=$(gh release view "$TAG" -R "$REPO" --json assets --jq '.assets[].name')
+          miss=$(awk '{print $2}' sums/SHA256SUMS.txt | tr -d '*\r' | grep -vxF -f <(printf '%s\n' "$have") || true)
+          if [ -z "$miss" ]; then echo "все файлы из SHA256SUMS.txt есть в релизе"; exit 0; fi
+          run=$(gh api "repos/$REPO/releases/tags/$TAG" --jq .body | grep -oE 'actions/runs/[0-9]+' | head -1 | grep -oE '[0-9]+$' || true)
+          if [ -z "$run" ]; then
+            echo "::warning title=Файлы сборки::в релизе $VER нет файлов: $(echo $miss) — ссылки на сборку в описании нет, верните их вручную из артефакта сборки"
+            exit 0
+          fi
+          if ! gh run download "$run" -R "$REPO" -n "Zentrix CSL-$VER" -D art; then
+            echo "::warning title=Файлы сборки::в релизе $VER нет файлов: $(echo $miss) — артефакт сборки $run недоступен (срок хранения истёк?)"
+            exit 0
+          fi
+          for f in $miss; do
+            if [ ! -f "art/$f" ]; then echo "::warning title=Файлы сборки::$f нет в артефакте сборки $run"; continue; fi
+            want=$(awk -v n="$f" '{g=$2; sub(/^\*/,"",g); gsub(/\r/,"",g); if (g==n) print $1}' sums/SHA256SUMS.txt)
+            got=$(sha256sum "art/$f" | awk '{print $1}')
+            if [ "$want" != "$got" ]; then echo "::error title=Файлы сборки::$f из сборки $run не совпадает с SHA256SUMS.txt релиза — не прикреплён"; continue; fi
+            gh release upload "$TAG" "art/$f" -R "$REPO" --clobber
+            echo "::notice title=Файл возвращён::$f прикреплён к релизу $VER (из сборки $run, сумма совпадает)"
+            echo "- ✅ возвращён $f (из сборки $run)" >> "$GITHUB_STEP_SUMMARY"
+          done
 
       # kes-exclusions.ps1: сборка кладёт его в черновик, но если релиз
       # создан/опубликован без него (старая сборка, ручная правка) —
