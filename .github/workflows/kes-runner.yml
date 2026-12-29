@@ -3,8 +3,8 @@ name: KES runner — проверка связи
 # Проверка self-hosted runner'а на компьютере владельца с Kaspersky (метка
 # «kes»; пока — любой self-hosted). ТОЛЬКО ЧТЕНИЕ: учётная запись, права администратора, служба
 # runner'а, где стоит Kaspersky и его версия, список профилей «HELP EXPORT».
-# Пробная выгрузка (EXPORT) — в папку на этом компьютере, в лог только коды и
-# размеры. Настройки Kaspersky не меняются (IMPORT не выполняется). Запускается только
+# Пробная выгрузка (EXPORT) — в папку на этом компьютере, в лог только коды,
+# размеры и имена XML-элементов (без значений). Настройки Kaspersky не меняются (IMPORT не выполняется). Запускается только
 # push'ем в рабочие ветки этого репозитория (не из форков, не по PR).
 # Репозиторий публичный — в вывод не попадает ничего, кроме перечисленного.
 on:
@@ -19,7 +19,7 @@ jobs:
   check:
     name: Проверка runner'а с KES
     runs-on: self-hosted
-    timeout-minutes: 5
+    timeout-minutes: 10
     steps:
       - name: Система (cmd)
         shell: cmd
@@ -46,6 +46,34 @@ jobs:
           chcp 65001 > nul
           powershell -NoProfile -ExecutionPolicy Bypass -File "%GITHUB_WORKSPACE%\.github\kes-runner\check.ps1" > "%RUNNER_TEMP%\kes-check.txt" 2>&1
           echo ::notice title=код PowerShell::%ERRORLEVEL%
-          rem GitHub показывает не больше 10 notice на шаг — итоги EXPORT отдельными warning
-          for /f "usebackq delims=" %%a in (`findstr /b /c:"EXPORT " "%RUNNER_TEMP%\kes-check.txt"`) do echo ::warning title=EXPORT::%%a
-          for /f "usebackq delims=" %%a in ("%RUNNER_TEMP%\kes-check.txt") do echo ::notice title=вывод::%%a
+
+      # GitHub показывает не больше 10 аннотаций каждого уровня на шаг —
+      # весь вывод печатается порциями по 10 строк в отдельных шагах.
+      - name: Вывод 1–10
+        if: always()
+        shell: cmd
+        run: |
+          chcp 65001 > nul
+          powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Encoding UTF8 -LiteralPath $env:RUNNER_TEMP\kes-check.txt | Select-Object -First 10 | ForEach-Object { '::notice title=out::' + $_ }"
+      - name: Вывод 11–20
+        if: always()
+        shell: cmd
+        run: |
+          chcp 65001 > nul
+          powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Encoding UTF8 -LiteralPath $env:RUNNER_TEMP\kes-check.txt | Select-Object -Skip 10 -First 10 | ForEach-Object { '::notice title=out::' + $_ }"
+      - name: Вывод 21–30
+        if: always()
+        shell: cmd
+        run: |
+          chcp 65001 > nul
+          powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Encoding UTF8 -LiteralPath $env:RUNNER_TEMP\kes-check.txt | Select-Object -Skip 20 -First 10 | ForEach-Object { '::notice title=out::' + $_ }"
+      - name: Вывод 31–40
+        if: always()
+        shell: cmd
+        run: |
+          chcp 65001 > nul
+          powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Encoding UTF8 -LiteralPath $env:RUNNER_TEMP\kes-check.txt | Select-Object -Skip 30 -First 10 | ForEach-Object { '::notice title=out::' + $_ }"
+      - name: Удалить вывод
+        if: always()
+        shell: cmd
+        run: del /q "%RUNNER_TEMP%\kes-check.txt" 2> nul
