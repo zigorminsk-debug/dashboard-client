@@ -32,7 +32,8 @@ $auth = @()
 if ($env:KES_PASSWORD) {
     $login = 'KLAdmin'
     if ($env:KES_LOGIN) { $login = $env:KES_LOGIN }
-    $auth = @('/login=' + $login, '/password=' + $env:KES_PASSWORD)
+    # каждый аргумент отдельно: в PowerShell запятая связывает сильнее «+»
+    $auth = @(('/login=' + $login), ('/password=' + $env:KES_PASSWORD))
     Write-Host ("::notice title=Пароль KES::секрет KES_PASSWORD задан, логин " + $login)
 } else {
     Write-Host "::warning title=Пароль KES::секрет KES_PASSWORD не задан или недоступен этому запуску — EXPORT без пароля"
@@ -139,7 +140,7 @@ if ($env:KES_PASSWORD) {
         $x = New-Object Xml.XmlDocument
         $x.Load($fx)
         foreach ($nm in 'ExcludeList', 'ExcludeByMask', 'ExcludeByVerdictMaskList', 'UseTrustedProcessManager', 'UseExcludes') {
-            $n = $x.SelectSingleNode('//File_Monitoring/settings/' + $nm)
+            $n = $x.SelectSingleNode("//*[local-name()='File_Monitoring']/*[local-name()='settings']/*[local-name()='" + $nm + "']")
             if (-not $n) { Write-Host ("EXPORT XML " + $nm + ": нет"); continue }
             $sub = @($n.SelectNodes('.//*'))
             $kids = @($n.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
@@ -148,7 +149,7 @@ if ($env:KES_PASSWORD) {
             Write-Host ("EXPORT XML " + $nm + ": атрибуты [" + $an + "], детей " + $kids.Count + ", поддерево " + $tree)
         }
         # Общие исключения KES 12+ — ищем профили со словом Exclu/Trust в имени (кроме File_Monitoring)
-        Write-Host ("EXPORT XML профили: " + ((@($x.SelectNodes('//profiles/*')) | ForEach-Object { $_.Name }) -join ','))
+        Write-Host ("EXPORT XML корень-ns: '" + $x.DocumentElement.NamespaceURI + "'; профили: " + ((@($x.SelectNodes("//*[local-name()='profiles']/*")) | ForEach-Object { $_.Name }) -join ','))
     }
     # Контроль: заведомо неверный пароль и несуществующий логин — отличается ли ответ
     foreach ($c in @(@('W1-неверный-пароль', $login, 'Wrong-Zx9-NotThePassword'), @('W2-нет-такого-логина', 'NoSuchUserZx9', $pw))) {
