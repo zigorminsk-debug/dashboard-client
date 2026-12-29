@@ -140,3 +140,31 @@ func TestScriptFindsInstallDirs(t *testing.T) {
 		}
 	}
 }
+
+// TestScriptKESTrustedZone — 1.0.290: KES 12+ хранит «Исключения» в скрытом
+// профиле TrustedZoneTask (settings/localExclusionRules), а не в профилях
+// HELP EXPORT; проверено на KES 14.2 через runner (выгрузка, пробный импорт
+// и возврат). Скрипт выгружает этот профиль, загружает его с /login /password,
+// проверяет повторной выгрузкой и откатывает резервной копией.
+func TestScriptKESTrustedZone(t *testing.T) {
+	for _, want := range []string{
+		`$a = @('EXPORT', 'TrustedZoneTask', $file)`,
+		`"//*[@name='TrustedZoneTask']/*[@name='settings']/*[@name='" + $n + "']"`,
+		`Get-TzNode $doc 'localExclusionRules'`,
+		`$null = Add-TzEl $doc $r 'tDWORD' 'triggers' '1'`,
+		`$null = Add-TzEl $doc $o 'tBOOL' 'recurse' '1'`,
+		`if ($kas.KES) { $kr = Set-KesTrustedZone $kas }`,
+		`if (-not $kr) { $kr = Set-KasExclusions $kas }`,
+		`$imp = Invoke-Avp $kas.Avp (@('IMPORT', $cfg) + (Get-KasAuthArgs $kas))`,
+		`$null = Invoke-Avp $kas.Avp (@('IMPORT', $backup) + (Get-KasAuthArgs $kas))`,
+		"allowUseLocalExclusionRules",
+	} {
+		if !strings.Contains(Script, want) {
+			t.Errorf("в скрипте нет %q", want)
+		}
+	}
+	// TrustedZoneTask — раньше общего пути
+	if strings.Index(Script, "Set-KesTrustedZone $kas }") > strings.Index(Script, "$kr = Set-KasExclusions $kas }") {
+		t.Fatal("TrustedZoneTask должен пробоваться первым")
+	}
+}

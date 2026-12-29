@@ -5,7 +5,16 @@
 // 5.1 он ломает разбор: тернарный оператор, цепочки && и ||).
 package kes
 
-const Script = `# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.283)
+const Script = `# kes-exclusions.ps1 — исключения антивируса для Zentrix CSL (1.0.290)
+#
+# 1.0.290: KES 12+ (проверено на KES 14.2 / 21.3.10 через runner) хранит
+# список «Исключения» из окна «Исключения и типы обнаруживаемых объектов» не
+# в профилях из «avp.com HELP EXPORT» (ExcludeList профилей File_Monitoring,
+# Scan_My_Computer, AMSI пуст), а в скрытом профиле TrustedZoneTask —
+# settings/localExclusionRules. Скрипт выгружает именно его
+# («avp.com EXPORT TrustedZoneTask <файл>»), добавляет папки и загружает
+# обратно (IMPORT с /login /password). До 1.0.290 на KES 14.2 выгрузка
+# «product» не удавалась, и автонастройка не работала.
 #
 # Зачем: Kaspersky Endpoint Security (KES) и другие антивирусы иногда
 # удаляют или блокируют файлы панели и агента (вмешательство в процессы,
@@ -379,6 +388,136 @@ function Get-KasSkeleton($doc) {
     return $out
 }
 
+# --- KES 12+: «Доверенная зона» — профиль TrustedZoneTask (1.0.290) ---
+# Устройство проверено на KES 14.2 выгрузкой (имена и типы узлов) и пробным
+# импортом с возвратом: запись списка localExclusionRules —
+#   <key name="0000">
+#     <key name="object"> LockedFields, MandatoriedFields (tBINARY, нули),
+#       mask (tSTRING: «C:\dir\» — папка), recurse (tBOOL) </key>
+#     <key name="taskList"/> (пусто — для всех компонентов защиты)
+#     LockedFields, MandatoriedFields, enable (tBOOL), triggers (tDWORD 1),
+#     description, verdictMask, verdictPath (tSTRING), scope (tDWORD 0),
+#     hashType (tDWORD 0), hashData, groupId (tSTRING)
+#   </key>
+# — так выглядят записи, которые владелец добавил в окне KES. Если в списке
+# уже есть запись, новая — её копия (структура этой версии KES), иначе —
+# запись по этому образцу.
+$script:tzZero = '00000000000000000000000000000000'
+function Get-TzNode($doc, [string]$n) {
+    return $doc.SelectSingleNode("//*[@name='TrustedZoneTask']/*[@name='settings']/*[@name='" + $n + "']")
+}
+function Get-TzItems($list) {
+    $items = @()
+    if (-not $list) { return ,$items }
+    foreach ($c in @($list.ChildNodes)) { if ($c -and $c.NodeType -eq [System.Xml.XmlNodeType]::Element) { $items += $c } }
+    return ,$items
+}
+function Get-TzMask($rec) {
+    $e = $rec.SelectSingleNode("*[@name='object']/*[@name='mask']")
+    if ($e) { return $e.InnerText }
+    return ''
+}
+function Get-TzMasks($doc) {
+    $res = @()
+    foreach ($it in (Get-TzItems (Get-TzNode $doc 'localExclusionRules'))) { $res += (Get-TzMask $it).ToLowerInvariant() }
+    return ,$res
+}
+function Add-TzEl($doc, $parent, [string]$type, [string]$name, [string]$text) {
+    $e = $doc.CreateElement($type)
+    $e.SetAttribute('name', $name)
+    if ($type -ne 'key') { $e.InnerText = $text }
+    [void]$parent.AppendChild($e)
+    return $e
+}
+function New-TzRule($doc) {
+    $r = $doc.CreateElement('key')
+    $o = Add-TzEl $doc $r 'key' 'object' ''
+    $null = Add-TzEl $doc $o 'tBINARY' 'LockedFields' $script:tzZero
+    $null = Add-TzEl $doc $o 'tBINARY' 'MandatoriedFields' $script:tzZero
+    $null = Add-TzEl $doc $o 'tSTRING' 'mask' ''
+    $null = Add-TzEl $doc $o 'tBOOL' 'recurse' '1'
+    $null = Add-TzEl $doc $r 'key' 'taskList' ''
+    $null = Add-TzEl $doc $r 'tBINARY' 'LockedFields' $script:tzZero
+    $null = Add-TzEl $doc $r 'tBINARY' 'MandatoriedFields' $script:tzZero
+    $null = Add-TzEl $doc $r 'tBOOL' 'enable' '1'
+    $null = Add-TzEl $doc $r 'tDWORD' 'triggers' '1'
+    foreach ($n in 'description', 'verdictMask', 'verdictPath') { $null = Add-TzEl $doc $r 'tSTRING' $n '' }
+    $null = Add-TzEl $doc $r 'tDWORD' 'scope' '0'
+    $null = Add-TzEl $doc $r 'tDWORD' 'hashType' '0'
+    foreach ($n in 'hashData', 'groupId') { $null = Add-TzEl $doc $r 'tSTRING' $n '' }
+    return $r
+}
+function Set-TzField($rec, [string]$path, [string]$v) {
+    $e = $rec.SelectSingleNode($path)
+    if ($e) { $e.InnerText = $v }
+}
+# Правка выгрузки TrustedZoneTask: папки — в localExclusionRules; exe — в
+# localTrustedAppRules, только копией уже существующей записи (её флажки
+# «Не контролировать активность…»), образца пустого списка у нас нет.
+function Edit-TzConfig($doc, [string[]]$want) {
+    $r = New-Object PSObject -Property @{ Found = $false; Allowed = $true; Added = 0; Fixed = 0; Apps = 0; AppList = $false; Before = 0 }
+    $list = Get-TzNode $doc 'localExclusionRules'
+    if (-not $list) { return $r }
+    $r.Found = $true
+    $al = Get-TzNode $doc 'allowUseLocalExclusionRules'
+    if ($al -and ($al.InnerText.Trim() -eq '0')) { $r.Allowed = $false }
+    $items = Get-TzItems $list
+    $r.Before = $items.Count
+    $have = @()
+    $width = 4
+    $max = -1
+    foreach ($it in $items) {
+        $nm = $it.GetAttribute('name')
+        if ($nm -match '^\d+$') {
+            if ($nm.Length -gt $width) { $width = $nm.Length }
+            if ([int64]$nm -gt $max) { $max = [int64]$nm }
+        }
+        $m = Get-TzMask $it
+        # запись прошлых версий скрипта или ручная — папка без «\» в конце (для KES это файл)
+        foreach ($d in $dirs) {
+            if ($m -and ($m -ieq $d.TrimEnd('\'))) {
+                Set-TzField $it "*[@name='object']/*[@name='mask']" (Get-DirMask $d)
+                Set-TzField $it "*[@name='object']/*[@name='recurse']" '1'
+                $m = Get-DirMask $d
+                $r.Fixed++
+                Write-Host "Исправлена маска (была без «\» в конце — Kaspersky считал её файлом): $m"
+            }
+        }
+        $have += $m.ToLowerInvariant()
+    }
+    $sample = $null
+    foreach ($it in $items) { if ($it.SelectSingleNode("*[@name='object']/*[@name='mask']")) { $sample = $it; break } }
+    foreach ($w in $want) {
+        if ($have -contains $w.ToLowerInvariant()) { continue }
+        if ($sample) {
+            $rec = $sample.CloneNode($true)
+            # копия — для всех компонентов и без хеша/вердикта образца
+            $tl = $rec.SelectSingleNode("*[@name='taskList']")
+            if ($tl) { $tl.RemoveAll(); $tl.SetAttribute('name', 'taskList') }
+            foreach ($n in 'description', 'verdictMask', 'verdictPath', 'hashData', 'groupId') { Set-TzField $rec ("*[@name='" + $n + "']") '' }
+            Set-TzField $rec "*[@name='hashType']" '0'
+        } else {
+            $rec = New-TzRule $doc
+        }
+        $max++
+        $rec.SetAttribute('name', ([string]$max).PadLeft($width, '0'))
+        Set-TzField $rec "*[@name='object']/*[@name='mask']" $w
+        Set-TzField $rec "*[@name='object']/*[@name='recurse']" '1'
+        Set-TzField $rec "*[@name='enable']" '1'
+        Set-TzField $rec "*[@name='description']" 'Zentrix CSL'
+        [void]$list.AppendChild($rec)
+        $have += $w.ToLowerInvariant()
+        $r.Added++
+    }
+    $apps = Get-TzNode $doc 'localTrustedAppRules'
+    if ($apps -and ((Get-TzItems $apps).Count -gt 0)) {
+        $r.AppList = $true
+        $r.Apps = Add-KasItems $apps $procs 'apps'
+    }
+    Write-KasLog ('TrustedZoneTask: записей исключений было ' + $r.Before + ', добавлено ' + $r.Added + ', исправлено ' + $r.Fixed + '; доверенных программ в списке ' + (Get-TzItems $apps).Count + ', добавлено ' + $r.Apps + '; локальные исключения разрешены: ' + $r.Allowed)
+    return $r
+}
+
 # Программы для «Доверенных приложений»: exe панели и агента во всех
 # найденных папках (unins000.exe и прочее — не нужно).
 $procs = @()
@@ -396,6 +535,14 @@ if ($TestXml) {
     $doc = New-Object System.Xml.XmlDocument
     $doc.PreserveWhitespace = $true
     $doc.Load($TestXml)
+    if (Get-TzNode $doc 'localExclusionRules') {
+        $want = @()
+        foreach ($d in $dirs) { $want += (Get-DirMask $d) }
+        $tz = Edit-TzConfig $doc $want
+        $doc.Save($TestXml + '.out.xml')
+        Write-Host ('TestXml TrustedZoneTask: было ' + $tz.Before + ', добавлено ' + $tz.Added + ', исправлено ' + $tz.Fixed + ', доверенных +' + $tz.Apps + ', разрешено ' + $tz.Allowed)
+        exit 0
+    }
     $tr = Edit-KasConfig $doc
     $doc.Save($TestXml + '.out.xml')
     Write-Host ('TestXml: списков исключений ' + $tr.MaskLists + ', доверенных ' + $tr.AppLists + '; добавлено ' + $tr.Masks + ' / ' + $tr.Apps)
@@ -546,6 +693,93 @@ function Export-KasConfig($kas, [string]$file) {
     return $null
 }
 
+# KES 12+: исключения через профиль TrustedZoneTask (1.0.290). Возвращает
+# $null, если этот способ неприменим (профиль не выгружается или в нём нет
+# списка) — тогда работает общий путь Set-KasExclusions.
+function Export-KasTz($kas, [string]$file, [bool]$auth) {
+    Remove-Item -LiteralPath $file -ErrorAction SilentlyContinue
+    $a = @('EXPORT', 'TrustedZoneTask', $file)
+    if ($auth) { $a += Get-KasAuthArgs $kas }
+    $null = Invoke-Avp $kas.Avp $a
+    if (-not (Test-Path -LiteralPath $file)) { return $null }
+    $x = New-Object System.Xml.XmlDocument
+    $x.PreserveWhitespace = $true
+    try { $x.Load($file) } catch { Write-KasLog ('TrustedZoneTask: не XML — ' + $_.Exception.Message); return $null }
+    if (-not (Get-TzNode $x 'localExclusionRules')) { Write-KasLog 'TrustedZoneTask: нет settings/localExclusionRules'; return $null }
+    return $x
+}
+function Set-KesTrustedZone($kas) {
+    Write-Host ''
+    Write-Host ("Kaspersky: " + $kas.Name + " " + $kas.Version + " — " + $kas.Dir) -ForegroundColor Cyan
+    Write-Host 'Автонастройка KES: выгрузка «Доверенной зоны» (TrustedZoneTask) → исключения → загрузка → проверка…'
+    Write-KasLog ('Kaspersky: ' + $kas.Name + ' ' + $kas.Version + ' (KES) ' + $kas.Dir + ' — TrustedZoneTask')
+    $work = Join-Path $env:ProgramData 'ZentrixCSL-Kaspersky'
+    New-Item -ItemType Directory -Path $work -Force -ErrorAction SilentlyContinue | Out-Null
+    $stamp = Get-Date -Format 'yyyyMMddHHmmss'
+    $cfg = Join-Path $work "tz-settings-$stamp.xml"
+    $backup = Join-Path $work "tz-backup-$stamp.xml"
+    $chk = Join-Path $work "tz-check-$stamp.xml"
+    $res = New-Object PSObject -Property @{ Masks = $false; Apps = $false }
+    $doc = Export-KasTz $kas $cfg $false
+    if (-not $doc) {
+        Get-KasCreds $kas
+        $doc = Export-KasTz $kas $cfg $true
+    }
+    if (-not $doc) { Write-KasLog 'TrustedZoneTask не выгружен — общий способ'; return $null }
+    Copy-Item -LiteralPath $cfg -Destination $backup -Force
+    $masks0 = Get-TzMasks $doc
+    $want = @()
+    foreach ($d in $dirs) { $want += (Get-DirMask $d) }
+    $r = Edit-TzConfig $doc $want
+    if (-not $r.Allowed) {
+        Write-Host 'Политика Kaspersky Security Center запрещает локальные исключения (allowUseLocalExclusionRules = 0) — исключения нужно добавить в ПОЛИТИКУ KSC.' -ForegroundColor Yellow
+        return $res
+    }
+    if (($r.Added + $r.Fixed + $r.Apps) -eq 0) {
+        Write-Host 'Все папки уже в исключениях Kaspersky — загрузка не нужна.' -ForegroundColor Green
+        Remove-Item -LiteralPath $cfg, $backup -ErrorAction SilentlyContinue
+        $res.Masks = $true
+        $res.Apps = $r.AppList
+        return $res
+    }
+    $doc.Save($cfg)
+    Get-KasCreds $kas
+    Write-Host ("Загрузка: исключений папок +" + $r.Added + ", исправлено " + $r.Fixed + ", доверенных программ +" + $r.Apps + "…")
+    $imp = Invoke-Avp $kas.Avp (@('IMPORT', $cfg) + (Get-KasAuthArgs $kas))
+    if ($imp.Code -ne 0) {
+        Write-Host ("Загрузка не удалась (код " + $imp.Code + "): " + $imp.Out.Trim()) -ForegroundColor Yellow
+        Write-Host 'Причины: не включена «Защита паролем» (Настройки → Интерфейс → Защита паролем), неверное имя или пароль (код 3 — «Cannot write to file, no permission»), настройки закрыты политикой Kaspersky Security Center.'
+        return $res
+    }
+    # проверка повторной выгрузкой: все папки на месте, прежние записи не пропали
+    $x2 = Export-KasTz $kas $chk $true
+    $ok = $false
+    if ($x2) {
+        $m2 = Get-TzMasks $x2
+        $ok = $true
+        foreach ($w in $want) { if ($m2 -notcontains $w.ToLowerInvariant()) { $ok = $false; Write-KasLog ('нет после загрузки: ' + $w) } }
+        foreach ($m in $masks0) {
+            $fixedOld = $false
+            foreach ($d in $dirs) { if ($m -ieq $d.TrimEnd('\')) { $fixedOld = $true } }
+            if (-not $fixedOld -and ($m2 -notcontains $m)) { $ok = $false; Write-KasLog 'после загрузки пропала прежняя запись' }
+        }
+        if ($r.Apps -gt 0) {
+            $txt = [IO.File]::ReadAllText($chk)
+            foreach ($p in $procs) { if ($txt.IndexOf($p, [StringComparison]::OrdinalIgnoreCase) -lt 0) { $ok = $false; Write-KasLog ('нет после загрузки: ' + $p) } }
+        }
+    }
+    if (-not $ok) {
+        Write-Host 'Повторная выгрузка не подтвердила изменения — возвращаю прежние настройки Kaspersky…' -ForegroundColor Yellow
+        $null = Invoke-Avp $kas.Avp (@('IMPORT', $backup) + (Get-KasAuthArgs $kas))
+        return $res
+    }
+    Remove-Item -LiteralPath $cfg, $chk -ErrorAction SilentlyContinue
+    Write-Host ("Готово: исключения KES подтверждены повторной выгрузкой («Всего исключений» в окне KES: " + $m2.Count + "). Резервная копия прежних настроек: " + $backup) -ForegroundColor Green
+    $res.Masks = $true
+    $res.Apps = $r.AppList
+    return $res
+}
+
 function Set-KasExclusions($kas) {
     Write-Host ''
     Write-Host ("Kaspersky: " + $kas.Name + " " + $kas.Version + " — " + $kas.Dir) -ForegroundColor Cyan
@@ -659,7 +893,9 @@ if ($kas) {
         }
     }
     if ($go) {
-        $kr = Set-KasExclusions $kas
+        $kr = $null
+        if ($kas.KES) { $kr = Set-KesTrustedZone $kas }
+        if (-not $kr) { $kr = Set-KasExclusions $kas }
         $kesAuto = $kr.Masks
         $kesTrustedAuto = $kr.Apps
         $script:kasPass = $null

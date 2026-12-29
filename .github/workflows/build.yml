@@ -171,6 +171,23 @@ jobs:
           }
           if ($fail) { exit 1 }
 
+      # 1.0.290: KES 12+ — профиль TrustedZoneTask. Образцы повторяют
+      # устройство реальной выгрузки KES 14.2 (имена и типы узлов сняты
+      # runner'ом, пути заменены): список с записью (новые — её копии,
+      # маска без «\» исправляется) и пустой список (запись по образцу).
+      - name: Проверка исключений KES 12+ (TrustedZoneTask, -TestXml)
+        shell: powershell
+        run: |
+          $t = "$PWD\.github\scripts\kes-tz-test.ps1"
+          $tok = $null; $errs = $null
+          [void][System.Management.Automation.Language.Parser]::ParseFile($t, [ref]$tok, [ref]$errs)
+          if ($errs.Count) {
+            foreach ($e in $errs) { Write-Host ("::error title=kes-tz-test.ps1::line " + $e.Extent.StartLineNumber + ": " + $e.Message) }
+            exit 1
+          }
+          powershell -NoProfile -ExecutionPolicy Bypass -File $t -Root $PWD
+          exit $LASTEXITCODE
+
       - name: Ресурсы exe (иконка, манифест)
         shell: bash
         run: |
