@@ -46,8 +46,6 @@ jobs:
           chcp 65001 > nul
           powershell -NoProfile -ExecutionPolicy Bypass -File "%GITHUB_WORKSPACE%\.github\kes-runner\check.ps1" > "%RUNNER_TEMP%\kes-check.txt" 2>&1
           echo ::notice title=код PowerShell::%ERRORLEVEL%
-          rem GitHub показывает не больше 10 notice на шаг — итоги EXPORT отдельными warning
-          for /f "usebackq delims=" %%a in (`findstr /b /c:"EXPORT " "%RUNNER_TEMP%\kes-check.txt"`) do echo ::warning title=EXPORT::%%a
 
       # GitHub показывает не больше 10 аннотаций каждого уровня на шаг —
       # весь вывод печатается порциями по 10 строк в отдельных шагах.
@@ -75,24 +73,6 @@ jobs:
         run: |
           chcp 65001 > nul
           powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Encoding UTF8 -LiteralPath $env:RUNNER_TEMP\kes-check.txt | Select-Object -Skip 30 -First 10 | ForEach-Object { '::notice title=out::' + $_ }"
-      - name: Вывод 41–50
-        if: always()
-        shell: cmd
-        run: |
-          chcp 65001 > nul
-          powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Encoding UTF8 -LiteralPath $env:RUNNER_TEMP\kes-check.txt | Select-Object -Skip 40 -First 10 | ForEach-Object { '::notice title=out::' + $_ }"
-      - name: Вывод 51–60
-        if: always()
-        shell: cmd
-        run: |
-          chcp 65001 > nul
-          powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Encoding UTF8 -LiteralPath $env:RUNNER_TEMP\kes-check.txt | Select-Object -Skip 50 -First 10 | ForEach-Object { '::notice title=out::' + $_ }"
-      - name: Вывод 61–70
-        if: always()
-        shell: cmd
-        run: |
-          chcp 65001 > nul
-          powershell -NoProfile -Command "[Console]::OutputEncoding = [Text.Encoding]::UTF8; Get-Content -Encoding UTF8 -LiteralPath $env:RUNNER_TEMP\kes-check.txt | Select-Object -Skip 60 -First 10 | ForEach-Object { '::notice title=out::' + $_ }"
       - name: Удалить вывод
         if: always()
         shell: cmd
