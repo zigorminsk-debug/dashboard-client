@@ -94,11 +94,11 @@ func TestReleaseMirror(t *testing.T) {
 		}
 	}
 	// a new release: the copies of the old one are removed
-	rel = &updater.Release{Tag: "v1.0.297", Assets: []updater.Asset{{Name: "ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz"}}}
+	rel = &updater.Release{Tag: "v1.0.298", Assets: []updater.Asset{{Name: "ZentrixCSL-Agent-linux-amd64-1.0.298.tar.gz"}}}
 	m.mu.Lock()
 	m.rel = nil
 	m.mu.Unlock()
-	if w = get(updater.RelayAssetPath+"ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz", "k1"); w.Code != 200 {
+	if w = get(updater.RelayAssetPath+"ZentrixCSL-Agent-linux-amd64-1.0.298.tar.gz", "k1"); w.Code != 200 {
 		t.Fatalf("new release: %d %s", w.Code, w.Body)
 	}
 	if _, err := os.Stat(filepath.Join(a.dir, "release-cache", "v1.0.297")); !os.IsNotExist(err) {
