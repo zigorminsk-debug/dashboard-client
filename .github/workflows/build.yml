@@ -178,6 +178,8 @@ jobs:
       - name: Проверка исключений KES 12+ (TrustedZoneTask, -TestXml)
         shell: powershell
         run: |
+          $ErrorActionPreference = 'Continue'
+          trap { Write-Host ("::error title=TrustedZoneTask::строка " + $_.InvocationInfo.ScriptLineNumber + ": " + $_.Exception.Message); $script:fail = $true; continue }
           $src = [IO.File]::ReadAllText("$PWD\installer\kes-exclusions.ps1", [Text.Encoding]::UTF8)
           $ps = Join-Path $env:RUNNER_TEMP 'kes-tz.ps1'
           [IO.File]::WriteAllText($ps, $src, (New-Object Text.UTF8Encoding $true))
@@ -189,10 +191,13 @@ jobs:
           $b = Join-Path $env:RUNNER_TEMP 'tz-b.xml'
           [IO.File]::WriteAllText($a, $head + $rec + $tail, (New-Object Text.UTF8Encoding $true))
           [IO.File]::WriteAllText($b, $head + $tail, (New-Object Text.UTF8Encoding $true))
-          $fail = $false
+          $script:fail = $false
           foreach ($f in $a, $b) {
-            powershell -NoProfile -ExecutionPolicy Bypass -File $ps -TestXml $f
-            if ($LASTEXITCODE -ne 0) { $fail = $true; continue }
+            $out = (& powershell -NoProfile -ExecutionPolicy Bypass -File $ps -TestXml $f 2>&1 | Out-String)
+            $code = $LASTEXITCODE
+            foreach ($l in ($out -split '\r?\n')) { if ($l.Trim()) { Write-Host ("::notice title=TestXml " + (Split-Path $f -Leaf) + "::" + $l) } }
+            if ($code -ne 0) { Write-Host "::error title=TrustedZoneTask::код $code"; $fail = $true; continue }
+            if ($out -match '(?i)exception|error|ошибка|не удается|cannot') { Write-Host "::error title=TrustedZoneTask::ошибки PowerShell в выводе скрипта"; $fail = $true }
             $x = New-Object Xml.XmlDocument
             $x.Load($f + '.out.xml')
             $list = $x.SelectSingleNode("//*[@name='localExclusionRules']")
