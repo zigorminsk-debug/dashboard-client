@@ -15,7 +15,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
 )
 
-// The release mirror (1.0.296): Zentrix CSL gives the agent files of the
+// The release mirror (1.0.297): Zentrix CSL gives the agent files of the
 // latest release on its agent port, at the same paths as a main agent
 // (updater.RelayLatestPath, updater.RelayAssetPath):
 //

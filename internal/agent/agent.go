@@ -439,7 +439,7 @@ func Run(stop <-chan struct{}) error {
 				rl.apply(cfg.RelayPort)
 				quick = true // report the listener (fingerprint) right away
 			}
-			// ключи агентов за главным агентом (1.0.295): копия конфига —
+			// ключи агентов за главным агентом (1.0.296): копия конфига —
 			// прежний читает relay в своих горутинах
 			if keys := cleanRelayKeys(reply.RelayKeys); reply.RelaySet && !sameKeys(keys, cfg.RelayKeys) {
 				nc := *cfg
@@ -629,7 +629,7 @@ func updateNow(c report.Command) report.CommandResult {
 	res.Time = time.Now().UTC()
 	switch {
 	case err != nil:
-		res.Output = "Ошибка обновления: " + err.Error() + ". Нужен доступ к github.com по HTTPS — или главный агент / Zentrix CSL 1.0.296+ (они передают файлы релиза агентам без интернета)."
+		res.Output = "Ошибка обновления: " + err.Error() + ". Нужен доступ к github.com по HTTPS — или главный агент / Zentrix CSL 1.0.297+ (они передают файлы релиза агентам без интернета)."
 	case updated:
 		res.OK, res.Output = true, "Агент обновлён с "+version.Version+" до "+ver+", перезапуск службы"
 	case updater.IsDev():
@@ -656,7 +656,7 @@ func selfUpdate() (string, bool, error) {
 	if err != nil {
 		// no internet on this computer: take the files through the main agent
 		// it reports to (relay.go) — or from Zentrix CSL itself, its release
-		// mirror (1.0.296, with the agent key); the signature is verified here
+		// mirror (1.0.297, with the agent key); the signature is verified here
 		// all the same
 		if cfg, cerr := LoadConfig(); cerr == nil && cfg.Server != "" && strings.HasPrefix(NormalizeServer(cfg.Server), "https://") && cfg.Fingerprint != "" {
 			cl := *cfg.httpClient()

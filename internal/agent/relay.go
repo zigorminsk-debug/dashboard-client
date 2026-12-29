@@ -86,7 +86,7 @@ type relay struct {
 	rel        *updater.Release
 	relAt      time.Time
 	relErr     error               // the last failure of GitHub: the next tries go to Zentrix CSL at once
-	relErrAt   time.Time           // (relErrFor, 1.0.296)
+	relErrAt   time.Time           // (relErrFor, 1.0.297)
 	nets       []report.NetProfile // network profiles of the adapters (netsEvery)
 	netsAt     time.Time
 	netsBusy   bool
@@ -259,7 +259,7 @@ func (r *relay) serve(w http.ResponseWriter, req *http.Request) {
 		r.forward(w, req, ip.String())
 	// лёгкая сборка (light_on.go): своей связи с GitHub у неё нет — файлы
 	// релиза (обновления агентов сети, в том числе Linux) она берёт у
-	// Zentrix CSL по своему защищённому каналу (зеркало релиза, 1.0.296);
+	// Zentrix CSL по своему защищённому каналу (зеркало релиза, 1.0.297);
 	// установщики WPI не раздаёт
 	case Light && (req.URL.Path == updater.RelayLatestPath || strings.HasPrefix(req.URL.Path, updater.RelayAssetPath)) && req.Method == "GET":
 		r.viaServer(w, req, req.URL.Path)
@@ -316,7 +316,7 @@ func (r *relay) keyOK(req *http.Request) bool {
 
 // relayKeyOK: the key of an agent behind this main agent — its own key, or
 // one of the keys Zentrix CSL named for it (RelayKeys: the client's key and
-// the common key, 1.0.295). Before, only its own key passed: a main agent
+// the common key, 1.0.296). Before, only its own key passed: a main agent
 // with the common key refused the client's key with 403, though Zentrix CSL
 // accepts it. Zentrix CSL checks every forwarded report itself anyway.
 func (c *Config) relayKeyOK(key string) bool {
@@ -385,9 +385,9 @@ func (r *relay) forward(w http.ResponseWriter, req *http.Request, ip string) {
 		time.Sleep(time.Second) // slow down key guessing
 		msg := "неверный ключ агента: главный агент принимает ключ своего клиента"
 		if c == nil || len(c.RelayKeys) == 0 {
-			// агент до 1.0.295 или ещё не получил список ключей от Zentrix CSL:
+			// агент до 1.0.296 или ещё не получил список ключей от Zentrix CSL:
 			// пропускает только тот ключ, с которым установлен сам
-			msg += " (именно тот, с которым установлен сам главный агент: ключ клиента или общий ключ — обновите главного агента до 1.0.295, и он примет оба)"
+			msg += " (именно тот, с которым установлен сам главный агент: ключ клиента или общий ключ — обновите главного агента до 1.0.296, и он примет оба)"
 		} else {
 			msg += " или общий ключ"
 		}
@@ -560,7 +560,7 @@ func (r *relay) latest(w http.ResponseWriter, req *http.Request) {
 	rel, err := r.release(req.Context())
 	if err != nil {
 		// нет связи с GitHub у главного агента: файлы релиза — у Zentrix CSL
-		// (зеркало релиза на порту агентов, 1.0.296)
+		// (зеркало релиза на порту агентов, 1.0.297)
 		r.viaServer(w, req, updater.RelayLatestPath)
 		return
 	}
@@ -619,7 +619,7 @@ func (r *relay) asset(w http.ResponseWriter, req *http.Request, name string) {
 }
 
 // viaServer passes a release file from Zentrix CSL (its release mirror on
-// the agent port, 1.0.296) to an agent of the network: the light main agent
+// the agent port, 1.0.297) to an agent of the network: the light main agent
 // always (it has no access to GitHub of its own), the full one when GitHub
 // does not answer. Only over the pinned TLS channel of this agent and with
 // its own key; only the agent files (relayAsset). The agent behind checks
@@ -675,7 +675,7 @@ func (r *relay) viaServer(w http.ResponseWriter, req *http.Request, path string)
 		mirror := resp.Header.Get(updater.MirrorHeader) != ""
 		msg := fmt.Sprintf("главный агент: Zentrix CSL ответил %d", resp.StatusCode)
 		if !mirror {
-			msg += " — Zentrix CSL до 1.0.296 не раздаёт файлы релиза агентам: обновите Zentrix CSL"
+			msg += " — Zentrix CSL до 1.0.297 не раздаёт файлы релиза агентам: обновите Zentrix CSL"
 		} else if e.Error != "" {
 			msg += ": " + trimStr(e.Error, 300)
 		}

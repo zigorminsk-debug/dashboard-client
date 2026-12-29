@@ -16,7 +16,7 @@ import (
 	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
 )
 
-// The release mirror (1.0.296): only for agent keys, only the agent files,
+// The release mirror (1.0.297): only for agent keys, only the agent files,
 // exe/tar.gz downloaded once (verified by updater.Download) and kept per tag.
 func TestReleaseMirror(t *testing.T) {
 	a := newTestApp(t)
@@ -24,11 +24,11 @@ func TestReleaseMirror(t *testing.T) {
 	a.data.Clients = []*Client{{ID: "c1", Name: "Т", AgentKey: "k1"}}
 	a.data.Settings.AgentKey = "global"
 	a.mu.Unlock()
-	rel := &updater.Release{Tag: "v1.0.296", Body: "notes", HTMLURL: "https://github.com/x", Assets: []updater.Asset{
-		{Name: "ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz", URL: "https://github.com/a.tgz", Size: 5},
-		{Name: "ZentrixCSL-Agent-Light-Setup-1.0.296.exe", URL: "https://github.com/l.exe", Size: 5},
+	rel := &updater.Release{Tag: "v1.0.297", Body: "notes", HTMLURL: "https://github.com/x", Assets: []updater.Asset{
+		{Name: "ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz", URL: "https://github.com/a.tgz", Size: 5},
+		{Name: "ZentrixCSL-Agent-Light-Setup-1.0.297.exe", URL: "https://github.com/l.exe", Size: 5},
 		{Name: "SHA256SUMS.txt", URL: "https://github.com/sums"},
-		{Name: "ZentrixCSL-Setup-1.0.296.exe", URL: "https://github.com/panel.exe"},
+		{Name: "ZentrixCSL-Setup-1.0.297.exe", URL: "https://github.com/panel.exe"},
 	}}
 	var latestN, dlN atomic.Int32
 	m := a.mirror()
@@ -63,7 +63,7 @@ func TestReleaseMirror(t *testing.T) {
 	}
 	var out updater.Release
 	json.Unmarshal(w.Body.Bytes(), &out)
-	if out.Tag != "v1.0.296" || out.Body != "" || len(out.Assets) != 3 {
+	if out.Tag != "v1.0.297" || out.Body != "" || len(out.Assets) != 3 {
 		t.Fatalf("latest: %+v", out)
 	}
 	for _, as := range out.Assets {
@@ -73,22 +73,22 @@ func TestReleaseMirror(t *testing.T) {
 	}
 	// the common key, a Linux archive: downloaded once, then from the cache
 	for i := 0; i < 2; i++ {
-		w = get(updater.RelayAssetPath+"ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz", "global")
-		if w.Code != 200 || w.Body.String() != "tar:ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz" {
+		w = get(updater.RelayAssetPath+"ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz", "global")
+		if w.Code != 200 || w.Body.String() != "tar:ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz" {
 			t.Fatalf("archive: %d %s", w.Code, w.Body)
 		}
 	}
 	if dlN.Load() != 1 || latestN.Load() != 1 {
 		t.Fatalf("downloads %d, release requests %d", dlN.Load(), latestN.Load())
 	}
-	if _, err := os.Stat(filepath.Join(a.dir, "release-cache", "v1.0.296", "ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz")); err != nil {
+	if _, err := os.Stat(filepath.Join(a.dir, "release-cache", "v1.0.297", "ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz")); err != nil {
 		t.Fatal(err)
 	}
 	if w = get(updater.RelayAssetPath+"SHA256SUMS.txt", "k1"); w.Code != 200 || w.Body.String() != "sums of SHA256SUMS.txt" {
 		t.Fatalf("sums: %d %s", w.Code, w.Body)
 	}
 	// the installer of the panel, a missing file, a path
-	for _, n := range []string{"ZentrixCSL-Setup-1.0.296.exe", "ZentrixCSL-Agent-9.exe", "data.json"} {
+	for _, n := range []string{"ZentrixCSL-Setup-1.0.297.exe", "ZentrixCSL-Agent-9.exe", "data.json"} {
 		if w = get(updater.RelayAssetPath+n, "k1"); w.Code != 404 || w.Header().Get(updater.MirrorHeader) == "" {
 			t.Fatalf("%s: %d", n, w.Code)
 		}
@@ -101,7 +101,7 @@ func TestReleaseMirror(t *testing.T) {
 	if w = get(updater.RelayAssetPath+"ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz", "k1"); w.Code != 200 {
 		t.Fatalf("new release: %d %s", w.Code, w.Body)
 	}
-	if _, err := os.Stat(filepath.Join(a.dir, "release-cache", "v1.0.296")); !os.IsNotExist(err) {
+	if _, err := os.Stat(filepath.Join(a.dir, "release-cache", "v1.0.297")); !os.IsNotExist(err) {
 		t.Fatal("the copies of the old release are kept")
 	}
 	// GitHub down: the last known release is still given
@@ -121,7 +121,7 @@ func TestReleaseMirror(t *testing.T) {
 }
 
 func TestSafeTag(t *testing.T) {
-	for in, want := range map[string]string{"v1.0.296": "v1.0.296", "../..": "latest", "v1/../x": "v1..x", "": "latest"} {
+	for in, want := range map[string]string{"v1.0.297": "v1.0.297", "../..": "latest", "v1/../x": "v1..x", "": "latest"} {
 		if got := safeTag(in); got != want {
 			t.Fatalf("%q: %q", in, got)
 		}

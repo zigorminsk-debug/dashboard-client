@@ -1146,7 +1146,7 @@ type Reply struct {
 	RelayPort int  `json:"relayPort,omitempty"`
 	// RelayKeys: the keys Zentrix CSL accepts from the agents behind this
 	// main agent — the key of its client and the common key — as
-	// RelayKeyHash (1.0.295). Before, the main agent let through only its
+	// RelayKeyHash (1.0.296). Before, the main agent let through only its
 	// own key: a main agent installed with the common key refused the
 	// client's key (and vice versa) with 403, though Zentrix CSL accepts
 	// both. Hashes, not the keys: the common key is not handed to the
@@ -1358,7 +1358,7 @@ type RelayState struct {
 	LastReject  string      `json:"lastReject,omitempty"`
 	Updates     int64       `json:"updates,omitempty"` // update files given to the agents behind it
 	// Keys: how many keys besides its own the main agent accepts
-	// (Reply.RelayKeys, 1.0.295); 0 — an older agent: only its own key.
+	// (Reply.RelayKeys, 1.0.296); 0 — an older agent: only its own key.
 	Keys int `json:"keys,omitempty"`
 	// Nets: the network adapters with their Windows network profile
 	// (Public / Private / DomainAuthenticated) — in «Public» the firewall
@@ -1608,7 +1608,7 @@ type WHEACount struct {
 	Msg  string    `json:"msg,omitempty"`
 }
 
-// RelayKeyHash: the form of an agent key in Reply.RelayKeys (1.0.295).
+// RelayKeyHash: the form of an agent key in Reply.RelayKeys (1.0.296).
 func RelayKeyHash(key string) string {
 	sum := sha256.Sum256([]byte("zentrix-relay-key\x00" + key))
 	return hex.EncodeToString(sum[:])
