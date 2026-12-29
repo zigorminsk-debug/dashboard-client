@@ -492,7 +492,12 @@ type Client struct {
 	// LanScanOff disables the local network scan by the client's agents;
 	// LanAlerts raises an alert for every new device found.
 	LanScanOff bool `json:"lanScanOff,omitempty"`
-	LanAlerts  bool `json:"lanAlerts,omitempty"`
+	// RustDeskOff (1.0.291): RustDesk у этого клиента не распространяется —
+	// ни автоматически при обновлении агента на рабочих ПК, ни командой
+	// «⬇ Установить RustDesk». Уже установленный RustDesk не удаляется
+	// (для этого — кнопка «🗑 Удалить RustDesk» на странице компьютера).
+	RustDeskOff bool `json:"rustdeskOff,omitempty"`
+	LanAlerts   bool `json:"lanAlerts,omitempty"`
 	// SecOff disables the security checks of the client's servers,
 	// SecCanaryOff only the bait files in their shared folders.
 	SecOff       bool `json:"secOff,omitempty"`

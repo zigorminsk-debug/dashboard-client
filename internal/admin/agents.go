@@ -675,6 +675,10 @@ func (a *App) autoRustDeskLocked(rec *AgentRec, oldVer string) {
 	if r.RustDeskID != "" {
 		return
 	}
+	// 1.0.291: у клиента распространение RustDesk выключено — не ставим
+	if a.rustDeskOffLocked(rec) {
+		return
+	}
 	if versionLess(r.AgentVersion, "1.0.90") {
 		return
 	}
@@ -688,6 +692,16 @@ func (a *App) autoRustDeskLocked(rec *AgentRec, oldVer string) {
 	}
 	a.logLocked("info", rec.ClientID, a.agentTitle(rec)+": агент обновлён до "+r.AgentVersion+", RustDesk не установлен — установка запрошена автоматически",
 		"Ссылка MSI, сервер и ключ — из Настроек («Подключение агентов»). Установка тихая; после неё ID появится в карточке «Система».")
+}
+
+// rustDeskOffLocked (1.0.291): у клиента агента выключено распространение
+// RustDesk (флажок в карточке клиента).
+func (a *App) rustDeskOffLocked(rec *AgentRec) bool {
+	if rec == nil || rec.ClientID == "" {
+		return false
+	}
+	c := a.findClient(rec.ClientID)
+	return c != nil && c.RustDeskOff
 }
 
 func fmtTime(t time.Time) string {
