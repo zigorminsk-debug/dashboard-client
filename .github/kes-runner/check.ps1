@@ -1,5 +1,6 @@
 ﻿# Проверка runner'а с KES — только чтение (см. .github/workflows/kes-runner.yml)
 $ErrorActionPreference = 'Continue'
+# повторная проверка: логин/пароль из секретов KES_LOGIN / KES_PASSWORD
 trap { Write-Host ("::warning title=Ошибка PowerShell::" + $_.Exception.Message + " (строка " + $_.InvocationInfo.ScriptLineNumber + ")"); continue }
 $id = [Security.Principal.WindowsIdentity]::GetCurrent()
 $admin = (New-Object Security.Principal.WindowsPrincipal $id).IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)
