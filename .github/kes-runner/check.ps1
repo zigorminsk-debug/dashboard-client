@@ -27,7 +27,7 @@ $o = Hide (& $avp EXPORT File_Monitoring (Join-Path $dir 'w.xml') ('/login=' + $
 Write-Host ("Неверный пароль: код " + $LASTEXITCODE + " ; " + (Last2 $o))
 # Профили, где могут быть исключения / доверенные программы — только имена
 # элементов и число записей, без значений (пути, маски, программы не выводятся)
-foreach ($prof in 'File_Monitoring', 'Scan_My_Computer', 'BehaviorDetection', 'HipsTask', 'AMSI', 'ExploitPrevention', 'Web_Monitoring') {
+foreach ($prof in 'File_Monitoring', 'Scan_My_Computer', 'BehaviorDetection', 'HipsTask', 'AMSI', 'Web_Monitoring') {
     $f = Join-Path $dir ($prof + '.xml')
     Remove-Item -LiteralPath $f -ErrorAction SilentlyContinue
     $o = Hide (& $avp EXPORT $prof $f @auth 2>&1 | Out-String)
@@ -38,15 +38,20 @@ foreach ($prof in 'File_Monitoring', 'Scan_My_Computer', 'BehaviorDetection', 'H
     try {
         $x = New-Object Xml.XmlDocument
         $x.Load($f)
-        foreach ($e in @($x.SelectNodes('//*'))) {
-            if ($e.LocalName -notmatch '(?i)exclu|trust') { continue }
+        # имя настройки — в атрибуте name (тег у всех одинаковый). В вывод — только
+        # служебные имена полей (буквы/цифры/_), всё прочее (пути, маски) — «<?>»
+        $tags = (@($x.SelectNodes('//*')) | Group-Object LocalName | ForEach-Object { $_.Name + '=' + $_.Count }) -join ','
+        foreach ($e in @($x.SelectNodes('//*[@name]'))) {
+            $nm = $e.GetAttribute('name')
+            if ($nm -notmatch '(?i)exclu|trust') { continue }
             $kids = @($e.ChildNodes | Where-Object { $_.NodeType -eq 'Element' })
-            $sub = (@($e.SelectNodes('.//*')) | Group-Object LocalName | ForEach-Object { $_.Name + '=' + $_.Count }) -join ','
+            $sub = (@($e.SelectNodes('.//*')) | ForEach-Object { $k = $_.GetAttribute('name'); if ($k -match '^[A-Za-z_][A-Za-z0-9_]{0,40}$') { $_.LocalName + ':' + $k } else { $_.LocalName + ':<?>' } } | Group-Object | ForEach-Object { $_.Name + '=' + $_.Count }) -join ','
             $kind = 'пусто'
-            if ($kids.Count -gt 0) { $kind = 'записей ' + $kids.Count + ' [' + $sub + ']' } elseif ($e.InnerText) { $kind = 'значение' }
+            if ($kids.Count -gt 0) { $kind = 'вложенных ' + $kids.Count + ' [' + $sub + ']' } elseif ($e.InnerText) { $kind = 'значение' }
             $an = (@($e.Attributes) | ForEach-Object { $_.Name }) -join ','
-            $parts += ($e.LocalName + '(' + $an + '): ' + $kind)
+            $parts += ($nm + ' <' + $e.LocalName + ' ' + $an + '>: ' + $kind)
         }
+        $parts = @('теги ' + $tags) + $parts
         Write-Host ($prof + ": код " + $code + ", " + $len + " байт, корень " + $x.DocumentElement.LocalName + " ns '" + $x.DocumentElement.NamespaceURI + "' ; " + ($parts -join ' ; '))
     } catch { Write-Host ($prof + ": код " + $code + ", " + $len + " байт, XML не разобран: " + $_.Exception.Message) }
 }
