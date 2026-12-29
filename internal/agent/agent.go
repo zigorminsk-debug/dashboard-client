@@ -629,7 +629,7 @@ func updateNow(c report.Command) report.CommandResult {
 	res.Time = time.Now().UTC()
 	switch {
 	case err != nil:
-		res.Output = "Ошибка обновления: " + err.Error() + ". Нужен доступ сервера к github.com по HTTPS."
+		res.Output = "Ошибка обновления: " + err.Error() + ". Нужен доступ к github.com по HTTPS — или главный агент / Zentrix CSL 1.0.296+ (они передают файлы релиза агентам без интернета)."
 	case updated:
 		res.OK, res.Output = true, "Агент обновлён с "+version.Version+" до "+ver+", перезапуск службы"
 	case updater.IsDev():
@@ -655,12 +655,19 @@ func selfUpdate() (string, bool, error) {
 	rel, err := updater.Latest(ctx)
 	if err != nil {
 		// no internet on this computer: take the files through the main agent
-		// it reports to (relay.go); the signature is verified here all the same
+		// it reports to (relay.go) — or from Zentrix CSL itself, its release
+		// mirror (1.0.296, with the agent key); the signature is verified here
+		// all the same
 		if cfg, cerr := LoadConfig(); cerr == nil && cfg.Server != "" && strings.HasPrefix(NormalizeServer(cfg.Server), "https://") && cfg.Fingerprint != "" {
-			vctx := updater.WithClient(ctx, cfg.httpClient())
-			if r2, err2 := updater.LatestVia(vctx, NormalizeServer(cfg.Server)); err2 == nil {
-				log.Printf("Нет связи с GitHub (%v) — обновление через главного агента %s", err, cfg.Server)
+			cl := *cfg.httpClient()
+			cl.Timeout = 0 // a large file through the main agent: the 10-minute ctx limits it
+			vctx := updater.WithKey(updater.WithClient(ctx, &cl), cfg.Key)
+			r2, err2 := updater.LatestVia(vctx, NormalizeServer(cfg.Server))
+			if err2 == nil {
+				log.Printf("Нет связи с GitHub (%v) — обновление через %s", err, cfg.Server)
 				rel, err, ctx = r2, nil, vctx
+			} else {
+				err = fmt.Errorf("%v; через %s тоже нет: %v", err, cfg.Server, err2)
 			}
 		}
 	}

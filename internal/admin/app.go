@@ -101,6 +101,8 @@ type App struct {
 	data *dataFile
 	// push: порт телефона, код подключения, ключ VAPID (push.go, 1.0.267)
 	push pushState
+	// relMirror: зеркало релиза для агентов (mirror.go, 1.0.296)
+	relMirror *releaseMirror
 	// consoleSeen: IDs of the local console events already in the journal
 	// (an event is sent again when the reply to its report was lost)
 	consoleSeen map[string]time.Time
