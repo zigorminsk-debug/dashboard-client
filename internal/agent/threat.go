@@ -714,6 +714,10 @@ type threatState struct {
 	// признак вируса (persist). Первый снимок — база, чтобы не залить находками.
 	Autoruns     map[string]string `json:"autoruns,omitempty"`     // ключ → значение
 	AutorunsSeen bool              `json:"autorunsSeen,omitempty"` // снимок снят хотя бы раз
+	// 1.0.288: число теневых копий при последнем расследовании — пропажа
+	// копий между расследованиями = признак шифровальщика (inquiry.go)
+	VSS   int       `json:"vss,omitempty"`
+	VSSAt time.Time `json:"vssAt,omitempty"`
 }
 
 type threatMonitor struct {
@@ -743,6 +747,13 @@ type threatMonitor struct {
 	// who to ask about the last logon before an event (agent.go wires the
 	// logon history — «кто остановил службы»); nil where there is none
 	logonBefore func(t time.Time) (report.LogonEvent, bool)
+
+	// автоматическое расследование (1.0.288, inquiry.go): inquire — скрипт
+	// чтения журналов (nil вне Windows), logonHist — история входов агента
+	inquire   func(q inqQuery) *inqRaw
+	logonHist func() []report.LogonEvent
+	inqPend   map[string]*inqPending
+	inqTimes  []time.Time
 }
 
 func newThreatMonitor(statePath string) *threatMonitor {
@@ -1092,6 +1103,7 @@ func (t *threatMonitor) update(raw *threatRaw, fileChanges int, now time.Time) {
 			Event:  true, Time: raw.At}
 		t.stopsWho(raw, &f)
 		t.addEvent(f, now)
+		t.inqStops(f.Key, raw.Stops, stopsAt(raw))
 	}
 	// 1.0.127: новые записи автозагрузки — вирус прописался запускаться при
 	// входе. Первый полный снимок — база (иначе залито бы всем, что уже есть);
@@ -1251,6 +1263,7 @@ func (t *threatMonitor) addEvent(f report.ThreatFinding, now time.Time) {
 	}
 	t.seenEv[f.Key] = now
 	t.events = append(t.events, f)
+	t.queueInquiry(f, now)
 }
 
 func (t *threatMonitor) pruneSeen(nowU int64) {
@@ -1284,7 +1297,13 @@ func (t *threatMonitor) pruneSeen(nowU int64) {
 // findings: the current states plus the events of the last day.
 func (t *threatMonitor) findings() []report.ThreatFinding {
 	out := append([]report.ThreatFinding(nil), t.states...)
-	out = append(out, t.events...)
+	now := time.Now()
+	for _, e := range t.events {
+		if t.inqHeld(e.Key, now) {
+			continue // ждёт фактов автоматического расследования (inquiry.go)
+		}
+		out = append(out, e)
+	}
 	sortFindings(out)
 	if len(out) > 50 { // critical ones first
 		out = out[:50]
@@ -1319,14 +1338,21 @@ func (t *threatMonitor) markHealed(paths []string) {
 	t.save()
 }
 
-var backupSvcRe = regexp.MustCompile(`(?i)(veeam|backup|acronis|sql|mysql|postgres|oracle|1c|vss|volume shadow|теневого копирования|архивац|резервн|wbengine|msexchange|exchange|sophos|kaspersky|касперск|avp|eset|defender|windefend|symantec|mcafee|bitdefender|drweb|dr\.web|sentinel|crowdstrike|arcserve|commvault|backupexec|bacula|cobian|zabbix|memtas|mepocs|sophos|vmware tools|hyper-v)`)
+var backupSvcRe = regexp.MustCompile(`(?i)(veeam|backup|acronis|sql|mysql|postgres|oracle|\b1c\b|\b1с([^0-9a-zа-яё]|$)|vss|volume shadow|теневого копирования|архивац|резервн|wbengine|msexchange|exchange|sophos|kaspersky|касперск|avp|eset|defender|windefend|symantec|mcafee|bitdefender|drweb|dr\.web|sentinel|crowdstrike|arcserve|commvault|backupexec|bacula|cobian|zabbix|memtas|mepocs|sophos|vmware tools|hyper-v)`)
 
 // backupStops: distinct backup / database / antivirus services stopped.
+// Личные службы пользователя («CDPUserSvc_1c707c2e9» и т.п.) Windows
+// останавливает при выходе из сеанса — это не службы бэкапа/баз/защиты; до
+// 1.0.288 суффикс сеанса, начинающийся с «1c», совпадал с правилом «1С» и
+// выход пользователя поднимал тревогу «остановлены службы…».
 func backupStops(ev []rawEvent) []string {
 	seen := map[string]bool{}
 	var out []string
 	for _, e := range ev {
 		k := strings.ToLower(e.Detail)
+		if _, _, perUser := perUserSvc(e.Detail); perUser {
+			continue
+		}
 		if !backupSvcRe.MatchString(e.Detail) || seen[k] {
 			continue
 		}
@@ -1347,8 +1373,9 @@ var stopCmdRe = regexp.MustCompile(`(?i)(\b(?:sc|net)(?:\.exe)?["']?\s+stop\s|\b
 // history, wired from agent.go). Both are best effort — the audit may be
 // off and a stop through services.msc leaves no command at all, so the
 // event says so instead of naming nobody.
-func (t *threatMonitor) stopsWho(raw *threatRaw, f *report.ThreatFinding) {
-	// the moment of the stops: the newest 7036 in the snapshot, else now
+// stopsAt: the moment of the stops — the newest 7036 in the snapshot, else
+// the snapshot time.
+func stopsAt(raw *threatRaw) time.Time {
 	var at time.Time
 	for _, e := range raw.Stops {
 		if e.Time.After(at) {
@@ -1358,6 +1385,11 @@ func (t *threatMonitor) stopsWho(raw *threatRaw, f *report.ThreatFinding) {
 	if at.IsZero() {
 		at = raw.At
 	}
+	return at
+}
+
+func (t *threatMonitor) stopsWho(raw *threatRaw, f *report.ThreatFinding) {
+	at := stopsAt(raw)
 	if at.IsZero() {
 		return
 	}

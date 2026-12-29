@@ -147,6 +147,7 @@ th.ag-srt { cursor: pointer; white-space: nowrap; } th.ag-srt:hover { color: var
 /* 1.0.132: свёрнутые уведомления — одна строка текста + счётчик одинаковых ×N */
 .al-grp { margin-bottom: 8px; }
 .al-grp > .alert { margin-bottom: 0; }
+.al-msg { white-space: pre-line; } /* расследование агента — отдельными строками (1.0.288) */
 .al-msg.clamped { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 1; overflow: hidden; cursor: pointer; }
 .al-msg.clamped.open { display: block; }
 .al-msg .al-x { display: inline-block; font-size: 10px; transition: transform .15s; }

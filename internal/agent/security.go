@@ -153,6 +153,7 @@ func newSecMonitor() *secMonitor {
 		slog: newSecLog(SecLogDir()), slPath: filepath.Join(Dir(), "seclog-state.json"),
 		threat: newThreatMonitor(filepath.Join(Dir(), "threat-state.json")), collectThreat: collectThreatOS,
 		collectScripts: collectScriptsOS, denyRecs: map[int64]bool{}}
+	m.threat.inquire = inquireFn // автоматическое расследование находок (inquiry.go)
 	m.load()
 	m.slState, _ = loadSecLogState(m.slPath)
 	if m.slState.KeepDays > 0 {
@@ -280,6 +281,7 @@ func (m *secMonitor) Loop(stop <-chan struct{}) {
 			nextTh = now.Add(threatEvery)
 			m.runThreat(now)
 		}
+		m.runInquiry(now)
 		if !off && !now.Before(nextSc) {
 			nextSc = now.Add(time.Minute)
 			m.runScripts(now)
@@ -351,6 +353,39 @@ func (m *secMonitor) runThreat(now time.Time) {
 			}
 			break
 		}
+	}
+}
+
+// runInquiry (1.0.288): автоматическое расследование новых серьёзных находок
+// (inquiry.go). Скрипт читает журналы без блокировки монитора; находка,
+// получившая факты, будит цикл отчётов — тревога уходит уже с ними.
+func (m *secMonitor) runInquiry(now time.Time) {
+	m.mu.Lock()
+	if m.threat == nil || m.threat.inquire == nil {
+		m.mu.Unlock()
+		return
+	}
+	qs := m.threat.inquiryQueue(now)
+	inquire, hist := m.threat.inquire, m.threat.logonHist
+	m.mu.Unlock()
+	if len(qs) == 0 {
+		return
+	}
+	for _, q := range qs {
+		raw := inquire(q)
+		var h []report.LogonEvent
+		if hist != nil {
+			h = hist()
+		}
+		m.mu.Lock()
+		m.threat.attachInquiry(q, raw, h, time.Now())
+		m.threat.save()
+		m.mu.Unlock()
+		log.Printf("Автоматическое расследование находки %s: готово", q.Key)
+	}
+	select {
+	case m.Wake <- struct{}{}:
+	default:
 	}
 }
 
