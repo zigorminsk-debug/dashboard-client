@@ -112,7 +112,7 @@ func TestRelayForwardsWithKeyOnly(t *testing.T) {
 	}
 
 	// Zentrix CSL named the common key for this main agent (Reply.RelayKeys,
-	// 1.0.295): it is let through as is, another key still is not
+	// 1.0.296): it is let through as is, another key still is not
 	if code, body := post("common-key"); code != 403 || !strings.Contains(body, "обновите главного агента") {
 		t.Fatalf("common key before RelayKeys: %d %s", code, body)
 	}
@@ -335,7 +335,7 @@ func TestRelayKeyOK(t *testing.T) {
 	}
 }
 
-// viaServer (1.0.296): the release files from the mirror of Zentrix CSL —
+// viaServer (1.0.297): the release files from the mirror of Zentrix CSL —
 // with the main agent's own key over its pinned channel; an older Zentrix
 // CSL (no mirror header) is named; the full main agent falls back to it when
 // GitHub fails.
@@ -354,8 +354,8 @@ func TestRelayViaServer(t *testing.T) {
 		w.Header().Set(updater.MirrorHeader, "1")
 		switch r.URL.Path {
 		case updater.RelayLatestPath:
-			w.Write([]byte(`{"tag_name":"v1.0.296","assets":[{"name":"ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz","browser_download_url":"/api/v1/release/asset/ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz"}]}`))
-		case updater.RelayAssetPath + "ZentrixCSL-Agent-linux-amd64-1.0.296.tar.gz":
+			w.Write([]byte(`{"tag_name":"v1.0.297","assets":[{"name":"ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz","browser_download_url":"/api/v1/release/asset/ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz"}]}`))
+		case updater.RelayAssetPath + "ZentrixCSL-Agent-linux-amd64-1.0.297.tar.gz":
 			w.Write([]byte("archive"))
 		default:
 			w.WriteHeader(404)
@@ -376,7 +376,7 @@ func TestRelayViaServer(t *testing.T) {
 
 	ctx := updater.WithClient(context.Background(), cl)
 	rel, err := updater.LatestVia(ctx, base)
-	if err != nil || rel.Tag != "v1.0.296" || len(rel.Assets) != 1 {
+	if err != nil || rel.Tag != "v1.0.297" || len(rel.Assets) != 1 {
 		t.Fatalf("latest via main agent: %v %+v", err, rel)
 	}
 	if auth.Load() != "Bearer main-key" {
@@ -395,7 +395,7 @@ func TestRelayViaServer(t *testing.T) {
 		t.Fatalf("updates: %d", st.Updates)
 	}
 	// not an agent file: not even asked
-	r2, _ := cl.Get(base + updater.RelayAssetPath + "ZentrixCSL-Setup-1.0.296.exe")
+	r2, _ := cl.Get(base + updater.RelayAssetPath + "ZentrixCSL-Setup-1.0.297.exe")
 	r2.Body.Close()
 	if r2.StatusCode != 404 {
 		t.Fatalf("panel installer: %d", r2.StatusCode)

@@ -2164,7 +2164,7 @@ func (a *App) agentHandler() http.Handler {
 		writeJSON(w, map[string]interface{}{"service": "Zentrix CSL", "version": version.Version, "standby": a.standby != nil, "server": true})
 	})
 	mux.HandleFunc("/api/v1/report", a.handleAgentReport)
-	// зеркало релиза для агентов (mirror.go, 1.0.296): лёгкий главный агент
+	// зеркало релиза для агентов (mirror.go, 1.0.297): лёгкий главный агент
 	// берёт здесь обновления для агентов своей сети (в том числе Linux)
 	mux.HandleFunc(updater.RelayLatestPath, a.handleAgentRelease)
 	mux.HandleFunc(updater.RelayAssetPath, a.handleAgentRelease)

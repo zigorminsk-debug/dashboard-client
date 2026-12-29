@@ -78,7 +78,7 @@ func TestRelayHeadersBelievedOnlyFromMainAgent(t *testing.T) {
 	if n := agentByHost(a, "NVV-PC"); n.RelayID != "" {
 		t.Fatal("main agent of another client believed")
 	}
-	// the common key behind a client-key main agent (1.0.295: the main agent
+	// the common key behind a client-key main agent (1.0.296: the main agent
 	// lets it through — Reply.RelayKeys): the computer is in its network
 	a.handleReportVia("global", "26.231.82.248", "mid-dc", "192.168.0.31", relayReport("G-PC", "mid-g"))
 	if g := agentByHost(a, "G-PC"); g.RelayID != dc.ID || g.RemoteAddr != "192.168.0.31" || g.ClientID != "c1" {
@@ -255,7 +255,7 @@ func TestRelayWithCommonKey(t *testing.T) {
 	if buh.RelayID != dc.ID || buh.ClientID != "c1" || buh.RemoteAddr != "192.168.0.20" {
 		t.Fatalf("agent behind a common-key main agent: relay %q client %q remote %q", buh.RelayID, buh.ClientID, buh.RemoteAddr)
 	}
-	// the client's key behind a common-key main agent (1.0.295: the main
+	// the client's key behind a common-key main agent (1.0.296: the main
 	// agent lets through the keys of Reply.RelayKeys)
 	rep, _ := a.handleReportVia("k1", "26.231.82.248", "mid-dc", "192.168.0.21", relayReport("X-PC", "mid-x"))
 	if x := agentByHost(a, "X-PC"); x.RelayID != dc.ID || x.ClientID != "c1" || x.RemoteAddr != "192.168.0.21" {

@@ -22,7 +22,7 @@ import (
 //   - the report carries the key of the main agent's client or the common
 //     key (the main agent itself may use either: the common key when it was
 //     installed with it and assigned to the client by hand, 1.0.30). Before
-//     1.0.295 only the key the main agent itself uses counted — but the main
+//     1.0.296 only the key the main agent itself uses counted — but the main
 //     agent now lets both through (Reply.RelayKeys);
 //   - the administrator made that agent the main one (RelayPort > 0);
 //   - the request comes from the address the main agent itself reports from.

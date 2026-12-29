@@ -91,7 +91,7 @@ type keyKey struct{}
 
 // WithKey: requests made with ctx carry the agent key (Authorization:
 // Bearer) — Zentrix CSL gives the release files on its agent port only to
-// its agents (1.0.296). The key never goes to GitHub: only to URLs that are
+// its agents (1.0.297). The key never goes to GitHub: only to URLs that are
 // not on github.com (the server or main agent the agent reports to).
 func WithKey(ctx context.Context, key string) context.Context {
 	return context.WithValue(ctx, keyKey{}, key)
@@ -190,7 +190,7 @@ func LatestVia(ctx context.Context, base string) (*Release, error) {
 	return &r, nil
 }
 
-// Paths of the update relay of a main agent — and, since 1.0.296, of the
+// Paths of the update relay of a main agent — and, since 1.0.297, of the
 // agent port of Zentrix CSL itself (the release mirror: a light main agent
 // passes the files from there, it has no access to GitHub of its own).
 const (
@@ -199,7 +199,7 @@ const (
 )
 
 // MirrorHeader marks the answers of the release mirror of Zentrix CSL
-// (1.0.296), errors included: without it the server is older and does not
+// (1.0.297), errors included: without it the server is older and does not
 // give the files at all.
 const MirrorHeader = "X-ZentrixCSL-Mirror"
 
