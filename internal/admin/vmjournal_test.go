@@ -20,7 +20,7 @@ func TestRecordVMHistory(t *testing.T) {
 	a.agents = map[string]*AgentRec{
 		"a1": {ID: "a1", Hostname: "esx01", Source: "hardware", LastSeen: now, Report: &report.Report{
 			Hardware: &report.Hardware{Source: "esxi", CPUCores: 16, CPUReserveMhz: 35200,
-				VMs: []report.HWVM{{Name: "db01", Power: "poweredOn", CPUUsageMHz: 17600, BalloonMB: 512, SwapMB: 128}}}}},
+				VMs: []report.HWVM{{Name: "db01", Power: "poweredOn", CPUUsageMHz: 17600, BalloonMB: 512, SwapMB: 128, HostMemMB: 6144}}}}},
 		"a2": {ID: "a2", Hostname: "hv01", LastSeen: now, Report: &report.Report{
 			HyperV: &report.HyperV{LogicalCPUs: 8, VMs: []report.VM{{ID: "v1", Name: "app01", State: "Running", CPU: 60, MemAssign: 4 << 30}}}},
 		},
@@ -39,6 +39,7 @@ func TestRecordVMHistory(t *testing.T) {
 	check("hw:a1:vm:db01:cpu", 50) // 17600/35200
 	check("hw:a1:vm:db01:balloon", 512)
 	check("hw:a1:vm:db01:swap", 128)
+	check("hw:a1:vm:db01:mem", 6) // ГБ на хосте (1.0.299)
 	check("hv:a2:vm:app01:cpu", 60)
 	check("hv:a2:vm:app01:mem", 4)
 }
@@ -55,7 +56,7 @@ func TestVMGuestPairs(t *testing.T) {
 			HardwareUUID: "host-uuid",
 			Hardware:     &report.Hardware{Source: "esxi", CPUCores: 16, CPUReserveMhz: 35200, CPUUsageMHz: 8800,
 				VMs: []report.HWVM{
-					{Name: "db01", Power: "poweredOn", CPUUsageMHz: 3520, UUID: "g1-uuid"}, // 10% хоста, 95% гостя
+					{Name: "db01", Power: "poweredOn", CPUUsageMHz: 3520, UUID: "g1-uuid", MemMB: 8192, HostMemMB: 8192, HostRAMMB: 65536}, // 10% хоста, 95% гостя
 					{Name: "dead", Power: "poweredOn", UUID: "g2-uuid"},
 				}}},
 		},
@@ -74,6 +75,18 @@ func TestVMGuestPairs(t *testing.T) {
 	}
 	if v := guestVerdicts(p); len(v) == 0 || !strings.Contains(strings.Join(v, "; "), "мало vCPU") {
 		t.Fatalf("вердикты db01: %v", v)
+	}
+	// память на хосте (1.0.299): 8 ГБ из 64 ГБ хоста = 12.5%
+	if p.HostMem != 12.5 || p.HostMemMB != 8192 || p.MemMB != 8192 {
+		t.Fatalf("память db01 на хосте: %+v", p)
+	}
+	// хост память не отбирает, а внутри занято 95% — ВМ мало ОЗУ
+	if v := guestVerdicts(vmPair{Name: "m", Power: "on", GuestMem: 95, MemMB: 4096}); !strings.Contains(strings.Join(v, "; "), "мало памяти (4.0 ГБ)") {
+		t.Fatalf("вердикт памяти: %v", v)
+	}
+	// при balloon причина — хост, вердикт «мало памяти» не нужен
+	if v := guestVerdicts(vmPair{Name: "m", Power: "on", GuestMem: 95, MemMB: 4096, BalloonMB: 100}); strings.Contains(strings.Join(v, "; "), "мало памяти") {
+		t.Fatalf("вердикт памяти при balloon: %v", v)
 	}
 	q := pairs[1]
 	if q.Name != "dead" || q.SilentMin != 60 {

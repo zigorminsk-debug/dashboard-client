@@ -99,7 +99,7 @@ const esxiProps = `<?xml version="1.0" encoding="UTF-8"?>
  <propSet><name>config.template</name><val>false</val></propSet><propSet><name>runtime.powerState</name><val>poweredOn</val></propSet>
  <propSet><name>runtime.host</name><val type="HostSystem">ha-host</val></propSet>
  <propSet><name>config.hardware</name><val xsi:type="VirtualHardware"><numCPU>4</numCPU><memoryMB>8192</memoryMB></val></propSet>
- <propSet><name>summary.quickStats</name><val xsi:type="VirtualMachineQuickStats"><overallCpuUsage>2400</overallCpuUsage><balloonedMemory>512</balloonedMemory><swappedMemory>128</swappedMemory></val></propSet>
+ <propSet><name>summary.quickStats</name><val xsi:type="VirtualMachineQuickStats"><overallCpuUsage>2400</overallCpuUsage><balloonedMemory>512</balloonedMemory><swappedMemory>128</swappedMemory><hostMemoryUsage>7900</hostMemoryUsage><guestMemoryUsage>1310</guestMemoryUsage></val></propSet>
  <propSet><name>runtime.consolidationNeeded</name><val xsi:type="xsd:boolean">true</val></propSet>
  <propSet><name>snapshot</name><val xsi:type="VirtualMachineSnapshotInfo"><rootSnapshotList><name>before-update</name><createTime>2026-10-01T10:00:00Z</createTime><childSnapshotList><name>post-update</name><createTime>2026-11-01T10:00:00Z</createTime></childSnapshotList></rootSnapshotList></val></propSet></returnval>
 <returnval><obj type="VirtualMachine">2</obj>
@@ -226,6 +226,11 @@ func TestESXi(t *testing.T) {
 	// давление памяти хоста (1.0.183)
 	if vm1.BalloonMB != 512 || vm1.SwapMB != 128 {
 		t.Fatalf("balloon/swap: %+v", vm1)
+	}
+	// память ВМ на хосте (1.0.299): Consumed / Active; memorySize в
+	// фикстуре нет — ОЗУ хоста неизвестно
+	if vm1.HostMemMB != 7900 || vm1.GuestMemMB != 1310 || vm1.HostRAMMB != 0 {
+		t.Fatalf("host/guest mem: %+v", vm1)
 	}
 	if len(hw.Controllers) != 1 || hw.Controllers[0].Battery != "Battery on Controller 0" || hw.Controllers[0].BatteryStatus != "warning" {
 		t.Fatalf("controller with its battery: %+v", hw.Controllers)
@@ -730,5 +735,47 @@ func TestESXiMemoryAndNics(t *testing.T) {
 	}
 	if hw.Nics[1].Device != "vmnic1" || hw.Nics[1].Speed != 0 || hw.Nics[1].Host != "" {
 		t.Fatalf("vmnic1 (без линка): %+v", hw.Nics[1])
+	}
+}
+
+// Память ВМ на хосте (1.0.299): у vCenter с двумя хостами разного объёма
+// HostRAMMB — ОЗУ именно хоста ВМ, а не сумма по кластеру.
+func TestESXiVMHostMemory(t *testing.T) {
+	host := func(id, name, bytes string) string {
+		return `<returnval><obj type="HostSystem">` + id + `</obj>` +
+			`<propSet><name>name</name><val>` + name + `</val></propSet>` +
+			`<propSet><name>summary.hardware</name><val xsi:type="HostHardwareSummary">` +
+			`<memorySize>` + bytes + `</memorySize><numCpuCores>8</numCpuCores><cpuMhz>2000</cpuMhz></val></propSet></returnval>`
+	}
+	vm := func(id, name, h, qs string) string {
+		return `<returnval><obj type="VirtualMachine">` + id + `</obj>` +
+			`<propSet><name>name</name><val>` + name + `</val></propSet>` +
+			`<propSet><name>runtime.powerState</name><val>poweredOn</val></propSet>` +
+			`<propSet><name>runtime.host</name><val type="HostSystem">` + h + `</val></propSet>` +
+			`<propSet><name>config.hardware</name><val xsi:type="VirtualHardware"><numCPU>2</numCPU><memoryMB>16384</memoryMB></val></propSet>` +
+			`<propSet><name>summary.quickStats</name><val xsi:type="VirtualMachineQuickStats">` + qs + `</val></propSet></returnval>`
+	}
+	body := host("host-1", "esx01", "68719476736") + host("host-2", "esx02", "274877906944") +
+		vm("vm-1", "SRV-SQL", "host-1", `<hostMemoryUsage>16200</hostMemoryUsage><guestMemoryUsage>9000</guestMemoryUsage>`) +
+		vm("vm-2", "SRV-FS", "host-2", `<overallCpuUsage>100</overallCpuUsage>`)
+	doc, err := parseXML(strings.NewReader(`<RetrievePropertiesResponse xmlns="urn:vim25">` + body + `</RetrievePropertiesResponse>`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	hw := &report.Hardware{}
+	parseESXiObjects(hw, doc.kid("RetrievePropertiesResponse").kids("returnval"), "VirtualCenter")
+	if hw.MemoryMB != 65536+262144 {
+		t.Fatalf("MemoryMB: %d", hw.MemoryMB)
+	}
+	got := map[string]report.HWVM{}
+	for _, v := range hw.VMs {
+		got[v.Name] = v
+	}
+	if v := got["SRV-SQL"]; v.HostMemMB != 16200 || v.GuestMemMB != 9000 || v.HostRAMMB != 65536 || v.Host != "esx01" {
+		t.Fatalf("SRV-SQL: %+v", v)
+	}
+	// старый ESXi / нет quickStats памяти — поля пустые, ОЗУ хоста известно
+	if v := got["SRV-FS"]; v.HostMemMB != 0 || v.HostRAMMB != 262144 || v.Host != "esx02" {
+		t.Fatalf("SRV-FS: %+v", v)
 	}
 }

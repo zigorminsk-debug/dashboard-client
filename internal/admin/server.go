@@ -745,13 +745,31 @@ type hostView struct {
 	Status *HostStatus `json:"status"`
 }
 
+// hostRes — ресурсы гипервизора для страницы «VM» (1.0.299): ЦП и память
+// хоста сейчас (%), установлено и занято (ГБ), выдано работающим ВМ.
+type hostRes struct {
+	CPU       float64 `json:"cpu"`              // % (ESXi — от запаса хоста, Hyper-V — загрузка ЦП сервера)
+	CPUThr    int     `json:"thr,omitempty"`    // логических процессоров (потоков)
+	VCPU      int     `json:"vcpu,omitempty"`   // vCPU работающих ВМ
+	Mem       float64 `json:"mem"`              // % занято
+	MemGB     float64 `json:"memGB,omitempty"`  // установлено, ГБ
+	UsedGB    float64 `json:"usedGB,omitempty"` // занято, ГБ
+	VMMemGB   float64 `json:"vmGB,omitempty"`   // выдано работающим ВМ, ГБ
+	MultiHost bool    `json:"multi,omitempty"`  // vCenter: сумма по хостам
+}
+
 // vmRow — строка ВМ гипервизора для страницы «VM» (1.0.190): компактный
 // срез последнего отчёта — имена, питание, потребление, давление памяти.
 type vmRow struct {
-	Name        string  `json:"n"`
-	Power       string  `json:"p,omitempty"` // on | susp | off
-	CPU         float64 `json:"c,omitempty"` // % (ESXi — от запаса хоста, Hyper-V — от vCPU ВМ)
-	MemGB       float64 `json:"m,omitempty"` // назначено ОЗУ, ГБ
+	Name  string  `json:"n"`
+	Power string  `json:"p,omitempty"` // on | susp | off
+	CPU   float64 `json:"c,omitempty"` // % (ESXi — от запаса хоста, Hyper-V — от vCPU ВМ)
+	MemGB float64 `json:"m,omitempty"` // назначено ОЗУ, ГБ
+	// Память ВМ на хосте (1.0.299) — как CPU: HostMem — % установленной
+	// памяти хоста, HostMemGB — сколько это ГБ. ESXi — занято ВМ на хосте
+	// (hostMemoryUsage), Hyper-V — выделено ВМ (MemAssign) от ОЗУ хоста.
+	HostMem     float64 `json:"hm,omitempty"`
+	HostMemGB   float64 `json:"hg,omitempty"`
 	BalloonMB   int     `json:"bal,omitempty"`
 	SwapMB      int     `json:"sw,omitempty"`
 	Snaps       int     `json:"sn,omitempty"`
@@ -841,6 +859,9 @@ type agentSummary struct {
 	// VMList: строки ВМ этого гипервизора для страницы «VM» (1.0.190) —
 	// чтобы вкладка не запрашивала каждого агента отдельно.
 	VMList []vmRow `json:"vmList,omitempty"`
+	// HostRes: процессор и память самого хоста для страницы «VM» (1.0.299):
+	// загрузка сейчас и сколько выдано работающим ВМ.
+	HostRes *hostRes `json:"hostRes,omitempty"`
 	// PollErr: последняя ошибка опроса оборудования (hardware.go) — на
 	// странице «VM» и в диагностике журнала видно, почему данные не идут.
 	PollErr string `json:"pollErr,omitempty"`
@@ -977,12 +998,17 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 				case "Paused", "Suspended":
 					p = "susp"
 				}
-				v.VMList = append(v.VMList, vmRow{Name: vm.Name, Power: p, CPU: vm.CPU,
-					MemGB: float64(vm.MemAssign) / (1 << 30), MemStatus: vm.MemStatus, GuestOS: vm.GuestOS})
+				row := vmRow{Name: vm.Name, Power: p, CPU: vm.CPU,
+					MemGB: float64(vm.MemAssign) / (1 << 30), MemStatus: vm.MemStatus, GuestOS: vm.GuestOS}
+				if p == "on" && vm.MemAssign > 0 && rep.HyperV.MemTotal > 0 {
+					row.HostMem, row.HostMemGB = float64(vm.MemAssign)*100/float64(rep.HyperV.MemTotal), row.MemGB
+				}
+				v.VMList = append(v.VMList, row)
 				if len(v.VMList) >= 100 {
 					break
 				}
 			}
+			v.HostRes = hvHostRes(rep)
 		} else if r.isHW() && rep.Hardware != nil && rep.Hardware.Source == "esxi" {
 			reserve := rep.Hardware.CPUReserveMhz
 			for _, vm := range rep.Hardware.VMs {
@@ -1004,11 +1030,20 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 					row.MemGB = float64(vm.MemMB) / 1024
 				}
 				row.BalloonMB, row.SwapMB = vm.BalloonMB, vm.SwapMB
+				if vm.HostMemMB > 0 && p != "off" {
+					row.HostMemGB = float64(vm.HostMemMB) / 1024
+					if ram := vm.HostRAMMB; ram > 0 {
+						row.HostMem = float64(vm.HostMemMB) * 100 / float64(ram)
+					} else if rep.Hardware.MemoryMB > 0 {
+						row.HostMem = float64(vm.HostMemMB) * 100 / float64(rep.Hardware.MemoryMB)
+					}
+				}
 				v.VMList = append(v.VMList, row)
 				if len(v.VMList) >= 100 {
 					break
 				}
 			}
+			v.HostRes = esxiHostRes(rep.Hardware)
 		}
 		v.Partial = rep.Partial && v.Online // offline: the alert explains (only `check` arrived)
 		v.Dup = !r.DupAt.IsZero() && time.Since(r.DupAt) < time.Hour
@@ -2300,4 +2335,51 @@ func sessionUsers(ss []report.UserSession, online bool) []string {
 		}
 	}
 	return out
+}
+
+// esxiHostRes: процессор и память хоста(-ов) ESXi для страницы «VM» (1.0.299).
+func esxiHostRes(hw *report.Hardware) *hostRes {
+	if hw == nil || (hw.CPUReserveMhz == 0 && hw.MemoryMB == 0) {
+		return nil
+	}
+	h := &hostRes{CPUThr: hw.CPUThreads, MemGB: float64(hw.MemoryMB) / 1024, UsedGB: float64(hw.MemoryUsageMB) / 1024}
+	if hw.CPUReserveMhz > 0 {
+		h.CPU = float64(hw.CPUUsageMHz) * 100 / float64(hw.CPUReserveMhz)
+	}
+	if hw.MemoryMB > 0 {
+		h.Mem = float64(hw.MemoryUsageMB) * 100 / float64(hw.MemoryMB)
+	}
+	hosts := map[string]bool{}
+	for _, vm := range hw.VMs {
+		hosts[vm.Host] = true
+		if vm.Power != "poweredOn" {
+			continue
+		}
+		h.VCPU += vm.VCPU
+		h.VMMemGB += float64(vm.MemMB) / 1024
+	}
+	h.MultiHost = len(hosts) > 1
+	return h
+}
+
+// hvHostRes: процессор и память сервера Hyper-V для страницы «VM» (1.0.299):
+// загрузка — из отчёта агента самого сервера.
+func hvHostRes(rep *report.Report) *hostRes {
+	hv := rep.HyperV
+	total := hv.MemTotal
+	if total == 0 {
+		total = rep.MemTotal
+	}
+	h := &hostRes{CPU: rep.CPU, CPUThr: hv.LogicalCPUs, Mem: rep.MemPct, MemGB: float64(total) / (1 << 30)}
+	if total > 0 {
+		h.UsedGB = h.MemGB * rep.MemPct / 100
+	}
+	for _, vm := range hv.VMs {
+		if vm.State != "Running" {
+			continue
+		}
+		h.VCPU += vm.VCPU
+		h.VMMemGB += float64(vm.MemAssign) / (1 << 30)
+	}
+	return h
 }

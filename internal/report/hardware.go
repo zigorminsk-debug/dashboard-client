@@ -283,6 +283,15 @@ type HWVM struct {
 	// признак «Windows тормозит, ресурсы вроде назначены».
 	BalloonMB int `json:"balloonMB,omitempty"`
 	SwapMB    int `json:"swapMB,omitempty"`
+	// Память ВМ на хосте (1.0.299) — как CPUUsageMHz для процессора:
+	// HostMemMB — сколько физической памяти хоста ВМ занимает сейчас
+	// (summary.quickStats.hostMemoryUsage, «Consumed»), GuestMemMB —
+	// активная память гостя по оценке ESXi (guestMemoryUsage, «Active»),
+	// HostRAMMB — установленная память хоста, на котором работает ВМ (у
+	// vCenter с несколькими хостами — её хоста, а не сумма).
+	HostMemMB  int `json:"hostMemMB,omitempty"`
+	GuestMemMB int `json:"guestMemMB,omitempty"`
+	HostRAMMB  int `json:"hostRamMB,omitempty"`
 }
 
 // HWSnap is a snapshot of an ESXi VM by name (1.0.179).

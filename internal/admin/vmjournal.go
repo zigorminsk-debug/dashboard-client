@@ -13,8 +13,9 @@ import (
 //
 // Серии истории по каждой ВМ хоста (History, history.go): потребление ЦП
 // (% запаса хоста для ESXi, % назначенных vCPU для Hyper-V), давление
-// памяти ESXi (balloon/swap, МБ) и назначенное ОЗУ Hyper-V (ГБ). Ключи:
-//   hw:<agentId>:vm:<имя ВМ>:cpu | :balloon | :swap
+// памяти ESXi (balloon/swap, МБ), память ВМ на хосте ESXi (занято, ГБ,
+// 1.0.299) и назначенное ОЗУ Hyper-V (ГБ). Ключи:
+//   hw:<agentId>:vm:<имя ВМ>:cpu | :mem | :balloon | :swap
 //   hv:<agentId>:vm:<имя ВМ>:cpu | :mem
 // Графики рисует страница хоста из /api/history?prefix=… (данные уже есть).
 //
@@ -29,7 +30,10 @@ import (
 type vmPair struct {
 	Name      string  `json:"name"`
 	Power     string  `json:"power,omitempty"`
-	HostCPU   float64 `json:"hostCpu,omitempty"`  // % (запаса хоста / назначенных vCPU)
+	HostCPU   float64 `json:"hostCpu,omitempty"` // % (запаса хоста / назначенных vCPU)
+	HostMem   float64 `json:"hostMem,omitempty"` // % ОЗУ хоста: ESXi — занято ВМ на хосте, Hyper-V — выделено ВМ (1.0.299)
+	HostMemMB int     `json:"hostMemMB,omitempty"`
+	MemMB     int     `json:"memMB,omitempty"`    // назначено ВМ, МБ
 	GuestCPU  float64 `json:"guestCpu,omitempty"` // % всех ядер ВМ (агент внутри)
 	GuestMem  float64 `json:"guestMem,omitempty"` // % ОЗУ (агент внутри)
 	GuestDisk float64 `json:"guestDisk,omitempty"`
@@ -64,6 +68,9 @@ func (a *App) recordVMHistoryLocked(rec *AgentRec, now time.Time) {
 			}
 			if vm.SwapMB > 0 {
 				a.history.Add(k+":swap", now, float64(vm.SwapMB))
+			}
+			if vm.HostMemMB > 0 {
+				a.history.Add(k+":mem", now, float64(vm.HostMemMB)/1024) // ГБ на хосте (1.0.299)
 			}
 		}
 	}
@@ -175,6 +182,14 @@ func (a *App) vmGuestPairs(rec *AgentRec, now time.Time) []vmPair {
 				host = float64(vm.CPUUsageMHz) * 100 / float64(reserve)
 			}
 			p := pair(vm.Name, vm.Power, host, vm.BalloonMB, vm.SwapMB, "")
+			p.HostMemMB, p.MemMB = vm.HostMemMB, vm.MemMB
+			ram := vm.HostRAMMB
+			if ram == 0 {
+				ram = r.Hardware.MemoryMB
+			}
+			if vm.HostMemMB > 0 && ram > 0 {
+				p.HostMem = float64(vm.HostMemMB) * 100 / float64(ram)
+			}
 			guest(p, vm.Name, vm.Power)
 		}
 	}
@@ -184,6 +199,11 @@ func (a *App) vmGuestPairs(rec *AgentRec, now time.Time) []vmPair {
 				continue
 			}
 			p := pair(vm.Name, vm.State, vm.CPU, 0, 0, vm.MemStatus)
+			p.MemMB = int(vm.MemAssign >> 20)
+			p.HostMemMB = p.MemMB
+			if vm.MemAssign > 0 && r.HyperV.MemTotal > 0 {
+				p.HostMem = float64(vm.MemAssign) * 100 / float64(r.HyperV.MemTotal)
+			}
 			guest(p, vm.Name, vm.State)
 		}
 	}
@@ -287,6 +307,7 @@ func (a *App) aiJournalPrompt(rec *AgentRec, days int, vm string, now time.Time)
 		if hw {
 			x.balAvg, x.balMax = a.vmStats(pre+name+":balloon", now, days)
 			_, x.swapMax = a.vmStats(pre+name+":swap", now, days)
+			x.memAvg, _ = a.vmStats(pre+name+":mem", now, days) // ГБ на хосте (1.0.299)
 		} else {
 			x.memAvg, _ = a.vmStats(pre+name+":mem", now, days)
 		}
@@ -311,6 +332,9 @@ func (a *App) aiJournalPrompt(rec *AgentRec, days int, vm string, now time.Time)
 			}
 			if x.swapMax > 0 {
 				line += fmt.Sprintf(", swap пик %.0f МБ", x.swapMax)
+			}
+			if x.memAvg > 0 {
+				line += fmt.Sprintf(", ОЗУ на хосте ср %.1f ГБ", x.memAvg)
 			}
 		} else if x.memAvg > 0 {
 			line += fmt.Sprintf(", ОЗУ назначено ср %.0f ГБ", x.memAvg)
@@ -419,6 +443,12 @@ func guestVerdicts(p vmPair) []string {
 	}
 	if p.MemStatus != "" && p.MemStatus != "OK" {
 		out = append(out, "давление динамической памяти: "+p.MemStatus)
+	}
+	// память — как ЦП (1.0.299): хост ВМ не душит (нет balloon/swap и
+	// давления динамической памяти), а внутри Windows память на пределе —
+	// ВМ назначено мало ОЗУ
+	if p.GuestMem > 90 && p.BalloonMB == 0 && p.SwapMB == 0 && (p.MemStatus == "" || p.MemStatus == "OK") && p.MemMB > 0 {
+		out = append(out, "хост память не отбирает, а внутри ВМ занято "+strconv.Itoa(int(p.GuestMem))+"% ОЗУ — ВМ назначено мало памяти ("+strconv.FormatFloat(float64(p.MemMB)/1024, 'f', 1, 64)+" ГБ)")
 	}
 	if p.GuestDisk > 0 && p.GuestDisk < 10 {
 		out = append(out, "внутри ВМ свободно "+strconv.Itoa(int(p.GuestDisk))+"% диска")
