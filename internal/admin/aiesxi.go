@@ -153,6 +153,9 @@ func aiGuestsSection(b *strings.Builder, pairs []vmPair, an *aiNames) {
 			continue // нет расхождений и нет данных гостя — строка не нужна
 		}
 		line := fmt.Sprintf(" - %s: хост ЦП %.0f%% (ср. 3 дн %.0f%%, пик %.0f%%)", an.vm(p.Name), p.HostCPU, p.AvgCPU, p.MaxCPU)
+		if p.HostMem > 0 {
+			line += fmt.Sprintf(", ОЗУ на хосте %.1f ГБ (%.0f%% ОЗУ хоста)", float64(p.HostMemMB)/1024, p.HostMem)
+		}
 		if p.GuestCPU > 0 {
 			line += fmt.Sprintf(", гость: ЦП %.0f%%, ОЗУ %.0f%%", p.GuestCPU, p.GuestMem)
 		}

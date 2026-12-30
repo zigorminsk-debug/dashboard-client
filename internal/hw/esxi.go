@@ -327,6 +327,7 @@ func parseESXiHosts(hw *report.Hardware, objs []*xnode, apiType string) []*esxiH
 		snap                    time.Time
 		vcpu, memMB, cpuMhz     int
 		balloon, swap           int
+		hostMem, guestMem       int // МБ: занято на хосте / активно у гостя (1.0.299)
 		cons                    bool
 		snaps                   []report.HWSnap
 	}
@@ -411,6 +412,8 @@ func parseESXiHosts(hw *report.Hardware, objs []*xnode, apiType string) []*esxiH
 				v.cpuMhz = esxiInt(qs.path("overallCpuUsage"))
 				v.balloon = esxiInt(qs.path("balloonedMemory"))
 				v.swap = esxiInt(qs.path("swappedMemory"))
+				v.hostMem = esxiInt(qs.path("hostMemoryUsage"))   // МБ, «Consumed» (1.0.299)
+				v.guestMem = esxiInt(qs.path("guestMemoryUsage")) // МБ, «Active»
 			}
 			v.cons = txt("runtime.consolidationNeeded") == "true"
 			// снимки поимённо (1.0.179): дерево rootSnapshotList →
@@ -521,9 +524,14 @@ func parseESXiHosts(hw *report.Hardware, objs []*xnode, apiType string) []*esxiH
 			continue
 		}
 		x := report.HWVM{Name: v.name, UUID: v.uuid, Power: v.power, Snapshot: v.snap, VCPU: v.vcpu, CPUUsageMHz: v.cpuMhz, MemMB: v.memMB,
-			Consolidate: v.cons, Snaps: v.snaps, BalloonMB: v.balloon, SwapMB: v.swap}
-		if h := hosts[v.host]; h != nil && multi {
-			x.Host = h.name
+			Consolidate: v.cons, Snaps: v.snaps, BalloonMB: v.balloon, SwapMB: v.swap, HostMemMB: v.hostMem, GuestMemMB: v.guestMem}
+		if h := hosts[v.host]; h != nil {
+			if multi {
+				x.Host = h.name
+			}
+			x.HostRAMMB = h.memBytes / 1048576
+		} else if len(hostOrder) == 1 {
+			x.HostRAMMB = hw.MemoryMB // один хост: runtime.host не пришёл
 		}
 		hw.VMs = append(hw.VMs, x)
 	}
