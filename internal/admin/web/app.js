@@ -2085,6 +2085,7 @@ views.client = {
     setHTML($('#cl-title'), `<span class="dot ${stDot(s)}"></span> ${esc(c.name)} ${c.priority === 'vip' ? '<span class="badge vip">VIP</span>' : c.priority === 'high' ? '<span class="badge high">высокий приоритет</span>' : ''}`);
     $('#cl-pause').textContent = c.paused ? '▶ Возобновить' : '⏸ Обслуживание';
     $$('#cl-tabs a').forEach(a => a.classList.toggle('active', a.dataset.t === this.tab));
+    (this.tabs = this.tabs || {})[this.id] = this.tab; // вкладка этого клиента — для «←» (route)
     const al = clientAlerts(c.id);
     let html = '';
     if (this.tab === 'main') {
@@ -2135,7 +2136,7 @@ views.client = {
       if (el && rdBefore[i] && el.value !== rdVal[i]) el.value = rdVal[i];
     });
     const ca = $('#cl-alerts'); // the problems come first, above the contacts and the notes (1.0.43)
-    if (ca) { setHTML(ca, alertsHTML(al.slice().sort(alSort))); bindAlerts('#cl-alerts'); }
+    if (ca) { setHTML(ca, clientAlertsFold(al)); bindAlerts('#cl-alerts'); }
     $$('#cl-live [data-relay-on]').forEach(b => b.onclick = () => act(() => api('POST', `agents/${b.dataset.relayOn}/relay`, { port: RELAY_PORT }), 'Агент станет главным со следующим отчётом (около минуты)').then(() => poll()));
     if (this.tab === 'lan') this.loadLan(c);
     if (this.tab === 'sched') this.loadSched(c);
@@ -3476,6 +3477,24 @@ function journalGroups(list) {
   });
   return out;
 }
+// clientAlertsFold — уведомления в карточке клиента всегда свёрнуты
+// (просьба владельца): их бывает много, и до узлов приходилось долго
+// листать. Видна одна строка-сводка: сколько, важность, в работе, самое
+// важное; список — по щелчку. Раскрытие переживает живые перерисовки
+// (setHTML) и возврат «←» на страницу, при новом входе — снова свёрнуто.
+function clientAlertsFold(al) {
+  if (!al.length) return '';
+  const list = al.slice().sort(alSort);
+  const crit = list.filter(a => a.severity === 'critical').length;
+  const work = list.filter(a => a.takenBy || a.acked || isSnoozed(a)).length;
+  const top = list[0];
+  const sev = crit ? 'critical' : 'warning';
+  return `<details class="al-fold ${sev}"><summary title="Показать все уведомления клиента">
+    <span class="al-fold-n">🔔 Уведомления: <b>${list.length}</b></span>
+    ${crit ? `<span class="badge err">критичных ${crit}</span>` : ''}${list.length - crit ? `<span class="badge warn">важных ${list.length - crit}</span>` : ''}${work ? `<span class="badge taken" title="Взяты в работу, подтверждены или отложены">в работе ${work}</span>` : ''}
+    <span class="al-fold-top muted small">${alIcon(top)} ${esc(top.title || '')}</span><span class="al-fold-x small">показать ▾</span></summary>
+    <div class="al-fold-body">${alertsHTML(list)}</div></details>`;
+}
 // alertsHTML: обёртка alertHTML — свёрнутые одинаковые (1.0.132). opt — объект
 // или функция от главного уведомления (для «Тревог»: свои чекбоксы у каждого).
 function alertsHTML(list, opt) {
@@ -3726,7 +3745,7 @@ function goTo(href) {
 const navHist = { stack: [location.hash || '#/'] };
 window.addEventListener('hashchange', () => {
   const h = location.hash || '#/', st = navHist.stack;
-  if (st.length >= 2 && st[st.length - 2] === h) { st.pop(); return; } // назад (браузер или наша кнопка)
+  if (st.length >= 2 && st[st.length - 2] === h) { st.pop(); navHist.back = true; return; } // назад (браузер или наша кнопка): route вернёт прокрутку
   if (st[st.length - 1] !== h) { st.push(h); if (st.length > 60) st.shift(); } // вперёд
 });
 function navBack(fallback) {
@@ -3734,9 +3753,9 @@ function navBack(fallback) {
   if (st.length && st[st.length - 1] !== (location.hash || '#/')) st[st.length - 1] = location.hash || '#/'; // replaceState-переходы (окно узла) до стека не доходит
   if (st.length >= 2) {
     st.pop(); // текущая страница
-    if (st[st.length - 1] !== location.hash) { location.hash = st[st.length - 1]; return; }
+    if (st[st.length - 1] !== location.hash) { navHist.back = true; location.hash = st[st.length - 1]; return; }
   }
-  if (location.hash !== (fallback || '#/')) location.hash = fallback || '#/';
+  if (location.hash !== (fallback || '#/')) { navHist.back = true; location.hash = fallback || '#/'; }
 }
 // клики по всем кнопкам «←» (SPA — делегирование, вешается один раз)
 document.addEventListener('click', e => {
@@ -5494,7 +5513,7 @@ function vmPairsBody() {
     const v = guestVerdictsJS(p);
     const warn = v.some(x => /молчит|balloon|swap|мало vCPU|давление|свободно|мало памяти/.test(x));
     return `<tr><td><b>${esc(p.name)}</b>${p.agentId ? ` <a class="badge info" href="#/agent/${esc(p.agentId)}" title="Страница агента внутри ВМ">агент</a>` : ''}</td>
-      <td class="small">${p.hostCpu != null ? pct(p.hostCpu) : '—'}</td><td class="small">${p.guestCpu != null ? pct(p.guestCpu) : '—'}</td><td class="small" title="${p.hostMemMB ? esc('ВМ на хосте: ' + (p.hostMemMB / 1024).toFixed(1) + ' ГБ' + (p.memMB ? ' из ' + (p.memMB / 1024).toFixed(1) + ' ГБ назначенных' : '')) : ''}">${p.hostMem ? pct(p.hostMem) + `<div class="muted">${(p.hostMemMB / 1024).toFixed(1)} ГБ</div>` : '—'}</td><td class="small">${p.guestMem != null ? pct(p.guestMem) : '—'}</td>
+      <td class="small">${p.hostCpu != null ? pct(p.hostCpu) : '—'}</td><td class="small">${p.guestCpu != null ? pct(p.guestCpu) : '—'}</td><td class="small nowrap" title="${p.hostMemMB ? esc('ВМ на хосте: ' + (p.hostMemMB / 1024).toFixed(1) + ' ГБ' + (p.memMB ? ' из ' + (p.memMB / 1024).toFixed(1) + ' ГБ назначенных' : '')) : ''}">${p.hostMem ? pct(p.hostMem) + ` <span class="muted">· ${(p.hostMemMB / 1024).toFixed(1)} ГБ</span>` : '—'}</td><td class="small">${p.guestMem != null ? pct(p.guestMem) : '—'}</td>
       <td class="small">${v.length ? `<span class="${warn ? 'badge err' : 'badge'}" title="${esc(v.join('\n'))}">${esc(v[0].slice(0, 46))}${v[0].length > 46 ? '…' : ''}${v.length > 1 ? ` +${v.length - 1}` : ''}</span>` : '<span class="muted">—</span>'}</td></tr>`;
   }).join('');
   return `${(d.pairs || []).length ? `<table><tr><th>ВМ</th><th>ЦП хоста</th><th>ЦП внутри</th><th title="ESXi — сколько памяти хоста ВМ занимает сейчас; Hyper-V — сколько выделено ВМ (% ОЗУ хоста)">ОЗУ хоста</th><th>ОЗУ внутри</th><th>Расхождения</th></tr>${rows}</table>` : '<div class="muted small">Нет работающих ВМ или данных.</div>'}`;
@@ -5632,8 +5651,6 @@ function hwAgentPage(d, cl, sm) {
           <div class="small muted" style="margin-top:8px">Узел и логин настраиваются в карточке клиента (узел «${esc(a.hostname.replace(/ \(.*\)$/, ''))}», галочка «Оборудование и RAID»). Чтобы убрать сервер из списка, снимите эту галочку.</div></div>
         ${roomCardHTML(d.room)}
         <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details${sensBad.length ? '' : ' open'}><summary class="small muted">в норме: ${sensOk.length}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
-        ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>vCPU</th><th>Занято CPU</th><th>RAM</th><th title="Сколько физической памяти хоста ВМ занимает сейчас (Consumed) и % ОЗУ её хоста; «активно» — с чем ВМ реально работает (Active)">Занято ОЗУ на хосте</th><th>Снимки</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент Zentrix CSL">агент</span>` : `<b>${esc(v.name)}</b>`}${v.consolidate ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится. Snapshots → Consolidate disks">⚠ консолидация</span>' : ''}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small">${v.vcpu || '—'}</td><td class="small">${v.cpuMhz ? ghz(v.cpuMhz) : '—'}</td><td class="small">${v.memMB ? (v.memMB / 1024).toFixed(1) + ' ГБ' : '—'}</td><td class="small">${vmHostMemHTML(v, x, true)}</td><td class="small">${ss.length ? `<span class="${od > 7 ? 'badge warn' : ''}" title="${esc(ss.map(s => s.name + ' — ' + new Date(s.created).toLocaleDateString('ru-RU')).join('\n'))}">${ss.length} · старейший ${od} дн.</span>` : '<span class="muted">—</span>'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table>${x.cpuCores ? `<div class="small muted" style="margin-top:6px">vCPU и «Занято CPU» — назначенные процессоры и потребление по данным ESXi (агенты 1.0.178+). «Занято ОЗУ на хосте» — физическая память хоста, которую ВМ занимает сейчас, и её доля в ОЗУ хоста (агенты 1.0.299+). Сумма vCPU работающих ВМ выше ×2 физических потоков — «большая переподписка». Снимки поимённо — подсказка при наведении; «⚠ консолидация» — зависшие снимки, выполните Consolidate disks.</div>` : ''}</div>` : ''}
-        ${x.source === 'esxi' ? vmJournalCard(a.id, 'hw', { pollErr: a.pollErr, ver: (a.report || {}).agentVersion, vmCount: vms.length }) : ''}
       </div>
       <div>
         <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}${raidTasksHTML(c)}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` + batteryDetailsHTML(c) : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
@@ -5645,7 +5662,10 @@ function hwAgentPage(d, cl, sm) {
           ${r.disks.map(dk => `<tr><td><b>${esc(dk.label || dk.mount)}</b>${diskRuleBtn(a, dk)}</td><td>${esc(dk.fs || '')}</td><td>${diskBar(a, dk, s)}</td><td>${gb(dk.free)} из ${gb(dk.total)} <b>(${dk.freePct.toFixed(1)}%)</b>${fc[dk.mount] && fc[dk.mount].days >= 0 ? `<div class="small ${fc[dk.mount].days < (s.diskForecastDays || 14) ? 'errc' : 'muted'}">заполнится через ≈ ${fc[dk.mount].days < 1 ? 'сутки' : Math.round(fc[dk.mount].days) + ' дн.'}</div>` : ''}</td></tr>`).join('')}</table>
           ${(x.datastores || []).filter(z => !z.ok).map(z => `<div class="small errc">Хранилище «${esc(z.name)}» недоступно</div>`).join('')}</div>` : ''}
       </div>
-    </div>`;
+    </div>
+    <!-- ВМ и журнал — на всю ширину (1.0.300): в половине колонки таблица ломалась в 3–4 строки -->
+  ${vms.length ? `<div class="card"><h2>Виртуальные машины</h2><table><tr><th>ВМ</th><th>Питание</th><th>vCPU</th><th>Занято CPU</th><th>RAM</th><th title="Сколько физической памяти хоста ВМ занимает сейчас (Consumed) и % ОЗУ её хоста; «активно» — с чем ВМ реально работает (Active)">Занято ОЗУ на хосте</th><th>Снимки</th><th>Снимок</th></tr>${vms.map(v => { const age = v.snapshot && !isZeroT(v.snapshot) ? (Date.now() - new Date(v.snapshot)) / dayMs : -1; const ss = v.snaps || []; const oldest = ss.length ? Math.min(...ss.map(s => new Date(s.created))) : 0; const od = oldest ? Math.floor((Date.now() - oldest) / dayMs) : -1; return `<tr><td>${vmAgents[v.name] ? `<a href="#/agent/${esc(vmAgents[v.name])}"><b>${esc(v.name)}</b></a> <span class="badge info" title="В этой ВМ работает агент Zentrix CSL">агент</span>` : `<b>${esc(v.name)}</b>`}${v.consolidate ? ' <span class="badge err" title="Удаление снимка не слилось в основной диск — диск ВМ тормозит, при нехватке места ВМ остановится. Snapshots → Consolidate disks">⚠ консолидация</span>' : ''}${v.host ? `<div class="small muted">${esc(v.host)}</div>` : ''}</td><td>${v.power === 'poweredOn' ? '<span class="badge ok">включена</span>' : v.power === 'suspended' ? '<span class="badge warn">приостановлена</span>' : '<span class="badge">выключена</span>'}</td><td class="small">${v.vcpu || '—'}</td><td class="small">${v.cpuMhz ? ghz(v.cpuMhz) : '—'}</td><td class="small">${v.memMB ? (v.memMB / 1024).toFixed(1) + ' ГБ' : '—'}</td><td class="small">${vmHostMemHTML(v, x, true)}</td><td class="small">${ss.length ? `<span class="${od > 7 ? 'badge warn' : ''}" title="${esc(ss.map(s => s.name + ' — ' + new Date(s.created).toLocaleDateString('ru-RU')).join('\n'))}">${ss.length} · старейший ${od} дн.</span>` : '<span class="muted">—</span>'}</td><td class="small ${age > 7 ? 'warnc' : ''}">${age >= 0 ? fmtTime(v.snapshot) + ` (${Math.floor(age)} дн.)` : '—'}</td></tr>`; }).join('')}</table>${x.cpuCores ? `<div class="small muted" style="margin-top:6px">vCPU и «Занято CPU» — назначенные процессоры и потребление по данным ESXi (агенты 1.0.178+). «Занято ОЗУ на хосте» — физическая память хоста, которую ВМ занимает сейчас, и её доля в ОЗУ хоста (агенты 1.0.299+). Сумма vCPU работающих ВМ выше ×2 физических потоков — «большая переподписка». Снимки поимённо — подсказка при наведении; «⚠ консолидация» — зависшие снимки, выполните Consolidate disks.</div>` : ''}</div>` : ''}
+    ${x.source === 'esxi' ? vmJournalCard(a.id, 'hw', { pollErr: a.pollErr, ver: (a.report || {}).agentVersion, vmCount: vms.length }) : ''}`;
 }
 // hwReportDownload / hwReportHTML — «⬇ Отчёт» на странице узла оборудования
 // (запрос владельца, 1.0.251): составить и выгрузить самодостаточный
@@ -7539,17 +7559,27 @@ function route() {
       // отменённый переход убираем из стека (или возвращаем, если это был «назад»)
       const st = navHist.stack, cur = S.curHash || '#/';
       if (st.length >= 2 && st[st.length - 1] !== cur && st[st.length - 2] === cur) st.pop(); else if (st[st.length - 1] !== cur) st.push(cur);
+      navHist.back = false;
       return;
     }
     setDirty(false);
   }
+  // место на странице, с которой уходим (1.0.300): «←» вернёт туда же —
+  // к той же прокрутке и раскрытым спискам, а не в начало страницы
+  const back = navHist.back; navHist.back = false;
+  if (S.curHash !== undefined && S.curHash !== location.hash) saveBootNow(S.curHash);
   S.curHash = location.hash;
+  // слот читаем ДО открытия: пока страница грузится, обнуление прокрутки
+  // (scrollTop = 0 ниже) успевает затереть его через saveBoot
+  const backSlot = back ? readBoot(location.hash) : null;
   $('#view').oninput = $('#view').onchange = null; // watchDirty of the previous page
   const h = location.hash.replace(/^#\/?/, '');
   const [name, id, sub, subId] = h.split('/');
   S.editing = false;
   let v = 'dash', arg;
-  if (name === 'client' && id) { v = 'client'; arg = id; views.client.focusHost = sub === 'host' ? subId : ''; if (sub === 'agent') views.client.tab = 'agent'; }
+  // вкладка клиента (1.0.300): своя у каждого клиента — «←» и повторный
+  // вход возвращают ту, на которой были (раньше — одна на всех клиентов)
+  if (name === 'client' && id) { v = 'client'; arg = id; views.client.focusHost = sub === 'host' ? subId : ''; views.client.tab = sub === 'agent' ? 'agent' : (views.client.tabs || {})[id] || 'main'; }
   else if (name === 'edit' && id) { v = 'edit'; arg = id; }
   else if (name === 'new') { v = 'edit'; }
   else if (name === 'agent' && id) { v = 'agent'; arg = id; }
@@ -7574,7 +7604,8 @@ function route() {
   Promise.resolve().then(() => views[v].mount(arg)).then(() => {
     // F5 (1.0.158): вернуть прокрутку и раскрытые списки этой страницы —
     // один раз при самой первой загрузке; переходы по меню начинают с верха
-    if (firstBoot && g === S.gen) { try { bootScrollRestore(); } catch (x) { } }
+    // «←» назад (1.0.300) — тоже: возвращаемся туда, откуда ушли
+    if ((firstBoot || backSlot) && g === S.gen) { try { bootScrollRestore(backSlot); } catch (x) { } }
   }).catch(e => {
     if (g !== S.gen) return;
     setView(`<div class="empty">Не удалось открыть страницу: ${esc(e && e.message || String(e))}<br><br><button class="btn" id="retry-view">⟳ Повторить</button></div>`);
@@ -7896,26 +7927,34 @@ const BOOT_KEY = 'nm-boot-scroll:';
 let bootT = 0;
 function saveBoot() {
   clearTimeout(bootT);
-  bootT = setTimeout(() => {
-    try {
-      const m = $('main'), v = document.getElementById('view');
-      if (!m || !v) return;
-      const key = BOOT_KEY + location.hash; // свой слот на каждую страницу
-      if (m.scrollTop < 4) { sessionStorage.removeItem(key); return; }
-      const o = [];
-      v.querySelectorAll('details[open]').forEach(el => { const k = openKey(el, v); if (k) o.push(['d', k]); });
-      v.querySelectorAll('table[data-more-open]').forEach(el => { const k = openKey(el, v); if (k) o.push(['t', k]); });
-      sessionStorage.setItem(key, JSON.stringify({ y: Math.round(m.scrollTop), o }));
-    } catch (e) { /* приватный режим и т.п. — не критично */ }
-  }, 250);
+  bootT = setTimeout(() => saveBootNow(location.hash), 250);
 }
-function bootScrollRestore() {
-  let s = null;
-  try { s = JSON.parse(sessionStorage.getItem(BOOT_KEY + location.hash) || 'null'); } catch (e) { }
-  if (!s || !(s.y > 0)) return;
+// saveBootNow — сразу, без задержки: route зовёт её при уходе со страницы
+// (DOM ещё старый), чтобы «←» вернул на то же место (1.0.300). Раскрытые
+// списки запоминаются и у верха страницы (свёрнутые уведомления клиента).
+function saveBootNow(hash) {
+  clearTimeout(bootT);
+  try {
+    const m = $('main'), v = document.getElementById('view');
+    if (!m || !v) return;
+    const key = BOOT_KEY + (hash || '#/'); // свой слот на каждую страницу
+    const o = [];
+    v.querySelectorAll('details[open]').forEach(el => { const k = openKey(el, v); if (k) o.push(['d', k]); });
+    v.querySelectorAll('table[data-more-open]').forEach(el => { const k = openKey(el, v); if (k) o.push(['t', k]); });
+    if (m.scrollTop < 4 && !o.length) { sessionStorage.removeItem(key); return; }
+    sessionStorage.setItem(key, JSON.stringify({ y: Math.round(m.scrollTop), o }));
+  } catch (e) { /* приватный режим и т.п. — не критично */ }
+}
+function readBoot(hash) {
+  try { return JSON.parse(sessionStorage.getItem(BOOT_KEY + (hash || '#/')) || 'null'); } catch (e) { return null; }
+}
+function bootScrollRestore(slot) {
+  const s = slot || readBoot(location.hash);
+  if (!s) return;
   const v = document.getElementById('view'), m = $('main');
   if (!v || !m) return;
   restoreOpen(s.o, v);
+  if (!(s.y > 0)) return;
   const set = () => { if (m.scrollTop < 4) { m.scrollTop = s.y; S.scrollAnchor = scrollInfo(); } };
   set();
   // второй шаг через два кадра: foldPass досвёртывает длинные таблицы,
@@ -7923,6 +7962,14 @@ function bootScrollRestore() {
   requestAnimationFrame(() => requestAnimationFrame(() => {
     if (S.scrollAnchor) restoreAnchor(S.scrollAnchor); else set();
   }));
+  // данные вкладки догружаются позже (сеть, расписание, трафик) — страница
+  // была короче нужного места: дотягиваем, если пользователь не прокручивал сам
+  const g = S.gen;
+  let last = m.scrollTop;
+  [400, 1200].forEach(ms => setTimeout(() => {
+    if (g !== S.gen || Math.abs(m.scrollTop - last) > 2 || m.scrollTop >= s.y - 4) return;
+    m.scrollTop = s.y; last = m.scrollTop; S.scrollAnchor = scrollInfo();
+  }, ms));
 }
 // раскрытый <details> тоже запоминаем для F5 (toggle не всплывает — на захвате)
 document.addEventListener('toggle', e => { if (e.target && e.target.nodeName === 'DETAILS') saveBoot(); }, true);
