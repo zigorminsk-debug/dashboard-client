@@ -4134,12 +4134,10 @@ views.agent = {
     if (g !== S.gen) return;
     const a = d.agent, r = a.report || {}, sm = d.summary;
     const cl = (S.st?.clients || []).find(c => c.id === a.clientId);
-    const sc = $('main').scrollTop;
     const kv = (k, v) => v ? `<div>${k}</div><div>${esc(v)}</div>` : '';
     const s = S.st?.settings || {};
     if (a.source === 'hardware') {
-      setView(hwAgentPage(d, cl, sm));
-      $('main').scrollTop = sc;
+      setView(hwAgentPage(d, cl, sm)); // место держит перехватчик innerHTML (якорь), сырой scrollTop поверх него давал отскок
       bindAlerts('#view');
       if ($('#ag-watch')) $('#ag-watch').onclick = () => watchModal(a, d, () => this.refresh());
       bindDiskRules(a, () => this.refresh());
@@ -4226,7 +4224,6 @@ views.agent = {
         </div>
       </div>
       ${secCard(d.security, a)}`);
-    $('main').scrollTop = sc;
     bindAlerts('#view');
     bindAgentCommands(a);
     if ($('#ag-ask')) $('#ag-ask').onclick = () => helpAskModal(a.id, a.hostname); // 1.0.73: доступ по запросу
@@ -5479,6 +5476,31 @@ function vmJournalEmptyMsg(diag) {
 }
 // vmHostMemHTML — память ВМ на хосте ESXi (1.0.299), как «Занято CPU»:
 // занято физической памяти хоста (Consumed), % ОЗУ хоста ВМ, активно (Active).
+// sensVal — показание датчика без «кодов состояния» (1.0.301): дискретные
+// датчики ESXi старых агентов приходят как «64 error», «4 unspecified»,
+// «1 Вт» у наличия блока питания — это не измерение, состояние и так в
+// своей колонке. Скважность вентилятора («DutyCycle») — в процентах.
+function sensVal(e) {
+  const v = String(e.value || '');
+  const m = v.match(/^(-?[\d.,]+)\s+(unspecified|unknown|other|error|discrete|none)$/i);
+  if (m) return /duty|percent/i.test(e.name || '') ? m[1] + ' %' : '';
+  if (/^[01] Вт$/.test(v) && !/output|input|consum|meter|usage|reading|level|draw/i.test(e.name || '')) return '';
+  return v;
+}
+// sensSummary — строка свёрнутого списка датчиков в норме (1.0.301): по
+// типам, самая высокая температура и мощность блоков питания сейчас —
+// главное видно без раскрытия 50+ строк.
+function sensSummary(ok, all) {
+  const KIND = { temperature: 'температура', fan: 'вентиляторы', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор', battery: 'батареи' };
+  const by = {};
+  ok.forEach(e => { const k = KIND[e.kind] || 'прочие'; by[k] = (by[k] || 0) + 1; });
+  const num = e => parseFloat(String(e.value || '').replace(',', '.'));
+  const temps = all.filter(e => e.kind === 'temperature' && /°C$/.test(e.value || '')).map(num).filter(x => !isNaN(x));
+  const watts = all.filter(e => /Вт$/.test(e.value || '') && /output|consum|meter|usage|input/i.test(e.name || '')).map(num).filter(x => !isNaN(x));
+  const outW = all.filter(e => /Вт$/.test(e.value || '') && /output/i.test(e.name || '')).map(num).filter(x => !isNaN(x));
+  const w = outW.length ? outW.reduce((s, x) => s + x, 0) : watts.length ? Math.max(...watts) : 0;
+  return `в норме: ${ok.length} · ${Object.entries(by).map(([k, n]) => k + ' ' + n).join(', ')}${temps.length ? ` · макс. ${Math.max(...temps)} °C` : ''}${w ? ` · питание сейчас ${Math.round(w)} Вт` : ''} <span class="al-fold-x">показать ▾</span>`;
+}
 function vmHostMemHTML(v, x, rich) {
   if (!v.hostMemMB) return '—';
   const ram = v.hostRamMB || ((x.vms || []).every(o => !o.host || o.host === v.host) ? x.memoryMB : 0);
@@ -5581,9 +5603,9 @@ function hwAgentPage(d, cl, sm) {
   const fc = Object.fromEntries((a.forecasts || []).map(f => [f.mount, f]));
   const sensBad = sens.filter(e => e.status === 'critical' || e.status === 'warning'), sensOk = sens.filter(e => !sensBad.includes(e));
   // обычные обороты вентилятора (hwtrend.go, 1.0.273): медиана за 7 дней
-  const fanUsual = e => { const f = e.kind === 'fan' && d.fans && d.fans[e.name]; if (!f) return '';
+  const fanUsual = e => { const f = e.kind === 'fan' && sensVal(e) && d.fans && d.fans[e.name]; if (!f) return '';
     const off = f.ratio <= 0.7 || f.ratio >= 1.3; return ` <span class="small ${off ? 'warnc' : 'muted'}" title="Обычные обороты — медиана за 7 дней">обычно ${Math.round(f.base)}${off ? ` (${f.ratio > 1 ? '+' : ''}${Math.round((f.ratio - 1) * 100)}%)` : ''}</span>`; };
-  const sensRow = e => `<tr><td>${esc(e.name)}</td><td class="small muted">${esc({ temperature: 'температура', fan: 'вентилятор', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор' }[e.kind] || e.kind || '')}</td><td>${esc(e.value || '')}${fanUsual(e)}</td><td>${hwB(e.status)}</td></tr>`;
+  const sensRow = e => `<tr><td>${esc(e.name)}</td><td class="small muted">${esc({ temperature: 'температура', fan: 'вентилятор', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор' }[e.kind] || e.kind || '')}</td><td>${esc(sensVal(e))}${fanUsual(e)}</td><td>${hwB(e.status)}</td></tr>`;
   const dayMs = 864e5, vmAgents = d.vmAgents || {};
   const cats = d.checksOff || [];
   // процессоры ESXi и их распределение на ВМ (1.0.178): физический запас,
@@ -5650,7 +5672,7 @@ function hwAgentPage(d, cl, sm) {
           ${a.hwPin && !/сертификат/.test(a.pollErr || '') ? '<button class="btn sm" id="hw-resetpin" style="margin-top:8px" title="Если сертификат устройства обновили или устройство заменили">Сбросить сертификат</button>' : ''}
           <div class="small muted" style="margin-top:8px">Узел и логин настраиваются в карточке клиента (узел «${esc(a.hostname.replace(/ \(.*\)$/, ''))}», галочка «Оборудование и RAID»). Чтобы убрать сервер из списка, снимите эту галочку.</div></div>
         ${roomCardHTML(d.room)}
-        <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details${sensBad.length ? '' : ' open'}><summary class="small muted">в норме: ${sensOk.length}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
+        <div class="card"><h2>Датчики</h2>${sens.length ? `<table>${sensBad.map(sensRow).join('')}</table>${sensOk.length ? `<details><summary class="small muted" title="Показать все датчики в норме">${sensSummary(sensOk, sens)}</summary><table>${sensOk.map(sensRow).join('')}</table></details>` : ''}` : '<div class="muted small">Нет данных</div>'}</div>
       </div>
       <div>
         <div class="card"><h2>RAID-контроллеры</h2>${ctl.length ? `<table><tr><th>Контроллер</th><th>Прошивка</th><th>Состояние</th><th>Батарея кэша</th></tr>${ctl.map(c => `<tr><td><b>${esc(c.name)}</b>${c.model && !c.name.includes(c.model) ? `<div class="small muted">${esc(c.model)}</div>` : ''}</td><td class="small">${esc(c.firmware || '—')}</td><td>${hwB(c.status, c.state && c.state !== 'Enabled' ? c.state : '')}${raidTasksHTML(c)}</td><td>${c.battery || c.batteryStatus ? hwB(c.batteryStatus || 'unknown') + `<div class="small muted">${esc(c.battery || '')}</div>` + batteryDetailsHTML(c) : '<span class="muted">—</span>'}</td></tr>`).join('')}</table>` : '<div class="muted small">Нет данных</div>'}</div>
@@ -5737,7 +5759,7 @@ ${(x.datastores || []).filter(z => !z.ok).map(z => `<div class="note">Храни
 ${ctl.length ? '<h2>RAID-контроллеры</h2>' + tbl(['Контроллер', 'Прошивка и состояние', 'Батарея кэша'], ctl.map(c => [esc(c.name) + (c.model && !c.name.includes(c.model) ? ` <span class="mut">${esc(c.model)}</span>` : ''), esc(c.firmware || '—') + ' · ' + esc(HWT[c.status] || c.status || '—'), c.battery ? esc(c.battery) + ' · ' + esc(HWT[c.batteryStatus] || c.batteryStatus || '') : '—'])) : ''}
 ${vols.length ? '<h2>Логические диски (массивы)</h2>' + tbl(['Массив', 'Уровень', 'Размер', 'Состояние'], vols.map(v => [esc(v.name), esc(v.raid || '—'), size(v.size), esc(HWT[v.status] || v.status || '—')])) : ''}
 ${disks.length ? '<h2>Физические диски</h2>' + tbl(['Диск', 'Тип', 'Размер', 'Состояние', 'Темп.', 'Ресурс'], disks.map(k => [esc(k.name) + ([k.model, k.serial].filter(Boolean).length ? `<div class="mut">${esc([k.model, k.serial].filter(Boolean).join(' · '))}</div>` : ''), esc(k.media || '—'), size(k.size), esc(HWT[k.status] || k.status || '—') + (k.predicted ? ' <span class="warn">прогноз отказа</span>' : ''), k.tempC ? k.tempC + ' °C' : '—', k.lifeLeft >= 0 ? k.lifeLeft + '%' : '—'])) : ''}
-${sens.length ? '<h2>Датчики</h2>' + tbl(['Датчик', 'Тип', 'Значение', 'Состояние'], sens.map(e => [esc(e.name), esc({ temperature: 'температура', fan: 'вентилятор', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор' }[e.kind] || e.kind || ''), esc(e.value || ''), `<span class="${sev(e.status)}">${esc(HWT[e.status] || e.status || '')}</span>`])) : ''}
+${sens.length ? '<h2>Датчики</h2>' + tbl(['Датчик', 'Тип', 'Значение', 'Состояние'], sens.map(e => [esc(e.name), esc({ temperature: 'температура', fan: 'вентилятор', power: 'питание', voltage: 'напряжение', memory: 'память', cpu: 'процессор' }[e.kind] || e.kind || ''), esc(sensVal(e)), `<span class="${sev(e.status)}">${esc(HWT[e.status] || e.status || '')}</span>`])) : ''}
 ${alerts.length ? `<h2>Активные тревоги (${alerts.length})</h2>` + tbl(['Важность', 'Тревога', 'Подробнее'], alerts.map(al => [`<span class="${sev(al.severity)}">${al.severity === 'critical' ? 'критическая' : 'предупреждение'}</span>`, esc(al.title || ''), esc([al.msg, fmtTime(al.since)].filter(Boolean).join(' · '))])) : '<h2>Активные тревоги</h2><div class="mut">Нет.</div>'}
 <div class="ft">Отчёт составлен панелью Zentrix CSL — снимок состояния узла на момент последнего опроса (${esc(fmtTime(a.lastSeen, true))}). Данные опрашивает ${poller ? 'агент «' + esc(poller.hostname || poller.id) + '»' : 'панель'}; файл отчёта никуда не отправляется.</div>
 ${docFoot(false)}
@@ -7726,10 +7748,16 @@ Object.defineProperty(Element.prototype, 'innerHTML', {
     const own = this === view;
     const inView = !!view && (own || view.contains(this));
     let opens = null, scrolls = null, a = null, raw = 0;
+    const m = $('main');
     if (inView) {
       opens = snapOpen(this);
       scrolls = snapScroll(this);
-      if (own) { a = S.scrollAnchor; raw = $('main') ? $('main').scrollTop : 0; }
+      // якорь — ЖИВОЙ, снятый прямо перед записью (1.0.301): раньше брался
+      // запомненный до сетевого запроса, и если за это время прокрутили —
+      // страница отскакивала назад. И для любого блока, а не только #view:
+      // список выше экрана вырос/сжался — экран остаётся на месте.
+      raw = m ? m.scrollTop : 0;
+      a = raw >= 4 ? scrollInfo() : null;
     }
     _ihSet.call(this, v);
     if (!inView) return;
@@ -7739,8 +7767,8 @@ Object.defineProperty(Element.prototype, 'innerHTML', {
     view.__scan = null;
     restoreOpen(opens, this);
     restoreScroll(scrolls, this);
-    if (own && $('main')) {
-      if (!(a && restoreAnchor(a))) $('main').scrollTop = raw;
+    if (m && raw >= 4) {
+      if (!(a && restoreAnchor(a)) && own) m.scrollTop = raw;
       S.scrollAnchor = scrollInfo();
     }
   },
@@ -7846,6 +7874,7 @@ function scrollInfo() {
   // на каждый кадр прокрутки подтормаживал скролл на больших экранах
   if (!v.__scan || v.__scanVer !== S.viewVer) { v.__scanVer = S.viewVer; v.__scan = [...v.querySelectorAll('.card,.alert,.tile,.ccard,table,h1,h2,.toolbar')]; }
   v.__scan.forEach(el => {
+    if (!el.isConnected) return; // узел заменён мимо innerHTML — его rect = 0
     const t = el.getBoundingClientRect().top - vtop;
     // строго больше: при одинаковых top берём внешний блок (идёт раньше) —
     // он устойчивее и для него есть якорь data-al / data-id
@@ -7913,7 +7942,7 @@ function watchScroll() {
       raf = 0;
       // во время перерисовки и в кадре восстановления прокрутку-«отскок»
       // не считаем местом пользователя (иначе якорь затирается наверх)
-      if (S.refreshing || Date.now() < (S.freezeUntil || 0)) return;
+      if (Date.now() < (S.freezeUntil || 0)) return;
       S.scrollAnchor = scrollInfo();
       saveBoot();
     });
@@ -7977,21 +8006,13 @@ document.addEventListener('toggle', e => { if (e.target && e.target.nodeName ===
 // Якорь читаем ДО перерисовки и возвращаем ПОСЛЕ каждой, включая периодические
 // (1.0.79): раньше возврат был только после полной перерисовки страницы
 // (setView), а списки, обновляющиеся через setHTML каждые 3 с, прыгали вверх.
+// 1.0.301: место держит перехватчик innerHTML — по живому якорю, снятому в
+// момент каждой записи. Раньше якорь запоминался ДО сетевого запроса
+// (S.refreshing глушил прокрутку на всё ожидание), и после ответа экран
+// возвращался туда, где был до запроса, — «отскок» после прокрутки.
 async function refreshKeep(view) {
-  const a0 = S.scrollAnchor;
-  const m0 = $('main');
-  const raw0 = m0 ? m0.scrollTop : 0;
   S.viewWritten = false;
-  // refreshing: пока идёт перерисовка, прокрутка от сжатия контента не
-  // должна переписать якорь (1.0.158 — иначе следующее обновление прыгало
-  // вверх: якорь оказывался «у верха» уже на второй перерисовке)
-  S.refreshing = true;
-  try { await view.refresh(); } finally { S.refreshing = false; }
-  if (S.gen) {
-    if (!(a0 && restoreAnchor(a0)) && m0 && raw0 > 0) m0.scrollTop = raw0;
-    S.freezeUntil = Date.now() + 400;
-    S.scrollAnchor = scrollInfo();
-  }
+  await view.refresh();
 }
 // Обязательная настройка Google Authenticator после обновления: сервер
 // присылает totpForce (версия сменилась, ключа нет) — окно не закрывается

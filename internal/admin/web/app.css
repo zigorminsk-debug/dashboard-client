@@ -827,6 +827,6 @@ body.board-open { overflow: hidden; }
 .al-fold > summary:hover { border-color: var(--accent, #2ee8a5); }
 .al-fold-top { flex: 1 1 200px; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .al-fold-x { color: var(--accent, #2ee8a5); white-space: nowrap; }
-.al-fold[open] .al-fold-x { font-size: 0; }
-.al-fold[open] .al-fold-x::after { content: 'свернуть ▴'; font-size: 12px; }
+details[open] > summary .al-fold-x { font-size: 0; }
+details[open] > summary .al-fold-x::after { content: 'свернуть ▴'; font-size: 12px; }
 .al-fold-body { margin-top: 8px; }
