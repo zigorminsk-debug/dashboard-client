@@ -662,7 +662,20 @@ const Radar = (() => {
       oceanM.gain.setTargetAtTime(0.14, ac.currentTime, 1.5);
       if (now >= nextWhale) { whale(); nextWhale = now + 16000 + Math.random() * 26000; } // стон раз в 16–42 с
     }
-    return { ping, echo, setVol, test, wake, muted, ctxOk, tick };
+    // hush — радар закрыт (1.0.302): прибой гасим и звук останавливаем.
+    // Раньше громкость прибоя менял только кадр анимации (tick), а после
+    // закрытия кадров нет — море шумело, пока не закроешь программу.
+    function hush() {
+      if (!ac) return;
+      try {
+        if (oceanM) { oceanM.gain.cancelScheduledValues(ac.currentTime); oceanM.gain.setTargetAtTime(0, ac.currentTime, 0.12); }
+      } catch (e) { /* контекст уже закрыт */ }
+      nextWhale = 0;
+      // после затухания — пауза всего звука (киты и эхо, уже поставленные
+      // в очередь, тоже замолкают); wake()/ctxOk() возобновят при открытии
+      setTimeout(() => { if (!open && ac && ac.state === 'running') ac.suspend().catch(() => { }); }, 700);
+    }
+    return { ping, echo, setVol, test, wake, muted, ctxOk, tick, hush };
   })();
   function setSound(on) {
     sound = on; setPref('sound', sound);
@@ -918,6 +931,7 @@ const Radar = (() => {
     document.body.classList.remove('radar-open');
     hover = null; tip(null);
     queue = [];
+    Sonar.hush(); // звук моря и китов — тоже выключить (1.0.302)
   }
   window.addEventListener('resize', () => { if (open) resize(); });
   document.addEventListener('keydown', onKey);
