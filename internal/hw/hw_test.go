@@ -779,3 +779,27 @@ func TestESXiVMHostMemory(t *testing.T) {
 		t.Fatalf("SRV-FS: %+v", v)
 	}
 }
+
+// Дискретные датчики ESXi (1.0.301): «64 error», «4 unspecified»,
+// «1 Вт» у наличия блока питания — не показания; скважность — в %.
+func TestESXiSensorValueDiscrete(t *testing.T) {
+	cases := []struct{ name, reading, mod, unit, want string }{
+		{"System Board 2 Memory Status", "64", "0", "Error", ""},
+		{"Battery 1 Megacell Status", "4", "0", "Unspecified", ""},
+		{"Fan Device 8 Fans", "1", "0", "unspecified", ""},
+		{"Fan Device 7 Fan 7 DutyCycle", "1960", "-2", "Unspecified", "19.6 %"},
+		{"Power Supply 2 Power Supply 2", "1", "0", "Watts", ""},
+		{"Power Supply 2 PS 2 Output", "110", "0", "Watts", "110 Вт"},
+		{"Power Supply 1 PS 1 Output", "0", "0", "Watts", "0 Вт"},
+		{"Fan 1", "6000", "0", "RPM", "6000 об/мин"},
+	}
+	for _, c := range cases {
+		doc, err := parseXML(strings.NewReader(`<x><name>` + c.name + `</name><currentReading>` + c.reading + `</currentReading><unitModifier>` + c.mod + `</unitModifier><baseUnits>` + c.unit + `</baseUnits></x>`))
+		if err != nil {
+			t.Fatal(err)
+		}
+		if got := sensorValue(doc.kid("x")); got != c.want {
+			t.Errorf("%s: %q, надо %q", c.name, got, c.want)
+		}
+	}
+}

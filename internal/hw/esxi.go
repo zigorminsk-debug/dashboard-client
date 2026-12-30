@@ -642,6 +642,24 @@ func sensorValue(s *xnode) string {
 	mod, _ := strconv.Atoi(s.path("unitModifier"))
 	v := r * math.Pow(10, float64(mod))
 	unit := s.path("baseUnits")
+	name := strings.ToLower(s.path("name"))
+	// дискретные датчики (1.0.301): состояние/наличие, а не измерение —
+	// у HPE/Dell это «64 error», «4 unspecified», «1 unspecified» у
+	// «Fan Device 8 Fans» и «1 Вт» у «Power Supply 2» (есть/нет). Число —
+	// код состояния, показывать его как показание бессмысленно: состояние
+	// датчика и так в колонке «Состояние». Скважность вентилятора — в %.
+	switch strings.ToLower(strings.TrimSpace(unit)) {
+	case "", "unspecified", "unknown", "other", "error", "discrete", "none":
+		if strings.Contains(name, "duty") || strings.Contains(name, "percent") {
+			unit = "%"
+		} else {
+			return ""
+		}
+	case "watts":
+		if (v == 0 || v == 1) && !sensorMeasuresPower(name) {
+			return ""
+		}
+	}
 	switch strings.ToLower(unit) {
 	case "degrees c":
 		unit = "°C"
@@ -658,6 +676,17 @@ func sensorValue(s *xnode) string {
 		return ""
 	}
 	return strings.TrimSuffix(strings.TrimRight(strconv.FormatFloat(v, 'f', 1, 64), "0"), ".") + " " + unit
+}
+
+// sensorMeasuresPower: датчик в ваттах действительно меряет мощность
+// («PS 1 Output», «Pwr Consumption», «Power Meter»), а не наличие блока.
+func sensorMeasuresPower(name string) bool {
+	for _, w := range []string{"output", "input", "consum", "meter", "usage", "reading", "level", "draw"} {
+		if strings.Contains(name, w) {
+			return true
+		}
+	}
+	return false
 }
 
 type storageEl struct {

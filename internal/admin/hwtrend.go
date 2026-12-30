@@ -101,6 +101,16 @@ func fanReading(v string) (float64, string, bool) {
 	return x, strings.Join(f[1:], " "), true
 }
 
+// discreteUnit: «единица» дискретного датчика ESXi старых агентов
+// («unspecified», «error»…) — это код состояния, не измерение (1.0.301).
+func discreteUnit(u string) bool {
+	switch strings.ToLower(strings.TrimSpace(u)) {
+	case "unspecified", "unknown", "other", "error", "discrete", "none":
+		return true
+	}
+	return false
+}
+
 func recordFans(rec *AgentRec, x *report.Hardware, now time.Time) {
 	got := false
 	for _, sn := range x.Sensors {
@@ -108,8 +118,8 @@ func recordFans(rec *AgentRec, x *report.Hardware, now time.Time) {
 			continue
 		}
 		v, unit, ok := fanReading(sn.Value)
-		if !ok {
-			continue
+		if !ok || discreteUnit(unit) && !strings.Contains(strings.ToLower(sn.Name), "duty") {
+			continue // «1 unspecified» — наличие вентилятора, а не обороты (1.0.301)
 		}
 		if rec.Fans == nil {
 			rec.Fans = map[string]*FanHist{}
