@@ -433,6 +433,10 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiAlertLegit(w, r, false)
 	case p == "alerts/legit/remove" && m == "POST":
 		a.apiAlertLegit(w, r, true)
+	case p == "hw-notes/hidden" && m == "GET":
+		a.apiHWNotes(w, r, "hidden")
+	case (p == "hw-notes/hide" || p == "hw-notes/unhide") && m == "POST":
+		a.apiHWNotes(w, r, strings.TrimPrefix(p, "hw-notes/"))
 	case p == "approve" && m == "POST":
 		// «✅ ОК»: принять и одобрить только эту сработку (alerts.go)
 		var req struct {
@@ -1888,14 +1892,15 @@ func (a *App) apiSaveSettings(w http.ResponseWriter, r *http.Request) {
 	s.RemoteServer, s.RemoteFP, s.RemoteToken, s.RemoteTokenEnc = old.RemoteServer, old.RemoteFP, old.RemoteToken, ""
 	// failover settings are changed on remote/failover and local/failover
 	s.FailoverKey, s.StandbyOff, s.FailoverOff, s.FailoverAfterSec = old.FailoverKey, old.StandbyOff, old.FailoverOff, old.FailoverAfterSec
-	s.OnCall = old.OnCall             // changed on /api/oncall
-	s.SecFilters = old.SecFilters     // changed on /api/security/filters
-	s.TotpSecret = old.TotpSecret     // changed on /api/security/totp
-	s.ScriptAllow = old.ScriptAllow   // changed on /api/security/scripts
-	s.ConsoleUsers = old.ConsoleUsers // changed on /api/console-users
-	s.AlertLegit = old.AlertLegit     // changed on /api/alerts/legit (legit.go)
-	s.Push = old.Push                 // changed on /api/push (push.go)
-	keepSecretEnc(&s, old)            // секреты под DPAPI — не из запроса (keystore.go)
+	s.OnCall = old.OnCall               // changed on /api/oncall
+	s.SecFilters = old.SecFilters       // changed on /api/security/filters
+	s.TotpSecret = old.TotpSecret       // changed on /api/security/totp
+	s.ScriptAllow = old.ScriptAllow     // changed on /api/security/scripts
+	s.ConsoleUsers = old.ConsoleUsers   // changed on /api/console-users
+	s.AlertLegit = old.AlertLegit       // changed on /api/alerts/legit (legit.go)
+	s.HWNotesHidden = old.HWNotesHidden // changed on /api/hw-notes/* (hwnotes.go)
+	s.Push = old.Push                   // changed on /api/push (push.go)
+	keepSecretEnc(&s, old)              // секреты под DPAPI — не из запроса (keystore.go)
 	if r.Header.Get("X-NM-Role") != "" {
 		// audit A-07: the program started by the Winbox button is a setting
 		// of this computer; another administrator's workstation cannot set it
@@ -2007,6 +2012,7 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 	writeJSON(w, map[string]interface{}{"agent": &rec, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
 		"hwNext": hwNext, "hwBusy": hwBusy,
 		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r), "vmIps": a.vmIPsLocked(r),
+		"hwNotes": a.hwNotesLocked(r), "hwNotesHidden": len(a.data.Settings.HWNotesHidden),
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
 		"security": a.secViewLocked(r, a.data.Settings, time.Now()),
 		"osLife":   agentOSLife(r, time.Now()),
