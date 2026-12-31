@@ -188,7 +188,7 @@ func collectESXi(ctx context.Context, t Target) (*report.Hardware, error) {
 	}
 	spec := `<RetrieveProperties xmlns="urn:vim25">` + pcol.xml("_this") + `<specSet>` +
 		props("HostSystem", "name", "summary.hardware", "hardware.biosInfo", "summary.config.product.fullName", "summary.overallStatus", "runtime.healthSystemRuntime", "summary.quickStats", "config.network.pnic") +
-		props("VirtualMachine", "name", "config.uuid", "config.template", "runtime.powerState", "runtime.host", "snapshot", "config.hardware", "summary.quickStats", "runtime.consolidationNeeded") +
+		props("VirtualMachine", "name", "config.uuid", "config.template", "runtime.powerState", "runtime.host", "snapshot", "config.hardware", "summary.quickStats", "runtime.consolidationNeeded", "guest.ipAddress") +
 		props("Datastore", "summary.name", "summary.type", "summary.capacity", "summary.freeSpace", "summary.accessible") +
 		`<objectSet>` + view.xml("obj") + `<skip>true</skip><selectSet xsi:type="TraversalSpec"><name>view</name><type>ContainerView</type><path>view</path><skip>false</skip></selectSet></objectSet>` +
 		`</specSet></RetrieveProperties>`
@@ -327,7 +327,8 @@ func parseESXiHosts(hw *report.Hardware, objs []*xnode, apiType string) []*esxiH
 		snap                    time.Time
 		vcpu, memMB, cpuMhz     int
 		balloon, swap           int
-		hostMem, guestMem       int // МБ: занято на хосте / активно у гостя (1.0.299)
+		hostMem, guestMem       int    // МБ: занято на хосте / активно у гостя (1.0.299)
+		ip                      string // guest.ipAddress — по VMware Tools (1.0.303)
 		cons                    bool
 		snaps                   []report.HWSnap
 	}
@@ -402,7 +403,7 @@ func parseESXiHosts(hw *report.Hardware, objs []*xnode, apiType string) []*esxiH
 			}
 		case "VirtualMachine":
 			v := vmObj{name: txt("name"), uuid: strings.ToLower(txt("config.uuid")), power: txt("runtime.powerState"),
-				template: txt("config.template") == "true", host: refOf(vals["runtime.host"]).val}
+				template: txt("config.template") == "true", host: refOf(vals["runtime.host"]).val, ip: txt("guest.ipAddress")}
 			// распределение процессоров и ОЗУ (1.0.178)
 			if ch := vals["config.hardware"]; ch != nil {
 				v.vcpu = esxiInt(ch.path("numCPU"))
@@ -524,7 +525,7 @@ func parseESXiHosts(hw *report.Hardware, objs []*xnode, apiType string) []*esxiH
 			continue
 		}
 		x := report.HWVM{Name: v.name, UUID: v.uuid, Power: v.power, Snapshot: v.snap, VCPU: v.vcpu, CPUUsageMHz: v.cpuMhz, MemMB: v.memMB,
-			Consolidate: v.cons, Snaps: v.snaps, BalloonMB: v.balloon, SwapMB: v.swap, HostMemMB: v.hostMem, GuestMemMB: v.guestMem}
+			Consolidate: v.cons, Snaps: v.snaps, BalloonMB: v.balloon, SwapMB: v.swap, HostMemMB: v.hostMem, GuestMemMB: v.guestMem, GuestIP: v.ip}
 		if h := hosts[v.host]; h != nil {
 			if multi {
 				x.Host = h.name

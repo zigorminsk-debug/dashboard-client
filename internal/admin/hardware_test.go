@@ -168,6 +168,11 @@ func TestHardwareVMLink(t *testing.T) {
 	if m := a.vmAgentsLocked(a.agents[hwRecID("c1", "h1")]); m["SRV-DC01"] != "dc" {
 		t.Fatalf("vm agents: %v", m)
 	}
+	// IP гостя (1.0.303): без VMware Tools — у агента внутри ВМ, первый IPv4
+	dc.Report.IPs = []string{"fe80::1", "169.254.3.4", "10.146.100.11"}
+	if m := a.vmIPsLocked(a.agents[hwRecID("c1", "h1")]); m["SRV-DC01"] != "10.146.100.11" {
+		t.Fatalf("vm ips: %v", m)
+	}
 	if s := a.summarizeAgent(dc, a.data.Settings); s.RunsOn == nil {
 		t.Fatal("summary")
 	}
@@ -302,7 +307,7 @@ func TestHWPollNowViaAgent(t *testing.T) {
 	a.data.Clients = append(a.data.Clients, c)
 	a.agents = map[string]*AgentRec{
 		"hw1": {ID: "hw1", ClientID: "c1", Source: "hardware", HostID: "h1", Hostname: "esxi", LastSeen: now},
-		"a1":  {ID: "a1", ClientID: "c1", Hostname: "poller", LastSeen: now,
+		"a1": {ID: "a1", ClientID: "c1", Hostname: "poller", LastSeen: now,
 			Report: &report.Report{AgentVersion: "1.0.251", CommandsEnabled: true}},
 	}
 	a.status[h.ID] = &HostStatus{State: "up"}
@@ -398,5 +403,22 @@ func TestTLSCertAlert(t *testing.T) {
 	a.mu.Unlock()
 	if al := activeAlert(a, "tls:h1"); al != nil {
 		t.Fatalf("тревога без данных: %+v", al)
+	}
+}
+
+func TestGuestIPv4(t *testing.T) {
+	for in, want := range map[string]string{
+		"":                           "",
+		"127.0.0.1,10.0.0.5":         "10.0.0.5",
+		"fe80::1,2001:db8::5":        "2001:db8::5",
+		"169.254.1.1,192.168.1.7/24": "192.168.1.7",
+	} {
+		var ips []string
+		if in != "" {
+			ips = strings.Split(in, ",")
+		}
+		if got := guestIPv4(ips); got != want {
+			t.Errorf("%q: %q, надо %q", in, got, want)
+		}
 	}
 }

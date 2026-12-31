@@ -756,7 +756,7 @@ func TestESXiVMHostMemory(t *testing.T) {
 			`<propSet><name>summary.quickStats</name><val xsi:type="VirtualMachineQuickStats">` + qs + `</val></propSet></returnval>`
 	}
 	body := host("host-1", "esx01", "68719476736") + host("host-2", "esx02", "274877906944") +
-		vm("vm-1", "SRV-SQL", "host-1", `<hostMemoryUsage>16200</hostMemoryUsage><guestMemoryUsage>9000</guestMemoryUsage>`) +
+		vm("vm-1", "SRV-SQL", "host-1", `<hostMemoryUsage>16200</hostMemoryUsage><guestMemoryUsage>9000</guestMemoryUsage></val></propSet><propSet><name>guest.ipAddress</name><val xsi:type="xsd:string">172.29.0.50</val></propSet><propSet><name>x</name><val>`) +
 		vm("vm-2", "SRV-FS", "host-2", `<overallCpuUsage>100</overallCpuUsage>`)
 	doc, err := parseXML(strings.NewReader(`<RetrievePropertiesResponse xmlns="urn:vim25">` + body + `</RetrievePropertiesResponse>`))
 	if err != nil {
@@ -771,7 +771,7 @@ func TestESXiVMHostMemory(t *testing.T) {
 	for _, v := range hw.VMs {
 		got[v.Name] = v
 	}
-	if v := got["SRV-SQL"]; v.HostMemMB != 16200 || v.GuestMemMB != 9000 || v.HostRAMMB != 65536 || v.Host != "esx01" {
+	if v := got["SRV-SQL"]; v.HostMemMB != 16200 || v.GuestMemMB != 9000 || v.HostRAMMB != 65536 || v.Host != "esx01" || v.GuestIP != "172.29.0.50" {
 		t.Fatalf("SRV-SQL: %+v", v)
 	}
 	// старый ESXi / нет quickStats памяти — поля пустые, ОЗУ хоста известно
