@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"net"
 	"net/http"
 	"strconv"
 	"strings"
@@ -694,6 +695,67 @@ func (a *App) vmAgentsLocked(rec *AgentRec) map[string]string {
 		}
 	}
 	return out
+}
+
+// vmIPsLocked: адрес гостевой ОС каждой ВМ записи оборудования (ВМ ->
+// IP, 1.0.303) — по VMware Tools (GuestIP), а без них — у агента
+// Zentrix CSL внутри ВМ (первый IPv4 из его отчёта).
+func (a *App) vmIPsLocked(rec *AgentRec) map[string]string {
+	out := map[string]string{}
+	if !rec.isHW() || rec.Report == nil || rec.Report.Hardware == nil {
+		return out
+	}
+	var agents map[string]string
+	for _, vm := range rec.Report.Hardware.VMs {
+		if vm.Name == "" {
+			continue
+		}
+		if ip := vm.GuestIP; ip != "" {
+			out[vm.Name] = ip
+			continue
+		}
+		if agents == nil {
+			agents = a.vmAgentsLocked(rec)
+		}
+		if o := a.agents[agents[vm.Name]]; o != nil && o.Report != nil {
+			if ip := guestIPv4(o.Report.IPs); ip != "" {
+				out[vm.Name] = ip
+			}
+		}
+	}
+	return out
+}
+
+// hvVMIP: адрес гостя ВМ Hyper-V — первый IPv4 её сетевых адаптеров (KVP).
+func hvVMIP(vm report.VM) string {
+	var ips []string
+	for _, n := range vm.NICs {
+		ips = append(ips, n.IPs...)
+	}
+	return guestIPv4(ips)
+}
+
+// guestIPv4: первый рабочий IPv4 гостя — не loopback и не APIPA/link-local;
+// если IPv4 нет — первый адрес вообще.
+func guestIPv4(ips []string) string {
+	first := ""
+	for _, s := range ips {
+		s = strings.TrimSpace(s)
+		if i := strings.IndexByte(s, '/'); i > 0 {
+			s = s[:i]
+		}
+		ip := net.ParseIP(s)
+		if ip == nil || ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsUnspecified() {
+			continue
+		}
+		if ip.To4() != nil {
+			return s
+		}
+		if first == "" {
+			first = s
+		}
+	}
+	return first
 }
 
 // ---------------------------------------------------------------- API

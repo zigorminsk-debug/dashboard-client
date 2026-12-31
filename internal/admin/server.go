@@ -776,6 +776,7 @@ type vmRow struct {
 	Consolidate bool    `json:"cons,omitempty"`
 	MemStatus   string  `json:"ms,omitempty"` // давление динамической памяти Hyper-V
 	GuestOS     string  `json:"g,omitempty"`  // гостевая ОС (Hyper-V, из KVP)
+	IP          string  `json:"ip,omitempty"` // адрес гостя (1.0.303)
 }
 
 type agentSummary struct {
@@ -999,7 +1000,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 					p = "susp"
 				}
 				row := vmRow{Name: vm.Name, Power: p, CPU: vm.CPU,
-					MemGB: float64(vm.MemAssign) / (1 << 30), MemStatus: vm.MemStatus, GuestOS: vm.GuestOS}
+					MemGB: float64(vm.MemAssign) / (1 << 30), MemStatus: vm.MemStatus, GuestOS: vm.GuestOS, IP: hvVMIP(vm)}
 				if p == "on" && vm.MemAssign > 0 && rep.HyperV.MemTotal > 0 {
 					row.HostMem, row.HostMemGB = float64(vm.MemAssign)*100/float64(rep.HyperV.MemTotal), row.MemGB
 				}
@@ -1011,6 +1012,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 			v.HostRes = hvHostRes(rep)
 		} else if r.isHW() && rep.Hardware != nil && rep.Hardware.Source == "esxi" {
 			reserve := rep.Hardware.CPUReserveMhz
+			ips := a.vmIPsLocked(r)
 			for _, vm := range rep.Hardware.VMs {
 				if vm.Name == "" {
 					continue
@@ -1022,7 +1024,7 @@ func (a *App) summarizeAgent(r *AgentRec, s Settings) agentSummary {
 				case "suspended":
 					p = "susp"
 				}
-				row := vmRow{Name: vm.Name, Power: p, Snaps: len(vm.Snaps), Consolidate: vm.Consolidate}
+				row := vmRow{Name: vm.Name, Power: p, Snaps: len(vm.Snaps), Consolidate: vm.Consolidate, IP: ips[vm.Name]}
 				if vm.CPUUsageMHz > 0 && reserve > 0 {
 					row.CPU = float64(vm.CPUUsageMHz) * 100 / float64(reserve)
 				}
@@ -2004,7 +2006,7 @@ func (a *App) apiGetAgent(w http.ResponseWriter, id string) {
 	}
 	writeJSON(w, map[string]interface{}{"agent": &rec, "summary": a.summarizeAgent(r, a.data.Settings), "alerts": alerts,
 		"hwNext": hwNext, "hwBusy": hwBusy,
-		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r),
+		"vmHost": a.vmHostLocked(r), "vmAgents": a.vmAgentsLocked(r), "vmIps": a.vmIPsLocked(r),
 		"backupVerdicts": backupVerdictsLocked(r, a.data.Settings), "keyEvents": keyEvents(r.Report),
 		"security": a.secViewLocked(r, a.data.Settings, time.Now()),
 		"osLife":   agentOSLife(r, time.Now()),

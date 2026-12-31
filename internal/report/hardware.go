@@ -292,6 +292,9 @@ type HWVM struct {
 	HostMemMB  int `json:"hostMemMB,omitempty"`
 	GuestMemMB int `json:"guestMemMB,omitempty"`
 	HostRAMMB  int `json:"hostRamMB,omitempty"`
+	// GuestIP — адрес гостевой ОС по VMware Tools (guest.ipAddress, 1.0.303);
+	// без Tools — пусто, панель берёт адрес у агента внутри ВМ.
+	GuestIP string `json:"guestIp,omitempty"`
 }
 
 // HWSnap is a snapshot of an ESXi VM by name (1.0.179).
