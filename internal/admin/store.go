@@ -92,6 +92,11 @@ type Settings struct {
 	// поднимается. Меняется только на alerts/legit (apiSaveSettings хранит).
 	AlertLegit []AlertLegit `json:"alertLegit,omitempty"`
 
+	// HWNotesHidden: скрытые заметки оборудования (hwnotes.go, 1.0.304) —
+	// кнопка «✓ OK, больше не показывать» у заметки «ℹ»: для всех хостов
+	// всех клиентов. Меняется только на hw-notes/* (apiSaveSettings хранит).
+	HWNotesHidden []HWNoteHidden `json:"hwNotesHidden,omitempty"`
+
 	// NoInvestAuto: не открывать окно расследования автоматически при новой
 	// сетевой тревоге (по умолчанию — открывать; app.js trafficAutoInvestigate).
 	NoInvestAuto bool `json:"noInvestAuto,omitempty"`

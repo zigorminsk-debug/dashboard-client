@@ -3661,6 +3661,32 @@ async function diagnose(hostId, name) {
     : `<div class="diag big"><div class="diag-v"><b>Вывод:</b> ${esc(d.verdict)}</div>${d.advice ? `<div><b>Что делать:</b> ${esc(d.advice)}</div>` : ''}</div>${diagDetails(d)}`;
   poll();
 }
+// Заметки оборудования «ℹ» (1.0.304): «✓ OK, больше не показывать» —
+// подпись заметки в базу (hwnotes.go), для всех хостов всех клиентов;
+// «скрытые заметки» — список с «Показать снова».
+document.addEventListener('click', async e => {
+  const ok = e.target.closest && e.target.closest('[data-hwnote-ok]');
+  const ls = e.target.closest && e.target.closest('[data-hwnotes-list]');
+  if (!ok && !ls) return;
+  e.preventDefault(); e.stopPropagation();
+  if (ls) { showHWNotesHidden(); return; }
+  if (!await confirmBox('Больше не показывать эту заметку? Она скроется на всех хостах всех клиентов, где появится такая же ситуация. Тревоги о сломанных дисках и массивах это не отключает. Вернуть — «скрытые заметки оборудования» под заметками.', '✓ OK, больше не показывать')) return;
+  const r = await act(() => api('POST', 'hw-notes/hide', { text: ok.dataset.hwnoteOk }), 'Заметка больше не показывается');
+  if (r && S.view === 'agent' && views.agent.refresh) refreshKeep(views.agent);
+}, true);
+async function showHWNotesHidden() {
+  let d;
+  try { d = await api('GET', 'hw-notes/hidden'); } catch (e) { toast(e.message, 'err'); return; }
+  const items = d.items || [];
+  modal(`<h2>ℹ Скрытые заметки оборудования (${items.length})</h2>
+    <div class="small muted" style="margin-top:6px">Скрыты кнопкой «✓ OK, больше не показывать» — на всех хостах всех клиентов. «Показать снова» — заметка вернётся при следующем открытии страницы.</div>
+    <div style="margin-top:10px;max-height:60vh;overflow:auto">${items.length ? `<table class="bk"><tr><th>Заметка (пример)</th><th>Скрыта</th><th></th></tr>${items.map(h => `<tr><td class="small">${esc(h.text)}</td><td class="small muted nowrap">${fmtTime(h.at)}</td><td><button class="btn sm" data-hwnote-un="${esc(h.sig)}">Показать снова</button></td></tr>`).join('')}</table>` : '<div class="muted">Скрытых заметок нет.</div>'}</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px"><button class="btn" data-ui="close">Закрыть</button></div>`);
+  $$('[data-hwnote-un]').forEach(b => b.onclick = () => act(() => api('POST', 'hw-notes/unhide', { sig: b.dataset.hwnoteUn }), 'Заметка снова показывается').then(() => {
+    showHWNotesHidden();
+    if (S.view === 'agent' && views.agent.refresh) refreshKeep(views.agent);
+  }));
+}
 // showAlertLegit: база подтверждённых сработок (legit.go, 1.0.266) — список
 // и снятие подтверждения (сработка снова отслеживается у всех клиентов).
 async function showAlertLegit() {
@@ -5660,7 +5686,8 @@ function hwAgentPage(d, cl, sm) {
       ${(d.hwNext && !isZeroT(d.hwNext)) || d.hwBusy ? `<span class="muted small" title="Время следующего ПЛАНОВОГО опроса узла — интервал задаётся в редакторе узла, поле «Опрос раз в, мин» (по умолчанию 5). Кнопка «⭯ Опросить сейчас» опрашивает немедленно, не дожидаясь расписания">· Опрос: ${d.hwBusy ? 'идёт сейчас' : 'через ' + dur(Math.round((new Date(d.hwNext) - Date.now()) / 1000))}</span>` : ''}
       <button class="btn sm" id="ag-watch" title="Отключить группы тревог для этого сервера">⚙ Что мониторить${cats.length ? ` <span class="badge">${cats.length} откл.</span>` : ''}</button></div>
     ${a.pollErr ? `<div class="alert warning"><div>⚠</div><div><div class="t">Последний опрос не удался</div><div class="small">${esc(a.pollErr)} ${aiBtn(aiHwText(a.pollErr, [x.host, x.serial, a.hostname, a.remoteAddr]))}${/сертификат/.test(a.pollErr) ? ' <button class="btn sm" id="hw-resetpin" style="margin-left:6px">Сбросить сертификат</button>' : ''}</div></div></div>` : ''}
-    ${(x.notes || []).map(n => `<div class="alert warning"><div>ℹ</div><div class="small">${esc(n)} ${aiBtn(aiHwText(n, [x.host, x.serial, a.hostname, a.remoteAddr]))}</div></div>`).join('')}
+    ${(d.hwNotes || (x.notes || []).map(t => ({ text: t }))).map(n => `<div class="alert warning hw-note"><div>ℹ</div><div class="small grow">${esc(n.text)} ${aiBtn(aiHwText(n.text, [x.host, x.serial, a.hostname, a.remoteAddr]))}</div>${n.sig && canMute() ? `<div class="al-btns"><button class="btn sm" data-hwnote-ok="${esc(n.text)}" title="Больше не показывать эту заметку — на всех хостах всех клиентов (подсказка, а не тревога: сломанный диск или массив по-прежнему поднимут тревогу). Вернуть — «Скрытые заметки»">✓ OK, больше не показывать</button></div>` : ''}</div>`).join('')}
+    ${d.hwNotesHidden ? `<div class="small muted" style="margin:-2px 0 8px"><a href="#" data-hwnotes-list>ℹ скрытые заметки оборудования: ${d.hwNotesHidden}</a></div>` : ''}
     ${alertsHTML(d.alerts || [])}
     <div class="tiles">
       <div class="tile ${HWB[sm.hwState] === 'err' ? 'err' : ''}"><b>${esc((sm.hwText || 'RAID: нет данных').replace(/^RAID: /, ''))}</b><span>состояние RAID</span></div>

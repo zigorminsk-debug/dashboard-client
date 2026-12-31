@@ -83,7 +83,8 @@ func TestWebHWNotesAIButton(t *testing.T) {
 	a := string(b)
 	for _, want := range []string{
 		"function aiHwText(",
-		"${esc(n)} ${aiBtn(aiHwText(n, [x.host, x.serial, a.hostname, a.remoteAddr]))}",
+		"${esc(n.text)} ${aiBtn(aiHwText(n.text, [x.host, x.serial, a.hostname, a.remoteAddr]))}",
+		"data-hwnote-ok=", "function showHWNotesHidden(",
 		"${esc(a.pollErr)} ${aiBtn(aiHwText(a.pollErr,",
 		"${esc(n)} ${aiBtn(aiHwText(n, [r.host, r.address, h.name, h.address]))}",
 	} {
