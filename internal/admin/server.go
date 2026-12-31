@@ -615,6 +615,11 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiTotp(w, r, m)
 	case p == "security" && m == "GET":
 		a.apiSecurity(w)
+	// интерактивный отчёт по угрозам и презентация для потенциальных клиентов (1.0.305)
+	case p == "security/report" && m == "GET":
+		a.apiSecReport(w, r)
+	case p == "presentation" && m == "GET":
+		a.apiPresentation(w, r)
 	case p == "security/blacklist" && m == "GET":
 		a.apiBlacklist(w, r, "")
 	case (p == "security/blacklist.rsc" || p == "security/blacklist.txt" || p == "security/blacklist.zip") && m == "GET":
