@@ -67,7 +67,7 @@ func TestLetterheadMatchesAbout(t *testing.T) {
 // Каждый печатный отчёт и документ панели подключает бланк и подвал.
 func TestAllReportsHaveLetterhead(t *testing.T) {
 	for _, f := range []string{"analytics.go", "analytics_equip.go", "analytics_room.go", "inventory_report.go", "isp.go",
-		"modernize.go", "monthly.go", "works.go", "eventsreport.go", "trafficreport.go", "useract.go", "secreport.go", "presentation.go"} {
+		"modernize.go", "monthly.go", "works.go", "eventsreport.go", "trafficreport.go", "useract.go", "secreport.go", "presentation.go", "vulns.go"} {
 		b, err := os.ReadFile(f)
 		if err != nil {
 			t.Fatal(err)

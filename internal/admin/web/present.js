@@ -119,6 +119,68 @@
     threats: 'Майнеры, кража паролей, закрепление в автозагрузке, сканирование сети, массовое шифрование файлов.',
     av: 'Антивирус выключен или обнаружил угрозу на сервере.'
   };
+  // ---------- причина → последствие (1.0.306) ----------
+  // «Везде в презентации должна быть причинно-следственная связь, о том что
+  // маленький сбой или уязвимость могут привести к серьёзным последствиям».
+  var CH = {
+    security: ['Слабый пароль или открытый RDP', 'подбор за одну ночь', 'вход злоумышленника', 'шифрование серверов и бэкапов', 'простой неделями и выкуп'],
+    hardware: ['Один диск копит ошибки', 'отказ без запаса прочности', 'второй отказ в массиве', 'сервер не загружается', 'потеря данных и дни простоя'],
+    software: ['Диск заполнился на 1%', 'база 1С не может записать', 'ошибки и блокировки', 'учёт и отгрузки стоят', 'сорванные сроки и штрафы'],
+    backup: ['Задание копирования тихо упало', 'копий нет неделями', 'авария или шифрование', 'восстанавливать нечего', 'данные потеряны навсегда'],
+    avail: ['Сбой ночью', 'никто не заметил', 'утром офис без сервера', 'все сотрудники простаивают', 'потерянный рабочий день'],
+    other: ['Мелкая неполадка', 'не замечена', 'накапливается', 'авария']
+  };
+  var KC = {
+    hwdisk: 'второй отказ — потеря всех данных сервера', hwdiskw: 'внезапный отказ диска и аварийная замена', raidvol: 'следующий отказ диска — сервер не загрузится',
+    raidvolw: 'массив без запаса прочности в самый нагруженный момент', raidbat: 'потеря данных из кэша при отключении питания', raidwt: '1С и базы в разы медленнее — сотрудники ждут',
+    raidctl: 'остановка сервера целиком', raidtasks: 'скрытые ошибки всплывут при восстановлении массива', smarttrend: 'внезапный отказ диска с потерей данных', smart: 'внезапный отказ диска с потерей данных',
+    ssdwear: 'SSD переходит в «только чтение» — сервер встаёт', disktemp: 'ускоренный износ и отказ дисков', room: 'перегрев и отключение всех серверов сразу',
+    cpuerr: 'зависания и порча данных', memerr: 'синие экраны и испорченные базы 1С', psu: 'отказ второго блока — внезапное выключение и повреждение баз',
+    fan: 'перегрев и аварийное выключение', hwsensor: 'аварийное выключение сервера', ups: 'отключение серверов при первом скачке питания', evtdisk: 'повреждение файлов и баз',
+    datastore: 'остановка всех виртуальных машин хоста', snapshot: 'хранилище переполнится — встанут все ВМ', forecast: 'остановка 1С, SQL и почты из-за нехватки места',
+    diskspace: 'остановка 1С, SQL и почты', offline: 'простой, пока сбой не заметят', hostdown: 'клиенты и сотрудники без сервиса', esxidown: 'все виртуальные машины хоста недоступны',
+    hvdown: 'все виртуальные машины хоста недоступны', hyperv: 'реплика не спасёт при аварии', isp: 'офис без связи и облачных сервисов', backup: 'после аварии восстанавливать нечего',
+    sqlbackup: 'базы восстановятся только на дату последней копии', cpu: 'зависания 1С и терминального сервера', mem: 'медленная работа и падения служб', services: 'остановка работы пользователей',
+    events: 'потерянные документы и простои', apps: 'остановка учёта', updates: 'взлом через известную уязвимость', software: 'штрафы и уязвимые программы',
+    cert: 'сайт и почта перестают работать в один день',
+    'sec:brute': 'вход злоумышленника и шифрование серверов', 'sec:breach': 'злоумышленник уже внутри — шифрование в ближайшие часы',
+    'sec:ransom': 'зашифрованы общие папки и базы, требование выкупа', 'sec:admin': 'полный контроль над доменом у постороннего',
+    'sec:account': 'скрытый вход в обход паролей сотрудников', 'sec:logclear': 'следы взлома уничтожены — расследовать нечего',
+    'sec:shadows': 'после шифрования не из чего восстановиться', 'sec:malware': 'кража паролей, данных и шифрование сети',
+    'sec:av': 'заражение распространяется по сети', 'sec:anomaly': 'незаметная утечка данных', 'sec:lockout': 'сотрудники не могут войти в систему',
+    'sec:tasks': 'вредоносная программа закрепилась и переживает перезагрузки', 'sec:share': 'утечка или порча документов', security: 'шифрование серверов и выкуп', threats: 'кража паролей и шифрование', av: 'заражение распространяется по сети'
+  };
+  function cq(kind, group) {
+    if (KC[kind]) return KC[kind];
+    if (String(kind).indexOf('sec:') === 0 || group === 'security') return 'шифрование серверов и резервных копий, простой неделями';
+    var c = CH[group] || CH.other; return c[c.length - 1];
+  }
+  function chainHTML(steps, pos) {
+    return '<div class="pr-chain' + (pos ? ' pos' : '') + '"><span class="lbl">' + (pos ? 'Как мы обрываем цепочку' : 'Цепочка последствий') + '</span>' + steps.map(function (st, i) {
+      return '<span class="st' + (i === steps.length - 1 ? ' end' : '') + '" style="animation-delay:' + (.25 + i * .12).toFixed(2) + 's">' + h(st) + '</span>';
+    }).join('<span class="ar">→</span>') + '</div>';
+  }
+  function splitWhy(w) { return String(w || '').split('→').map(function (x) { return x.trim().replace(/[.;]+$/, ''); }).filter(Boolean); }
+  // сноски: обстановка с угрозами на момент выгрузки (threatfeed.go)
+  var TH = P.threat || {}, FN = TH.foots || [];
+  function ref(i) { return i < FN.length ? '<sup class="pr-ref">' + (i + 1) + '</sup>' : ''; }
+  function fnLine(i) {
+    var f = FN[i]; if (!f) return '';
+    var link = f.link ? '<a href="' + h(f.link) + '" target="_blank" rel="noopener noreferrer">' + h(f.site) + '</a>' : h(f.site);
+    return '<div class="pr-fnl"><sup>' + (i + 1) + '</sup>' + h(f.src) + ', ' + h(f.date) + ': «' + h(f.title) + '» — ' + link + '</div>';
+  }
+  // к каждому слайду — подходящая по теме свежая публикация (номер в FN);
+  // сначала по ключевым словам, затем любая ещё не использованная
+  var FNG = {}, fnUsed = {};
+  [['attack', /парол|RDP|подбор|брутфорс|учётн|фишинг|мошенн/i], ['vuln', /уязвим|CVE|эксплойт|эксплуатир|патч|обновлен|zero|0-day/i],
+    ['security', /шифров|вымогат|ransom|взлом|атак|троян|бэкдор|стилер|вредонос/i], ['backup', /шифров|вымогат|резервн|бэкап|утечк|данн/i],
+    ['software', /уязвим|обновлен|приложен|программ|Windows|Office|браузер/i], ['hardware', /встраива|физическ|оборудован|прошивк|BIOS|UEFI|устройств/i],
+    ['avail', /DDoS|недоступ|сбой|отключ|инфраструктур/i]].forEach(function (t) {
+    var pick = -1;
+    FN.forEach(function (f, i) { if (pick < 0 && !fnUsed[i] && t[1].test(f.title)) pick = i; });
+    if (pick < 0) FN.forEach(function (f, i) { if (pick < 0 && !fnUsed[i]) pick = i; });
+    if (pick >= 0) { FNG[t[0]] = pick; fnUsed[pick] = 1; }
+  });
   function kd(id) { id = id || ''; return KD[id] || (P.kindDesc || {})[id] || (id.indexOf('cat:') === 0 ? 'Проверка из набора правил мониторинга.' : ''); }
 
   // ---------- общее: шапка, подвал ----------
@@ -138,7 +200,9 @@
     : '<b>' + h(prTitle) + '</b>' + (contacts(pr).length ? ' · ' + h(contacts(pr).join(' · ')) : '') + (pr.address ? ' · ' + h(pr.address) : '') +
       '<br>Программный комплекс <b>Zentrix CSL</b>. Разработчик: ' + h(devLine);
   var slides = [];
-  function add(cls, inner, opts) { slides.push({ cls: cls, inner: inner, top: (opts && opts.top) || '' }); }
+  // opts.chain — цепочка «причина → последствие» внизу слайда, opts.pos —
+  // «как мы её обрываем», opts.fn — номера сносок (FN), opts.note — строка в полосе
+  function add(cls, inner, opts) { opts = opts || {}; slides.push({ cls: cls, inner: inner, top: opts.top || '', chain: opts.chain, pos: opts.pos, fn: opts.fn || [], note: opts.note || '' }); }
   // «за 90 дней» вместо сокращения «90 дн.» — без двойной точки в конце фразы
   function per() {
     var d = +P.days || 0;
@@ -172,7 +236,8 @@
       '<h1 class="pr-h pr-ap" style="animation-delay:.12s">Мы видим проблемы <em>раньше</em>, чем их заметит ваш бизнес</h1>' +
       '<p class="pr-lead pr-ap" style="animation-delay:.22s">Обзор реальных событий в инфраструктуре организаций, которые мы обслуживаем: угрозы, инциденты, отказы оборудования и ПО за ' + per() + ' (' + h(P.range) + ').</p>' +
       '<div class="pr-contact">' + co + dev + '</div>' +
-      '<div class="pr-note pr-ap" style="animation-delay:.65s">' + svgI('lock') + 'Названия организаций изменены, имена серверов и адреса скрыты — данные наших клиентов конфиденциальны.</div></div>');
+      '<div class="pr-note pr-ap" style="animation-delay:.65s">' + svgI('lock') + 'Названия организаций изменены, имена серверов и адреса скрыты — данные наших клиентов конфиденциальны.</div></div>',
+      { chain: ['Маленький сбой или уязвимость', 'никто не заметил вовремя', 'цепочка последствий', 'остановка бизнеса и потеря данных'] });
   })();
 
   // ---------- 2. в цифрах ----------
@@ -200,7 +265,32 @@
     num(P.crit, 'критичных', P.total ? Math.round(P.crit * 100 / P.total) + '% от всех событий' : '', '#ff4d5e', .3) +
     num(P.hours, 'часов непрерывного наблюдения', 'проверки — каждую минуту', '#2ee8a5', .35) +
     num(night, 'событий — ночью и в выходные', 'когда в офисе никого нет', '#c86bff', .4, '%') +
-    '</div></div>');
+    '</div></div>', { chain: ['Событие ночью или в выходной', 'в офисе никого нет', 'к утру проблема выросла', 'авария в начале рабочего дня'] });
+
+  // ---------- обстановка на момент выгрузки (1.0.306) ----------
+  // заголовки Securelist / блога «Лаборатории Касперского» / Anti-Malware.ru и
+  // каталог CISA KEV — сервер панели загружает их при открытии презентации
+  (function () {
+    var k = TH.kev || {};
+    if (TH.off || (!FN.length && !k.total)) return;
+    var left = k.total ? '<div class="pr-stats" style="grid-template-columns:1fr 1fr">' +
+      '<div class="pr-stat pr-ap" style="--c:#ff4d5e"><b data-count="' + (k.added || 0) + '">' + n(k.added) + '</b><span>' + pl(k.added || 0, 'уязвимость', 'уязвимости', 'уязвимостей') + ' за 30 дней признаны эксплуатируемыми — их уже используют в атаках</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#c86bff;animation-delay:.08s"><b data-count="' + (k.ransom || 0) + '">' + n(k.ransom) + '</b><span>из них — в атаках шифровальщиков</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#3aa0ff;animation-delay:.16s;grid-column:span 2"><b data-count="' + (k.ms || 0) + '">' + n(k.ms) + '</b><span>в продуктах Microsoft — Windows, Exchange, Office: то, что стоит почти в каждом офисе</span></div></div>' +
+      ((k.vendors || []).length ? '<div class="pr-sub" style="margin-top:20px">Чьи продукты атакуют чаще (30 дней)</div><div class="pr-mini">' + k.vendors.slice(0, 5).map(function (r, i) {
+        return '<div class="r pr-ap" style="animation-delay:' + (.2 + i * .05) + 's"><code>' + h(r.title) + '</code><div class="tr"><span style="width:' + Math.max(4, r.n * 100 / k.vendors[0].n) + '%"></span></div><b>' + n(r.n) + '</b></div>';
+      }).join('') + '</div>' : '') +
+      '<div class="pr-src">CISA, каталог Known Exploited Vulnerabilities' + (k.ver ? ' (версия ' + h(k.ver) + ')' : '') + (k.at ? ', получен ' + h(k.at) : '') + (k.offline ? ' — последняя удачная загрузка' : '') + '</div>' : '';
+    var news = FN.slice(0, 5).map(function (f, i) {
+      return '<div class="pr-news pr-ap" style="animation-delay:' + (.15 + i * .07) + 's"><div class="no">' + (i + 1) + '</div><div><div class="src">' + h(f.src) + ' · ' + h(f.date) + (f.fresh ? '' : ' · из кэша') + '</div>' +
+        '<div class="t">' + (f.link ? '<a href="' + h(f.link) + '" target="_blank" rel="noopener noreferrer">' + h(f.title) + '</a>' : h(f.title)) + '</div></div></div>';
+    }).join('');
+    add('', top('Обстановка сейчас') + '<div class="pr-in"><div class="pr-kick" style="--c:#ff4d5e">На момент выгрузки · ' + h(TH.at || '') + '</div><h2 class="pr-h" style="--c:#ff4d5e;font-size:52px">Угрозы не ждут: <em>что происходит прямо сейчас</em></h2>' +
+      '<div class="pr-row" style="margin-top:18px;gap:40px;flex:1;min-height:0">' + (left ? '<div style="width:560px;flex:0 0 560px">' + left + '</div>' : '') +
+      '<div class="pr-grow"><div class="pr-sub">Свежие публикации «Лаборатории Касперского» и отраслевых изданий</div>' + (news || '<div style="color:var(--mut)">Ленты новостей сейчас недоступны.</div>') + '</div></div></div>',
+      { chain: ['Опубликована уязвимость', 'через дни — готовый эксплойт', 'боты сканируют весь интернет', 'непропатченный сервер взломан'],
+        note: 'Заголовки и ссылки — с сайтов источников в момент выгрузки презентации (' + h(TH.at || '') + '); цифры CISA — по открытому каталогу cisa.gov.' });
+  })();
 
   // ---------- 3. хроника ----------
   var groups = P.groups || [];
@@ -231,7 +321,8 @@
     var leg = groups.map(function (g) { return '<span><i style="background:' + G[g.id].c + '"></i>' + h(G[g.id].short) + '<b>' + n(g.n) + '</b></span>'; }).join('');
     add('', top('Хроника') + '<div class="pr-in"><div class="pr-kick">Хроника периода</div><h2 class="pr-h">Каждый день что-то <em>идёт не так</em></h2>' +
       '<p class="pr-lead">' + (P.total ? n(P.total) + ' ' + pl(P.total, 'событие', 'события', 'событий') + ' за ' + per() + ' — в среднем ' + (Math.round(P.total * 10 / Math.max(1, P.days)) / 10).toLocaleString('ru-RU') + ' в день. Большинство из них пользователи так и не заметили: проблему решали до того, как она становилась простоем.' : 'За выбранный период событий не было — инфраструктура работала стабильно.') + '</p>' +
-      '<div class="pr-chart">' + (P.total ? s : '') + '<div class="pr-legend">' + leg + '</div></div></div>');
+      '<div class="pr-chart">' + (P.total ? s : '') + '<div class="pr-legend">' + leg + '</div></div></div>',
+      { chain: ['Ежедневные мелкие сбои', 'без мониторинга их не видно', 'они складываются', 'однажды всё останавливается'] });
   })();
 
   // ---------- 4. обзор разделов ----------
@@ -241,10 +332,11 @@
     var tiles = order.map(function (id, i) {
       var g = by[id] || { n: 0, crit: 0, orgs: 0 }, d = G[id];
       return '<div class="pr-g pr-ap" style="--c:' + d.c + ';animation-delay:' + (i * .08) + 's">' + ic(id, d.c) + '<h3>' + h(d.t) + '</h3><p>' + h(d.p) + '</p>' +
-        '<b class="big" data-count="' + g.n + '">' + n(g.n) + '</b><div class="sub">' + pl(g.n, 'событие', 'события', 'событий') + (g.crit ? ' · <em>' + n(g.crit) + ' крит.</em>' : '') + '<br>у ' + n(g.orgs) + ' ' + pl(g.orgs, 'организации', 'организаций', 'организаций') + '</div></div>';
+        '<b class="big" data-count="' + g.n + '">' + n(g.n) + '</b><div class="sub">' + pl(g.n, 'событие', 'события', 'событий') + (g.crit ? ' · <em>' + n(g.crit) + ' крит.</em>' : '') + '<br>у ' + n(g.orgs) + ' ' + pl(g.orgs, 'организации', 'организаций', 'организаций') + '</div><div class="cq">Если пропустить: ' + h((CH[id] || CH.other).slice(-1)[0]) + '</div></div>';
     }).join('');
     add('', top('Обзор') + '<div class="pr-in"><div class="pr-kick">Что мы находим</div><h2 class="pr-h">Пять фронтов, <em>одна система</em></h2>' +
-      '<p class="pr-lead">Безопасность, оборудование, программы, резервные копии и доступность — в одной панели, с одним дежурным и одной историей событий.</p><div class="pr-groups">' + tiles + '</div></div>');
+      '<p class="pr-lead">Безопасность, оборудование, программы, резервные копии и доступность — в одной панели, с одним дежурным и одной историей событий.</p><div class="pr-groups">' + tiles + '</div></div>',
+      { chain: ['Сбой на любом из пяти фронтов', 'затрагивает остальные', 'сервер, данные и люди', 'остановка бизнеса'] });
   })();
 
   // ---------- разделы ----------
@@ -253,7 +345,7 @@
     var ks = (g.kinds || []).slice(0, 6), mx = ks.length ? ks[0].n : 1;
     return '<div class="pr-kinds">' + ks.map(function (k, i) {
       return '<div class="pr-k pr-ap" style="--c:' + c + ';animation-delay:' + (.1 + i * .07) + 's"><div class="t">' + h(k.title) + '</div><div class="v">' + n(k.n) + '</div>' +
-        '<div class="tr"><span style="width:' + Math.max(3, k.n * 100 / mx) + '%;animation-delay:' + (.2 + i * .07) + 's"></span></div><div class="d">' + h(kd(k.id)) +
+        '<div class="tr"><span style="width:' + Math.max(3, k.n * 100 / mx) + '%;animation-delay:' + (.2 + i * .07) + 's"></span></div><div class="d">' + h(kd(k.id)) + ' <span class="cqi">— ' + h(cq(k.id, g.id)) + '</span>' +
         (k.orgs > 1 ? ' У ' + n(k.orgs) + ' организаций.' : '') + '</div></div>';
     }).join('') + '</div>';
   }
@@ -263,7 +355,7 @@
     return '<div class="pr-case pr-ap" style="--c:' + d.c + ';animation-delay:' + (.1 + i * .08) + 's"><div class="o">' + h(c.org) + ' · ' + h(c.sector) +
       '<span class="sv' + (c.sev === 'critical' ? '' : ' w') + '">' + (c.sev === 'critical' ? 'критично' : 'важно') + '</span></div>' +
       '<h4>' + h(c.title) + '</h4><div class="m">' + h(c.role) + ' · ' + h(c.when) + (c.night ? ' · <span class="night">ночь / выходной</span>' : '') + '</div>' +
-      '<div class="m" style="color:var(--mut);margin-top:6px;font-size:14px">' + h(kd(c.kind)) + '</div><div class="st">' + st + '</div></div>';
+      '<div class="m" style="color:var(--mut);margin-top:6px;font-size:14px">' + h(kd(c.kind)) + '</div><div class="cq">Если бы не заметили: <b>' + h(cq(c.kind, c.group)) + '</b></div><div class="st">' + st + '</div></div>';
   }
   function groupSlides(id) {
     var g = groups.filter(function (x) { return x.id === id; })[0];
@@ -275,14 +367,39 @@
       '<div class="pr-stat pr-ap" style="--c:#ff4d5e;animation-delay:.22s"><b data-count="' + g.crit + '">' + n(g.crit) + '</b><span>' + pl(g.crit, 'критичное', 'критичных', 'критичных') + '</span></div>' +
       '<div class="pr-stat pr-ap" style="animation-delay:.29s"><b data-count="' + g.orgs + '">' + n(g.orgs) + '</b><span>' + pl(g.orgs, 'организация', 'организации', 'организаций') + ' затронуто</span></div></div>';
     add('', top(d.t) + '<div class="pr-in"><div class="pr-row" style="flex:1;gap:70px"><div style="width:620px;flex:0 0 620px">' +
-      '<div class="pr-kick" style="--c:' + d.c + '">' + h(d.t) + '</div><h2 class="pr-h" style="--c:' + d.c + ';font-size:54px">' + d.h + '</h2><p class="pr-lead" style="font-size:20px">' + h(d.lead) + '</p>' + stats + '</div>' +
-      '<div class="pr-grow" style="padding-top:20px">' + (g.kinds.length ? '<div class="pr-sub">Что именно происходило</div>' + kindsHTML(g, d.c) : '') + '</div></div></div>');
+      '<div class="pr-kick" style="--c:' + d.c + '">' + h(d.t) + '</div><h2 class="pr-h" style="--c:' + d.c + ';font-size:54px">' + d.h + '</h2><p class="pr-lead" style="font-size:20px">' + h(d.lead) + (FNG[id] != null ? ref(FNG[id]) : '') + '</p>' + stats + '</div>' +
+      '<div class="pr-grow" style="padding-top:20px">' + (g.kinds.length ? '<div class="pr-sub">Что именно происходило</div>' + kindsHTML(g, d.c) : '') + '</div></div></div>',
+      { chain: CH[id] || CH.other, fn: FNG[id] != null ? [FNG[id]] : [] });
     if (id === 'security' && P.sec && (P.sec.attackers || P.sec.events)) securityAttacks();
     var cs = cases.filter(function (c) { return c.group === id; });
     if (cs.length) {
       add('', top(d.t + ' — случаи') + '<div class="pr-in"><div class="pr-kick" style="--c:' + d.c + '">Как это было</div><h2 class="pr-h" style="--c:' + d.c + ';font-size:50px">Реальные случаи: <em>' + h(d.short.toLowerCase()) + '</em></h2>' +
-        '<div class="pr-cases" style="margin-top:14px">' + cs.slice(0, 4).map(caseHTML).join('') + '</div></div>');
+        '<div class="pr-cases" style="margin-top:14px">' + cs.slice(0, 4).map(caseHTML).join('') + '</div></div>', { chain: CH[id] || CH.other });
     }
+    if (id === 'security') vulnSlide();
+  }
+  // ---------- контроль уязвимостей (1.0.306) ----------
+  function vulnSlide() {
+    var v = P.vuln || {};
+    if (!v.servers) return;
+    var c = '#ff4d5e', good = Math.round(v.good * 100 / v.servers);
+    var stats = '<div class="pr-stats" style="grid-template-columns:1fr 1fr">' +
+      '<div class="pr-stat pr-ap" style="--c:#2ee8a5"><b data-count="' + v.servers + '">' + n(v.servers) + '</b><span>' + pl(v.servers, 'сервер проверен', 'сервера проверены', 'серверов проверено') + ': роли, обновления, настройки</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:' + (v.avg >= 90 ? '#22c38e' : v.avg >= 60 ? '#ffb020' : '#ff4d5e') + ';animation-delay:.06s"><b>' + n(v.avg) + '<small style="font-size:22px;color:var(--mut)"> / 100</small></b><span>средний балл защищённости</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#3aa0ff;animation-delay:.12s"><b data-count="' + v.secPending + '">' + n(v.secPending) + '</b><span>' + pl(v.secPending, 'сервер ждёт', 'сервера ждут', 'серверов ждут') + ' обновлений безопасности</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#c86bff;animation-delay:.18s"><b data-count="' + v.kevHosts + '">' + n(v.kevHosts) + '</b><span>уязвимы к тому, что атакуют сейчас (CISA KEV)' + (FNG.vuln != null ? ref(FNG.vuln) : '') + '</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#22c38e;animation-delay:.24s;grid-column:span 2"><b data-count="' + good + '" data-suf="%">' + good + '%</b><span>серверов полностью закрыты — остальным мы готовим план устранения</span></div></div>';
+    var weak = (v.checks || []).slice(0, 3).map(function (x, i) {
+      var ch = splitWhy(x.why);
+      return '<div class="pr-weak pr-ap" style="animation-delay:' + (.15 + i * .08) + 's"><div class="hd"><b>' + h(x.title) + '</b><span>' + n(x.n) + ' ' + pl(x.n, 'сервер', 'сервера', 'серверов') + (x.crit ? ' · <em>' + n(x.crit) + ' крит.</em>' : '') + '</span></div>' +
+        '<div class="pr-mchain">' + ch.map(function (st, j) { return '<span class="' + (j === ch.length - 1 ? 'end' : '') + '">' + h(st) + '</span>'; }).join('<i>→</i>') + '</div></div>';
+    }).join('');
+    var roles = (v.roles || []).slice(0, 8).map(function (r) { return '<span class="pr-role">' + h(r.title) + ' <b>' + n(r.n) + '</b></span>'; }).join('');
+    add('', top('Контроль уязвимостей') + '<div class="pr-in"><div class="pr-kick" style="--c:' + c + '">Контроль уязвимостей</div><h2 class="pr-h" style="--c:' + c + ';font-size:50px">Одна незакрытая брешь — <em>открытая дверь</em></h2>' +
+      '<div class="pr-roles">' + roles + '</div>' +
+      '<div class="pr-row" style="margin-top:18px;gap:34px;flex:1;min-height:0"><div style="width:540px;flex:0 0 540px">' + stats + '</div>' +
+      '<div class="pr-grow">' + (weak ? '<div class="pr-sub">Самые частые бреши и к чему они ведут</div>' + weak : '<div class="pr-weak"><b>Все серверы закрыты обновлениями и настройками.</b></div>') + '</div></div></div>',
+      { chain: ['Одно неустановленное обновление', 'известная уязвимость', 'готовый эксплойт', 'захват сервера без пароля', 'шифрование всей сети'], fn: FNG.vuln != null ? [FNG.vuln] : [] });
   }
   function securityAttacks() {
     var s = P.sec, c = G.security.c;
@@ -294,7 +411,7 @@
       }).join('') + '</div>';
     }
     add('', top('Подбор паролей') + '<div class="pr-in"><div class="pr-kick" style="--c:' + c + '">Под прицелом</div><h2 class="pr-h" style="--c:' + c + ';font-size:54px">Ваши серверы <em>уже атакуют</em> — вопрос, видите ли вы это</h2>' +
-      '<p class="pr-lead" style="font-size:20px">Боты круглосуточно перебирают пароли к RDP, почте и общим папкам. Zentrix CSL видит каждую волну, поднимает тревогу при входе после подбора и собирает адреса атакующих в готовый список блокировки для роутера MikroTik.</p>' +
+      '<p class="pr-lead" style="font-size:20px">Боты круглосуточно перебирают пароли к RDP, почте и общим папкам. Zentrix CSL видит каждую волну, поднимает тревогу при входе после подбора и собирает адреса атакующих в готовый список блокировки для роутера MikroTik.' + (FNG.attack != null ? ref(FNG.attack) : '') + '</p>' +
       '<div class="pr-row" style="margin-top:30px;gap:28px;flex:1">' +
       '<div style="width:520px;flex:0 0 520px"><div class="pr-stats" style="grid-template-columns:1fr 1fr">' +
       '<div class="pr-stat pr-ap" style="--c:' + c + '"><b data-count="' + s.attackers + '">' + n(s.attackers) + '</b><span>' + pl(s.attackers, 'атакующий адрес', 'атакующих адреса', 'атакующих адресов') + ' в интернете</span></div>' +
@@ -303,9 +420,66 @@
       '<div class="pr-grow pr-card"><div class="pr-sub">Какие логины подбирают</div>' + mini(s.logins) + '</div>' +
       // страны известны только для адресов, уже определённых геобазой панели
       ((s.countries || []).length ? '<div class="pr-grow pr-card"><div class="pr-sub">Откуда атакуют</div>' + mini(s.countries, 'linear-gradient(90deg,#7b5cff,#3aa0ff)') + '</div>' : '') +
-      '</div></div>');
+      '</div></div>', { chain: ['Пароль «Admin123»', 'подобран ботом за ночь', 'вход по RDP', 'отключена защита', 'зашифрованы серверы и бэкапы'], fn: FNG.attack != null ? [FNG.attack] : [] });
   }
   ['security', 'hardware', 'software', 'backup', 'avail'].forEach(groupSlides);
+
+  // ---------- инвентаризация и модернизация (1.0.306) ----------
+  var UR = { crit: ['немедленно', '#ff4d5e'], high: ['срочно, 1–2 недели', '#ffb020'], plan: ['плановая замена', '#3aa0ff'] };
+  function firstSent(t, max) {
+    var parts = String(t || '').match(/[^.!?]+[.!?]+/g) || [String(t || '')], out = '';
+    for (var i = 0; i < parts.length && (out + parts[i]).length <= (max || 260); i++) out += parts[i];
+    if (out) return out.trim();
+    var cut = String(t || '').slice(0, max || 260);
+    return cut.length < String(t || '').length ? cut.replace(/\s+\S*$/, '') + '…' : cut.trim();
+  }
+  (function () {
+    var v = P.inv || {};
+    if (!v.computers && !(v.equip || []).length) return;
+    var kmx = (v.kinds || []).reduce(function (m, k) { return Math.max(m, k.n); }, 1);
+    var kinds = (v.kinds || []).map(function (k, i) {
+      return '<div class="r pr-ap" style="animation-delay:' + (.2 + i * .05) + 's"><code style="font-family:var(--font)">' + h(k.title) + '</code><div class="tr"><span style="width:' + Math.max(4, k.n * 100 / kmx) + '%;background:linear-gradient(90deg,#3aa0ff,#7b5cff)"></span></div><b>' + n(k.n) + '</b></div>';
+    }).join('');
+    var eq = (v.equip || []).slice(0, 4).map(function (e, i) {
+      var u = UR[e.urgency] || UR.plan;
+      return '<div class="pr-eq pr-ap" style="--c:' + u[1] + ';animation-delay:' + (.15 + i * .07) + 's"><div class="o">' + h(e.org) + ' · ' + h(e.role) + '<span>' + h(u[0]) + '</span></div><b>' + h(e.item) + (e.qty > 1 ? ' × ' + e.qty : '') + '</b>' + (e.spec ? ' <small>' + h(e.spec) + '</small>' : '') +
+        '<div class="w">' + h(firstSent(e.why, 170)) + '</div></div>';
+    }).join('');
+    add('', top('Инвентаризация') + '<div class="pr-in"><div class="pr-kick" style="--c:#3aa0ff">Инвентаризация и модернизация</div><h2 class="pr-h" style="--c:#3aa0ff;font-size:50px">Знаем каждый сервер — <em>и что заменить заранее</em></h2>' +
+      '<div class="pr-row" style="margin-top:14px;gap:34px;flex:1;min-height:0"><div style="width:560px;flex:0 0 560px"><div class="pr-stats" style="grid-template-columns:1fr 1fr">' +
+      '<div class="pr-stat pr-ap" style="--c:#2ee8a5"><b data-count="' + (v.computers || 0) + '">' + n(v.computers) + '</b><span>' + pl(v.computers || 0, 'компьютер', 'компьютера', 'компьютеров') + ' в инвентаризации: ' + n(v.servers) + ' ' + pl(v.servers || 0, 'сервер', 'сервера', 'серверов') + ', ' + n(v.pcs) + ' ПК</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#ff4d5e;animation-delay:.06s"><b data-count="' + (v.osExpired || 0) + '">' + n(v.osExpired) + '</b><span>с Windows без поддержки — ' + n(v.osSoon) + ' на подходе</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#ff4d5e;animation-delay:.12s"><b data-count="' + (v.eqCrit || 0) + '">' + n(v.eqCrit) + '</b><span>' + pl(v.eqCrit || 0, 'единица', 'единицы', 'единиц') + ' оборудования — заменить немедленно</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#3aa0ff;animation-delay:.18s"><b data-count="' + ((v.eqHigh || 0) + (v.eqPlan || 0)) + '">' + n((v.eqHigh || 0) + (v.eqPlan || 0)) + '</b><span>— в план закупок, без простоя</span></div></div>' +
+      (kinds ? '<div class="pr-sub" style="margin-top:18px">План модернизации: что устарело</div><div class="pr-mini">' + kinds + '</div>' : '') + '</div>' +
+      '<div class="pr-grow">' + (eq ? '<div class="pr-sub">Что заменить — с обоснованием для руководителя</div>' + eq : '<div class="pr-weak">Оборудование в порядке — замен не требуется.</div>') + '</div></div></div>',
+      { chain: ['Старый диск, батарея или Windows без поддержки', 'внезапный отказ', 'аварийная закупка втридорога', 'дни простоя'] });
+
+    // письма на закупку — по регламенту и при выходе из строя
+    var org0 = ((P.orgRows || [])[0] || {}).name || 'ООО «Пример»';
+    var plan = v.plan || { org: org0, role: 'сервер 1С', item: 'Батарея кэша RAID-контроллера', spec: 'как у установленной', qty: 1, why: 'Батарея — расходный элемент со сроком службы 3–5 лет. Без исправной батареи контроллер отключает кэш записи: 1С и SQL работают в разы медленнее, а при пропадании питания данные из кэша могут потеряться.', ex: 1 };
+    var fail = v.fail || { org: org0, role: 'контроллер домена', item: 'Жёсткий диск SAS', spec: 'того же объёма и интерфейса, что в массиве', qty: 1, why: 'Диск отказал. RAID-массив работает без избыточности: отказ ещё одного диска — потеря данных и остановка сервера со всеми службами.', ex: 1 };
+    var today = P.generated || '';
+    function dplus(days) { var p = today.split('.'); var d = p.length === 3 ? new Date(+p[2], +p[1] - 1, +p[0]) : new Date(); d.setDate(d.getDate() + days); return ('0' + d.getDate()).slice(-2) + '.' + ('0' + (d.getMonth() + 1)).slice(-2) + '.' + d.getFullYear(); }
+    function letter(e, kind) {
+      var urgent = kind === 'fail';
+      var subj = urgent ? 'Об отказе оборудования и срочной закупке' : 'О плановой замене оборудования по регламенту';
+      var p1 = urgent
+        ? today + ' система мониторинга Zentrix CSL зафиксировала отказ оборудования на сервере «' + e.role + '». Сервер продолжает работу, но без запаса прочности.'
+        : 'В соответствии с регламентом технического обслуживания и по данным круглосуточного мониторинга Zentrix CSL на сервере «' + e.role + '» требуется плановая замена.';
+      var chain = urgent ? 'следующий отказ — остановка сервера — потеря данных и простой всех сотрудников' : 'отказ в рабочее время — аварийная закупка по завышенной цене — простой на время поставки';
+      return '<div class="pr-letter pr-ap' + (urgent ? ' urgent' : '') + '" style="animation-delay:' + (urgent ? '.25' : '.1') + 's"><div class="lh"><b>' + h(prTitle) + '</b><span>' + h(contacts(pr).join(' · ')) + '</span></div>' +
+        '<div class="mt"><div>Исх. № ____ от ' + h(today) + (urgent ? '<br><b class="urg">СРОЧНО</b>' : '') + '</div><div class="to">Руководителю<br>' + h(e.org) + '</div></div>' +
+        '<div class="sj">' + h(subj) + '</div><p>' + h(p1) + '</p>' +
+        '<table><tr><th>Наименование</th><th>Характеристики</th><th>Кол-во</th></tr><tr><td>' + h(e.item) + '</td><td>' + h(e.spec || 'по данным мониторинга') + '</td><td>' + (e.qty || 1) + '</td></tr></table>' +
+        '<p><b>Обоснование.</b> ' + h(firstSent(e.why, 220)) + '</p><p class="cq"><b>Если отложить:</b> ' + h(chain) + '.</p>' +
+        '<p>' + (urgent ? 'Просим согласовать закупку в течение 1–2 рабочих дней. До замены: резервные копии проверены, нагрузка на сервер под наблюдением.' : 'Просим согласовать закупку до ' + h(dplus(30)) + '. Замена выполняется в окно обслуживания, без остановки работы.') + '</p>' +
+        '<div class="sg"><span>Ответственный инженер</span><span>__________ / подпись</span></div><div class="ex">образец</div></div>';
+    }
+    add('', top('Письма на закупку') + '<div class="pr-in"><div class="pr-kick" style="--c:#3aa0ff">Готовые документы</div><h2 class="pr-h" style="--c:#3aa0ff;font-size:44px;margin-bottom:14px">Письмо на закупку — <em>по регламенту и при отказе</em></h2>' +
+      '<div class="pr-letters">' + letter(plan, 'plan') + letter(fail, 'fail') + '</div></div>',
+      { chain: ['Плановая замена: день и без простоя', 'отложили', 'отказ в рабочее время', 'недели простоя и срочная закупка'] });
+  })();
 
   // ---------- организации ----------
   (function () {
@@ -320,7 +494,8 @@
     }).join('');
     add('', top('Организации') + '<div class="pr-in"><div class="pr-kick">Наши клиенты</div><h2 class="pr-h" style="font-size:52px">Каждая организация — <em>под присмотром</em></h2>' +
       '<p class="pr-lead" style="font-size:19px">События за ' + per() + ' по организациям. Названия вымышлены и меняются при каждом открытии презентации — настоящие клиенты не раскрываются.</p>' +
-      '<div class="pr-orgs">' + list + '</div><div class="pr-legend" style="margin-top:14px;font-size:14px">' + groups.map(function (g) { return '<span><i style="background:' + G[g.id].c + '"></i>' + h(G[g.id].short) + '</span>'; }).join('') + '</div></div>');
+      '<div class="pr-orgs">' + list + '</div><div class="pr-legend" style="margin-top:14px;font-size:14px">' + groups.map(function (g) { return '<span><i style="background:' + G[g.id].c + '"></i>' + h(G[g.id].short) + '</span>'; }).join('') + '</div></div>',
+      { chain: ['У каждой организации свои «мелочи»', 'без присмотра копятся годами', 'одна становится аварией', 'неделя простоя'] });
   })();
 
   // ---------- реакция ----------
@@ -342,7 +517,8 @@
       '<div class="pr-stats" style="grid-template-columns:1fr;flex:1"><div class="pr-stat pr-ap" style="--c:#2ee8a5"><b>' + mins(r.medianAck) + '</b><span>медиана времени реакции</span></div>' +
       '<div class="pr-stat pr-ap" style="--c:#8fd8ff;animation-delay:.08s"><b>' + mins(r.medianFix) + '</b><span>медиана до устранения</span></div></div></div>' +
       '<div class="pr-stat pr-ap" style="--c:#c86bff;animation-delay:.16s"><b data-count="' + r.night + '">' + n(r.night) + '</b><span>' + pl(r.night, 'событие пришлось', 'события пришлись', 'событий пришлись') + ' на ночь и выходные — мониторинг не спит</span></div></div>' +
-      '<div><div class="pr-sub">Распределение времени реакции</div>' + bars + '</div></div></div>');
+      '<div><div class="pr-sub">Распределение времени реакции</div>' + bars + '</div></div></div>',
+      { chain: ['Тревога в первую минуту', 'инженер подтвердил', 'устранено до последствий', 'пользователи не заметили'], pos: true });
   })();
 
   // ---------- возможности ----------
@@ -361,7 +537,7 @@
       '<p class="pr-lead" style="font-size:20px">Собственная разработка: программный комплекс, созданный инженерами, которые сами отвечают за инфраструктуру клиентов.</p>' +
       '<div class="pr-caps">' + caps.map(function (c, i) {
         return '<div class="pr-cap pr-ap" style="animation-delay:' + (i * .06) + 's">' + ic(c[0], c[1]) + '<h3>' + h(c[2]) + '</h3><p>' + h(c[3]) + '</p></div>';
-      }).join('') + '</div></div>');
+      }).join('') + '</div></div>', { chain: ['Видим мелочь сразу', 'предупреждаем дежурного', 'устраняем до аварии', 'отчитываемся фактами'], pos: true });
   })();
 
   // ---------- финал: контакты ----------
@@ -371,14 +547,18 @@
     '<div class="pr-contact"><div class="pr-card glow pr-co pr-ap" style="animation-delay:.3s"><div class="lbl">Свяжитесь с нами</div><div class="t">' + h(prTitle) + '</div><div class="r">' +
     (pr.phone ? '<span>' + svgI('phone') + h(pr.phone) + '</span>' : '') + (pr.email ? '<span>' + svgI('mail') + h(pr.email) + '</span>' : '') +
     (pr.site ? '<span>' + svgI('globe') + h(pr.site) + '</span>' : '') + '</div>' + (pr.address ? '<div class="r" style="font-size:18px">' + '<span>' + svgI('pin') + h(pr.address) + '</span></div>' : '') + '</div>' +
-    '<div class="pr-card pr-dev pr-ap" style="animation-delay:.42s"><div class="lbl">Разработчик Zentrix CSL</div><b>' + h(dv.Name) + '</b><div>' + h(dv.Group) + '</div><div>' + h(dv.Address) + '</div><div>тел. ' + h(dv.Phone) + ' · ' + h(dv.Email) + ' · ' + h(dv.Site) + '</div></div></div></div>');
+    '<div class="pr-card pr-dev pr-ap" style="animation-delay:.42s"><div class="lbl">Разработчик Zentrix CSL</div><b>' + h(dv.Name) + '</b><div>' + h(dv.Group) + '</div><div>' + h(dv.Address) + '</div><div>тел. ' + h(dv.Phone) + ' · ' + h(dv.Email) + ' · ' + h(dv.Site) + '</div></div></div></div>',
+    { chain: ['Каждая авария начинается с мелочи', 'мы видим её первыми', 'обрываем цепочку на первом звене', 'ваш бизнес работает'], pos: true });
 
   // ---------- сборка ----------
   var total = slides.length;
   var stage = document.createElement('div');
   stage.className = 'pr-stage';
   stage.innerHTML = slides.map(function (s, i) {
-    return '<section class="pr-slide ' + s.cls + '" data-i="' + i + '">' + s.inner +
+    var fns = s.fn.filter(function (k) { return k < FN.length; });
+    var band = s.chain || fns.length || s.note ? '<div class="pr-band">' + (s.chain ? chainHTML(s.chain, s.pos) : '<span class="grow"></span>') +
+      (fns.length || s.note ? '<div class="pr-fn">' + fns.map(fnLine).join('') + (s.note ? '<div class="pr-fnl">' + s.note + '</div>' : '') + '</div>' : '') + '</div>' : '';
+    return '<section class="pr-slide ' + s.cls + (band ? ' has-band' : '') + (fns.length || s.note ? ' has-fn' : '') + '" data-i="' + i + '">' + s.inner + band +
       '<div class="pr-foot"><div class="l">' + footL + '<br>' + h(P.foot || '') + ' Сформировано ' + h(P.generated) + '.</div><div class="n">' + (i + 1) + ' / ' + total + '</div></div></section>';
   }).join('');
   deck.appendChild(stage);

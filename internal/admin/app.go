@@ -151,6 +151,9 @@ type App struct {
 	geoMu   sync.Mutex
 	geoCache map[string]geoEntry
 
+	// Новости об угрозах и каталог CISA KEV (threatfeed.go, 1.0.306).
+	tf threatFeeds
+
 	// Репутация внешних адресов (rept.go): кэш ip → упоминания в угрозах.
 	repMu    sync.Mutex
 	repCache map[string]repEntry

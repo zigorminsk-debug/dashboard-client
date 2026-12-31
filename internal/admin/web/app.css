@@ -830,3 +830,13 @@ body.board-open { overflow: hidden; }
 details[open] > summary .al-fold-x { font-size: 0; }
 details[open] > summary .al-fold-x::after { content: 'свернуть ▴'; font-size: 12px; }
 .al-fold-body { margin-top: 8px; }
+/* Контроль уязвимостей (1.0.306): подпункт меню и сводка #/security/vulns */
+nav a.nav-sub { padding: 5px 12px 5px 30px; font-size: 13px; opacity: .92; }
+nav a.nav-sub i { width: 14px; font-size: 12px; }
+.vu-kpis { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); gap: 10px; margin: 0 0 12px; }
+.vu-kpi { background: var(--card); border: 1px solid var(--line); border-top: 3px solid var(--c); border-radius: 10px; padding: 10px 12px; }
+.vu-kpi b { display: block; font-size: 22px; color: var(--c); font-variant-numeric: tabular-nums; }
+.vu-kpi span { font-size: 12px; color: var(--muted); }
+table.vu-tbl td { vertical-align: top; }
+table.vu-tbl .badge { display: inline-block; margin: 1px 0; }
+.vu-sc { display: inline-block; min-width: 36px; text-align: center; padding: 2px 6px; border-radius: 7px; font-weight: 700; color: var(--c); border: 1px solid var(--c); }

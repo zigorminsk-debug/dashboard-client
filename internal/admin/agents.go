@@ -45,6 +45,8 @@ type AgentRec struct {
 	// DiskHist — разреженная история счётчиков ошибок и износа физических
 	// дисков, DiskTrends — выводы по ней (disktrend.go, 1.0.271).
 	DiskHist   map[string]*DiskHist `json:"diskHist,omitempty"`
+	// VulnHist — находки «Контроля уязвимостей» по дням (vulns.go, 1.0.306).
+	VulnHist []VulnPoint `json:"vulnHist,omitempty"`
 	DiskTrends []DiskTrend          `json:"diskTrends,omitempty"`
 	// Room — температура воздуха на входе сервера (в серверной) по часам;
 	// PSUSeen — блоки питания, которые сервер сообщал (имя → когда видели
@@ -600,6 +602,7 @@ func (a *App) analyzeLocked(rec *AgentRec, s Settings) {
 	a.analyzeHyperVLocked(rec, s, prefix, title, raise, keep, time.Now())
 	a.analyzeWULocked(rec, s, raise, time.Now())
 	a.analyzeSoftwareLocked(rec, raise)
+	a.vulnTrackLocked(rec, s, time.Now()) // контроль уязвимостей: точка истории дня (vulns.go)
 	a.analyzeSecurityLocked(rec, s, prefix, title, keep, time.Now())
 	a.analyzeAnomaliesLocked(rec, s, prefix, title, keep, time.Now())
 	analyzeDataDir(r, raise)

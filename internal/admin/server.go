@@ -618,6 +618,11 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 	// интерактивный отчёт по угрозам и презентация для потенциальных клиентов (1.0.305)
 	case p == "security/report" && m == "GET":
 		a.apiSecReport(w, r)
+	// контроль уязвимостей: роли серверов и их защита (1.0.306)
+	case p == "security/vulns" && m == "GET":
+		a.apiVulnsReport(w, r)
+	case p == "security/vulns.json" && m == "GET":
+		a.apiVulnsJSON(w, r)
 	case p == "presentation" && m == "GET":
 		a.apiPresentation(w, r)
 	case p == "security/blacklist" && m == "GET":
