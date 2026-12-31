@@ -226,6 +226,10 @@ type Settings struct {
 	// SecBlacklistDays: an address stays in the black list for MikroTik this
 	// many days after its last attempt (0 = 30, blacklist.go).
 	SecBlacklistDays int `json:"secBlacklistDays"`
+	// ThreatFeedsOff (1.0.306): не загружать новости об угрозах (Securelist,
+	// блог «Лаборатории Касперского», Anti-Malware.ru) и каталог CISA KEV —
+	// сноски презентации и сопоставление в «Контроль уязвимостей» (threatfeed.go).
+	ThreatFeedsOff bool `json:"threatFeedsOff,omitempty"`
 	// SecLogDays: how long the servers keep their local security log
 	// (0 = 90; a server may have its own AgentRec.SecLogDays, seclog.go).
 	// SecFilters: noise filters of security notifications — changed on

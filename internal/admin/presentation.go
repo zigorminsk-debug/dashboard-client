@@ -278,6 +278,13 @@ type presentation struct {
 	Provider  ProviderInfo      `json:"provider"`
 	Dev       senderInfo        `json:"dev"`
 	Foot      string            `json:"foot"`
+	// 1.0.306: обстановка на момент выгрузки, контроль уязвимостей,
+	// инвентаризация и модернизация (presentation_extra.go)
+	Threat prThreat `json:"threat"`
+	Vuln   prVuln   `json:"vuln"`
+	Inv    prInv    `json:"inv"`
+	// orgName: клиент → вымышленное название (в страницу не попадает)
+	orgName map[string]string
 }
 
 var prMonthsGen = []string{"января", "февраля", "марта", "апреля", "мая", "июня", "июля", "августа", "сентября", "октября", "ноября", "декабря"}
@@ -319,6 +326,10 @@ func (a *App) presentationLocked(days int, now time.Time, rng *rand.Rand) (p pre
 	for i, c := range clients {
 		o := &prOrg{Name: names[i], Sector: prSectors[rng.Intn(len(prSectors))], By: map[string]int{}}
 		orgs[c.ID] = o
+		if p.orgName == nil {
+			p.orgName = map[string]string{}
+		}
+		p.orgName[c.ID] = names[i]
 		orgOrder = append(orgOrder, o)
 		p.Hosts += len(c.Hosts)
 	}
@@ -577,11 +588,19 @@ func (a *App) apiPresentation(w http.ResponseWriter, r *http.Request) {
 	if r.URL.Query().Get("days") == "" && r.URL.Query().Get("period") == "" {
 		days = 90
 	}
+	// обстановка с угрозами — на момент выгрузки: ленты не старше 30 минут,
+	// каталог KEV — 12 часов; ждём не дольше 8 секунд, иначе — последние
+	// полученные данные с их датой (threatfeed.go)
+	a.refreshThreatFeeds(30*time.Minute, 12*time.Hour, 8*time.Second)
 	now := time.Now()
 	rng := rand.New(rand.NewSource(now.UnixNano()))
+	_, _, kev := a.threatSnapshot(now, 30)
 	a.mu.RLock()
 	p, ips := a.presentationLocked(days, now, rng)
+	a.presentationExtrasLocked(&p, p.orgName, days, now, kev)
+	off := a.data.Settings.ThreatFeedsOff
 	a.mu.RUnlock()
+	p.Threat = a.presentationThreat(now, off)
 	// страны атакующих адресов — из кэша (geoMu); сами адреса в страницу не идут
 	cc := map[string]int{}
 	for _, ip := range ips {

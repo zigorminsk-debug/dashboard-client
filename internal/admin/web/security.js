@@ -11,6 +11,7 @@ const SEC_MAIN = [ // [key, title, text, type]; boolinv — the setting is «…
   ['secThreatOff', 'Поиск вредоносных программ по поведению', 'Агенты 1.0.33+: майнеры, подготовка шифровальщика, массовое шифрование документов, кража паролей, отключение защиты, сканирование сети, DDoS- и спам-боты.', 'boolinv'],
   ['secCanaryOff', 'Контрольные файлы-приманки', 'Скрытый файл «!Zentrix CSL-canary-ИМЯ.docx» в общих папках серверов. Его изменение — первый признак шифровальщика.', 'boolinv'],
   ['anomalyOff', 'Аномалии', 'Сравнение загрузки ЦП, трафика, соединений и изменений файлов серверов, трафика роутеров (SNMP) и MikroTik с обычным уровнем для этого времени суток (изучение — около 3 суток).', 'boolinv'],
+  ['threatFeedsOff', 'Новости об угрозах и каталог CISA KEV', 'Сервер панели сам (не браузер) загружает заголовки Securelist и блога «Лаборатории Касперского», новости Anti-Malware.ru и каталог эксплуатируемых уязвимостей CISA KEV: сноски «обстановка на момент выгрузки» в презентации и сопоставление с ролями серверов в «Контроле уязвимостей». Только https, только заголовки, ссылки и даты; без интернета — последние полученные данные с датой.', 'boolinv'],
   ['secLanAll', 'Новые устройства в сети — у всех клиентов', 'Тревога о новом устройстве в локальной сети любого клиента (кроме устройств со случайным MAC — телефоны в Wi-Fi). Иначе — по галочке в карточке клиента.', 'bool'],
 ];
 const SEC_MORE = [
@@ -116,7 +117,7 @@ document.addEventListener('click', e => {
 views.security = {
   mount(arg) {
     const cl = S.st?.clients || [];
-    setView(`<div class="toolbar"><h1>🛡 Безопасность</h1><span class="grow"></span><button class="btn primary" data-ui="secreport" title="Интерактивный отчёт с графиками и диаграммами по клиентам: динамика, категории угроз, серверы, время суток, скорость реакции, атакующие адреса">📊 Отчёт по угрозам</button><button class="btn" data-ui="cucard" title="Логины и пароли локальной консоли главных агентов">🔑 Вход в консоль агентов</button><a class="btn" href="${esc(S.st?.agentInfo?.kesExeUrl || '/api/kes-exclusions.ps1')}" download title="Исключения антивируса для машины панели и агентов одним файлом: скачайте, запустите двойным кликом — сам запросит права администратора (UAC), добавит исключения Defender и применит их к Kaspersky через avp.com (при неудаче — инструкция и список в буфер). Запасной текстовый вариант: ссылка .ps1 рядом">⬇ Скрипт антивируса (EXE)</a><a class="btn sm" href="/api/kes-exclusions.ps1" download="kes-exclusions.ps1" title="Текстовый вариант скрипта (для запуска вручную: powershell -ExecutionPolicy Bypass -File .\\kes-exclusions.ps1 от администратора)">.ps1</a><a class="btn" href="#/guide/security">? Как это работает</a></div>
+    setView(`<div class="toolbar"><h1>🛡 Безопасность</h1><span class="grow"></span><button class="btn primary" data-ui="secreport" title="Интерактивный отчёт с графиками и диаграммами по клиентам: динамика, категории угроз, серверы, время суток, скорость реакции, атакующие адреса">📊 Отчёт по угрозам</button><a class="btn" href="#/security/vulns" title="Какие роли подняты на серверах и как они защищены обновлениями и настройками; интерактивный отчёт по клиентам и за период">🧩 Контроль уязвимостей</a><button class="btn" data-ui="cucard" title="Логины и пароли локальной консоли главных агентов">🔑 Вход в консоль агентов</button><a class="btn" href="${esc(S.st?.agentInfo?.kesExeUrl || '/api/kes-exclusions.ps1')}" download title="Исключения антивируса для машины панели и агентов одним файлом: скачайте, запустите двойным кликом — сам запросит права администратора (UAC), добавит исключения Defender и применит их к Kaspersky через avp.com (при неудаче — инструкция и список в буфер). Запасной текстовый вариант: ссылка .ps1 рядом">⬇ Скрипт антивируса (EXE)</a><a class="btn sm" href="/api/kes-exclusions.ps1" download="kes-exclusions.ps1" title="Текстовый вариант скрипта (для запуска вручную: powershell -ExecutionPolicy Bypass -File .\\kes-exclusions.ps1 от администратора)">.ps1</a><a class="btn" href="#/guide/security">? Как это работает</a></div>
       <div id="sec-alerts"></div>
       <div class="card section sec-main" id="secm-card"><h2>Главные настройки</h2><div id="secm" class="muted small">Загрузка…</div></div>
       <div class="card section" id="cu-card"><div class="row"><h2 style="margin:0">🔑 Вход в консоль главных агентов</h2><span class="grow"></span><span id="cu-add-wrap"></span></div><div id="cu" class="muted small">Загрузка…</div></div>
@@ -497,3 +498,61 @@ function consoleUserModal(u, d, done, pass) {
     } catch (e) { $('#cu-ok').disabled = false; }
   };
 }
+
+// --- Контроль уязвимостей (1.0.306) -----------------------------------------
+// #/security/vulns — подраздел «Безопасности»: какие роли подняты на серверах
+// и как они защищены обновлениями и настройками (vulns.go). Здесь — сводка;
+// подробный интерактивный отчёт по клиенту и за период открывается в новой
+// вкладке (/api/security/vulns, графики — /vulns.js).
+const VU_SHORT = { os: 'ОС без поддержки', wu: 'нет обновлений', wuerr: 'Центр обновления', reboot: 'ждёт перезагрузки', av: 'антивирус', amsi: 'AMSI выключен', rdp: 'RDP', audit: 'нет аудита', shadows: 'нет теневых копий', shares: 'папки открыты всем', kev: 'атакуемые уязвимости' };
+views.vulns = {
+  days: 30, client: '',
+  async mount() {
+    const cl = (S.st?.clients || []).slice().sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+    setView(`<div class="toolbar"><h1>🧩 Контроль уязвимостей</h1><span class="grow"></span>
+      <select id="vu-client" title="Клиент"><option value="">Все клиенты</option>${cl.map(c => `<option value="${esc(c.id)}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
+      <select id="vu-days" title="Период отчёта">${[[7, 'Неделя'], [30, 'Месяц'], [90, 'Квартал'], [365, 'Год']].map(([d, t]) => `<option value="${d}" ${d === this.days ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <button class="btn primary" id="vu-rep" title="Интерактивный отчёт в новой вкладке: роли, матрица защиты, динамика находок за период, эксплуатируемые уязвимости CISA KEV, журнал; печать в PDF">📊 Интерактивный отчёт</button>
+      <button class="btn" id="vu-re" title="Проверить заново">⟳</button>
+      <a class="btn" href="#/security">🛡 Безопасность</a><a class="btn" href="#/guide/vulns">? Как это работает</a></div>
+      <p class="small muted" style="margin-top:0">Какие роли подняты на серверах (контроллер домена, 1С, SQL, RDP, файловый сервер, Hyper-V, IIS, Exchange, VMware ESXi…) и закрыты ли они обновлениями и настройками. Каждая находка — звено цепочки: маленькая брешь → вход злоумышленника → остановка бизнеса.</p>
+      <div id="vu-kpi" class="vu-kpis"></div>
+      <div class="card section"><div class="row"><h2 style="margin:0">Серверы — сначала самые уязвимые</h2><span class="grow"></span><input id="vu-find" placeholder="Поиск: сервер, клиент, роль" style="max-width:260px"></div><div id="vu-list" class="muted small">Проверяем серверы…</div></div>`);
+    $('#vu-client').onchange = e => { this.client = e.target.value; this.load(); };
+    $('#vu-days').onchange = e => { this.days = +e.target.value || 30; this.load(); };
+    $('#vu-re').onclick = () => this.load();
+    $('#vu-rep').onclick = () => window.open('/api/security/vulns?days=' + this.days + (this.client ? '&client=' + encodeURIComponent(this.client) : ''), '_blank', 'noopener');
+    $('#vu-find').oninput = () => this.draw();
+    await this.load();
+  },
+  async load() {
+    let d;
+    try { d = await api('GET', 'security/vulns.json?days=' + this.days + (this.client ? '&client=' + encodeURIComponent(this.client) : '')); } catch (e) { if ($('#vu-list')) $('#vu-list').textContent = e.message; return; }
+    this.d = d;
+    this.draw();
+  },
+  draw() {
+    const d = this.d, el = $('#vu-list'); if (!d || !el) return;
+    const roles = {}; (d.roles || []).forEach(r => { roles[r.id] = r; });
+    const cl = {}; (d.clients || []).forEach(c => { cl[c.id] = c.name; });
+    const hs = d.hosts || [];
+    let crit = 0, warn = 0, sec = 0, bad = 0, sum = 0;
+    hs.forEach(x => { crit += x.crit; warn += x.warn; sum += x.score; if (x.wu && x.wu.security > 0) sec++; if (x.score < 60) bad++; });
+    const avg = hs.length ? Math.round(sum / hs.length) : 0;
+    const k = (v, t, c) => `<div class="vu-kpi" style="--c:${c}"><b>${esc(String(v))}</b><span>${esc(t)}</span></div>`;
+    $('#vu-kpi').innerHTML = k(hs.length, 'серверов под контролем', 'var(--accent)') + k(avg + ' / 100', 'средний балл защищённости', avg >= 90 ? 'var(--ok)' : avg >= 60 ? 'var(--warn)' : 'var(--err)') +
+      k(bad, 'под угрозой (балл < 60)', 'var(--err)') + k(crit, 'критичных находок', 'var(--err)') + k(warn, 'важных находок', 'var(--warn)') + k(sec, 'ждут обновлений безопасности', 'var(--info)') +
+      k((d.kev || []).length, 'атакуемых уязвимостей (CISA KEV) по ролям за период', '#c86bff');
+    const q = ($('#vu-find')?.value || '').trim().toLowerCase();
+    const list = hs.filter(x => !q || (x.host + ' ' + (cl[x.cid] || '') + ' ' + x.roles.map(r => (roles[r.id] || {}).title).join(' ')).toLowerCase().includes(q));
+    el.classList.remove('muted', 'small');
+    el.innerHTML = list.length ? `<table class="vu-tbl"><thead><tr><th>Балл</th><th>Сервер</th>${d.client ? '' : '<th>Клиент</th>'}<th>Роли</th><th>Находки</th><th>Обновления</th></tr></thead><tbody>${list.map(x => {
+      const c = x.score >= 90 ? 'var(--ok)' : x.score >= 60 ? 'var(--warn)' : 'var(--err)';
+      const bads = (x.checks || []).filter(ch => ch.s === 'crit' || ch.s === 'warn');
+      const wu = x.wu ? (x.wu.security ? `<b style="color:var(--err)">${x.wu.security} безоп.</b> из ${x.wu.pending}` : x.wu.pending ? `${x.wu.pending} необяз.` : '<span style="color:var(--ok)">всё</span>') + (x.wu.last ? `<div class="small muted">посл. ${esc(x.wu.last)}</div>` : '') : '<span class="muted">—</span>';
+      return `<tr><td><span class="vu-sc" style="--c:${c}">${x.score}</span></td><td><a href="#/agent/${esc(x.id)}"><b>${esc(x.host)}</b></a>${x.online ? '' : ' <span class="badge vip">нет связи</span>'}<div class="small muted">${esc(x.os || '')}</div></td>${d.client ? '' : `<td>${esc(cl[x.cid] || '—')}</td>`}
+        <td>${x.roles.map(r => `<span class="badge" title="${esc((roles[r.id] || {}).risk || '')}">${esc((roles[r.id] || {}).title || r.id)}</span>`).join(' ')}</td>
+        <td>${bads.length ? bads.map(ch => `<span class="badge ${ch.s === 'crit' ? 'high' : 'vip'}" title="${esc(ch.d)}">${esc(VU_SHORT[ch.id] || ch.id)}</span>`).join(' ') : '<span style="color:var(--ok)">✓ всё закрыто</span>'}</td><td>${wu}</td></tr>`;
+    }).join('')}</tbody></table>` : '<div class="muted">Серверов нет</div>';
+  },
+};

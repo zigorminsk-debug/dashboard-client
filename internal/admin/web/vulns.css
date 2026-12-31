@@ -1,0 +1,80 @@
+/* Контроль уязвимостей (1.0.306): /api/security/vulns — поверх /secreport.css. */
+.vu-q { margin-left: auto; max-width: 360px; }
+.vu-roles { display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 10px; }
+.vu-role { position: relative; text-align: left; border: 1px solid var(--line2); background: linear-gradient(180deg, rgba(255,255,255,.045), rgba(255,255,255,.015)); color: var(--tx);
+  border-radius: 14px; padding: 12px 14px 11px; cursor: pointer; transition: .18s; overflow: hidden; }
+.vu-role::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 3px; background: var(--c); }
+.vu-role:hover { border-color: var(--c); transform: translateY(-1px); }
+.vu-role.on { border-color: var(--c); box-shadow: 0 0 0 3px color-mix(in srgb, var(--c) 22%, transparent); }
+.vu-role.dim { opacity: .45; }
+.vu-role b { display: block; font: 700 26px/1.1 var(--disp); font-variant-numeric: tabular-nums; color: var(--c); }
+.vu-role span { display: block; font-size: 13px; margin-top: 2px; }
+.vu-role em, .vu-role small { display: block; font-style: normal; font-size: 11px; margin-top: 4px; color: var(--mut); }
+.vu-role em { color: var(--err); }
+.vu-ring-v { fill: var(--tx); font: 700 34px var(--disp); }
+.sr-donut circle.hit { cursor: pointer; transition: opacity .2s; }
+.vu-trend-note { margin-top: 10px; font-size: 13px; color: var(--tx2); }
+.vu-trend-note .ok { color: var(--ok); } .vu-trend-note .bad { color: var(--err); }
+
+/* матрица */
+table.vu-mx td { vertical-align: middle; }
+.vu-mx th.vu-ch { text-align: center; cursor: pointer; }
+.vu-mx th.vu-ch.on { color: var(--acc); }
+.vu-c { text-align: center; }
+.vu-c.na span, .vu-na { color: var(--line2); font-weight: 700; }
+.vu-dot { display: inline-block; width: 12px; height: 12px; border-radius: 50%; vertical-align: -1px; }
+.vu-dot.crit { background: #ff4d5e; box-shadow: 0 0 0 4px rgba(255,77,94,.18); }
+.vu-dot.warn { background: #ffb020; box-shadow: 0 0 0 4px rgba(255,176,32,.14); }
+.vu-dot.ok { background: #22c38e; }
+.vu-dot.info { background: #7b8ea3; }
+.vu-dot.unknown { background: transparent; border: 2px solid #56677d; width: 11px; height: 11px; }
+.vu-row { cursor: pointer; }
+.vu-row.open td { background: rgba(46,232,165,.05); }
+.vu-score { display: inline-flex; align-items: center; justify-content: center; min-width: 40px; height: 26px; padding: 0 8px; border-radius: 8px; font-weight: 700; font-variant-numeric: tabular-nums;
+  color: var(--c); background: color-mix(in srgb, var(--c) 14%, transparent); border: 1px solid color-mix(in srgb, var(--c) 45%, transparent); }
+.vu-os { color: var(--mut); font-size: 11.5px; }
+.vu-off { display: inline-block; font-size: 10.5px; padding: 1px 7px; border-radius: 999px; color: var(--warn); border: 1px solid rgba(255,176,32,.45); margin-left: 4px; }
+.vu-rt { display: inline-block; margin: 2px 4px 2px 0; padding: 2px 8px; border-radius: 999px; font-size: 11.5px; white-space: nowrap; color: var(--c);
+  border: 1px solid color-mix(in srgb, var(--c) 50%, transparent); background: color-mix(in srgb, var(--c) 9%, transparent); }
+.vu-legend { display: flex; gap: 16px; flex-wrap: wrap; margin-top: 10px; color: var(--mut); font-size: 12px; align-items: center; }
+.vu-legend span { display: inline-flex; gap: 6px; align-items: center; }
+tr.vu-det td { background: rgba(0,0,0,.18); padding: 16px 18px; }
+.vu-detail { display: grid; grid-template-columns: minmax(260px, 2fr) 3fr; gap: 26px; }
+@media (max-width: 1000px) { .vu-detail { grid-template-columns: 1fr; } }
+.vu-sub { font-size: 11px; letter-spacing: .14em; text-transform: uppercase; color: var(--mut); margin: 12px 0 6px; }
+.vu-sub:first-child { margin-top: 0; }
+.vu-drole { border-left: 3px solid var(--c); padding: 4px 0 4px 10px; margin-bottom: 8px; font-size: 12.5px; color: var(--tx2); }
+.vu-drole b { color: var(--tx); }
+.vu-oks { list-style: none; padding: 0; margin: 0; font-size: 12.5px; color: var(--tx2); }
+.vu-oks li { margin: 3px 0; } .vu-oks .vu-dot { margin-right: 6px; width: 9px; height: 9px; box-shadow: none; }
+.vu-oks b { color: var(--tx); font-weight: 600; }
+.vu-find { border: 1px solid var(--line2); border-radius: 12px; padding: 10px 12px; margin-bottom: 10px; background: rgba(255,255,255,.02); }
+.vu-find.crit { border-color: rgba(255,77,94,.45); } .vu-find.warn { border-color: rgba(255,176,32,.4); }
+.vu-find .t { font-size: 13px; } .vu-find .t .vu-dot { margin-right: 8px; }
+.vu-find .fx, .vu-whyc .fx { margin-top: 6px; font-size: 12px; color: var(--acc); }
+.vu-chain { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 8px; }
+.vu-chain .st { font-size: 11.5px; padding: 3px 9px; border-radius: 8px; background: rgba(255,255,255,.05); border: 1px solid var(--line2); color: var(--tx2); }
+.vu-chain .st.end { color: #fff; background: linear-gradient(135deg, rgba(255,77,94,.75), rgba(200,60,120,.65)); border-color: transparent; font-weight: 600; }
+.vu-chain .ar { color: var(--err); font-weight: 700; }
+.vu-allok { padding: 16px; border-radius: 12px; border: 1px solid rgba(34,195,142,.4); color: var(--ok); background: rgba(34,195,142,.06); }
+.vu-kb { margin: 0; padding-left: 18px; font-size: 12.5px; color: var(--tx2); }
+.vu-kb li { margin: 2px 0; } .vu-kb code, .vu-cves code { font-family: ui-monospace, Consolas, monospace; font-size: 11.5px; color: var(--tx); }
+.vu-cves code { display: inline-block; margin: 2px 4px 2px 0; padding: 1px 7px; border-radius: 6px; background: rgba(200,107,255,.1); border: 1px solid rgba(200,107,255,.35); }
+.vu-sev { font-size: 10.5px; color: var(--warn); }
+.vu-open { font-style: normal; color: var(--err); font-size: 11.5px; font-weight: 600; }
+.vu-okt { color: var(--ok); font-size: 11.5px; }
+.vu-srcnote { margin-top: 10px; font-size: 11.5px; color: var(--mut); }
+.vu-whys { display: grid; grid-template-columns: repeat(auto-fill, minmax(380px, 1fr)); gap: 12px; }
+.vu-whyc { border: 1px solid var(--line); border-radius: 12px; padding: 12px 14px; background: rgba(255,255,255,.02); }
+.vu-whyc b { font-size: 13.5px; }
+
+@media print {
+  .vu-q { display: none !important; }
+  .vu-role { background: #fff; } .vu-role.dim { opacity: 1; }
+  tr.vu-det td { background: #f6f8fb; }
+  .vu-chain .st { background: #f0f3f7; color: #44546a; }
+  .vu-chain .st.end { background: #ffe3e6; color: #a1122a; }
+  .vu-find, .vu-whyc { break-inside: avoid; }
+  .vu-ring-v { fill: #142030; }
+  .vu-row.open td { background: none; }
+}
