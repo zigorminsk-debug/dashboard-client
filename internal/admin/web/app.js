@@ -501,7 +501,40 @@ const UI_ACTIONS = {
   focard: () => setTimeout(() => { const c = $('#fo-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); }, 300),
   cucard: () => { if (location.hash === '#/security/console') { const c = $('#cu-card'); if (c) c.scrollIntoView({ behavior: 'smooth' }); } else location.hash = '#/security/console'; },
   open: el => { const u = el.dataset.url || ''; if (u.startsWith('/')) window.open(u, '_blank'); },
+  present: () => presentModal(),
+  secreport: () => secReportModal(),
 };
+// Презентация для потенциальных клиентов (1.0.305, presentation.go): период и
+// открыть в новой вкладке. Обезличивание — на сервере: вымышленные названия
+// клиентов (новые при каждом открытии), без имён серверов, адресов и текстов тревог.
+function presentModal() {
+  const per = [[30, 'Месяц'], [90, '3 месяца'], [180, 'Полгода'], [365, 'Год']];
+  let days = S.presentDays || 90;
+  modal(`<h2>◈ Презентация для потенциальных клиентов</h2>
+    <div class="small muted" style="margin-top:6px">Слайды по реальным событиям мониторинга: угрозы и инциденты, отказы оборудования и ПО, резервные копии, скорость реакции. На титульном слайде и внизу каждого — ваши контакты и разработчик.</div>
+    <div class="small" style="margin-top:10px;padding:8px 10px;border:1px solid var(--line, #2a3a4d);border-radius:8px">🔒 Клиенты переименованы в случайные вымышленные названия (новые при каждом открытии). Имена серверов, IP-адреса, логины пользователей и тексты тревог в презентацию не попадают — только виды проблем, роли серверов («контроллер домена», «сервер 1С») и время.</div>
+    <div class="row" style="gap:6px;margin-top:12px;flex-wrap:wrap"><span class="small muted" style="margin-right:4px">Период:</span>${per.map(p => `<button class="btn sm ${p[0] === days ? 'primary' : ''}" data-prd="${p[0]}">${p[1]}</button>`).join('')}</div>
+    <div class="small muted" style="margin-top:10px">Управление: ← → — листать, F — полный экран, P — сохранить в PDF (каждый слайд — страница).</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="prs-open">▶ Открыть презентацию</button></div>`);
+  $$('[data-prd]').forEach(b => b.onclick = () => { days = +b.dataset.prd; S.presentDays = days; $$('[data-prd]').forEach(x => x.classList.toggle('primary', x === b)); });
+  $('#prs-open').onclick = () => { closeModal(); window.open('/api/presentation?days=' + days, '_blank'); };
+}
+// Интерактивный отчёт по угрозам (1.0.305, secreport.go): период и клиент.
+function secReportModal() {
+  const per = [[7, 'Неделя'], [30, 'Месяц'], [90, '3 месяца'], [365, 'Год']];
+  let days = S.secRepDays || 30;
+  const cl = (S.st?.clients || []).slice().sort((a, b) => a.name.localeCompare(b.name, 'ru'));
+  modal(`<h2>📊 Отчёт по угрозам</h2>
+    <div class="small muted" style="margin-top:6px">Интерактивный отчёт с графиками и диаграммами: динамика, категории угроз, клиенты и серверы, время суток, скорость реакции, атакующие адреса и журнал событий. Щелчок по любому графику сужает весь отчёт до выбранного.</div>
+    <div class="row" style="gap:6px;margin-top:12px;flex-wrap:wrap"><span class="small muted" style="margin-right:4px">Период:</span>${per.map(p => `<button class="btn sm ${p[0] === days ? 'primary' : ''}" data-srd="${p[0]}">${p[1]}</button>`).join('')}</div>
+    <label class="f" style="margin-top:10px"><span>Клиент</span><select id="srm-client"><option value="">Все клиенты</option>${cl.map(c => `<option value="${esc(c.id)}" ${S.secRepClient === c.id ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></label>
+    <div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="srm-open">📊 Открыть отчёт</button></div>`);
+  $$('[data-srd]').forEach(b => b.onclick = () => { days = +b.dataset.srd; S.secRepDays = days; $$('[data-srd]').forEach(x => x.classList.toggle('primary', x === b)); });
+  $('#srm-open').onclick = () => {
+    const c = $('#srm-client').value; S.secRepClient = c;
+    closeModal(); window.open('/api/security/report?days=' + days + (c ? '&client=' + encodeURIComponent(c) : ''), '_blank');
+  };
+}
 document.addEventListener('click', e => {
   const el = e.target.closest && e.target.closest('[data-ui]');
   const f = el && UI_ACTIONS[el.dataset.ui];
