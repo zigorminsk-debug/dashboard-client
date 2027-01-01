@@ -149,6 +149,7 @@ func (a *App) loadAgents() {
 	if json.Unmarshal(b, &list) == nil {
 		for _, r := range list {
 			a.agents[r.ID] = r
+			a.loadSecLogSnapshot(r)
 		}
 	}
 }
@@ -271,9 +272,11 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	if r.AgentVersion == "" {
 		r.AgentVersion = oldVer // частичный отчёт без версии не должен сбрасывать сравнение
 	}
+	if err := a.takeSecLogLocked(rec, r, now); err != nil {
+		return report.Reply{}, err
+	}
 	rec.Report = r
 	a.autoRustDeskLocked(rec, oldVer)
-	a.takeSecLogLocked(rec, r, now)
 	if ic := r.InitChecks; ic != nil {
 		if ic.At != rec.InitChecksAt && rec.Source == "" {
 			rec.InitChecksAt = ic.At
