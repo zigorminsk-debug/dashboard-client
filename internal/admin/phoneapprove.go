@@ -36,7 +36,6 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
-	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -253,15 +252,14 @@ func (a *App) phoneGate(w http.ResponseWriter, r *http.Request, p string) bool {
 	if !on || !maybe && strings.Trim(p, "/") != "security/totp" {
 		return true
 	}
-	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, approveBodyMax))
+	body, err := io.ReadAll(io.LimitReader(r.Body, approveBodyMax+1))
 	r.Body.Close()
 	if err != nil {
-		var maxErr *http.MaxBytesError
-		if errors.As(err, &maxErr) {
-			writeErr(w, http.StatusRequestEntityTooLarge, "тело запроса слишком большое для подтверждения")
-		} else {
-			writeErr(w, http.StatusBadRequest, "не удалось прочитать тело запроса")
-		}
+		writeErr(w, http.StatusBadRequest, "не удалось прочитать тело запроса")
+		return false
+	}
+	if len(body) > approveBodyMax {
+		writeErr(w, http.StatusRequestEntityTooLarge, "тело запроса слишком большое для подтверждения")
 		return false
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
