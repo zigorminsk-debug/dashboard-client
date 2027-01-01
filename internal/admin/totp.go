@@ -13,6 +13,7 @@ package admin
 // подменить. Потерянный секрет снимается только правкой config.json.
 
 import (
+	"bytes"
 	"crypto/hmac"
 	"crypto/rand"
 	"crypto/sha1"
@@ -20,6 +21,7 @@ import (
 	"encoding/binary"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"net/url"
 	"strings"
@@ -102,6 +104,16 @@ func totpPath(p string) bool {
 		strings.HasSuffix(p, "/vm-off") || strings.HasSuffix(p, "/hw-resetpin")):
 	case strings.HasPrefix(p, "clients/") && (strings.HasSuffix(p, "/pause") ||
 		strings.HasSuffix(p, "/regenkey") || strings.HasSuffix(p, "/wpi/install")):
+	// Изменение карточек клиентов, переназначение инфраструктуры и сброс
+	// доверенного SSH-ключа меняют границы доступа и доверия.
+	case p == "clients": // только опасные изменения (totpGate → clientrisk.go)
+	case strings.HasPrefix(p, "router/") && strings.HasSuffix(p, "/resetkey"):
+	case strings.HasPrefix(p, "agents/") && strings.HasSuffix(p, "/assign"):
+	case strings.HasPrefix(p, "hosts/") && strings.HasSuffix(p, "/agent"):
+	// Фильтры могут скрыть события безопасности; срок хранения влияет
+	// на доступность доказательств после инцидента.
+	case p == "security/filters" || strings.HasPrefix(p, "security/filters/"):
+	case strings.HasPrefix(p, "agents/") && strings.HasSuffix(p, "/seclog-days"):
 	default:
 		return false
 	}
@@ -123,6 +135,23 @@ func (a *App) totpGate(w http.ResponseWriter, r *http.Request, p string) bool {
 	}
 	if time.Now().Before(until) {
 		return true // недавний верный код ещё действует
+	}
+	if strings.Trim(p, "/") == "clients" {
+		// карточка клиента: код нужен только для изменений, ослабляющих
+		// защиту (clientrisk.go); тело возвращается обработчику
+		body, err := io.ReadAll(io.LimitReader(r.Body, clientBodyMax+1))
+		r.Body.Close()
+		if err != nil || len(body) > clientBodyMax {
+			writeErr(w, http.StatusRequestEntityTooLarge, "слишком большой запрос")
+			return false
+		}
+		r.Body = io.NopCloser(bytes.NewReader(body))
+		a.mu.RLock()
+		risk := a.clientRiskLocked(body)
+		a.mu.RUnlock()
+		if len(risk) == 0 {
+			return true
+		}
 	}
 	w.Header().Set("Content-Type", "application/json; charset=utf-8")
 	w.WriteHeader(http.StatusUnauthorized)

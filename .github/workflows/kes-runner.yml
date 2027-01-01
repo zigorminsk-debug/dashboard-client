@@ -32,7 +32,7 @@ jobs:
           where powershell > nul 2>&1 && echo ::notice title=powershell::found || echo ::warning title=powershell::not found
           for /f "delims=" %%a in ('powershell -NoProfile -Command "(Get-ExecutionPolicy -List | ForEach-Object { $_.Scope.ToString() + '=' + $_.ExecutionPolicy }) -join ', '"') do echo ::notice title=ExecutionPolicy::%%a
 
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           sparse-checkout: |
             .github/kes-runner

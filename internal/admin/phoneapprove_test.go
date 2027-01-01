@@ -3,6 +3,7 @@ package admin
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -129,6 +130,18 @@ func TestPhoneApproveWhat(t *testing.T) {
 		{"POST", "push/pair", `{}`, true},
 		{"POST", "lan/c1/install", `{}`, true},
 		{"DELETE", "clients/c1", ``, true},
+		// карточка клиента: только опасные изменения (clientrisk.go)
+		{"POST", "clients", `{"name":"Новый клиент"}`, false},
+		{"POST", "clients", `{"id":"c1","name":"Тест","contacts":[{"name":"Иванов"}]}`, false},
+		{"POST", "clients", `{"id":"c1","name":"Тест","secOff":true}`, true},
+		{"POST", "clients", `{"name":"Новый","secCanaryOff":true}`, true},
+		{"POST", "router/r1/resetkey", `{}`, true},
+		{"POST", "agents/a1/assign", `{"clientId":"c1"}`, true},
+		{"POST", "hosts/h1/agent", `{"agentId":"a1"}`, true},
+		{"POST", "security/filters", `{}`, true},
+		{"DELETE", "security/filters/f1", `{}`, true},
+		{"POST", "agents/a1/seclog-days", `{"days":30}`, true},
+
 		{"POST", "alerts/ack", `{}`, false},
 	}
 	a.mu.Lock()
@@ -138,6 +151,29 @@ func TestPhoneApproveWhat(t *testing.T) {
 		if need != c.need || need && what == "" {
 			t.Errorf("%s %s %s: need=%v what=%q", c.m, c.p, c.body, need, what)
 		}
+	}
+}
+
+func TestPhoneApproveHashBindsQuery(t *testing.T) {
+	body := []byte(`{"minutes":60}`)
+	a := approveHash("POST", "clients/c1/pause", "mode=one", body)
+	b := approveHash("POST", "clients/c1/pause", "mode=two", body)
+	if a == b {
+		t.Fatal("phone approval hash does not include query parameters")
+	}
+}
+
+func TestPhoneApproveRejectsOversizedBody(t *testing.T) {
+	a := approveApp(t)
+	body := strings.Repeat("x", approveBodyMax+1)
+	w := approveCall(a, "POST", "clients", body, "")
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body: %d %s", w.Code, w.Body.String())
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if len(a.approvals) != 0 {
+		t.Fatalf("oversized request created approval: %d", len(a.approvals))
 	}
 }
 

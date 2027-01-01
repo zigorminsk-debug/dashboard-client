@@ -514,10 +514,18 @@ function presentModal() {
     <div class="small muted" style="margin-top:6px">Слайды по реальным событиям мониторинга: угрозы и инциденты, отказы оборудования и ПО, резервные копии, скорость реакции. На титульном слайде и внизу каждого — ваши контакты и разработчик.</div>
     <div class="small" style="margin-top:10px;padding:8px 10px;border:1px solid var(--line, #2a3a4d);border-radius:8px">🔒 Клиенты переименованы в случайные вымышленные названия (новые при каждом открытии). Имена серверов, IP-адреса, логины пользователей и тексты тревог в презентацию не попадают — только виды проблем, роли серверов («контроллер домена», «сервер 1С») и время.</div>
     <div class="row" style="gap:6px;margin-top:12px;flex-wrap:wrap"><span class="small muted" style="margin-right:4px">Период:</span>${per.map(p => `<button class="btn sm ${p[0] === days ? 'primary' : ''}" data-prd="${p[0]}">${p[1]}</button>`).join('')}</div>
-    <div class="small muted" style="margin-top:10px">Управление: ← → — листать, F — полный экран, P — сохранить в PDF (каждый слайд — страница).</div>
-    <div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn" data-ui="close">Отмена</button><button class="btn primary" id="prs-open">▶ Открыть презентацию</button></div>`);
+    <div class="small muted" style="margin-top:10px">Управление: ← → — листать, F — полный экран, P — сохранить в PDF (каждый слайд — страница). «⬇ Скачать HTML» — та же интерактивная презентация одним файлом: отправьте его клиенту, он откроется в любом браузере без доступа к панели и интернету.</div>
+    <div class="row" style="justify-content:flex-end;margin-top:14px;gap:8px"><button class="btn" data-ui="close">Отмена</button><button class="btn" id="prs-save" title="Один HTML-файл со всеми слайдами, анимацией и управлением — для отправки клиенту">⬇ Скачать HTML</button><button class="btn primary" id="prs-open">▶ Открыть презентацию</button></div>`);
   $$('[data-prd]').forEach(b => b.onclick = () => { days = +b.dataset.prd; S.presentDays = days; $$('[data-prd]').forEach(x => x.classList.toggle('primary', x === b)); });
   $('#prs-open').onclick = () => { closeModal(); window.open('/api/presentation?days=' + days, '_blank'); };
+  // 1.0.307: автономный файл (стили, код, данные и логотип внутри)
+  $('#prs-save').onclick = () => {
+    const a = document.createElement('a');
+    a.href = '/api/presentation?days=' + days + '&download=1';
+    a.download = '';
+    document.body.appendChild(a); a.click(); a.remove();
+    toast('Презентация сохраняется файлом — проверьте папку загрузок');
+  };
 }
 // Интерактивный отчёт по угрозам (1.0.305, secreport.go): период и клиент.
 function secReportModal() {

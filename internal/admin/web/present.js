@@ -185,6 +185,8 @@
 
   // ---------- общее: шапка, подвал ----------
   var pr = P.provider || {}, dv = P.dev || {};
+  // логотип: в скачанном HTML-файле — data:-адрес (файл не ходит к панели)
+  var LOGO = P.logo || '/favicon.png';
   var prTitle = pr.legal ? (pr.name && pr.legal.indexOf(pr.name) < 0 ? pr.legal + ' (' + pr.name + ')' : pr.legal) : (pr.name || dv.Name || '');
   var sameAsDev = !pr.name || pr.name === dv.Name || pr.legal === dv.Group;
   function contacts(o) {
@@ -232,7 +234,7 @@
       (pr.site ? '<span>' + svgI('globe') + h(pr.site) + '</span>' : '') + (pr.address ? '<span>' + svgI('pin') + h(pr.address) + '</span>' : '') + '</div></div>';
     var dev = '<div class="pr-card pr-dev pr-ap" style="animation-delay:.5s"><div class="lbl">Разработчик Zentrix CSL</div><b>' + h(dv.Name) + '</b><div>' + h(dv.Group) + '</div><div>' + h(dv.Address) + '</div><div>тел. ' + h(dv.Phone) + ' · ' + h(dv.Email) + ' · ' + h(dv.Site) + '</div></div>';
     add('pr-cover', '<svg class="pr-net" viewBox="0 0 980 980">' + s + '</svg><div class="pr-in">' +
-      '<div class="pr-brand pr-ap"><img src="/favicon.png" alt=""><span>Zentrix <b>CSL</b><small>мониторинг и защита 24/7</small></span></div>' +
+      '<div class="pr-brand pr-ap"><img src="' + h(LOGO) + '" alt=""><span>Zentrix <b>CSL</b><small>мониторинг и защита 24/7</small></span></div>' +
       '<h1 class="pr-h pr-ap" style="animation-delay:.12s">Мы видим проблемы <em>раньше</em>, чем их заметит ваш бизнес</h1>' +
       '<p class="pr-lead pr-ap" style="animation-delay:.22s">Обзор реальных событий в инфраструктуре организаций, которые мы обслуживаем: угрозы, инциденты, отказы оборудования и ПО за ' + per() + ' (' + h(P.range) + ').</p>' +
       '<div class="pr-contact">' + co + dev + '</div>' +
@@ -541,7 +543,7 @@
   })();
 
   // ---------- финал: контакты ----------
-  add('pr-final', '<div class="pr-in"><div class="pr-brand pr-ap"><img src="/favicon.png" alt=""><span>Zentrix <b>CSL</b><small>мониторинг и защита 24/7</small></span></div>' +
+  add('pr-final', '<div class="pr-in"><div class="pr-brand pr-ap"><img src="' + h(LOGO) + '" alt=""><span>Zentrix <b>CSL</b><small>мониторинг и защита 24/7</small></span></div>' +
     '<h2 class="pr-h pr-ap" style="animation-delay:.1s;margin-top:34px">Давайте посмотрим на <em>вашу</em> инфраструктуру</h2>' +
     '<p class="pr-lead pr-ap" style="animation-delay:.2s">Подключим мониторинг, покажем первые находки и расскажем, что стоит исправить в первую очередь.</p>' +
     '<div class="pr-contact"><div class="pr-card glow pr-co pr-ap" style="animation-delay:.3s"><div class="lbl">Свяжитесь с нами</div><div class="t">' + h(prTitle) + '</div><div class="r">' +
@@ -570,6 +572,9 @@
       '<span class="pr-sep"></span>' +
       '<button type="button" class="pr-ic" id="pr-fs" title="Полный экран (F)" aria-label="Полный экран"><svg viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5"/></svg></button>' +
       '<button type="button" class="pr-ic" id="pr-print" title="Печать или PDF — по слайду на страницу (P)" aria-label="PDF"><svg viewBox="0 0 24 24"><path d="M7 9V3h10v6M7 17H4v-7h16v7h-3M7 14h10v7H7z"/></svg><span>PDF</span></button>' +
+      // «⬇ HTML» (1.0.307): та же интерактивная презентация одним файлом для
+      // клиента — с теми же вымышленными названиями (зерно P.seed)
+      (P.file || !P.seed ? '' : '<a class="pr-ic" id="pr-save" href="/api/presentation?days=' + encodeURIComponent(P.days || 90) + '&seed=' + encodeURIComponent(P.seed) + '&download=1" download title="Сохранить интерактивную презентацию одним HTML-файлом — для отправки клиенту" aria-label="Сохранить HTML"><svg viewBox="0 0 24 24"><path d="M12 3v12M7 10l5 5 5-5M5 20h14"/></svg><span>HTML</span></a>') +
     '</div>');
   var nojs = document.getElementById('pr-nojs');
   if (nojs) nojs.parentNode.removeChild(nojs);

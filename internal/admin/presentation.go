@@ -25,11 +25,16 @@ package admin
 // состава мониторинга; ничего не досчитывается.
 
 import (
+	"bytes"
+	"crypto/sha256"
+	"encoding/base64"
 	"encoding/json"
 	"fmt"
 	"html/template"
+	"io/fs"
 	"math/rand"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -283,6 +288,13 @@ type presentation struct {
 	Threat prThreat `json:"threat"`
 	Vuln   prVuln   `json:"vuln"`
 	Inv    prInv    `json:"inv"`
+	// Seed (1.0.307): зерно вымышленных названий — кнопка «⬇ HTML» скачивает
+	// ту же презентацию (те же названия); в сам файл не попадает.
+	Seed string `json:"seed,omitempty"`
+	// File: автономный HTML-файл для клиента (кнопки скачивания нет), Logo —
+	// логотип data:-адресом (файл не обращается к серверу панели).
+	File bool   `json:"file,omitempty"`
+	Logo string `json:"logo,omitempty"`
 	// orgName: клиент → вымышленное название (в страницу не попадает)
 	orgName map[string]string
 }
@@ -593,7 +605,13 @@ func (a *App) apiPresentation(w http.ResponseWriter, r *http.Request) {
 	// полученные данные с их датой (threatfeed.go)
 	a.refreshThreatFeeds(30*time.Minute, 12*time.Hour, 8*time.Second)
 	now := time.Now()
-	rng := rand.New(rand.NewSource(now.UnixNano()))
+	// зерно названий: из адреса (скачивание открытой презентации) или новое
+	seed, err := strconv.ParseInt(r.URL.Query().Get("seed"), 10, 64)
+	if err != nil || seed <= 0 {
+		seed = now.UnixNano() & (1<<62 - 1)
+	}
+	download := r.URL.Query().Get("download") == "1"
+	rng := rand.New(rand.NewSource(seed))
 	_, _, kev := a.threatSnapshot(now, 30)
 	a.mu.RLock()
 	p, ips := a.presentationLocked(days, now, rng)
@@ -620,6 +638,11 @@ func (a *App) apiPresentation(w http.ResponseWriter, r *http.Request) {
 	if len(p.Sec.Countries) > 8 {
 		p.Sec.Countries = p.Sec.Countries[:8]
 	}
+	if download {
+		a.presentationFile(w, p)
+		return
+	}
+	p.Seed = strconv.FormatInt(seed, 10)
 	b, err := json.Marshal(p) // < > & экранируются: </script> в данных невозможен
 	if err != nil {
 		http.Error(w, err.Error(), 500)
@@ -648,4 +671,63 @@ var presentationTmpl = template.Must(template.New("pr").Funcs(letterFuncs).Parse
 <script type="application/json" id="nm-pr-data">{{.JSON}}</script>
 <script src="/present.js"></script>
 <script src="/print.js"></script>
+</body></html>`))
+
+// presentationFile — та же интерактивная презентация одним HTML-файлом для
+// клиента (1.0.307): стили, код слайдов, данные и логотип — внутри файла.
+// Файл ничего не загружает из сети и не обращается к панели: собственная
+// Content-Security-Policy разрешает только свой скрипт (по хешу SHA-256),
+// встроенные стили и картинки data:. Ссылки сносок открываются по щелчку.
+func (a *App) presentationFile(w http.ResponseWriter, p presentation) {
+	css, err1 := fs.ReadFile(webFS, "web/present.css")
+	js, err2 := fs.ReadFile(webFS, "web/present.js")
+	if err1 != nil || err2 != nil {
+		http.Error(w, "нет файлов презентации", 500)
+		return
+	}
+	// код и стили из программы; проверка — на случай будущих правок
+	if bytes.Contains(bytes.ToLower(js), []byte("</script")) || bytes.Contains(bytes.ToLower(css), []byte("</style")) {
+		http.Error(w, "present.js / present.css: недопустимый текст", 500)
+		return
+	}
+	p.Seed, p.File = "", true
+	p.Logo = "data:image/png;base64," + base64.StdEncoding.EncodeToString(favicon)
+	b, err := json.Marshal(p)
+	if err != nil {
+		http.Error(w, err.Error(), 500)
+		return
+	}
+	sum := sha256.Sum256(js)
+	data := struct {
+		Version string
+		JSON    template.JS
+		JS      template.JS
+		CSS     template.CSS
+		CSP     string
+		Logo    template.URL
+		Parties docParties
+	}{version.Version, template.JS(b), template.JS(js), template.CSS(css),
+		"default-src 'none'; script-src 'sha256-" + base64.StdEncoding.EncodeToString(sum[:]) + "'; style-src 'unsafe-inline'; img-src data:; base-uri 'none'; form-action 'none'",
+		template.URL(p.Logo), docParties{Provider: p.Provider}}
+	name := "Zentrix-CSL-presentation-" + time.Now().Format("2006-01-02") + ".html"
+	w.Header().Set("Content-Type", "text/html; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="`+name+`"; filename*=UTF-8''`+url.PathEscape("Zentrix CSL — презентация "+time.Now().Format("02.01.2006")+".html"))
+	w.Header().Set("X-Content-Type-Options", "nosniff")
+	if err := presentationFileTmpl.Execute(w, data); err != nil {
+		fmt.Fprintf(w, "<p>Ошибка: %s</p>", template.HTMLEscapeString(err.Error()))
+	}
+}
+
+var presentationFileTmpl = template.Must(template.New("prf").Funcs(letterFuncs).Parse(`<!doctype html>
+<html lang="ru"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="{{.CSP}}">
+<meta name="referrer" content="no-referrer">
+<meta name="generator" content="Zentrix CSL, версия {{.Version}}">
+<title>Zentrix CSL — мониторинг и защита ИТ-инфраструктуры</title>
+<link rel="icon" type="image/png" href="{{.Logo}}">
+<style>{{.CSS}}</style></head><body>
+<div id="pr-deck" class="pr-deck"></div>
+<div class="pr-nojs" id="pr-nojs">{{partiesHead .Parties ""}}{{reportFoot}}</div>
+<script type="application/json" id="nm-pr-data">{{.JSON}}</script>
+<script>{{.JS}}</script>
 </body></html>`))

@@ -196,16 +196,24 @@ func TestWorksReport(t *testing.T) {
 	if w.Code != 400 {
 		t.Errorf("bad month: %d", w.Code)
 	}
-	// пустой месяц (200, без записей) и месяц без параметра — текущий
+	// пустой месяц (200, без записей)
 	w = httptest.NewRecorder()
 	a.apiWorksReport(w, httptest.NewRequest("GET", "/api/works/report?client=c1&month=2099-01", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Выполнено работ: 0") {
 		t.Errorf("empty month: %d", w.Code)
 	}
+	// месяц без параметра — текущий: изолируем запись от фиксированных дат
+	// выше, чтобы тест не ломался при смене календарного месяца/года.
+	a.mu.Lock()
+	a.findClient("c1").Works = []WorkEntry{{
+		ID: "w-current", Date: time.Now().Format("2006-01-02"),
+		Minutes: 60, Title: "Текущий месяц",
+	}}
+	a.mu.Unlock()
 	w = httptest.NewRecorder()
 	a.apiWorksReport(w, httptest.NewRequest("GET", "/api/works/report?client=c1", nil))
 	if w.Code != 200 || !strings.Contains(w.Body.String(), "Выполнено работ: 1") {
-		t.Errorf("current month: %d", w.Code)
+		t.Errorf("current month: %d %s", w.Code, w.Body.String())
 	}
 }
 
