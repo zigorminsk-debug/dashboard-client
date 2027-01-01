@@ -34,7 +34,7 @@ jobs:
       number: ${{ steps.v.outputs.number }}
       release: ${{ steps.v.outputs.release }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - id: v
@@ -75,9 +75,9 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: 'stable'
           cache: false
@@ -218,7 +218,7 @@ jobs:
 
       # Go 1.21+ не поддерживает Windows 7/8.1/Server 2008 R2/2012, поэтому
       # для старых серверов агент собирается Go 1.20.
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.20'
           cache: false
@@ -415,7 +415,7 @@ jobs:
           cat SHA256SUMS.txt
           ls -la
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Zentrix CSL-${{ env.VERSION }}
           path: dist/
@@ -429,9 +429,9 @@ jobs:
     name: Фаззинг разборщиков
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: 'stable'
           cache: false
@@ -469,11 +469,11 @@ jobs:
       NUMBER: ${{ needs.version.outputs.number }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Zentrix CSL-${{ env.VERSION }}
           path: dist
@@ -602,7 +602,7 @@ jobs:
 
       - name: SHA256SUMS.txt для подписи
         if: needs.version.outputs.release == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: SHA256SUMS-${{ env.VERSION }}
           path: dist/SHA256SUMS.txt
