@@ -120,8 +120,8 @@ type AgentRec struct {
 	RelayPort int    `json:"relayPort,omitempty"`
 	RelayID   string `json:"relayId,omitempty"`
 	// SecLogDays: retention of the local security log on this server
-	// (0 = Settings.SecLogDays). secLog*: transient request/response state
-	// for fetching the agent log; the received payload is currently memory-only.
+	// (0 = Settings.SecLogDays). secLog*: transient request state plus the
+	// latest received journal snapshot, persisted separately under seclogs/.
 	SecLogDays   int `json:"secLogDays,omitempty"`
 	secLogReq    *report.SecLogRequest
 	secLogReqAt  time.Time
