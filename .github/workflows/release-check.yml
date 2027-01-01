@@ -104,7 +104,7 @@ jobs:
           echo "draft=$draft" >> "$GITHUB_OUTPUT"
           echo "leaked=$leaked" >> "$GITHUB_OUTPUT"
 
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
         with:
           ref: ${{ steps.rel.outputs.tag }}
@@ -205,7 +205,7 @@ jobs:
             gh api "repos/$REPO/contents/tools/verifysig/main.go?ref=$WF_SHA" --jq .content | base64 -d > tools/verifysig/main.go
           fi
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         if: steps.rel.outputs.skip != 'true' && steps.rel.outputs.draft != 'true'
         with:
           go-version: 'stable'
