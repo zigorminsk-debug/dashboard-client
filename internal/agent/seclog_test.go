@@ -164,3 +164,11 @@ func TestSecMonitorJournalAndFilter(t *testing.T) {
 		t.Fatal("the filter must not change the collected data")
 	}
 }
+
+
+func TestSecLogDefaultRetentionIsOneYear(t *testing.T) {
+	l := newSecLog(filepath.Join(t.TempDir(), "seclog"))
+	if got := l.keepDays; got != 365 || got != report.DefaultSecLogDays {
+		t.Fatalf("default security log retention = %d days, want 365", got)
+	}
+}
