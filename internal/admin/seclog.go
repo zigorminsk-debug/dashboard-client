@@ -2,6 +2,7 @@ package admin
 
 import (
 	"encoding/json"
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -24,6 +25,8 @@ import (
 //     scope: the agent does not report hidden notifications (no alerts, no
 //     journal) but writes them to its local log marked as hidden. Zentrix CSL
 //     applies the same filters to reports of older agents.
+
+var errSecLogStore = errors.New("ошибка хранилища журнала безопасности")
 
 const (
 	minSecLogAgent  = "1.0.33"
