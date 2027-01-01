@@ -19,8 +19,8 @@ import (
 //   - every agent keeps a log of its security notifications in
 //     %ProgramData%\NetMonitorAgent\seclog (agent/seclog.go) for
 //     AgentRec.SecLogDays days (0 = Settings.SecLogDays);
-//   - Zentrix CSL asks for the log (Reply.SecLog) and shows the answer
-//     (Report.SecLog) on the agent page; it is kept in memory only;
+//   - Zentrix CSL asks for the log (Reply.SecLog), persists the latest
+//     matching answer as a JSON snapshot under seclogs/, and restores it at startup;
 //   - noise filters (Settings.SecFilters) are sent to the agents of their
 //     scope: the agent does not report hidden notifications (no alerts, no
 //     journal) but writes them to its local log marked as hidden. Zentrix CSL
