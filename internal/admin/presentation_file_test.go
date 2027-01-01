@@ -78,8 +78,10 @@ func TestPresentationFile(t *testing.T) {
 		t.Fatalf("названия разошлись:\n%s\n%s", pj, fj)
 	}
 	// стили и код внутри; CSP разрешает ровно этот скрипт
+	// переводы строк в файле — LF (на Windows-раннере исходники с CRLF)
 	js, _ := webFS.ReadFile("web/present.js")
 	css, _ := webFS.ReadFile("web/present.css")
+	js, css = prNormalizeNL(js), prNormalizeNL(css)
 	if !strings.Contains(body, "<script>"+string(js)+"</script>") || !strings.Contains(body, "<style>"+string(css)+"</style>") {
 		t.Fatal("код или стили не встроены дословно")
 	}
