@@ -224,9 +224,9 @@ func (a *App) phoneApproveWhatLocked(p, m string, body []byte) (what, detail str
 	return "", "", false
 }
 
-func approveHash(m, p string, body []byte) string {
+func approveHash(m, p, query string, body []byte) string {
 	h := sha256.New()
-	io.WriteString(h, m+" "+strings.Trim(p, "/")+"\n")
+	io.WriteString(h, m+" "+strings.Trim(p, "/")+"?"+query+"\n")
 	h.Write(body)
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -274,7 +274,7 @@ func (a *App) phoneGate(w http.ResponseWriter, r *http.Request, p string) bool {
 		a.approvals = map[string]*approval{}
 	}
 	a.approvePruneLocked(now)
-	hash := approveHash(r.Method, p, body)
+	hash := approveHash(r.Method, p, r.URL.RawQuery, body)
 	if id := r.Header.Get("X-NM-Approve"); id != "" {
 		ap := a.approvals[id]
 		switch {
