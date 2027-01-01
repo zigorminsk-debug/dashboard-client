@@ -163,6 +163,8 @@ type App struct {
 	saveCh     chan struct{}
 	agentSave  chan struct{}
 	lan        map[string]*LanState       // client ID -> devices found by agents
+	ng         map[string]*ngState        // client ID -> контроль локальной сети (netguard.go)
+	ngDirty    bool                       // netguard.json нужно записать
 	rejected   map[string]*rejectedReport // rejected agent reports (rejected.go)
 	rejLogHour time.Time                  // events about rejected reports this hour
 	rejLogN    int
@@ -282,6 +284,7 @@ func New(opt Options) (*App, error) {
 	a.events = loadEvents(dir, 3000)
 	a.loadAgents()
 	a.loadLan()
+	a.loadNetGuard()
 	a.loadRouters()
 	a.loadIncidents()
 	a.loadFailover()

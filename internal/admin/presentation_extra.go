@@ -245,6 +245,9 @@ func (a *App) presentationExtrasLocked(p *presentation, orgName map[string]strin
 		}
 	}
 	p.Inv = inv
+
+	// контроль локальной сети (1.0.309, presentation_netguard.go)
+	p.Net = a.presentationNetLocked(days, now)
 }
 
 // presentationThreat — сноски и сводка KEV (вне a.mu: tf.mu).

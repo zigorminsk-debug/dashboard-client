@@ -234,6 +234,9 @@ func Run(stop <-chan struct{}) error {
 	swMon = sw
 	go sw.Loop(stop)
 	go lg.Loop(stop)
+	ng := newNGMonitor(Dir()) // контроль локальной сети (netguard.go, 1.0.309)
+	ngPlatform(ng)
+	go ng.Loop(stop)
 	rl := newRelay(id.MachineID) // the main agent of the network (relay.go)
 	rl.setConfig(cfg)
 	rl.apply(cfg.RelayPort)
@@ -301,6 +304,7 @@ func Run(stop <-chan struct{}) error {
 		case <-wu.Wake:
 		case <-sw.Wake:
 		case <-as.Wake:
+		case <-ng.Wake:
 		}
 		if !timer.Stop() {
 			select {
@@ -343,6 +347,7 @@ func Run(stop <-chan struct{}) error {
 		}
 		sw.attach(rep)
 		lg.attach(rep)
+		ng.attach(rep)
 		as.attach(rep)
 		rep.SecLog = secLogOut
 		rep.Relay = rl.state()
@@ -398,6 +403,7 @@ func Run(stop <-chan struct{}) error {
 				secLogOut = nil
 			}
 			lg.sent() // the logon history is in Zentrix CSL
+			ng.sent() // события контроля сети, отчёт и опрос папок — в Zentrix CSL
 			as.sent() // the «позвать администратора» заявки are in Zentrix CSL
 			// remote support session (help.go): apply the server's reply
 			// (screen request, inputs, terminal, chat, end) and queue the
@@ -430,6 +436,20 @@ func Run(stop <-chan struct{}) error {
 				secLogOut = sec.readLog(reply.SecLog)
 				log.Printf("Журнал безопасности: Zentrix CSL запросил записи за %d дн. — отправка %d", secLogOut.Days, len(secLogOut.Entries))
 				quick = true
+			}
+			// контроль локальной сети (netguard.go): настройка, журнал на
+			// главном агенте, отчёт и опрос общих папок по запросу
+			if reply.NetGuardSet {
+				ng.setCfg(reply.NetGuard)
+			}
+			if ng.store(reply.NetGuardStore) {
+				quick = true // подтвердить запись сразу
+			}
+			if reply.NetGuardQuery != nil {
+				ng.startQuery(reply.NetGuardQuery)
+			}
+			if reply.NetGuardScan != nil {
+				ng.startScan(reply.NetGuardScan, rep.Hostname)
 			}
 			if reply.RelaySet && reply.RelayPort != cfg.RelayPort && reply.RelayPort >= 0 && reply.RelayPort < 65536 {
 				cfg.RelayPort = reply.RelayPort

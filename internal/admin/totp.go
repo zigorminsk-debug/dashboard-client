@@ -114,6 +114,8 @@ func totpPath(p string) bool {
 	// на доступность доказательств после инцидента.
 	case p == "security/filters" || strings.HasPrefix(p, "security/filters/"):
 	case strings.HasPrefix(p, "agents/") && strings.HasSuffix(p, "/seclog-days"):
+	// контроль сети: только ослабление (netguard.go → netGuardRiskLocked)
+	case p == "security/netguard/cfg":
 	default:
 		return false
 	}
@@ -136,9 +138,10 @@ func (a *App) totpGate(w http.ResponseWriter, r *http.Request, p string) bool {
 	if time.Now().Before(until) {
 		return true // недавний верный код ещё действует
 	}
-	if strings.Trim(p, "/") == "clients" {
-		// карточка клиента: код нужен только для изменений, ослабляющих
-		// защиту (clientrisk.go); тело возвращается обработчику
+	if tp := strings.Trim(p, "/"); tp == "clients" || tp == "security/netguard/cfg" {
+		// карточка клиента и контроль сети: код нужен только для изменений,
+		// ослабляющих защиту (clientrisk.go, netguard.go); тело
+		// возвращается обработчику
 		body, err := io.ReadAll(io.LimitReader(r.Body, clientBodyMax+1))
 		r.Body.Close()
 		if err != nil || len(body) > clientBodyMax {
@@ -147,7 +150,12 @@ func (a *App) totpGate(w http.ResponseWriter, r *http.Request, p string) bool {
 		}
 		r.Body = io.NopCloser(bytes.NewReader(body))
 		a.mu.RLock()
-		risk := a.clientRiskLocked(body)
+		var risk []string
+		if tp == "clients" {
+			risk = a.clientRiskLocked(body)
+		} else {
+			risk = a.netGuardRiskLocked(body)
+		}
 		a.mu.RUnlock()
 		if len(risk) == 0 {
 			return true

@@ -288,6 +288,9 @@ type presentation struct {
 	Threat prThreat `json:"threat"`
 	Vuln   prVuln   `json:"vuln"`
 	Inv    prInv    `json:"inv"`
+	// Net (1.0.309): контроль локальной сети — только числа, без имён,
+	// адресов, учётных записей и названий папок.
+	Net prNet `json:"net"`
 	// Seed (1.0.307): зерно вымышленных названий — кнопка «⬇ HTML» скачивает
 	// ту же презентацию (те же названия); в сам файл не попадает.
 	Seed string `json:"seed,omitempty"`

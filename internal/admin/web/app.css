@@ -840,3 +840,37 @@ nav a.nav-sub i { width: 14px; font-size: 12px; }
 table.vu-tbl td { vertical-align: top; }
 table.vu-tbl .badge { display: inline-block; margin: 1px 0; }
 .vu-sc { display: inline-block; min-width: 36px; text-align: center; padding: 2px 6px; border-radius: 7px; font-weight: 700; color: var(--c); border: 1px solid var(--c); }
+/* Контроль локальной сети (1.0.309): #/security/netguard (netguardview.js) */
+.ng-grid { display: grid; grid-template-columns: minmax(280px, 1fr) minmax(360px, 2fr); gap: 12px; align-items: start; }
+@media (max-width: 1000px) { .ng-grid { grid-template-columns: 1fr; } }
+.ng-grid > .card { margin: 0; }
+.ng-warn { background: color-mix(in srgb, var(--warn) 10%, transparent); border: 1px solid color-mix(in srgb, var(--warn) 45%, transparent); border-radius: 10px; padding: 8px 12px; margin: 0 0 12px; font-size: 13px; }
+.ng-chk { display: flex; gap: 8px; align-items: flex-start; margin: 6px 0; }
+.ng-chk input { margin-top: 3px; }
+.ng-k { display: inline-block; padding: 1px 8px; border-radius: 999px; font-size: 12px; white-space: nowrap; color: var(--c); border: 1px solid color-mix(in srgb, var(--c) 50%, transparent); background: color-mix(in srgb, var(--c) 10%, transparent); }
+.ng-host { border-top: 1px solid var(--line); padding: 8px 0; }
+.ng-shl { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }
+.ng-sh { display: inline-flex; gap: 6px; align-items: center; padding: 3px 10px; border: 1px solid var(--line); border-radius: 8px; font-size: 13px; cursor: pointer; }
+.ng-sh.on { border-color: var(--accent); background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.ng-sh input:disabled + * { opacity: .5; }
+.ng-qf { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0; }
+.ng-qf label { font-size: 13px; display: inline-flex; gap: 6px; align-items: center; }
+.ng-f { display: inline-block; padding: 1px 8px; border: 1px solid var(--line); border-radius: 999px; margin-right: 4px; }
+.ng-kinds { display: flex; flex-wrap: wrap; gap: 6px; margin: 6px 0 10px; }
+.ng-kinds a { text-decoration: none; }
+.ng-charts { display: grid; grid-template-columns: 2fr 1fr; gap: 16px; margin-bottom: 10px; }
+@media (max-width: 900px) { .ng-charts { grid-template-columns: 1fr; } }
+.ng-charts h4, .ng-top h4 { margin: 0 0 6px; font-size: 13px; color: var(--muted); font-weight: 600; }
+.ng-bars, .ng-hours { display: flex; align-items: flex-end; gap: 2px; height: 110px; border-bottom: 1px solid var(--line); }
+.ng-bar { flex: 1; min-width: 3px; height: 100%; display: flex; flex-direction: column-reverse; }
+.ng-bar i { display: block; width: 100%; }
+.ng-hr { flex: 1; height: 100%; display: flex; flex-direction: column; justify-content: flex-end; position: relative; }
+.ng-hr i { display: block; background: var(--accent); border-radius: 2px 2px 0 0; }
+.ng-hr span { position: absolute; bottom: -16px; left: 0; font-size: 10px; color: var(--muted); }
+.ng-hours { margin-bottom: 16px; }
+.ng-tops { display: grid; grid-template-columns: repeat(auto-fit, minmax(200px, 1fr)); gap: 12px; }
+.ng-top a { display: flex; justify-content: space-between; gap: 8px; padding: 2px 6px; border-radius: 6px; font-size: 13px; text-decoration: none; color: inherit; }
+.ng-top a:hover { background: color-mix(in srgb, var(--accent) 10%, transparent); }
+.ng-top a span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+table.ng-tbl td { font-size: 13px; }
+table.ng-tbl td.nowrap { white-space: nowrap; }

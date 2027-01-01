@@ -264,6 +264,15 @@ type Report struct {
 	InstallLight bool `json:"installLight,omitempty"`
 	// SecLog: the local security log requested by Zentrix CSL (1.0.33).
 	SecLog *SecLogData `json:"secLog,omitempty"`
+	// Контроль локальной сети (1.0.309, netguard.go). NetGuardOK — агент
+	// понимает Reply.NetGuard*; NetGuardCollect — читает журнал Security
+	// (полная версия на Windows; лёгкая только хранит журнал и строит отчёт).
+	NetGuardOK      bool                `json:"netGuardOk,omitempty"`
+	NetGuardCollect bool                `json:"netGuardCollect,omitempty"`
+	NetGuard        *NetGuardReport     `json:"netGuard,omitempty"`
+	NetGuardStore   *NetGuardStoreState `json:"netGuardStore,omitempty"`
+	NetGuardData    *NetGuardData       `json:"netGuardData,omitempty"`
+	NetGuardScan    *NetGuardScan       `json:"netGuardScan,omitempty"`
 	// Certs: certificates with a private key from the Windows certificate
 	// stores of this computer (1.0.50) — the server shows their expiry in
 	// «Сроки» (deadlines calendar) next to the checked ones.
@@ -1204,6 +1213,15 @@ type Reply struct {
 	Security    *SecSettings `json:"security,omitempty"`
 	// SecLog: send the local security log with the next report (1.0.33).
 	SecLog *SecLogRequest `json:"secLog,omitempty"`
+	// Контроль локальной сети (1.0.309, netguard.go): NetGuardSet — NetGuard
+	// несёт текущую настройку (nil — контроль выключен); NetGuardStore —
+	// события для журнала хранящего агента; NetGuardQuery — запрос отчёта;
+	// NetGuardScan — опросить общие папки.
+	NetGuardSet   bool              `json:"netGuardSet,omitempty"`
+	NetGuard      *NetGuardCfg      `json:"netGuard,omitempty"`
+	NetGuardStore *NetGuardStoreReq `json:"netGuardStore,omitempty"`
+	NetGuardQuery *NetGuardQuery    `json:"netGuardQuery,omitempty"`
+	NetGuardScan  *NetGuardScanReq  `json:"netGuardScan,omitempty"`
 	// AgentLatest: the newest released version Zentrix CSL knows (1.0.38).
 	// An agent with auto-update on that is older checks for the update right
 	// away instead of waiting for its 6-hour timer. It is a hint only: the

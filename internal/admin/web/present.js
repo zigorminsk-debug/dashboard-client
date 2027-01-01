@@ -378,7 +378,7 @@
       add('', top(d.t + ' — случаи') + '<div class="pr-in"><div class="pr-kick" style="--c:' + d.c + '">Как это было</div><h2 class="pr-h" style="--c:' + d.c + ';font-size:50px">Реальные случаи: <em>' + h(d.short.toLowerCase()) + '</em></h2>' +
         '<div class="pr-cases" style="margin-top:14px">' + cs.slice(0, 4).map(caseHTML).join('') + '</div></div>', { chain: CH[id] || CH.other });
     }
-    if (id === 'security') vulnSlide();
+    if (id === 'security') { vulnSlide(); netSlide(); secDone = true; }
   }
   // ---------- контроль уязвимостей (1.0.306) ----------
   function vulnSlide() {
@@ -403,6 +403,37 @@
       '<div class="pr-grow">' + (weak ? '<div class="pr-sub">Самые частые бреши и к чему они ведут</div>' + weak : '<div class="pr-weak"><b>Все серверы закрыты обновлениями и настройками.</b></div>') + '</div></div></div>',
       { chain: ['Одно неустановленное обновление', 'известная уязвимость', 'готовый эксплойт', 'захват сервера без пароля', 'шифрование всей сети'], fn: FNG.vuln != null ? [FNG.vuln] : [] });
   }
+  // ---------- контроль локальной сети (1.0.309) ----------
+  // Обезличенные числа (presentation_netguard.go) и сценарии «что ловим →
+  // к чему ведёт». Слайд показывается и без данных: это возможность продукта.
+  function netSlide() {
+    var v = P.net || {}, k = v.kinds || {}, c = '#2ee8a5';
+    function kn(x) { return k[x] || 0; }
+    var stats = '<div class="pr-stats" style="grid-template-columns:1fr 1fr">' + (v.orgs ?
+      '<div class="pr-stat pr-ap" style="--c:#2ee8a5"><b data-count="' + v.orgs + '">' + n(v.orgs) + '</b><span>' + pl(v.orgs, 'организация', 'организации', 'организаций') + ' под контролем сети</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#3aa0ff;animation-delay:.06s"><b data-count="' + v.shares + '">' + n(v.shares) + '</b><span>' + pl(v.shares, 'общая папка', 'общие папки', 'общих папок') + ' под наблюдением' + (v.servers ? ' на ' + n(v.servers) + ' ' + pl(v.servers, 'сервере', 'серверах', 'серверах') : '') + '</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#ff8a3d;animation-delay:.12s"><b data-count="' + (kn('share-deny') + kn('logon-fail') + kn('lockout')) + '">' + n(kn('share-deny') + kn('logon-fail') + kn('lockout')) + '</b><span>попыток доступа без прав и подбора паролей за ' + h(P.period || 'период') + '</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#22c38e;animation-delay:.18s"><b data-count="' + (kn('device-new') + kn('device-mac')) + '">' + n(kn('device-new') + kn('device-mac')) + '</b><span>новых и подменённых устройств обнаружено</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#a07bff;animation-delay:.24s;grid-column:span 2"><b>' + n(v.keep || 90) + '<small style="font-size:22px;color:var(--mut)"> дн.</small></b><span>журнал событий хранится у клиента на главном агенте — отчёт для расследования собирается по запросу за любой период</span></div>'
+      : '<div class="pr-stat pr-ap" style="--c:#2ee8a5"><b>90–365</b><span>дней журнал событий хранится у клиента на главном агенте</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#3aa0ff;animation-delay:.06s"><b>5 мин</b><span>от события до тревоги в Zentrix CSL</span></div>' +
+      '<div class="pr-stat pr-ap" style="--c:#ff8a3d;animation-delay:.12s;grid-column:span 2"><b>1 щелчок</b><span>агент сам находит все общие папки сети — администратор выбирает, какие контролировать</span></div>') + '</div>';
+    var sc = [
+      ['Чужое устройство в сети', kn('device-new') + kn('device-mac'), ['ноутбук гостя или «жучок» в розетке', 'доступ к внутренним ресурсам', 'кража данных изнутри']],
+      ['Подбор паролей изнутри', kn('logon-fail') + kn('lockout'), ['заражённый компьютер перебирает пароли', 'вход под учётной записью администратора', 'шифрование всех серверов']],
+      ['Попытки открыть чужие папки', kn('share-deny'), ['сотрудник или вирус лезет в бухгалтерию', 'утечка зарплат и договоров', 'ущерб и проверки']],
+      ['Заметание следов', kn('log-cleared'), ['очистка журнала безопасности', 'взлом не расследовать', 'повторная атака тем же путём']]
+    ];
+    var weak = sc.map(function (x, i) {
+      return '<div class="pr-weak pr-ap" style="animation-delay:' + (.15 + i * .08) + 's"><div class="hd"><b>' + h(x[0]) + '</b>' + (v.orgs ? '<span>' + n(x[1]) + ' ' + pl(x[1], 'событие', 'события', 'событий') + '</span>' : '') + '</div>' +
+        '<div class="pr-mchain">' + x[2].map(function (st, j) { return '<span class="' + (j === x[2].length - 1 ? 'end' : '') + '">' + h(st) + '</span>'; }).join('<i>→</i>') + '</div></div>';
+    }).join('');
+    add('', top('Контроль локальной сети') + '<div class="pr-in"><div class="pr-kick" style="--c:' + c + '">Контроль локальной сети</div><h2 class="pr-h" style="--c:' + c + ';font-size:50px">Видим, кто стучится <em>в ваши двери изнутри</em></h2>' +
+      '<div class="pr-roles"><span class="pr-role">новые устройства</span><span class="pr-role">доступ к общим папкам</span><span class="pr-role">подбор паролей</span><span class="pr-role">подмена адресов</span><span class="pr-role">очистка журналов</span><span class="pr-role">поиск и фильтры для расследования</span></div>' +
+      '<div class="pr-row" style="margin-top:18px;gap:34px;flex:1;min-height:0"><div style="width:540px;flex:0 0 540px">' + stats + '</div>' +
+      '<div class="pr-grow"><div class="pr-sub">Что ловим и к чему это ведёт</div>' + weak + '</div></div></div>',
+      { chain: ['Незамеченное устройство или подбор пароля', 'доступ к общим папкам', 'копирование или шифрование документов', 'простой и утечка'] });
+  }
   function securityAttacks() {
     var s = P.sec, c = G.security.c;
     function mini(rows, color) {
@@ -424,7 +455,11 @@
       ((s.countries || []).length ? '<div class="pr-grow pr-card"><div class="pr-sub">Откуда атакуют</div>' + mini(s.countries, 'linear-gradient(90deg,#7b5cff,#3aa0ff)') + '</div>' : '') +
       '</div></div>', { chain: ['Пароль «Admin123»', 'подобран ботом за ночь', 'вход по RDP', 'отключена защита', 'зашифрованы серверы и бэкапы'], fn: FNG.attack != null ? [FNG.attack] : [] });
   }
+  var secDone = false;
   ['security', 'hardware', 'software', 'backup', 'avail'].forEach(groupSlides);
+  // без событий безопасности за период слайды уязвимостей и контроля сети
+  // всё равно нужны (1.0.309)
+  if (!secDone) { vulnSlide(); netSlide(); }
 
   // ---------- инвентаризация и модернизация (1.0.306) ----------
   var UR = { crit: ['немедленно', '#ff4d5e'], high: ['срочно, 1–2 недели', '#ffb020'], plan: ['плановая замена', '#3aa0ff'] };
