@@ -187,6 +187,18 @@ func (a *App) phoneApproveWhatLocked(p, m string, body []byte) (what, detail str
 		return "Установка программ на компьютеры", clientOf(seg[1]), true
 	case len(seg) == 2 && seg[0] == "clients" && m == http.MethodDelete:
 		return "Удаление клиента", clientOf(seg[1]), true
+	case p == "clients" && m == http.MethodPost:
+		return "Создание или изменение карточки клиента", "", true
+	case len(seg) == 3 && seg[0] == "router" && seg[2] == "resetkey":
+		return "Сброс доверенного SSH-ключа маршрутизатора", "узел " + seg[1], true
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "assign":
+		return "Переназначение агента другому клиенту", "агент " + seg[1], true
+	case len(seg) == 3 && seg[0] == "hosts" && seg[2] == "agent":
+		return "Смена агента, проверяющего узел", "узел " + seg[1], true
+	case seg[0] == "security" && len(seg) >= 2 && seg[1] == "filters":
+		return "Изменение фильтров событий безопасности", "", true
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "seclog-days":
+		return "Изменение срока хранения журнала безопасности", "агент " + seg[1], true
 	case len(seg) == 3 && seg[0] == "lan" && (seg[2] == "install" || seg[2] == "install-batch" || seg[2] == "install-linux"):
 		return "Установка агентов на компьютеры сети (логин и пароль)", clientOf(seg[1]), true
 	case p == "remote/allow" || p == "remote/users" || strings.HasPrefix(p, "remote/users/"):
