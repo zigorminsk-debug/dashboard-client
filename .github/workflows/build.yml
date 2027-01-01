@@ -456,10 +456,11 @@ jobs:
           exit $fail
 
   release:
+    if: needs.version.outputs.release == 'true'
     permissions:
       contents: write
-    # В main публикует релиз; в остальных ветках и PR — пробный прогон
-    # (скачивает артефакт и формирует описание без публикации).
+    # Job с правом записи запускается только при сборке main; PR и другие
+    # ветки выполняют проверки и сборку без write-токена.
     name: Публикация релиза
     needs: [version, build]
     runs-on: ubuntu-latest
