@@ -4,7 +4,9 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
 	"strings"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -163,5 +165,55 @@ func TestSecLogRequestExpires(t *testing.T) {
 	rec.secLogReq, rec.secLogReqAt = &report.SecLogRequest{ID: "q", Days: 1}, now
 	if a.secLogReplyLocked(rec, now) == nil || a.secLogReplyLocked(rec, now.Add(time.Second)) != nil || a.secLogReplyLocked(rec, now.Add(secLogResend+time.Second)) == nil {
 		t.Fatal("resend schedule")
+	}
+}
+
+
+func TestSecLogSnapshotSurvivesRestart(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	rec := &AgentRec{
+		ID: "agent-snapshot-test", ClientID: "client-1",
+		secLogReq: &report.SecLogRequest{ID: "request-1", Days: 7},
+	}
+	rep := &report.Report{SecLog: &report.SecLogData{
+		ID: "request-1", Days: 7,
+		Entries: []report.SecLogEntry{{Time: now, Sev: "warning", Kind: "brute", Text: "test event"}},
+	}}
+	if err := a.takeSecLogLocked(rec, rep, now); err != nil {
+		t.Fatalf("persist snapshot: %v", err)
+	}
+	if rep.SecLog != nil || rec.secLog == nil {
+		t.Fatal("successful persistence must consume the report payload and update the live snapshot")
+	}
+	if _, err := os.Stat(filepath.Join(a.dir, "seclogs", rec.ID+".json")); err != nil {
+		t.Fatalf("snapshot file missing: %v", err)
+	}
+	restored := &AgentRec{ID: rec.ID, ClientID: rec.ClientID}
+	a.loadSecLogSnapshot(restored)
+	if restored.secLog == nil || len(restored.secLog.Entries) != 1 || restored.secLog.Entries[0].Text != "test event" {
+		t.Fatalf("snapshot was not restored: %+v", restored.secLog)
+	}
+	if !restored.secLogAt.Equal(now) {
+		t.Fatalf("receivedAt = %s, want %s", restored.secLogAt, now)
+	}
+}
+
+func TestSecLogSnapshotWriteFailureDoesNotAcknowledge(t *testing.T) {
+	a := newTestApp(t)
+	rec := &AgentRec{
+		ID: "agent-write-failure", ClientID: "client-1",
+		secLogReq: &report.SecLogRequest{ID: "request-2", Days: 7},
+	}
+	blocked := filepath.Join(a.dir, "seclogs", rec.ID+".json")
+	if err := os.MkdirAll(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rep := &report.Report{SecLog: &report.SecLogData{ID: "request-2"}}
+	if err := a.takeSecLogLocked(rec, rep, time.Now()); err == nil {
+		t.Fatal("expected durable write failure")
+	}
+	if rep.SecLog == nil || rec.secLog != nil || rec.secLogReq == nil {
+		t.Fatal("failed persistence must not consume or acknowledge the journal")
 	}
 }
