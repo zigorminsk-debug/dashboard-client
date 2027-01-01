@@ -2290,7 +2290,7 @@ func (a *App) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// A valid agent must retry if its journal could not be durably saved;
 		// do not classify a local storage failure as an authentication attack.
-		if strings.Contains(err.Error(), "журнала безопасности") {
+		if errors.Is(err, errSecLogStore) {
 			writeErr(w, 503, "журнал безопасности не сохранён; повторите отправку")
 			return
 		}
