@@ -150,6 +150,15 @@ func TestPhoneApproveWhat(t *testing.T) {
 	}
 }
 
+func TestPhoneApproveHashBindsQuery(t *testing.T) {
+	body := []byte(`{"minutes":60}`)
+	a := approveHash("POST", "clients/c1/pause", "mode=one", body)
+	b := approveHash("POST", "clients/c1/pause", "mode=two", body)
+	if a == b {
+		t.Fatal("phone approval hash does not include query parameters")
+	}
+}
+
 func TestPhoneApproveRejectsOversizedBody(t *testing.T) {
 	a := approveApp(t)
 	body := strings.Repeat("x", approveBodyMax+1)
