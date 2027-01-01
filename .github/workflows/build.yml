@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -29,12 +29,18 @@ jobs:
   version:
     name: Номер сборки
     runs-on: ubuntu-latest
+    # Черновики релизов (ждут подписи SHA256SUMS.txt) API GitHub показывает
+    # только токену с правом записи: с contents: read номер следующей сборки
+    # совпал бы с номером неопубликованного черновика. Этот job только читает
+    # (gh api, git tag -l) и не запускает код из репозитория.
+    permissions:
+      contents: write
     outputs:
       version: ${{ steps.v.outputs.version }}
       number: ${{ steps.v.outputs.number }}
       release: ${{ steps.v.outputs.release }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
       - id: v
@@ -75,9 +81,9 @@ jobs:
     env:
       VERSION: ${{ needs.version.outputs.version }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: 'stable'
           cache: false
@@ -218,7 +224,7 @@ jobs:
 
       # Go 1.21+ не поддерживает Windows 7/8.1/Server 2008 R2/2012, поэтому
       # для старых серверов агент собирается Go 1.20.
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: '1.20'
           cache: false
@@ -415,7 +421,7 @@ jobs:
           cat SHA256SUMS.txt
           ls -la
 
-      - uses: actions/upload-artifact@v7
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: Zentrix CSL-${{ env.VERSION }}
           path: dist/
@@ -429,9 +435,9 @@ jobs:
     name: Фаззинг разборщиков
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - uses: actions/setup-go@v7
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7
         with:
           go-version: 'stable'
           cache: false
@@ -455,9 +461,41 @@ jobs:
           done
           exit $fail
 
+  # Пробный прогон публикации в PR и ветках (как до 1.0.307): скачивает
+  # артефакт сборки, собирает расширение и описание, сверяет файлы и суммы —
+  # без права записи и без создания релиза.
+  release-dry:
+    if: needs.version.outputs.release != 'true'
+    permissions:
+      contents: read
+    name: Публикация релиза (пробный прогон)
+    needs: [version, build]
+    runs-on: ubuntu-latest
+    env:
+      VERSION: ${{ needs.version.outputs.version }}
+      NUMBER: ${{ needs.version.outputs.number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
+        with:
+          name: Zentrix CSL-${{ env.VERSION }}
+          path: dist
+
+      - name: Расширение Chrome и описание изменений
+        uses: ./.github/actions/release-prep
+        with:
+          version: ${{ env.VERSION }}
+          number: ${{ env.NUMBER }}
+
   release:
-    # В main публикует релиз; в остальных ветках и PR — пробный прогон
-    # (скачивает артефакт и формирует описание без публикации).
+    if: needs.version.outputs.release == 'true'
+    permissions:
+      contents: write
+    # Job с правом записи запускается только при сборке main; PR и другие
+    # ветки проходят пробный прогон release-dry без write-токена.
     name: Публикация релиза
     needs: [version, build]
     runs-on: ubuntu-latest
@@ -466,68 +504,21 @@ jobs:
       NUMBER: ${{ needs.version.outputs.number }}
       GH_TOKEN: ${{ github.token }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
 
-      - uses: actions/download-artifact@v8
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8
         with:
           name: Zentrix CSL-${{ env.VERSION }}
           path: dist
 
-      # Расширение для Chrome + инструкция — тем же релизом, что и программа:
-      # zip c папкой extension/ (скрипты расширения и README.md с инструкцией).
-      - name: Расширение Chrome (скрипты + инструкция)
-        run: |
-          test -f extension/manifest.json && test -f extension/README.md
-          # версия релиза прошивается в manifest расширения: в
-          # chrome://extensions и в настройках виден номер релиза, из
-          # которого файлы — «те ли файлы у меня» видно одним взглядом.
-          # В репозитории manifest хранит дев-версию (1.1.x), в релиз уходит
-          # 1.0.NNN той же сборки
-          python3 -c "import json,sys; p='extension/manifest.json'; m=json.load(open(p,encoding='utf-8')); m['version']=sys.argv[1]; json.dump(m,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2); open(p,'a',encoding='utf-8').write('\n')" "$VERSION"
-          python3 -c "import json; v=json.load(open('extension/manifest.json'))['version']; assert v.startswith('1.0.'), v; print('расширение:', v)"
-          zip -r "dist/ZentrixCSL-Extension-$VERSION.zip" extension
-          unzip -l "dist/ZentrixCSL-Extension-$VERSION.zip"
-
-      - name: Описание изменений
-        run: |
-          prev=$(git tag -l 'v*' --sort=-v:refname | head -1)
-          if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
-          {
-            echo "## Zentrix CSL $VERSION — сборка №$NUMBER"
-            echo
-            echo "### Что изменилось"
-            git log --no-merges --reverse --pretty=format:'- **%s** (%h)%n%w(0,2,2)%b' $range | grep -viE '^[[:space:]]*(co-authored-by|signed-off-by):' | sed '/^[[:space:]]*$/d'
-            echo
-            echo
-            if [ -n "$prev" ]; then
-              echo "Полный список изменений: https://github.com/$GITHUB_REPOSITORY/compare/$prev...v$VERSION"
-              echo
-            fi
-            echo "### Файлы"
-            echo "- **ZentrixCSL-Setup-$VERSION.exe** — установщик программы администратора (Windows 10/11)"
-            echo "- **ZentrixCSL-Agent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
-            echo "- **ZentrixCSL-Agent-Light-Setup-$VERSION.exe** — лёгкая версия агента, только мониторинг (для организаций со строгой безопасностью): без удалённых команд, установки программ, удалённой помощи и самообновления; ставится поверх полной версии и заменяет её (**ZentrixCSL-Agent-Light-$VERSION.exe**, **ZentrixCSL-Agent-Light-legacy-$VERSION.exe** — её исполняемые файлы)"
-            echo "- **ZentrixCSL-$VERSION.exe**, **ZentrixCSL-Agent-$VERSION.exe**, **ZentrixCSL-Agent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
-            echo "- **ZentrixCSL-Agent-linux-amd64-$VERSION.tar.gz**, **ZentrixCSL-Agent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
-            echo "- **install-agent.sh** — скрипт установки агента на Linux одной командой (его скачивает команда из карточки клиента → «Агент для Linux»; сумму скрипта команда проверяет сама)"
-            echo "- **kes-exclusions.ps1** — исключения антивируса для панели и агента: Defender добавляет автоматически, Kaspersky (KES и KIS / Standard / Plus / Premium) настраивает сам — исключения папок и доверенные программы (экспорт/импорт настроек avp.com с паролем «Защиты паролем», проверка, откат) и при неудаче даёт пошаговую инструкцию и список в буфер обмена (запуск от администратора: \`powershell -ExecutionPolicy Bypass -File .\\kes-exclusions.ps1\`)"
-            echo "- **ZentrixCSL-KES-$VERSION.exe** — то же самое одним файлом: скачал, запустил двойным кликом — сам запросит права администратора и всё сделает (внутри тот же kes-exclusions.ps1, без execution policy и ошибок разбора)"
-            echo "- Файлы с прежними именами (NetMonitor…, NetMonitorAgent…) — те же программы для копий до 1.0.192: они обновятся автоматически"
-            echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
-          echo "- **ZentrixCSL-Extension-$VERSION.zip** — расширение для Chrome (режим ИИ) + инструкция: распакуйте, chrome://extensions → «Режим разработчика» → «Загрузить распакованное» (README.md внутри)"
-            if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
-              echo "- **SHA256SUMS.txt.sig** — подпись администратора (Ed25519): без неё установленные копии обновление не примут"
-            fi
-            echo
-            echo "Установленные копии обновятся автоматически в течение нескольких часов."
-          } > notes.md
-          cat notes.md
-          ls -la dist
-          test -f "dist/ZentrixCSL-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-Light-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-$VERSION.exe" && test -f dist/SHA256SUMS.txt
-          if ls dist/*.exe | grep -vE -- "-$VERSION\.exe$"; then echo "::error::в релизе должны быть только файлы с номером версии"; exit 1; fi
-          (cd dist && sha256sum -c SHA256SUMS.txt)
+      # Расширение Chrome и notes.md — общие с пробным прогоном шаги
+      - name: Расширение Chrome и описание изменений
+        uses: ./.github/actions/release-prep
+        with:
+          version: ${{ env.VERSION }}
+          number: ${{ env.NUMBER }}
 
       # Подпись обновлений (A-01, docs/RELEASE-SIGNING.md): когда в программу
       # встроен открытый ключ, релиз создаётся черновиком — администратор
@@ -599,7 +590,7 @@ jobs:
 
       - name: SHA256SUMS.txt для подписи
         if: needs.version.outputs.release == 'true'
-        uses: actions/upload-artifact@v7
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
         with:
           name: SHA256SUMS-${{ env.VERSION }}
           path: dist/SHA256SUMS.txt

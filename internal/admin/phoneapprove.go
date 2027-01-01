@@ -52,6 +52,11 @@ const (
 	approveTTL    = 3 * time.Minute // ожидание решения на телефоне
 	approveUseTTL = 2 * time.Minute // после «Разрешить» — на повтор запроса
 	approveMax    = 50              // одновременно ждущих (защита от засорения)
+	// approveBodyMax — предел тела опасного запроса, хешируемого для
+	// подтверждения: как у readJSON (20 МБ). В PR #318 было 4 МБ — резервная
+	// копия, импорт и перенос данных (файл base64 в JSON) больше ~3 МБ
+	// получали 413 и не восстанавливались при включённом подтверждении.
+	approveBodyMax = clientBodyMax
 	// guiSeenQuiet: первые минуты после запуска вход с ранее открытых
 	// компьютеров не шлёт пуш (после перезапуска все подключаются заново)
 	guiSeenQuiet = 10 * time.Minute
@@ -187,6 +192,28 @@ func (a *App) phoneApproveWhatLocked(p, m string, body []byte) (what, detail str
 		return "Установка программ на компьютеры", clientOf(seg[1]), true
 	case len(seg) == 2 && seg[0] == "clients" && m == http.MethodDelete:
 		return "Удаление клиента", clientOf(seg[1]), true
+	case p == "clients" && m == http.MethodPost:
+		// только опасные изменения карточки (clientrisk.go); без тела —
+		// «может понадобиться», чтобы phoneGate прочитал его
+		if body == nil {
+			return "Опасные изменения карточки клиента", "", true
+		}
+		risk := a.clientRiskLocked(body)
+		if len(risk) == 0 {
+			return "", "", false
+		}
+		name := strings.TrimSpace(jsonStr(f, "name"))
+		return "Опасные изменения карточки клиента", strings.TrimSpace("клиент «" + name + "»\n" + strings.Join(risk, "\n")), true
+	case len(seg) == 3 && seg[0] == "router" && seg[2] == "resetkey":
+		return "Сброс доверенного SSH-ключа маршрутизатора", "узел " + seg[1], true
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "assign":
+		return "Переназначение агента другому клиенту", "агент " + seg[1], true
+	case len(seg) == 3 && seg[0] == "hosts" && seg[2] == "agent":
+		return "Смена агента, проверяющего узел", "узел " + seg[1], true
+	case seg[0] == "security" && len(seg) >= 2 && seg[1] == "filters":
+		return "Изменение фильтров событий безопасности", "", true
+	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "seclog-days":
+		return "Изменение срока хранения журнала безопасности", "агент " + seg[1], true
 	case len(seg) == 3 && seg[0] == "lan" && (seg[2] == "install" || seg[2] == "install-batch" || seg[2] == "install-linux"):
 		return "Установка агентов на компьютеры сети (логин и пароль)", clientOf(seg[1]), true
 	case p == "remote/allow" || p == "remote/users" || strings.HasPrefix(p, "remote/users/"):
@@ -211,9 +238,9 @@ func (a *App) phoneApproveWhatLocked(p, m string, body []byte) (what, detail str
 	return "", "", false
 }
 
-func approveHash(m, p string, body []byte) string {
+func approveHash(m, p, query string, body []byte) string {
 	h := sha256.New()
-	io.WriteString(h, m+" "+strings.Trim(p, "/")+"\n")
+	io.WriteString(h, m+" "+strings.Trim(p, "/")+"?"+query+"\n")
 	h.Write(body)
 	return hex.EncodeToString(h.Sum(nil))
 }
@@ -239,10 +266,14 @@ func (a *App) phoneGate(w http.ResponseWriter, r *http.Request, p string) bool {
 	if !on || !maybe && strings.Trim(p, "/") != "security/totp" {
 		return true
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 256<<20))
+	body, err := io.ReadAll(io.LimitReader(r.Body, approveBodyMax+1))
 	r.Body.Close()
 	if err != nil {
-		writeErr(w, 400, err.Error())
+		writeErr(w, http.StatusBadRequest, "не удалось прочитать тело запроса")
+		return false
+	}
+	if len(body) > approveBodyMax {
+		writeErr(w, http.StatusRequestEntityTooLarge, "тело запроса слишком большое для подтверждения")
 		return false
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
@@ -257,7 +288,7 @@ func (a *App) phoneGate(w http.ResponseWriter, r *http.Request, p string) bool {
 		a.approvals = map[string]*approval{}
 	}
 	a.approvePruneLocked(now)
-	hash := approveHash(r.Method, p, body)
+	hash := approveHash(r.Method, p, r.URL.RawQuery, body)
 	if id := r.Header.Get("X-NM-Approve"); id != "" {
 		ap := a.approvals[id]
 		switch {

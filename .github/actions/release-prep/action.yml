@@ -1,0 +1,80 @@
+# Общие шаги публикации релиза (1.0.307): расширение Chrome в dist/ и
+# описание изменений notes.md с проверкой файлов и контрольных сумм.
+# Используются job-ом «Публикация релиза» (main, право записи) и пробным
+# прогоном в PR и ветках (только чтение) — проверка одна и та же, а токен
+# с правом записи получает только сборка main.
+name: Подготовка релиза
+description: Расширение Chrome и описание изменений (notes.md)
+inputs:
+  version:
+    description: Номер версии 1.0.NNN
+    required: true
+  number:
+    description: Номер сборки
+    required: true
+runs:
+  using: composite
+  steps:
+    # Расширение для Chrome + инструкция — тем же релизом, что и программа:
+    # zip c папкой extension/ (скрипты расширения и README.md с инструкцией).
+    - name: Расширение Chrome (скрипты + инструкция)
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        NUMBER: ${{ inputs.number }}
+      run: |
+        set +o pipefail  # как run-шаги job-а по умолчанию (bash -e без pipefail)
+        test -f extension/manifest.json && test -f extension/README.md
+        # версия релиза прошивается в manifest расширения: в
+        # chrome://extensions и в настройках виден номер релиза, из
+        # которого файлы — «те ли файлы у меня» видно одним взглядом.
+        # В репозитории manifest хранит дев-версию (1.1.x), в релиз уходит
+        # 1.0.NNN той же сборки
+        python3 -c "import json,sys; p='extension/manifest.json'; m=json.load(open(p,encoding='utf-8')); m['version']=sys.argv[1]; json.dump(m,open(p,'w',encoding='utf-8'),ensure_ascii=False,indent=2); open(p,'a',encoding='utf-8').write('\n')" "$VERSION"
+        python3 -c "import json; v=json.load(open('extension/manifest.json'))['version']; assert v.startswith('1.0.'), v; print('расширение:', v)"
+        zip -r "dist/ZentrixCSL-Extension-$VERSION.zip" extension
+        unzip -l "dist/ZentrixCSL-Extension-$VERSION.zip"
+
+    - name: Описание изменений
+      shell: bash
+      env:
+        VERSION: ${{ inputs.version }}
+        NUMBER: ${{ inputs.number }}
+      run: |
+        set +o pipefail  # как run-шаги job-а по умолчанию (bash -e без pipefail)
+        prev=$(git tag -l 'v*' --sort=-v:refname | head -1)
+        if [ -n "$prev" ]; then range="$prev..HEAD"; else range="HEAD"; fi
+        {
+          echo "## Zentrix CSL $VERSION — сборка №$NUMBER"
+          echo
+          echo "### Что изменилось"
+          git log --no-merges --reverse --pretty=format:'- **%s** (%h)%n%w(0,2,2)%b' $range | grep -viE '^[[:space:]]*(co-authored-by|signed-off-by):' | sed '/^[[:space:]]*$/d'
+          echo
+          echo
+          if [ -n "$prev" ]; then
+            echo "Полный список изменений: https://github.com/$GITHUB_REPOSITORY/compare/$prev...v$VERSION"
+            echo
+          fi
+          echo "### Файлы"
+          echo "- **ZentrixCSL-Setup-$VERSION.exe** — установщик программы администратора (Windows 10/11)"
+          echo "- **ZentrixCSL-Agent-Setup-$VERSION.exe** — установщик агента для серверов клиентов (Windows 7 SP1 / Server 2008 R2 и новее)"
+          echo "- **ZentrixCSL-Agent-Light-Setup-$VERSION.exe** — лёгкая версия агента, только мониторинг (для организаций со строгой безопасностью): без удалённых команд, установки программ, удалённой помощи и самообновления; ставится поверх полной версии и заменяет её (**ZentrixCSL-Agent-Light-$VERSION.exe**, **ZentrixCSL-Agent-Light-legacy-$VERSION.exe** — её исполняемые файлы)"
+          echo "- **ZentrixCSL-$VERSION.exe**, **ZentrixCSL-Agent-$VERSION.exe**, **ZentrixCSL-Agent-legacy-$VERSION.exe** — исполняемые файлы для портативного запуска и автообновления"
+          echo "- **ZentrixCSL-Agent-linux-amd64-$VERSION.tar.gz**, **ZentrixCSL-Agent-linux-arm64-$VERSION.tar.gz** — агент для Linux-серверов (Rocky Linux 9.2 и др., systemd): распакуйте и выполните \`sudo ./install.sh --server АДРЕС --key КЛЮЧ\`; мониторинг Vinchin Backup настраивается в карточке клиента → «Резервные копии»"
+          echo "- **install-agent.sh** — скрипт установки агента на Linux одной командой (его скачивает команда из карточки клиента → «Агент для Linux»; сумму скрипта команда проверяет сама)"
+          echo "- **kes-exclusions.ps1** — исключения антивируса для панели и агента: Defender добавляет автоматически, Kaspersky (KES и KIS / Standard / Plus / Premium) настраивает сам — исключения папок и доверенные программы (экспорт/импорт настроек avp.com с паролем «Защиты паролем», проверка, откат) и при неудаче даёт пошаговую инструкцию и список в буфер обмена (запуск от администратора: \`powershell -ExecutionPolicy Bypass -File .\\kes-exclusions.ps1\`)"
+          echo "- **ZentrixCSL-KES-$VERSION.exe** — то же самое одним файлом: скачал, запустил двойным кликом — сам запросит права администратора и всё сделает (внутри тот же kes-exclusions.ps1, без execution policy и ошибок разбора)"
+          echo "- Файлы с прежними именами (NetMonitor…, NetMonitorAgent…) — те же программы для копий до 1.0.192: они обновятся автоматически"
+          echo "- **SHA256SUMS.txt** — контрольные суммы (проверяются при автообновлении)"
+        echo "- **ZentrixCSL-Extension-$VERSION.zip** — расширение для Chrome (режим ИИ) + инструкция: распакуйте, chrome://extensions → «Режим разработчика» → «Загрузить распакованное» (README.md внутри)"
+          if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
+            echo "- **SHA256SUMS.txt.sig** — подпись администратора (Ed25519): без неё установленные копии обновление не примут"
+          fi
+          echo
+          echo "Установленные копии обновятся автоматически в течение нескольких часов."
+        } > notes.md
+        cat notes.md
+        ls -la dist
+        test -f "dist/ZentrixCSL-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-Light-Setup-$VERSION.exe" && test -f "dist/ZentrixCSL-Agent-$VERSION.exe" && test -f dist/SHA256SUMS.txt
+        if ls dist/*.exe | grep -vE -- "-$VERSION\.exe$"; then echo "::error::в релизе должны быть только файлы с номером версии"; exit 1; fi
+        (cd dist && sha256sum -c SHA256SUMS.txt)

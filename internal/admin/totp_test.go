@@ -84,6 +84,31 @@ func TestTotpCodeRFC(t *testing.T) {
 	}
 }
 
+// Операции, меняющие клиентов, привязки и настройки безопасности, требуют
+// TOTP при включённой защите; чтение и обычная диагностика остаются доступны.
+func TestTotpPathSensitiveRoutes(t *testing.T) {
+	for _, c := range []struct {
+		path string
+		want bool
+	}{
+		{"clients", true},
+		{"router/r1/resetkey", true},
+		{"agents/a1/assign", true},
+		{"hosts/h1/agent", true},
+		{"security/filters", true},
+		{"security/filters/f1", true},
+		{"agents/a1/seclog-days", true},
+		{"agents/a1/command", true},
+		{"agents/a1/hw-poll", false},
+		{"alerts/ack", false},
+		{"state", false},
+	} {
+		if got := totpPath(c.path); got != c.want {
+			t.Errorf("totpPath(%q) = %v, want %v", c.path, got, c.want)
+		}
+	}
+}
+
 func totpCall(t *testing.T, a *App, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	w := httptest.NewRecorder()

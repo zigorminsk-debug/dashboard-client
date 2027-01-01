@@ -268,6 +268,7 @@ html, body { margin: 0; height: 100%; background: var(--bg); color: var(--ink); 
 .pr-sep { width: 1px; height: 18px; background: rgba(255,255,255,.14); }
 .pr-ic { display: inline-flex; align-items: center; gap: 6px; height: 30px; min-width: 30px; padding: 0 8px; border: 0; border-radius: 999px; background: transparent; color: var(--ink); font: 600 12px var(--font); letter-spacing: .04em; cursor: pointer; transition: background .2s, color .2s; }
 .pr-ic:hover { background: rgba(46,232,165,.14); color: var(--acc); }
+a.pr-ic { text-decoration: none; }
 .pr-ic svg { width: 17px; height: 17px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 /* ---------- print: a slide per page ---------- */
