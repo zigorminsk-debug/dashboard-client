@@ -7686,6 +7686,7 @@ function route() {
   else if (name === 'security' && id === 'clients' && sub) { v = 'uacr'; arg = sub; }
   else if (name === 'security' && id === 'clients') { v = 'uac'; }
   else if (name === 'security' && id === 'vulns') { v = 'vulns'; } // контроль уязвимостей (1.0.306)
+  else if (name === 'security' && id === 'netguard') { v = 'netguard'; arg = sub; } // контроль локальной сети (1.0.309)
   else if (views[name]) { v = name; arg = id; }
   S.view = v;
   S.gen++;

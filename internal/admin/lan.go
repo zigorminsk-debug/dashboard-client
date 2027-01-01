@@ -304,8 +304,20 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 	}
 	baseline := ls.Scans == 0
 	var fresh []*LanDevice
+	// контроль сети (netguard.go): адрес, ответивший с другим MAC, — по
+	// устройствам, виденным за последние сутки
+	ipMAC := map[string]*LanDevice{}
+	for _, d := range ls.Devices {
+		if d.MAC != "" && d.IP != "" && now.Sub(d.LastSeen) < 24*time.Hour {
+			ipMAC[d.IP] = d
+		}
+	}
+	var moved []ngMoved
 	for _, d := range r.LanDevices {
 		k := lanKey(d)
+		if o := ipMAC[d.IP]; o != nil && d.MAC != "" && !baseline && !strings.EqualFold(o.MAC, d.MAC) && !isRandomMAC(d.MAC) && !isRandomMAC(o.MAC) {
+			moved = append(moved, ngMoved{IP: d.IP, MAC: strings.ToUpper(d.MAC), Old: o.MAC, Vendor: d.Vendor})
+		}
 		x := byKey[k]
 		if x == nil && d.MAC != "" {
 			// the same device seen before without MAC
@@ -387,6 +399,7 @@ func (a *App) mergeLanLocked(c *Client, rec *AgentRec, r *report.Report, now tim
 			a.raiseLocked(alertSpec{Key: "lan:" + c.ID + ":" + d.Key, ClientID: c.ID, Severity: "warning", Title: title, Message: detail})
 		}
 	}
+	a.netGuardLanLocked(c, rec, fresh, moved, now) // контроль локальной сети (netguard.go)
 	// Автоустановка агента (1.0.117): пока включена, каждое устройство,
 	// всё ещё отмеченное как новое, немедленно получает агента — с
 	// проверками и паузами между попытками (autoinstall.go). Работает и

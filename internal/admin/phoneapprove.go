@@ -204,6 +204,16 @@ func (a *App) phoneApproveWhatLocked(p, m string, body []byte) (what, detail str
 		}
 		name := strings.TrimSpace(jsonStr(f, "name"))
 		return "Опасные изменения карточки клиента", strings.TrimSpace("клиент «" + name + "»\n" + strings.Join(risk, "\n")), true
+	case p == "security/netguard/cfg" && m == http.MethodPost:
+		// только ослабление контроля сети (netguard.go)
+		if body == nil {
+			return "Ослабление контроля локальной сети", "", true
+		}
+		risk := a.netGuardRiskLocked(body)
+		if len(risk) == 0 {
+			return "", "", false
+		}
+		return "Ослабление контроля локальной сети", strings.Join(risk, "\n"), true
 	case len(seg) == 3 && seg[0] == "router" && seg[2] == "resetkey":
 		return "Сброс доверенного SSH-ключа маршрутизатора", "узел " + seg[1], true
 	case len(seg) == 3 && seg[0] == "agents" && seg[2] == "assign":

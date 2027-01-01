@@ -623,6 +623,17 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiVulnsReport(w, r)
 	case p == "security/vulns.json" && m == "GET":
 		a.apiVulnsJSON(w, r)
+	// контроль локальной сети (netguard.go, 1.0.309)
+	case p == "security/netguard" && m == "GET":
+		a.apiNetGuardReport(w, r)
+	case p == "security/netguard.json" && m == "GET":
+		a.apiNetGuardJSON(w, r)
+	case p == "security/netguard/cfg" && m == "POST":
+		a.apiNetGuardCfg(w, r)
+	case p == "security/netguard/scan" && m == "POST":
+		a.apiNetGuardScan(w, r)
+	case p == "security/netguard/query" && m == "POST":
+		a.apiNetGuardQuery(w, r)
 	case p == "presentation" && m == "GET":
 		a.apiPresentation(w, r)
 	case p == "security/blacklist" && m == "GET":
@@ -1743,6 +1754,7 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		c.Deadlines = old.Deadlines // edited in «Сроки», not in the client form
 		c.Works = old.Works         // edited in «Учёт времени», not in the client form
 		c.Recurring = old.Recurring // edited in «Учёт времени» → «Регламент», not in the client form
+		c.NetGuard = old.NetGuard   // edited in «Безопасность → Контроль сети», not in the client form
 		if c.Rate < 0 {
 			c.Rate = 0
 		}

@@ -511,6 +511,9 @@ type Client struct {
 	// SecCanaryOff only the bait files in their shared folders.
 	SecOff       bool `json:"secOff,omitempty"`
 	SecCanaryOff bool `json:"secCanaryOff,omitempty"`
+	// NetGuard: контроль локальной сети (netguard.go, 1.0.309) — меняется в
+	// разделе «Безопасность → Контроль сети», не в карточке клиента.
+	NetGuard *NetGuardSet `json:"netGuard,omitempty"`
 	// ChecksOff: groups of checks switched off by default for the client's
 	// servers (watchsel.go); IgnoreServices: services not to alert about on
 	// any server of the client (comma or new line separated).

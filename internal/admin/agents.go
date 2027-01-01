@@ -155,6 +155,7 @@ func (a *App) loadAgents() {
 
 func (a *App) saveAgents() {
 	a.saveLan()
+	a.saveNetGuard()
 	a.mu.RLock()
 	list := make([]*AgentRec, 0, len(a.agents))
 	for _, r := range a.agents {
@@ -321,6 +322,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 		}
 	}
 	r.LanDevices = nil // kept in lan.json, not in every stored report
+	a.netGuardReportLocked(client, rec, r, now) // контроль локальной сети (netguard.go)
 	a.resolveLocked("agent:"+id+":offline", fmt.Sprintf("Агент %s снова на связи", host), false)
 	a.analyzeLocked(rec, s)
 	select {
@@ -344,6 +346,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	}
 	reply.SecuritySet, reply.Security = true, a.secSettingsFor(client, s, rec)
 	reply.SecLog = a.secLogReplyLocked(rec, now)
+	a.netGuardReplyLocked(client, rec, &reply, now)
 	reply.RelaySet, reply.RelayPort = true, rec.RelayPort
 	reply.RelayKeys = a.relayKeysLocked(rec)
 	reply.CommandsSet, reply.AllowCommands = true, s.AgentCommands
