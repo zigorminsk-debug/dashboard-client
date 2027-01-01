@@ -102,6 +102,16 @@ func totpPath(p string) bool {
 		strings.HasSuffix(p, "/vm-off") || strings.HasSuffix(p, "/hw-resetpin")):
 	case strings.HasPrefix(p, "clients/") && (strings.HasSuffix(p, "/pause") ||
 		strings.HasSuffix(p, "/regenkey") || strings.HasSuffix(p, "/wpi/install")):
+	// Изменение карточек клиентов, переназначение инфраструктуры и сброс
+	// доверенного SSH-ключа меняют границы доступа и доверия.
+	case p == "clients":
+	case strings.HasPrefix(p, "router/") && strings.HasSuffix(p, "/resetkey"):
+	case strings.HasPrefix(p, "agents/") && strings.HasSuffix(p, "/assign"):
+	case strings.HasPrefix(p, "hosts/") && strings.HasSuffix(p, "/agent"):
+	// Фильтры могут скрыть события безопасности; срок хранения влияет
+	// на доступность доказательств после инцидента.
+	case p == "security/filters" || strings.HasPrefix(p, "security/filters/"):
+	case strings.HasPrefix(p, "agents/") && strings.HasSuffix(p, "/seclog-days"):
 	default:
 		return false
 	}
