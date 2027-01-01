@@ -230,8 +230,8 @@ type Settings struct {
 	// блог «Лаборатории Касперского», Anti-Malware.ru) и каталог CISA KEV —
 	// сноски презентации и сопоставление в «Контроль уязвимостей» (threatfeed.go).
 	ThreatFeedsOff bool `json:"threatFeedsOff,omitempty"`
-	// SecLogDays: how long the servers keep their local security log
-	// (0 = 90; a server may have its own AgentRec.SecLogDays, seclog.go).
+	// SecLogDays: how long the agents keep their local security logs
+	// (0 = the application default; a server may override it per AgentRec).
 	// SecFilters: noise filters of security notifications — changed on
 	// /api/security/filters only, the settings page keeps the stored value.
 	SecLogDays int                `json:"secLogDays"`
