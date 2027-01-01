@@ -78,8 +78,10 @@ func TestPresentationFile(t *testing.T) {
 		t.Fatalf("названия разошлись:\n%s\n%s", pj, fj)
 	}
 	// стили и код внутри; CSP разрешает ровно этот скрипт
+	// переводы строк в файле — LF (на Windows-раннере исходники с CRLF)
 	js, _ := webFS.ReadFile("web/present.js")
 	css, _ := webFS.ReadFile("web/present.css")
+	js, css = prNormalizeNL(js), prNormalizeNL(css)
 	if !strings.Contains(body, "<script>"+string(js)+"</script>") || !strings.Contains(body, "<style>"+string(css)+"</style>") {
 		t.Fatal("код или стили не встроены дословно")
 	}
@@ -94,5 +96,37 @@ func TestPresentationFile(t *testing.T) {
 	_, other := get("&download=1")
 	if oj, _ := json.Marshal(dataOf(other).OrgRows); string(oj) == string(fj) && len(fp.OrgRows) > 1 {
 		t.Log("совпали названия при новом зерне (возможно, но маловероятно)")
+	}
+}
+
+// Сборка на Windows-раннере: файлы из репозитория с CRLF. Хеш в CSP должен
+// совпадать с тем, что посчитает браузер (после замены CRLF на LF), иначе
+// код блокируется и скачанный файл показывает чёрный экран (1.0.307).
+func TestPresentationFileCRLF(t *testing.T) {
+	orig := presentFileRead
+	defer func() { presentFileRead = orig }()
+	presentFileRead = func(name string) ([]byte, error) {
+		b, err := orig(name)
+		return []byte(strings.ReplaceAll(strings.ReplaceAll(string(b), "\r\n", "\n"), "\n", "\r\n")), err
+	}
+	a := secTestApp(t, time.Now())
+	w := httptest.NewRecorder()
+	a.apiRouter(w, httptest.NewRequest("GET", "/api/presentation?days=30&download=1", nil))
+	body := w.Body.String()
+	if w.Code != 200 {
+		t.Fatalf("%d", w.Code)
+	}
+	m := regexp.MustCompile(`(?s)<script>(.*?)</script>`).FindStringSubmatch(body)
+	if m == nil {
+		t.Fatal("нет встроенного скрипта")
+	}
+	// как браузер: CRLF и CR → LF, затем SHA-256 текста скрипта
+	code := strings.ReplaceAll(strings.ReplaceAll(m[1], "\r\n", "\n"), "\r", "\n")
+	sum := sha256.Sum256([]byte(code))
+	if !strings.Contains(html.UnescapeString(body), `script-src 'sha256-`+base64.StdEncoding.EncodeToString(sum[:])+`'`) {
+		t.Fatal("хеш в CSP не совпадёт с хешем, который посчитает браузер")
+	}
+	if strings.Contains(body, "\r") {
+		t.Fatal("в файле остались CR")
 	}
 }

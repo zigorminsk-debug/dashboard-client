@@ -679,12 +679,17 @@ var presentationTmpl = template.Must(template.New("pr").Funcs(letterFuncs).Parse
 // Content-Security-Policy разрешает только свой скрипт (по хешу SHA-256),
 // встроенные стили и картинки data:. Ссылки сносок открываются по щелчку.
 func (a *App) presentationFile(w http.ResponseWriter, p presentation) {
-	css, err1 := fs.ReadFile(webFS, "web/present.css")
-	js, err2 := fs.ReadFile(webFS, "web/present.js")
+	css, err1 := presentFileRead("web/present.css")
+	js, err2 := presentFileRead("web/present.js")
 	if err1 != nil || err2 != nil {
 		http.Error(w, "нет файлов презентации", 500)
 		return
 	}
+	// Переводы строк — только LF (исправление 1.0.308). Сборка на
+	// Windows-раннере получает файлы с CRLF, а браузер при разборе HTML
+	// заменяет CRLF на LF и только потом считает хеш скрипта: хеш в CSP не
+	// совпадал, код блокировался — вместо презентации чёрный экран.
+	js, css = prNormalizeNL(js), prNormalizeNL(css)
 	// код и стили из программы; проверка — на случай будущих правок
 	if bytes.Contains(bytes.ToLower(js), []byte("</script")) || bytes.Contains(bytes.ToLower(css), []byte("</style")) {
 		http.Error(w, "present.js / present.css: недопустимый текст", 500)
@@ -716,6 +721,16 @@ func (a *App) presentationFile(w http.ResponseWriter, p presentation) {
 	if err := presentationFileTmpl.Execute(w, data); err != nil {
 		fmt.Fprintf(w, "<p>Ошибка: %s</p>", template.HTMLEscapeString(err.Error()))
 	}
+}
+
+// presentFileRead — файлы презентации из программы (в тесте подменяется).
+var presentFileRead = func(name string) ([]byte, error) { return fs.ReadFile(webFS, name) }
+
+// prNormalizeNL: CRLF и одиночный CR → LF, как делает HTML-парсер браузера
+// перед вычислением хеша встроенного скрипта.
+func prNormalizeNL(b []byte) []byte {
+	b = bytes.ReplaceAll(b, []byte("\r\n"), []byte("\n"))
+	return bytes.ReplaceAll(b, []byte("\r"), []byte("\n"))
 }
 
 var presentationFileTmpl = template.Must(template.New("prf").Funcs(letterFuncs).Parse(`<!doctype html>
