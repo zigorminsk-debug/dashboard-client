@@ -3,6 +3,7 @@ package admin
 import (
 	"bytes"
 	"encoding/json"
+	"net/http"
 	"net/http/httptest"
 	"os"
 	"path/filepath"
@@ -146,6 +147,20 @@ func TestPhoneApproveWhat(t *testing.T) {
 		if need != c.need || need && what == "" {
 			t.Errorf("%s %s %s: need=%v what=%q", c.m, c.p, c.body, need, what)
 		}
+	}
+}
+
+func TestPhoneApproveRejectsOversizedBody(t *testing.T) {
+	a := approveApp(t)
+	body := strings.Repeat("x", approveBodyMax+1)
+	w := approveCall(a, "POST", "clients", body, "")
+	if w.Code != http.StatusRequestEntityTooLarge {
+		t.Fatalf("oversized body: %d %s", w.Code, w.Body.String())
+	}
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if len(a.approvals) != 0 {
+		t.Fatalf("oversized request created approval: %d", len(a.approvals))
 	}
 }
 
