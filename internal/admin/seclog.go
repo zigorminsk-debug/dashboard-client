@@ -105,7 +105,6 @@ func (a *App) secLogReplyLocked(rec *AgentRec, now time.Time) *report.SecLogRequ
 	return &c
 }
 
-undefined
 
 // GET/POST agents/{id}/seclog: the local security log of the server.
 func (a *App) apiAgentSecLog(w http.ResponseWriter, r *http.Request, id string) {
