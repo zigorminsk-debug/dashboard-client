@@ -1,9 +1,12 @@
 package admin
 
 import (
+	"encoding/json"
 	"fmt"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -98,21 +101,7 @@ func (a *App) secLogReplyLocked(rec *AgentRec, now time.Time) *report.SecLogRequ
 	return &c
 }
 
-// takeSecLogLocked stores the log sent by the agent (not kept in agents.json).
-func (a *App) takeSecLogLocked(rec *AgentRec, r *report.Report, now time.Time) {
-	d := r.SecLog
-	r.SecLog = nil
-	if d == nil || rec.secLogReq == nil || d.ID != rec.secLogReq.ID {
-		return
-	}
-	if d.Entries == nil {
-		d.Entries = []report.SecLogEntry{}
-	}
-	if len(d.Entries) > secLogFetchMax*2 {
-		d.Entries, d.Truncated = d.Entries[:secLogFetchMax*2], true
-	}
-	rec.secLog, rec.secLogAt, rec.secLogReq, rec.secLogErr = d, now, nil, ""
-}
+undefined
 
 // GET/POST agents/{id}/seclog: the local security log of the server.
 func (a *App) apiAgentSecLog(w http.ResponseWriter, r *http.Request, id string) {
