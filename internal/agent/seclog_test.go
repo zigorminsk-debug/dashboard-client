@@ -168,7 +168,10 @@ func TestSecMonitorJournalAndFilter(t *testing.T) {
 
 func TestSecLogDefaultRetentionIsOneYear(t *testing.T) {
 	l := newSecLog(filepath.Join(t.TempDir(), "seclog"))
-	if got := l.keepDays; got != 365 || got != report.DefaultSecLogDays {
-		t.Fatalf("default security log retention = %d days, want 365", got)
+	if report.DefaultSecLogDays != 365 {
+		t.Fatalf("report default security log retention = %d days, want 365", report.DefaultSecLogDays)
+	}
+	if got := l.keepDays; got != report.DefaultSecLogDays {
+		t.Fatalf("agent default security log retention = %d days, want %d", got, report.DefaultSecLogDays)
 	}
 }
