@@ -16,7 +16,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
 
 concurrency:
   group: build-${{ github.ref }}
@@ -456,6 +456,8 @@ jobs:
           exit $fail
 
   release:
+    permissions:
+      contents: write
     # В main публикует релиз; в остальных ветках и PR — пробный прогон
     # (скачивает артефакт и формирует описание без публикации).
     name: Публикация релиза
