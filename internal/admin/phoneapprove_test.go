@@ -129,6 +129,14 @@ func TestPhoneApproveWhat(t *testing.T) {
 		{"POST", "push/pair", `{}`, true},
 		{"POST", "lan/c1/install", `{}`, true},
 		{"DELETE", "clients/c1", ``, true},
+		{"POST", "clients", `{"name":"Новый клиент"}`, true},
+		{"POST", "router/r1/resetkey", `{}`, true},
+		{"POST", "agents/a1/assign", `{"clientId":"c1"}`, true},
+		{"POST", "hosts/h1/agent", `{"agentId":"a1"}`, true},
+		{"POST", "security/filters", `{}`, true},
+		{"DELETE", "security/filters/f1", `{}`, true},
+		{"POST", "agents/a1/seclog-days", `{"days":30}`, true},
+
 		{"POST", "alerts/ack", `{}`, false},
 	}
 	a.mu.Lock()
