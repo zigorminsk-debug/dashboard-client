@@ -2288,6 +2288,12 @@ func (a *App) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 	}
 	reply, err := a.handleReportVia(key, remote, r.Header.Get(relayHdr), r.Header.Get(relayPeerHdr), &rep)
 	if err != nil {
+		// A valid agent must retry if its journal could not be durably saved;
+		// do not classify a local storage failure as an authentication attack.
+		if strings.Contains(err.Error(), "журнала безопасности") {
+			writeErr(w, 503, "журнал безопасности не сохранён; повторите отправку")
+			return
+		}
 		a.mu.Lock()
 		a.noteRejectedLocked(remote, rep.Hostname, rep.AgentVersion, err.Error(), time.Now())
 		a.mu.Unlock()
