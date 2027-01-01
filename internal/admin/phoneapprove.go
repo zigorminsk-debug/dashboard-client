@@ -36,6 +36,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"html"
 	"io"
@@ -52,6 +53,7 @@ const (
 	approveTTL    = 3 * time.Minute // ожидание решения на телефоне
 	approveUseTTL = 2 * time.Minute // после «Разрешить» — на повтор запроса
 	approveMax    = 50              // одновременно ждущих (защита от засорения)
+	approveBodyMax = 4 << 20         // максимальное тело опасного запроса, хешируемого для подтверждения
 	// guiSeenQuiet: первые минуты после запуска вход с ранее открытых
 	// компьютеров не шлёт пуш (после перезапуска все подключаются заново)
 	guiSeenQuiet = 10 * time.Minute
@@ -251,10 +253,15 @@ func (a *App) phoneGate(w http.ResponseWriter, r *http.Request, p string) bool {
 	if !on || !maybe && strings.Trim(p, "/") != "security/totp" {
 		return true
 	}
-	body, err := io.ReadAll(io.LimitReader(r.Body, 256<<20))
+	body, err := io.ReadAll(http.MaxBytesReader(w, r.Body, approveBodyMax))
 	r.Body.Close()
 	if err != nil {
-		writeErr(w, 400, err.Error())
+		var maxErr *http.MaxBytesError
+		if errors.As(err, &maxErr) {
+			writeErr(w, http.StatusRequestEntityTooLarge, "тело запроса слишком большое для подтверждения")
+		} else {
+			writeErr(w, http.StatusBadRequest, "не удалось прочитать тело запроса")
+		}
 		return false
 	}
 	r.Body = io.NopCloser(bytes.NewReader(body))
