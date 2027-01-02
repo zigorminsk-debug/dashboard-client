@@ -6,7 +6,7 @@
 // /api/inventory, inventory.go).
 const UPS_BATT = { normal: 'норма', low: 'разряжена', depleted: 'разряжена полностью', unknown: 'неизвестно' };
 const PRN_STATUS = { idle: 'готов', printing: 'печатает', warmup: 'прогрев', other: 'другое', unknown: 'неизвестно' };
-const INV_ICON = { server: '🖥', pc: '💻', esxi: '🧱', bmc: '🔧', ssh: '🖥', ups: '🔋', printer: '🖨', lan: '🔌', router: '📶', switch: '🔀', managed_switch: '🔀', nas: '🗄', camera: '📹', nvr: '📼', ip_pbx: '☎️', ip_phone: '📞' };
+const INV_ICON = { server: '🖥', pc: '💻', esxi: '🧱', bmc: '🔧', ssh: '🖥', ups: '🔋', printer: '🖨', lan: '🔌', router: '📶', switch: '🔀', nas: '🗄', camera: '📹', nvr: '📼', ip_pbx: '☎️', ip_phone: '📞' };
 const INV_STATE = { ok: ['ok', 'в порядке'], warn: ['warn', 'внимание'], err: ['err', 'проблема'] };
 
 function upsClass(u) {
@@ -140,7 +140,7 @@ views.inventory = {
     const cl = S.st?.clients || [];
     setView(`<div class="toolbar"><h1>Инвентаризация</h1><a class="btn sm" href="#/software" title="Установленные программы всех компьютеров: поиск, запрещённые программы, активация Windows и Office">📦 Программы</a><span class="grow"></span>
       <input id="inv-q" placeholder="Поиск: модель, серийный номер, имя…" style="width:240px" value="${esc(this.q)}">
-      <select id="inv-type" style="width:170px"><option value="">Всё оборудование</option>${Object.entries({ server: 'Серверы', pc: 'Компьютеры', ip_pbx: 'IP-АТС / IP-станции', ip_phone: 'IP-телефоны', router: 'Маршрутизаторы', switch: 'Управляемые коммутаторы', managed_switch: 'Управляемые коммутаторы (SNMP)', camera: 'IP-камеры', nvr: 'Видеорегистраторы', nas: 'NAS', esxi: 'ESXi', bmc: 'iDRAC / iLO', ups: 'ИБП', printer: 'Принтеры', lan: 'Прочие устройства' }).map(([k, t]) => `<option value="${k}" ${k === this.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
+      <select id="inv-type" style="width:170px"><option value="">Всё оборудование</option>${Object.entries({ server: 'Серверы', pc: 'Компьютеры', ip_pbx: 'IP-АТС / IP-станции', ip_phone: 'IP-телефоны', router: 'Маршрутизаторы', switch: 'Управляемые коммутаторы', camera: 'IP-камеры', nvr: 'Видеорегистраторы', nas: 'NAS', esxi: 'ESXi', bmc: 'iDRAC / iLO', ups: 'ИБП', printer: 'Принтеры', lan: 'Прочие устройства' }).map(([k, t]) => `<option value="${k}" ${k === this.type ? 'selected' : ''}>${t}</option>`).join('')}</select>
       <select id="inv-cl" style="width:200px"><option value="">Все клиенты</option>${cl.map(c => `<option value="${esc(c.id)}" ${c.id === this.client ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select>
       <label class="chk" title="Добавить устройства, найденные сканированием сети агентами (без мониторинга)"><input type="checkbox" id="inv-lan" ${this.lan ? 'checked' : ''}> + найденные в сети</label>
       <a class="btn" id="inv-csv" title="Таблица для Excel (CSV, разделитель «;»)">⤓ Excel (CSV)</a>
