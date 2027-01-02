@@ -1034,6 +1034,16 @@ func (a *App) applyAgentNetworkSNMPLocked(c *Client, h *Host, n *report.NetworkS
 	if errText != "" { out.Error = trimRunes(errText, 240) }
 	st.SNMP = out
 	if n == nil { return }
+	if prev != nil && prev.Error == "" && prev.UptimeSec > 0 && n.UptimeSec < prev.UptimeSec &&
+		n.UptimeSec+60 < prev.UptimeSec+int64(now.Sub(prev.At).Seconds()) {
+		a.raiseLocked(alertSpec{Key:"snmp:"+h.ID+":reboot:"+strconv.FormatInt(now.Unix(),10),ClientID:c.ID,HostID:h.ID,Severity:"warning",
+			Title:c.Name+": "+h.Name+" перезагрузился",
+			Message:fmt.Sprintf("Время работы SNMP-устройства сброшено с %s до %s. Опрос через агента %s.",humanDuration(time.Duration(prev.UptimeSec)*time.Second),humanDuration(time.Duration(n.UptimeSec)*time.Second),agent),
+			OneShot:true})
+	}
+	if n.CPUPercent > 0 { a.history.Add("snmp:"+h.ID+":cpu",now,float64(n.CPUPercent)) }
+	if n.MemTotalBytes > 0 { a.history.Add("snmp:"+h.ID+":memory",now,float64(n.MemUsedBytes)*100/float64(n.MemTotalBytes)) }
+	if n.TemperatureC != 0 { a.history.Add("snmp:"+h.ID+":temperature",now,n.TemperatureC) }
 	keep := map[string]bool{}
 	raise := func(suffix, title, msg string) {
 		key := "snmp:"+h.ID+":"+suffix
