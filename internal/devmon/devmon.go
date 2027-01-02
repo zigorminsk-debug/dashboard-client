@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -623,7 +624,11 @@ func PollNetwork(ctx context.Context, cfg report.SNMPProbe, prev *report.Network
 	for _, v := range sizes { k:=suffix(v.OID); if rows[k]==nil { rows[k]=&row{unit:1} }; rows[k].size=v.Uint }
 	for _, v := range used { k:=suffix(v.OID); if rows[k]==nil { rows[k]=&row{unit:1} }; rows[k].used=v.Uint }
 	for _, v := range units { k:=suffix(v.OID); if rows[k]==nil { rows[k]=&row{unit:1} }; if v.Uint>0 { rows[k].unit=v.Uint } }
-	for _, x := range rows {
+	keys := make([]string, 0, len(rows))
+	for k := range rows { keys = append(keys, k) }
+	sort.Strings(keys)
+	for _, k := range keys {
+		x := rows[k]
 		if x.size==0 { continue }
 		item:=report.NetworkSNMPStorage{Description:trimText(x.desc,120),SizeBytes:x.size*x.unit,UsedBytes:x.used*x.unit}
 		if item.SizeBytes>0 { item.UsedPct=float64(item.UsedBytes)*100/float64(item.SizeBytes) }
