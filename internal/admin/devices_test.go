@@ -197,3 +197,34 @@ func TestPrinterStateAndCSVSafety(t *testing.T) {
 		}
 	}
 }
+
+func TestNetworkSNMPViaAgent(t *testing.T) {
+	a:=newTestApp(t)
+	a.mu.Lock()
+	h:=&Host{ID:"cam-1",Name:"Камера входа",Kind:"camera",Conn:"agent",Address:"192.168.10.20",SNMP:true,
+		SNMPCommunity:"private-net",SNMPProfile:"custom",SNMPCPUOID:"1.3.6.1.4.1.999.1.1.0",Ping:true,Enabled:true}
+	client:=&Client{ID:"c1",Name:"Офис",AgentKey:"key1",Hosts:[]*Host{h}}
+	a.data.Clients=append(a.data.Clients,client)
+	a.status[h.ID]=&HostStatus{State:"unknown"}
+	a.mu.Unlock()
+	reply,err:=a.handleReport("key1","10.0.0.1",&report.Report{Hostname:"SRV-LAN"})
+	if err!=nil { t.Fatal(err) }
+	if len(reply.Probes)!=1 || reply.Probes[0].SNMP==nil || reply.Probes[0].SNMP.Kind!="network" ||
+		reply.Probes[0].SNMP.DeviceKind!="camera" || reply.Probes[0].SNMP.CPUOID!=h.SNMPCPUOID || reply.Probes[0].SNMP.Community!="private-net" {
+		t.Fatalf("network SNMP probe was not delivered: %+v",reply.Probes)
+	}
+	at:=time.Now().UTC().Add(time.Second)
+	n:=&report.NetworkSNMP{SysName:"camera-01",SysDescr:"IP camera",UptimeSec:3600,CPUPercent:96,
+		Ifs:[]report.NetworkSNMPIf{{Index:1,Name:"eth0",Up:true,InBps:1000,OutBps:2000}},CollectedAt:at}
+	_,err=a.handleReport("key1","10.0.0.1",&report.Report{Hostname:"SRV-LAN",Probes:[]report.ProbeResult{{ID:"cam-1",OK:true,At:at,SNMPNetwork:n}}})
+	if err!=nil { t.Fatal(err) }
+	a.mu.RLock()
+	got:=a.status["cam-1"].SNMP
+	a.mu.RUnlock()
+	if got==nil || got.SysName!="camera-01" || got.CPUPercent!=96 || len(got.Ifs)!=1 {
+		t.Fatalf("network SNMP status was not applied: %+v",got)
+	}
+	if al:=activeAlert(a,"snmp:cam-1:cpu"); al==nil || !strings.Contains(al.Title,"96%") {
+		t.Fatalf("expected CPU alert, got %+v",al)
+	}
+}
