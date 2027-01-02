@@ -29,9 +29,11 @@ type clientComplianceReport struct {
 }
 
 var complianceNorms = []string{
-	"https://pravo.by/document/?guid=3871&p0=H12100099", // Закон № 99-З (official portal lookup)
-	"https://oac.gov.by/",                              // ОАЦ: нормативные документы
-	"https://cpd.by/",                                  // НЦЗПД: разъяснения
+	"https://www.base.spinform.ru/show_doc.fwx?rgn=132096", // Закон № 99-З, актуальная редакция по состоянию на 2026 год
+	"https://prg.kz/document/?doc_id=33081222",             // приказ ОАЦ № 195
+	"https://www.base.spinform.ru/show_doc.fwx?rgn=136350", // приказ ОАЦ № 66 в редакции изменений
+	"https://oac.gov.by/",
+	"https://cpd.by/
 }
 
 // apiClientCompliance builds an isolated report from the main server's latest
