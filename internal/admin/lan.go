@@ -8,9 +8,11 @@ import (
 	"os"
 	"path/filepath"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
@@ -157,7 +159,9 @@ func (a *App) probesForLocked(c *Client, rec *AgentRec, s Settings, now time.Tim
 		if h.Zabbix {
 			pr.Zabbix = &report.ZabbixProbe{Address: zabbixAddr(h), Watch: watchedServices(c), Every: zabbixEvery(h, s)}
 		}
-		pr.SNMP = devProbe(h)
+		// SNMP community is a credential: never send it to an agent over
+		// an unpinned / non-TLS channel.
+		if s.AgentTLS { pr.SNMP = devProbe(h) }
 		if h.HW && s.AgentTLS && h.Login != "" {
 			// the login and password travel only over TLS with the pinned
 			// certificate (the agent checks that too)
@@ -214,6 +218,9 @@ func (a *App) applyProbeResultsLocked(c *Client, rec *AgentRec, results []report
 		}
 		if devKind(h) != "" && (r.UPS != nil || r.Printer != nil || r.SNMPErr != "") {
 			a.applyDevLocked(c, h, r.UPS, r.Printer, r.SNMPErr, "агент "+rec.Hostname, now)
+		}
+		if h.SNMP && devKind(h) == "" && (r.SNMPNetwork != nil || r.SNMPErr != "") {
+			a.applyAgentNetworkSNMPLocked(c, h, r.SNMPNetwork, r.SNMPErr, rec.Hostname, s, now)
 		}
 	}
 }
@@ -1007,5 +1014,74 @@ func (a *App) pruneLanOrphansLocked(clientID string, now time.Time) {
 	if removed > 0 {
 		a.logLocked("info", clientID, fmt.Sprintf("Из списка устройств убрано %d устройств вне сетей агентов клиента", removed),
 			"Их давно не находили, и они не входят в сети, которые сканируют агенты клиента. Обычно это остатки сети одноимённого сервера другого клиента.")
+	}
+}
+
+
+func (a *App) applyAgentNetworkSNMPLocked(c *Client, h *Host, n *report.NetworkSNMP, errText, agent string, s Settings, now time.Time) {
+	st := a.status[h.ID]
+	if st == nil { return }
+	prev := st.SNMP
+	out := &SNMPStatus{At:now, Profile:h.Kind}
+	if n != nil {
+		out.SysName, out.SysDescr, out.UptimeSec = n.SysName, n.SysDescr, n.UptimeSec
+		out.CPUPercent, out.MemTotalBytes, out.MemUsedBytes, out.TemperatureC = n.CPUPercent, n.MemTotalBytes, n.MemUsedBytes, n.TemperatureC
+		for _, x := range n.Storage { out.Storage = append(out.Storage, SNMPStorage{Description:x.Description,Kind:x.Kind,SizeBytes:x.SizeBytes,UsedBytes:x.UsedBytes,UsedPct:x.UsedPct}) }
+		for _, x := range n.Ifs { out.Ifs = append(out.Ifs, SNMPIf{Index:x.Index,Name:x.Name,Alias:x.Alias,Up:x.Up,InBps:x.InBps,OutBps:x.OutBps,InErrors:x.InErrors,OutErrors:x.OutErrors,in:x.InOctets,out:x.OutOctets,is64:x.Counter64}) }
+	} else if prev != nil {
+		out.SysName, out.SysDescr, out.UptimeSec = prev.SysName, prev.SysDescr, prev.UptimeSec
+		out.Ifs, out.Storage = prev.Ifs, prev.Storage
+		out.CPUPercent, out.MemTotalBytes, out.MemUsedBytes, out.TemperatureC = prev.CPUPercent, prev.MemTotalBytes, prev.MemUsedBytes, prev.TemperatureC
+	}
+	if errText != "" { out.Error = trimRunes(errText, 240) }
+	st.SNMP = out
+	if n == nil { return }
+	if prev != nil && prev.Error == "" && prev.UptimeSec > 0 && n.UptimeSec < prev.UptimeSec &&
+		n.UptimeSec+60 < prev.UptimeSec+int64(now.Sub(prev.At).Seconds()) {
+		a.raiseLocked(alertSpec{Key:"snmp:"+h.ID+":reboot:"+strconv.FormatInt(now.Unix(),10),ClientID:c.ID,HostID:h.ID,Severity:"warning",
+			Title:c.Name+": "+h.Name+" перезагрузился",
+			Message:fmt.Sprintf("Время работы SNMP-устройства сброшено с %s до %s. Опрос через агента %s.",humanDuration(time.Duration(prev.UptimeSec)*time.Second),humanDuration(time.Duration(n.UptimeSec)*time.Second),agent),
+			OneShot:true})
+	}
+	if n.CPUPercent > 0 { a.history.Add("snmp:"+h.ID+":cpu",now,float64(n.CPUPercent)) }
+	if n.MemTotalBytes > 0 { a.history.Add("snmp:"+h.ID+":memory",now,float64(n.MemUsedBytes)*100/float64(n.MemTotalBytes)) }
+	if n.TemperatureC != 0 { a.history.Add("snmp:"+h.ID+":temperature",now,n.TemperatureC) }
+	keep := map[string]bool{}
+	raise := func(suffix, title, msg string) {
+		key := "snmp:"+h.ID+":"+suffix
+		keep[key] = true
+		a.raiseLocked(alertSpec{Key:key,ClientID:c.ID,HostID:h.ID,Severity:"warning",Title:c.Name+": "+h.Name+" — "+title,Message:msg+" (опрос через агента "+agent+")"})
+	}
+	cpuLimit:=s.CPUWarnPct; if cpuLimit<=0 { cpuLimit=85 }
+	if n.CPUPercent>0 && float64(n.CPUPercent)>=cpuLimit { raise("cpu",fmt.Sprintf("CPU %d%%",n.CPUPercent),"Высокая загрузка процессора по SNMP.") }
+	memLimit:=s.MemWarnPct; if memLimit<=0 { memLimit=90 }
+	if n.MemTotalBytes>0 && float64(n.MemUsedBytes)*100/float64(n.MemTotalBytes)>=memLimit {
+		pct:=int(float64(n.MemUsedBytes)*100/float64(n.MemTotalBytes)+0.5)
+		raise("memory",fmt.Sprintf("память %d%%",pct),"Высокая утилизация памяти по SNMP.")
+	}
+	if n.TemperatureC>=75 { raise("temperature",fmt.Sprintf("температура %.1f °C",n.TemperatureC),"Температура превышает общий порог 75 °C; уточните порог производителя.") }
+	for _, x := range n.Storage {
+		// disks only, keyed by the partition name (see applySNMPLocked)
+		kind := x.Kind
+		if kind == "" {
+			kind = devmon.StorageKind("", x.Description)
+		}
+		if kind == devmon.StorageDisk && x.UsedPct >= 90 {
+			raise("storage:"+devmon.StorageAlertKey(x.Description), fmt.Sprintf("%s заполнено на %.0f%%", x.Description, x.UsedPct), "Заканчивается свободное место на хранилище.")
+		}
+	}
+	watch:=watchedIfs(h.SNMPIfs)
+	for _,x:=range n.Ifs {
+		if ifMatches(watch,&SNMPIf{Index:x.Index,Name:x.Name,Alias:x.Alias}) && !x.Up {
+			raise("if:"+strings.ToLower(x.Name),"интерфейс "+x.Name+" не работает","Контролируемый сетевой интерфейс имеет состояние link down.")
+		}
+		if x.Up && x.InBps+x.OutBps>0 {
+			a.history.Add("snmp:"+h.ID+":"+x.Name+":in",now,x.InBps/1e6)
+			a.history.Add("snmp:"+h.ID+":"+x.Name+":out",now,x.OutBps/1e6)
+		}
+	}
+	for _,al:=range a.alerts {
+		if !al.Active || !strings.HasPrefix(al.Key,"snmp:"+h.ID+":") || strings.HasPrefix(al.Key,"snmp:"+h.ID+":reboot:") { continue }
+		if !keep[al.Key] { a.resolveLocked(al.Key,c.Name+": показатели SNMP вернулись в норму",false) }
 	}
 }

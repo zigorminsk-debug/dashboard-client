@@ -22,7 +22,7 @@ import (
 type InvItem struct {
 	ClientID string     `json:"clientId"`
 	Client   string     `json:"client"`
-	Type     string     `json:"type"` // server | pc | esxi | bmc | ssh | ups | printer | lan
+	Type     string     `json:"type"` // server | pc | esxi | bmc | ssh | ups | printer | lan | router | switch | managed_switch | nas | camera | nvr | ip_pbx | ip_phone
 	TypeName string     `json:"typeName"`
 	Name     string     `json:"name"`
 	Address  string     `json:"address,omitempty"`
@@ -48,6 +48,9 @@ type InvItem struct {
 var invTypeName = map[string]string{
 	"server": "Сервер", "pc": "Компьютер", "esxi": "VMware ESXi", "bmc": "iDRAC / iLO", "ssh": "Сервер (SSH)",
 	"ups": "ИБП", "printer": "Принтер / МФУ", "lan": "Устройство в сети",
+	"router": "Маршрутизатор", "switch": "Управляемый коммутатор",
+	"nas": "Сетевое хранилище NAS", "camera": "IP-камера", "nvr": "Видеорегистратор NVR/DVR",
+	"ip_pbx": "IP-АТС / IP-станция", "ip_phone": "IP-телефон",
 }
 
 // joinDot joins non-empty parts with « · ».
@@ -159,7 +162,18 @@ func (a *App) inventoryLocked(clientID string, withLan bool, now time.Time) []In
 			if h.Address != "" {
 				known[c.ID+"|"+hostOf(h.Address)] = true
 			}
+			// Network infrastructure and telephony devices are inventory items
+			// even when they do not yet have a dedicated telemetry collector.
 			if h.Kind != "ups" && h.Kind != "printer" {
+				switch h.Kind {
+				case "router", "switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone":
+					addr := h.Address
+					if addr == "" {
+						addr = h.VPNIP
+					}
+					details := joinDot(h.Notes, h.WebURL)
+					add(InvItem{ClientID: c.ID, Type: h.Kind, Name: h.Name, Address: addr, Model: h.Model, Details: details, Link: "#/client/" + c.ID, HostID: h.ID})
+				}
 				continue
 			}
 			st := a.status[h.ID]
@@ -224,7 +238,7 @@ func (a *App) inventoryLocked(clientID string, withLan bool, now time.Time) []In
 			}
 		}
 	}
-	order := map[string]int{"server": 0, "esxi": 1, "bmc": 2, "ssh": 3, "pc": 4, "ups": 5, "printer": 6, "lan": 7}
+	order := map[string]int{"server": 0, "esxi": 1, "bmc": 2, "ssh": 3, "router": 4, "switch": 5, "nas": 6, "ip_pbx": 7, "ip_phone": 8, "camera": 9, "nvr": 10, "pc": 11, "ups": 12, "printer": 13, "lan": 14}
 	sort.SliceStable(items, func(i, j int) bool {
 		x, y := items[i], items[j]
 		if x.Client != y.Client {

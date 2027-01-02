@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
 	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
@@ -101,6 +102,22 @@ type App struct {
 	data *dataFile
 	// push: порт телефона, код подключения, ключ VAPID (push.go, 1.0.267)
 	push pushState
+	// syslogAddr is non-empty only after the UDP listener successfully binds.
+	syslogAddr string
+	syslogTCPAddr string
+	syslogTLSAddr string
+	syslogRate map[string]syslogRateWindow
+	// secLogWrites / secLogWriteMu: background writes of seclogs/*.json
+	secLogWrites  sync.WaitGroup
+	secLogWriteMu sync.Mutex
+	// netLogs: received Syslog by client ID (networklogs.json, not data.json)
+	netLogs      map[string][]NetworkLog
+	netLogsDirty bool
+	// syslogConns limits simultaneous TCP/TLS Syslog connections
+	syslogConns chan struct{}
+	// syslogGlobal: a rate limit over all sources, checked before a.mu
+	syslogGlobalMu sync.Mutex
+	syslogGlobal   syslogRateWindow
 	// relMirror: зеркало релиза для агентов (mirror.go, 1.0.297)
 	relMirror *releaseMirror
 	// consoleSeen: IDs of the local console events already in the journal
@@ -285,6 +302,7 @@ func New(opt Options) (*App, error) {
 	a.loadAgents()
 	a.loadLan()
 	a.loadNetGuard()
+	a.loadNetLogs() // Syslog of network devices (network_compliance.go)
 	a.loadRouters()
 	a.loadIncidents()
 	a.loadFailover()
@@ -376,6 +394,9 @@ func (a *App) saver() {
 	for {
 		select {
 		case <-a.saveCh:
+			a.mu.Lock()
+			a.absorbLegacyNetLogsLocked() // Syslog never goes into data.json
+			a.mu.Unlock()
 			a.mu.RLock()
 			err := saveData(a.dir, a.data)
 			a.mu.RUnlock()
@@ -431,6 +452,7 @@ func (a *App) Run() error {
 	}
 	a.checkDowntime(time.Now())
 	a.restartAgentServer()
+	a.startMikroTikSyslog() // optional UDP listener, enabled only by ZENTRIX_SYSLOG_ADDR
 	a.restartPushServer() // порт телефона для пуш-уведомлений (push.go), если включён
 	go a.saver()
 	go a.monitorLoop()
@@ -452,6 +474,7 @@ func (a *App) Run() error {
 	a.mu.RUnlock()
 	a.saveAgents()
 	a.saveIncidents()
+	a.secLogWrites.Wait() // the last journal snapshots reach the disk
 	a.history.Save(a.historyPath())
 	a.writeAlive(true)
 	if a.tray != nil {
@@ -1049,6 +1072,7 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 	if res.Error != "" {
 		if prev != nil {
 			res.Ifs, res.SysName, res.SysDescr, res.UptimeSec = prev.Ifs, prev.SysName, prev.SysDescr, prev.UptimeSec
+			res.CPUPercent, res.MemTotalBytes, res.MemUsedBytes, res.Storage, res.TemperatureC = prev.CPUPercent, prev.MemTotalBytes, prev.MemUsedBytes, prev.Storage, prev.TemperatureC
 		}
 		st.SNMP = res
 		return
@@ -1062,6 +1086,40 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 			OneShot: true})
 	}
 	keep := map[string]bool{}
+	cpuLimit := s.CPUWarnPct
+	if cpuLimit <= 0 { cpuLimit = 85 }
+	if res.CPUPercent > 0 && float64(res.CPUPercent) >= cpuLimit {
+		k := "snmp:" + h.ID + ":cpu"
+		keep[k] = true
+		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — высокая загрузка CPU (%d%%)", c.Name, h.Name, res.CPUPercent), Message:"SNMP сообщает о высокой загрузке процессора устройства."})
+	}
+	memLimit := s.MemWarnPct
+	if memLimit <= 0 { memLimit = 90 }
+	if res.MemTotalBytes > 0 && float64(res.MemUsedBytes)*100/float64(res.MemTotalBytes) >= memLimit {
+		k := "snmp:" + h.ID + ":memory"
+		keep[k] = true
+		pct := int(float64(res.MemUsedBytes)*100/float64(res.MemTotalBytes)+0.5)
+		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — память занята на %d%%", c.Name, h.Name, pct), Message:"SNMP сообщает о высокой утилизации памяти."})
+	}
+	if res.TemperatureC >= 75 {
+		k := "snmp:" + h.ID + ":temperature"
+		keep[k] = true
+		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — температура %.1f °C", c.Name, h.Name, res.TemperatureC), Message:"Температура получена из настроенного SNMP OID; проверьте порог производителя."})
+	}
+	for _, disk := range res.Storage {
+		// only disks, flash and network volumes: virtual memory, swap and
+		// caches of a Linux NAS are «full» all the time; the key is the
+		// partition name, not its position (devices list rows in any order)
+		kind := disk.Kind
+		if kind == "" {
+			kind = devmon.StorageKind(disk.Type, disk.Description)
+		}
+		if kind == devmon.StorageDisk && disk.UsedPct >= 90 {
+			k := "snmp:" + h.ID + ":storage:" + devmon.StorageAlertKey(disk.Description)
+			keep[k] = true
+			a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — хранилище %s заполнено на %.0f%%", c.Name, h.Name, disk.Description, disk.UsedPct), Message:"Свободное место на разделе или накопителе заканчивается."})
+		}
+	}
 	recorded := 0
 	for _, ifc := range res.Ifs {
 		label := ifc.Name
@@ -1084,8 +1142,12 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 		}
 	}
 	for _, al := range a.alerts {
-		if al.Active && strings.HasPrefix(al.Key, "snmp:"+h.ID+":if:") && !keep[al.Key] {
+		if !al.Active { continue }
+		if strings.HasPrefix(al.Key, "snmp:"+h.ID+":if:") && !keep[al.Key] {
 			a.resolveLocked(al.Key, fmt.Sprintf("%s: канал снова работает", cl.Name), false)
+		}
+		if (al.Key == "snmp:"+h.ID+":cpu" || al.Key == "snmp:"+h.ID+":memory" || al.Key == "snmp:"+h.ID+":temperature" || strings.HasPrefix(al.Key, "snmp:"+h.ID+":storage:")) && !keep[al.Key] {
+			a.resolveLocked(al.Key, fmt.Sprintf("%s: показатели SNMP вернулись в норму", cl.Name), false)
 		}
 	}
 	a.snmpAnomaliesLocked(cl, &h, res, s, now)
@@ -1103,7 +1165,13 @@ func kindName(k string) string {
 	case "nas":
 		return "NAS"
 	case "camera":
-		return "Камера/видеорегистратор"
+		return "IP-камера"
+	case "nvr":
+		return "Видеорегистратор NVR/DVR"
+	case "ip_pbx":
+		return "IP-АТС / IP-станция"
+	case "ip_phone":
+		return "IP-телефон"
 	case "pc":
 		return "Компьютер"
 	case "esxi":

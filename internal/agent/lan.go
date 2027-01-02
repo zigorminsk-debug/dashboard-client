@@ -30,7 +30,7 @@ type Prober struct {
 	// hw polls the hardware of a device: ESXi, BMC, SSH (report.Probe.HW)
 	hw func(ctx context.Context, h report.HWProbe) (*report.Hardware, error)
 	// snmp polls a UPS or a printer (report.Probe.SNMP)
-	snmp func(ctx context.Context, s report.SNMPProbe) (*report.UPS, *report.Printer, error)
+	snmp func(ctx context.Context, s report.SNMPProbe, prev *report.NetworkSNMP) (*report.UPS, *report.Printer, *report.NetworkSNMP, error)
 }
 
 type probeItem struct {
@@ -53,6 +53,7 @@ type probeItem struct {
 	ups      *report.UPS
 	printer  *report.Printer
 	snmpErr  string
+	network  *report.NetworkSNMP
 }
 
 // NewProber creates an empty prober.
@@ -79,7 +80,7 @@ func (p *Prober) Set(list []report.Probe) {
 			it.res, it.next = report.ProbeResult{}, time.Time{}
 		}
 		if !sameSNMP(it.def.SNMP, d.SNMP) {
-			it.ups, it.printer, it.snmpErr, it.snmpNext = nil, nil, "", time.Time{}
+			it.ups, it.printer, it.network, it.snmpErr, it.snmpNext = nil, nil, nil, "", time.Time{}
 		}
 		if !sameHW(it.def.HW, d.HW, it.hw) {
 			it.hw, it.hwErr, it.hwNext = nil, "", time.Time{}
@@ -310,27 +311,35 @@ func (p *Prober) pollSNMP(it *probeItem, def report.Probe, res *report.ProbeResu
 			every = time.Minute
 		}
 		ctx, cancel := context.WithTimeout(context.Background(), 45*time.Second)
-		u, pr, err := p.snmp(ctx, *def.SNMP)
+		p.mu.Lock()
+		previous := it.network
+		p.mu.Unlock()
+		u, pr, network, err := p.snmp(ctx, *def.SNMP, previous)
 		cancel()
 		p.mu.Lock()
 		it.snmpNext = time.Now().Add(every)
 		if err != nil {
 			it.snmpErr = err.Error()
 		} else {
-			it.ups, it.printer, it.snmpErr = u, pr, ""
+			it.ups, it.printer, it.network, it.snmpErr = u, pr, network, ""
 		}
 		p.mu.Unlock()
 	}
 	p.mu.Lock()
-	res.UPS, res.Printer, res.SNMPErr = it.ups, it.printer, it.snmpErr
+	res.UPS, res.Printer, res.SNMPNetwork, res.SNMPErr = it.ups, it.printer, it.network, it.snmpErr
 	if it.snmpErr != "" {
-		res.UPS, res.Printer = nil, nil
+		res.UPS, res.Printer, res.SNMPNetwork = nil, nil, nil
 	}
 	p.mu.Unlock()
 }
 
-func pollSNMP(ctx context.Context, s report.SNMPProbe) (*report.UPS, *report.Printer, error) {
-	return devmon.Collect(ctx, s.Kind, s.Address, s.Community)
+func pollSNMP(ctx context.Context, s report.SNMPProbe, prev *report.NetworkSNMP) (*report.UPS, *report.Printer, *report.NetworkSNMP, error) {
+	if s.Kind == "network" {
+		n, err := devmon.PollNetwork(ctx, s, prev)
+		return nil, nil, n, err
+	}
+	u, p, err := devmon.Collect(ctx, s.Kind, s.Address, s.Community)
+	return u, p, nil, err
 }
 
 // ErrHWInsecure: the agent talks to Zentrix CSL without the pinned certificate,

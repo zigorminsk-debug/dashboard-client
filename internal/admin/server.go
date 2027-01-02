@@ -281,6 +281,20 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		a.apiTransfer(w, r, seg[1])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "compliance" && m == "GET":
+		a.apiClientCompliance(w, seg[1])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "network-audit" && m == "GET":
+		a.apiClientNetworkAudit(w, seg[1])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "network-devices":
+		a.apiClientNetworkDevice(w, r, seg[1], "")
+	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "network-devices":
+		a.apiClientNetworkDevice(w, r, seg[1], seg[3])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "compliance-assets":
+		a.apiClientComplianceAsset(w, r, seg[1], "")
+	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "compliance-assets":
+		a.apiClientComplianceAsset(w, r, seg[1], seg[3])
+	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "network-logs" && seg[3] == "export" && m == "GET":
+		a.apiClientNetworkLogExport(w, r, seg[1])
 	case len(seg) == 2 && seg[0] == "clients" && m == "GET":
 		a.apiGetClient(w, seg[1], r.Header.Get("X-NM-Role") == "view")
 	case len(seg) == 2 && seg[0] == "clients" && m == "DELETE":
@@ -1742,6 +1756,8 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 	if old == nil {
 		c.ID = newID()
 		c.CreatedAt = now
+		// added only through their own validated API (unique Syslog address)
+		c.ComplianceAssets, c.NetworkDevices, c.NetworkLogs = nil, nil, nil
 		if c.AgentKey == "" {
 			c.AgentKey = newKey()
 		}
@@ -1755,6 +1771,10 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		c.Works = old.Works         // edited in «Учёт времени», not in the client form
 		c.Recurring = old.Recurring // edited in «Учёт времени» → «Регламент», not in the client form
 		c.NetGuard = old.NetGuard   // edited in «Безопасность → Контроль сети», not in the client form
+		// edited in «Соответствие ОАЦ РБ», not in the client form: an open
+		// form must not bring back deleted records or drop new ones
+		c.ComplianceAssets, c.NetworkDevices = old.ComplianceAssets, old.NetworkDevices
+		c.NetworkLogs = nil // kept in networklogs.json
 		if c.Rate < 0 {
 			c.Rate = 0
 		}

@@ -549,3 +549,259 @@ func Identify(ctx context.Context, ip string, timeout time.Duration) (string, st
 	}
 	return "", ""
 }
+
+const (
+	networkSysUpTime    = "1.3.6.1.2.1.1.3.0"
+	networkIfDescr      = "1.3.6.1.2.1.2.2.1.2"
+	networkIfOper       = "1.3.6.1.2.1.2.2.1.8"
+	networkIfIn32       = "1.3.6.1.2.1.2.2.1.10"
+	networkIfOut32      = "1.3.6.1.2.1.2.2.1.16"
+	networkIfInErr      = "1.3.6.1.2.1.2.2.1.14"
+	networkIfOutErr     = "1.3.6.1.2.1.2.2.1.20"
+	networkIfName       = "1.3.6.1.2.1.31.1.1.1.1"
+	networkIfIn64       = "1.3.6.1.2.1.31.1.1.1.6"
+	networkIfOut64      = "1.3.6.1.2.1.31.1.1.1.10"
+	networkIfAlias      = "1.3.6.1.2.1.31.1.1.1.18"
+	networkCPU          = "1.3.6.1.2.1.25.3.3.1.2"
+	networkStorageDescr = "1.3.6.1.2.1.25.2.3.1.3"
+	networkStorageSize  = "1.3.6.1.2.1.25.2.3.1.5"
+	networkStorageUsed  = "1.3.6.1.2.1.25.2.3.1.6"
+	networkStorageUnit  = "1.3.6.1.2.1.25.2.3.1.4"
+	networkStorageType  = "1.3.6.1.2.1.25.2.3.1.2"
+)
+
+// PollNetwork polls standard system, interface and host-resource MIBs and
+// optional vendor scalar OIDs for any registered network appliance.
+func PollNetwork(ctx context.Context, cfg report.SNMPProbe, prev *report.NetworkSNMP) (*report.NetworkSNMP, error) {
+	c := Client(cfg.Address, cfg.Community)
+	now := time.Now().UTC()
+	st := &report.NetworkSNMP{CollectedAt: now}
+	base, err := get(ctx, c, oidSysName, oidSysDescr, oidSysObjectID, networkSysUpTime)
+	if err != nil {
+		return nil, err
+	}
+	st.SysName, st.SysDescr, st.SysObjectID = base.str(oidSysName), firstLine(base.str(oidSysDescr)), base.str(oidSysObjectID)
+	if n, ok := base.num(networkSysUpTime); ok && n >= 0 {
+		st.UptimeSec = n / 100
+	}
+
+	readScalar := func(oid string) (float64, bool) {
+		oid = strings.TrimSpace(oid)
+		if oid == "" {
+			return 0, false
+		}
+		vs, e := c.Get(ctx, oid)
+		if e != nil || len(vs) == 0 || vs[0].Missing() {
+			return 0, false
+		}
+		if vs[0].Type == snmp.OctetString {
+			f, e := strconv.ParseFloat(strings.TrimSpace(vs[0].String()), 64)
+			return f, e == nil
+		}
+		if vs[0].Type == snmp.Integer {
+			return float64(vs[0].Int), true
+		}
+		return float64(vs[0].Uint), true
+	}
+	cpuOID, tempOID := cfg.CPUOID, cfg.TempOID
+	switch strings.ToLower(strings.TrimSpace(cfg.Profile)) {
+	case "mikrotik":
+		if cpuOID == "" {
+			cpuOID = "1.3.6.1.4.1.14988.1.1.3.10.0"
+		}
+		if tempOID == "" {
+			tempOID = "1.3.6.1.4.1.14988.1.1.3.11.0"
+		}
+	case "cisco":
+		if cpuOID == "" {
+			cpuOID = "1.3.6.1.4.1.9.2.1.58.0"
+		}
+	}
+	cpuOK := false
+	if v, ok := readScalar(cpuOID); ok && v >= 0 && v <= 100 {
+		st.CPUPercent, cpuOK = int(v), true
+	}
+	if v, ok := readScalar(tempOID); ok && v > -40 && v < 200 {
+		st.TemperatureC = v
+	}
+	mu, muOK := readScalar(cfg.MemUsedOID)
+	mt, mtOK := readScalar(cfg.MemTotalOID)
+	memOK := false
+	if muOK && mtOK && mu >= 0 && mt > 0 {
+		st.MemUsedBytes, st.MemTotalBytes, memOK = uint64(mu), uint64(mt), true
+	}
+
+	// the vendor OID (set in the card or by the profile) wins over the
+	// generic HOST-RESOURCES-MIB processor table
+	if cpu, e := c.Walk(ctx, networkCPU, 128); !cpuOK && e == nil && len(cpu) > 0 {
+		total := 0
+		for _, v := range cpu {
+			total += int(v.Uint)
+		}
+		st.CPUPercent = total / len(cpu)
+	}
+	descr, _ := c.Walk(ctx, networkStorageDescr, 128)
+	sizes, _ := c.Walk(ctx, networkStorageSize, 128)
+	used, _ := c.Walk(ctx, networkStorageUsed, 128)
+	units, _ := c.Walk(ctx, networkStorageUnit, 128)
+	types, _ := c.Walk(ctx, networkStorageType, 128)
+	type row struct {
+		desc, typ        string
+		size, used, unit uint64
+	}
+	rows := map[string]*row{}
+	suffix := func(oid string) string { return oid[strings.LastIndexByte(oid, '.')+1:] }
+	for _, v := range descr {
+		k := suffix(v.OID)
+		if rows[k] == nil {
+			rows[k] = &row{unit: 1}
+		}
+		rows[k].desc = clean(v.String())
+	}
+	for _, v := range sizes {
+		k := suffix(v.OID)
+		if rows[k] == nil {
+			rows[k] = &row{unit: 1}
+		}
+		rows[k].size = v.Uint
+	}
+	for _, v := range used {
+		k := suffix(v.OID)
+		if rows[k] == nil {
+			rows[k] = &row{unit: 1}
+		}
+		rows[k].used = v.Uint
+	}
+	for _, v := range types {
+		k := suffix(v.OID)
+		if rows[k] == nil {
+			rows[k] = &row{unit: 1}
+		}
+		rows[k].typ = v.OIDValue()
+	}
+	for _, v := range units {
+		k := suffix(v.OID)
+		if rows[k] == nil {
+			rows[k] = &row{unit: 1}
+		}
+		if v.Uint > 0 {
+			rows[k].unit = v.Uint
+		}
+	}
+	keys := make([]string, 0, len(rows))
+	for k := range rows {
+		keys = append(keys, k)
+	}
+	sortIndexes(keys)
+	memFromTable, memCache := false, uint64(0)
+	for _, k := range keys {
+		x := rows[k]
+		if x.size == 0 {
+			continue
+		}
+		item := report.NetworkSNMPStorage{Description: trimText(x.desc, 120), Kind: StorageKind(x.typ, x.desc), SizeBytes: x.size * x.unit, UsedBytes: x.used * x.unit}
+		if item.SizeBytes > 0 {
+			item.UsedPct = float64(item.UsedBytes) * 100 / float64(item.SizeBytes)
+		}
+		st.Storage = append(st.Storage, item)
+		// physical memory from the storage table only when the card has no
+		// vendor memory OIDs; the first RAM row wins (no «Cached memory»)
+		if item.Kind == StorageRAM && !memOK {
+			st.MemTotalBytes, st.MemUsedBytes, memOK, memFromTable = item.SizeBytes, item.UsedBytes, true, true
+		}
+		if IsLinuxMemoryCache(x.desc) {
+			memCache += item.UsedBytes
+		}
+	}
+	if memFromTable && memCache < st.MemUsedBytes {
+		st.MemUsedBytes -= memCache // net-snmp counts buffers and page cache as used
+	}
+	names, e := c.Walk(ctx, networkIfName, 256)
+	if e != nil || len(names) == 0 {
+		names, _ = c.Walk(ctx, networkIfDescr, 256)
+	}
+	prevByIndex := map[int]report.NetworkSNMPIf{}
+	if prev != nil {
+		for _, x := range prev.Ifs {
+			prevByIndex[x.Index] = x
+		}
+	}
+	for _, name := range names {
+		idxText := name.OID[strings.LastIndexByte(name.OID, '.')+1:]
+		idx, e := strconv.Atoi(idxText)
+		if e != nil || idx <= 0 {
+			continue
+		}
+		ifc := report.NetworkSNMPIf{Index: idx, Name: trimText(name.String(), 120)}
+		vs, e := c.Get(ctx, networkIfOper+"."+idxText, networkIfIn64+"."+idxText, networkIfOut64+"."+idxText, networkIfAlias+"."+idxText, networkIfInErr+"."+idxText, networkIfOutErr+"."+idxText)
+		if e != nil {
+			continue
+		}
+		has64 := true
+		for _, v := range vs {
+			switch {
+			case strings.HasPrefix(v.OID, networkIfOper+"."):
+				ifc.Up = v.Int == 1 || v.Uint == 1
+			case strings.HasPrefix(v.OID, networkIfIn64+"."):
+				if v.Missing() {
+					has64 = false
+				} else {
+					ifc.InOctets = v.Uint
+				}
+			case strings.HasPrefix(v.OID, networkIfOut64+"."):
+				if !v.Missing() {
+					ifc.OutOctets = v.Uint
+				}
+			case strings.HasPrefix(v.OID, networkIfAlias+"."):
+				if !v.Missing() {
+					ifc.Alias = trimText(v.String(), 120)
+				}
+			case strings.HasPrefix(v.OID, networkIfInErr+"."):
+				ifc.InErrors = v.Uint
+			case strings.HasPrefix(v.OID, networkIfOutErr+"."):
+				ifc.OutErrors = v.Uint
+			}
+		}
+		if !has64 {
+			ifc.Counter64 = false
+			if old, e := c.Get(ctx, networkIfIn32+"."+idxText, networkIfOut32+"."+idxText); e == nil && len(old) == 2 {
+				ifc.InOctets, ifc.OutOctets = old[0].Uint, old[1].Uint
+			}
+		} else {
+			ifc.Counter64 = true
+		}
+		if old, ok := prevByIndex[idx]; ok && prev != nil {
+			dt := now.Sub(prev.CollectedAt).Seconds()
+			if dt > 0 && old.Counter64 == ifc.Counter64 {
+				ifc.InBps = rate(old.InOctets, ifc.InOctets, ifc.Counter64, dt)
+				ifc.OutBps = rate(old.OutOctets, ifc.OutOctets, ifc.Counter64, dt)
+			}
+		}
+		st.Ifs = append(st.Ifs, ifc)
+	}
+	return st, nil
+}
+
+func rate(prev, cur uint64, is64 bool, dt float64) float64 {
+	var delta uint64
+	if cur >= prev {
+		delta = cur - prev
+	} else if !is64 && prev <= 0xffffffff {
+		delta = cur + (0x100000000 - prev)
+	} else {
+		return 0
+	}
+	bps := float64(delta) * 8 / dt
+	if bps > 400e9 {
+		return 0
+	}
+	return bps
+}
+
+func trimText(s string, max int) string {
+	s = clean(s)
+	if len(s) > max {
+		s = s[:max]
+	}
+	return s
+}

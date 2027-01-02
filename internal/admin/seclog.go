@@ -1,9 +1,13 @@
 package admin
 
 import (
+	"encoding/json"
 	"fmt"
+	"log"
 	"net/http"
 	"net/url"
+	"os"
+	"path/filepath"
 	"strings"
 	"time"
 
@@ -14,8 +18,8 @@ import (
 //   - every agent keeps a log of its security notifications in
 //     %ProgramData%\NetMonitorAgent\seclog (agent/seclog.go) for
 //     AgentRec.SecLogDays days (0 = Settings.SecLogDays);
-//   - Zentrix CSL asks for the log (Reply.SecLog) and shows the answer
-//     (Report.SecLog) on the agent page; it is kept in memory only;
+//   - Zentrix CSL asks for the log (Reply.SecLog), persists the latest
+//     matching answer as a JSON snapshot under seclogs/, and restores it at startup;
 //   - noise filters (Settings.SecFilters) are sent to the agents of their
 //     scope: the agent does not report hidden notifications (no alerts, no
 //     journal) but writes them to its local log marked as hidden. Zentrix CSL
@@ -96,22 +100,6 @@ func (a *App) secLogReplyLocked(rec *AgentRec, now time.Time) *report.SecLogRequ
 	rec.secLogSentAt = now
 	c := *q
 	return &c
-}
-
-// takeSecLogLocked stores the log sent by the agent (not kept in agents.json).
-func (a *App) takeSecLogLocked(rec *AgentRec, r *report.Report, now time.Time) {
-	d := r.SecLog
-	r.SecLog = nil
-	if d == nil || rec.secLogReq == nil || d.ID != rec.secLogReq.ID {
-		return
-	}
-	if d.Entries == nil {
-		d.Entries = []report.SecLogEntry{}
-	}
-	if len(d.Entries) > secLogFetchMax*2 {
-		d.Entries, d.Truncated = d.Entries[:secLogFetchMax*2], true
-	}
-	rec.secLog, rec.secLogAt, rec.secLogReq, rec.secLogErr = d, now, nil, ""
 }
 
 // GET/POST agents/{id}/seclog: the local security log of the server.
@@ -386,4 +374,132 @@ func secKindText(k string) string {
 		return "аномалии нагрузки и трафика"
 	}
 	return k
+}
+
+// secLogSnapshot is the durable copy of the latest journal response from an
+// agent. It deliberately stores only the latest response, not an audit archive.
+type secLogSnapshot struct {
+	AgentID    string             `json:"agentId"`
+	ClientID   string             `json:"clientId,omitempty"`
+	ReceivedAt time.Time          `json:"receivedAt"`
+	Data       *report.SecLogData `json:"data"`
+}
+
+// takeSecLogLocked accepts a matching agent response: it is shown at once
+// and written to seclogs/<agent>.json in the background. The caller holds
+// a.mu. A disk problem never rejects the agent report: the report also
+// carries the monitoring data, and a 503 on every report would make a
+// healthy server look offline while the disk is full. The write error is
+// shown on the agent page instead («журнал получен, но не сохранён»).
+func (a *App) takeSecLogLocked(rec *AgentRec, r *report.Report, now time.Time) {
+	if rec == nil || r == nil || r.SecLog == nil {
+		return
+	}
+	data := r.SecLog
+	r.SecLog = nil
+	if rec.secLogReq == nil || data.ID == "" || data.ID != rec.secLogReq.ID {
+		return // a stale or foreign response must not complete the request
+	}
+	if data.Error != "" {
+		rec.secLogErr = trimRunes(data.Error, 500)
+		return
+	}
+	if data.Entries == nil {
+		data.Entries = []report.SecLogEntry{}
+	}
+	if len(data.Entries) > secLogFetchMax*2 {
+		data.Entries = data.Entries[:secLogFetchMax*2]
+		data.Truncated = true
+	}
+	rec.secLog, rec.secLogAt, rec.secLogReq, rec.secLogErr = data, now.UTC(), nil, ""
+	if rec.ID == "" || rec.ID == "." || filepath.Base(rec.ID) != rec.ID {
+		return // never a path outside seclogs/
+	}
+	b, err := json.Marshal(secLogSnapshot{AgentID: rec.ID, ClientID: rec.ClientID, ReceivedAt: now.UTC(), Data: data})
+	if err != nil {
+		rec.secLogErr = "журнал получен, но не сохранён на диск: " + trimRunes(err.Error(), 200)
+		return
+	}
+	id, at := rec.ID, now.UTC()
+	a.secLogWrites.Add(1)
+	go func() {
+		defer a.secLogWrites.Done()
+		a.secLogWriteMu.Lock() // one writer: an older answer never replaces a newer one
+		err := writeSecLogSnapshotAtomic(filepath.Join(a.dir, "seclogs", id+".json"), b)
+		a.secLogWriteMu.Unlock()
+		if err == nil {
+			return
+		}
+		log.Printf("seclog: snapshot of %s not saved: %v", id, err)
+		a.mu.Lock()
+		if r := a.agents[id]; r != nil && r.secLogAt.Equal(at) {
+			r.secLogErr = "журнал получен, но не сохранён на диск: " + trimRunes(err.Error(), 200)
+		}
+		a.mu.Unlock()
+	}()
+}
+
+// loadSecLogSnapshot restores the latest saved journal response at startup.
+func (a *App) loadSecLogSnapshot(rec *AgentRec) {
+	if rec == nil || rec.ID == "" || filepath.Base(rec.ID) != rec.ID || rec.ID == "." {
+		return
+	}
+	path := filepath.Join(a.dir, "seclogs", rec.ID+".json")
+	b, err := os.ReadFile(path)
+	if err != nil {
+		if !os.IsNotExist(err) {
+			log.Printf("seclog: cannot read snapshot for %s: %v", rec.ID, err)
+		}
+		return
+	}
+	var snapshot secLogSnapshot
+	if err := json.Unmarshal(b, &snapshot); err != nil {
+		log.Printf("seclog: invalid snapshot for %s: %v", rec.ID, err)
+		return
+	}
+	if snapshot.AgentID != rec.ID || snapshot.Data == nil {
+		log.Printf("seclog: snapshot identity/data mismatch for %s", rec.ID)
+		return
+	}
+	if snapshot.ClientID != "" && rec.ClientID != "" && snapshot.ClientID != rec.ClientID {
+		log.Printf("seclog: snapshot client mismatch for %s", rec.ID)
+		return
+	}
+	rec.secLog = snapshot.Data
+	rec.secLogAt = snapshot.ReceivedAt
+}
+
+// writeSecLogSnapshotAtomic writes a private snapshot through a unique
+// temporary file in the destination directory. Sync and close errors are
+// treated as failures; the previous snapshot is kept until rename succeeds.
+func writeSecLogSnapshotAtomic(path string, data []byte) (err error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".seclog-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if err = f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err = f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return nil
 }

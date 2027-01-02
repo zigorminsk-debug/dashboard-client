@@ -75,8 +75,51 @@ type Supply struct {
 // SNMPProbe asks the agent to poll a UPS or a printer in the local network
 // over SNMP v2c (agents 1.0.20+).
 type SNMPProbe struct {
-	Kind      string `json:"kind"`    // ups | printer
-	Address   string `json:"address"` // host:port (161/UDP)
-	Community string `json:"community,omitempty"`
-	Every     int    `json:"every,omitempty"` // seconds, default 60
+	Kind        string `json:"kind"` // ups | printer | network
+	DeviceKind  string `json:"deviceKind,omitempty"`
+	Address     string `json:"address"` // host:port (161/UDP)
+	Community   string `json:"community,omitempty"`
+	Profile     string `json:"profile,omitempty"`
+	CPUOID      string `json:"cpuOid,omitempty"`
+	MemUsedOID  string `json:"memUsedOid,omitempty"`
+	MemTotalOID string `json:"memTotalOid,omitempty"`
+	TempOID     string `json:"tempOid,omitempty"`
+	Every       int    `json:"every,omitempty"` // seconds, default 60
+}
+
+// NetworkSNMP is a generic SNMP snapshot. Unsupported MIB values stay absent.
+type NetworkSNMP struct {
+	SysName       string               `json:"sysName,omitempty"`
+	SysDescr      string               `json:"sysDescr,omitempty"`
+	SysObjectID   string               `json:"sysObjectId,omitempty"`
+	UptimeSec     int64                `json:"uptimeSec"`
+	CPUPercent    int                  `json:"cpuPercent,omitempty"`
+	MemTotalBytes uint64               `json:"memTotalBytes,omitempty"`
+	MemUsedBytes  uint64               `json:"memUsedBytes,omitempty"`
+	TemperatureC  float64              `json:"temperatureC,omitempty"`
+	Storage       []NetworkSNMPStorage `json:"storage,omitempty"`
+	Ifs           []NetworkSNMPIf      `json:"ifs,omitempty"`
+	CollectedAt   time.Time            `json:"collectedAt"`
+}
+type NetworkSNMPStorage struct {
+	Description string `json:"description"`
+	// Kind: "ram", "disk" or "" (virtual memory, caches...: no alerts);
+	// agents before 1.0.320 do not send it.
+	Kind      string  `json:"kind,omitempty"`
+	SizeBytes uint64  `json:"sizeBytes"`
+	UsedBytes uint64  `json:"usedBytes"`
+	UsedPct   float64 `json:"usedPct"`
+}
+type NetworkSNMPIf struct {
+	Index     int     `json:"index"`
+	Name      string  `json:"name"`
+	Alias     string  `json:"alias,omitempty"`
+	Up        bool    `json:"up"`
+	InBps     float64 `json:"inBps"`
+	OutBps    float64 `json:"outBps"`
+	InErrors  uint64  `json:"inErrors,omitempty"`
+	OutErrors uint64  `json:"outErrors,omitempty"`
+	InOctets  uint64  `json:"inOctets,omitempty"`
+	OutOctets uint64  `json:"outOctets,omitempty"`
+	Counter64 bool    `json:"counter64,omitempty"`
 }

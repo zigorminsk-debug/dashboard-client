@@ -724,8 +724,11 @@ type SecSettings struct {
 	WatchPaths []string `json:"watchPaths,omitempty"`
 }
 
-// DefaultSecLogDays: how long an agent keeps its security log by default.
-const DefaultSecLogDays = 90
+// DefaultSecLogDays: baseline retention for the agent security log.
+// This is a safer default, not proof of regulatory compliance: the owner must
+// configure retention for the applicable event classes and provide durable,
+// centralized storage where required.
+const DefaultSecLogDays = 365
 
 // SecFilter hides security notifications of one kind whose details match a
 // pattern. Kinds: brute (password guessing, details = address, accounts),
@@ -1328,6 +1331,7 @@ type ProbeResult struct {
 	// UPS / printer data (Probe.SNMP): the state or the error of the poll.
 	UPS     *UPS     `json:"ups,omitempty"`
 	Printer *Printer `json:"printer,omitempty"`
+	SNMPNetwork *NetworkSNMP `json:"snmpNetwork,omitempty"`
 	SNMPErr string   `json:"snmpErr,omitempty"`
 }
 

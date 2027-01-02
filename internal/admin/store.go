@@ -230,8 +230,8 @@ type Settings struct {
 	// блог «Лаборатории Касперского», Anti-Malware.ru) и каталог CISA KEV —
 	// сноски презентации и сопоставление в «Контроль уязвимостей» (threatfeed.go).
 	ThreatFeedsOff bool `json:"threatFeedsOff,omitempty"`
-	// SecLogDays: how long the servers keep their local security log
-	// (0 = 90; a server may have its own AgentRec.SecLogDays, seclog.go).
+	// SecLogDays: how long the agents keep their local security logs
+	// (0 = the application default; a server may override it per AgentRec).
 	// SecFilters: noise filters of security notifications — changed on
 	// /api/security/filters only, the settings page keeps the stored value.
 	SecLogDays int                `json:"secLogDays"`
@@ -392,10 +392,15 @@ type Host struct {
 	WebURL   string `json:"webUrl,omitempty"` // web interface (router admin page)
 	RDPPort  int    `json:"rdpPort,omitempty"`
 	// SNMP v2c polling (routers): uptime, interfaces, traffic.
-	SNMP          bool   `json:"snmp,omitempty"`
-	SNMPCommunity string `json:"snmpCommunity,omitempty"`
-	SNMPPort      int    `json:"snmpPort,omitempty"`
-	SNMPIfs       string `json:"snmpIfs,omitempty"` // watched interfaces (WAN1, WAN2 ...)
+	SNMP            bool   `json:"snmp,omitempty"`
+	SNMPCommunity   string `json:"snmpCommunity,omitempty"`
+	SNMPPort        int    `json:"snmpPort,omitempty"`
+	SNMPIfs         string `json:"snmpIfs,omitempty"`     // watched interfaces (WAN1, WAN2 ...)
+	SNMPProfile     string `json:"snmpProfile,omitempty"` // generic or vendor profile label
+	SNMPCPUOID      string `json:"snmpCpuOid,omitempty"`
+	SNMPMemUsedOID  string `json:"snmpMemUsedOid,omitempty"`
+	SNMPMemTotalOID string `json:"snmpMemTotalOid,omitempty"`
+	SNMPTempOID     string `json:"snmpTempOid,omitempty"`
 	// Configuration backups and health over SSH (Login/Password above):
 	// CfgType mikrotik | keenetic | cmd (CfgCmd prints the configuration).
 	Cfg     bool   `json:"cfg,omitempty"`
@@ -542,6 +547,11 @@ type Client struct {
 	// Provider: обслуживающая организация (исполнитель) в актах и
 	// заключениях по клиенту (letterhead.go, 1.0.287); nil — по умолчанию.
 	Provider *ProviderInfo `json:"provider,omitempty"`
+	// ComplianceAssets: per-client register of software/security products and evidence.
+	ComplianceAssets []ComplianceAsset `json:"complianceAssets,omitempty"`
+	// NetworkDevices and NetworkLogs: registered perimeter devices and received Syslog.
+	NetworkDevices []NetworkDevice `json:"networkDevices,omitempty"`
+	NetworkLogs    []NetworkLog    `json:"networkLogs,omitempty"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual
