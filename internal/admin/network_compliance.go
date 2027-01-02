@@ -2,7 +2,10 @@ package admin
 
 import (
 	"bufio"
+	"bytes"
 	"crypto/sha256"
+	"crypto/tls"
+	"crypto/x509"
 	"encoding/hex"
 	"fmt"
 	"io"
@@ -254,22 +257,92 @@ func (a *App) startMikroTikSyslog() {
 				for {
 					conn, err := ln.Accept()
 					if err != nil { select { case <-a.quit: return; default: log.Printf("Syslog TCP accept: %v", err); continue } }
-					go func(conn net.Conn) {
-						defer conn.Close()
-						_ = conn.SetReadDeadline(time.Now().Add(2*time.Minute))
-						scanner := bufio.NewScanner(conn)
-						scanner.Buffer(make([]byte, 1024), maxSyslogMessage)
-						for scanner.Scan() {
-							ip, _, err := net.SplitHostPort(conn.RemoteAddr().String())
-							if err == nil { a.storeSyslog(ip, scanner.Text(), "tcp") }
-						}
-					}(conn)
+					go a.serveSyslogConn(conn, "tcp")
 				}
 			}()
 		}
 	}
+
+	tlsAddr := strings.TrimSpace(os.Getenv("ZENTRIX_SYSLOG_TLS_ADDR"))
+	if tlsAddr != "" {
+		certFile, keyFile, caFile := strings.TrimSpace(os.Getenv("ZENTRIX_SYSLOG_TLS_CERT")), strings.TrimSpace(os.Getenv("ZENTRIX_SYSLOG_TLS_KEY")), strings.TrimSpace(os.Getenv("ZENTRIX_SYSLOG_TLS_CLIENT_CA"))
+		cert, certErr := tls.LoadX509KeyPair(certFile, keyFile)
+		caPEM, caErr := os.ReadFile(caFile)
+		clientCAs := x509.NewCertPool()
+		if certErr != nil || caErr != nil || !clientCAs.AppendCertsFromPEM(caPEM) {
+			log.Printf("Syslog TLS not started: provide valid ZENTRIX_SYSLOG_TLS_CERT, ZENTRIX_SYSLOG_TLS_KEY and ZENTRIX_SYSLOG_TLS_CLIENT_CA")
+		} else {
+			cfg := &tls.Config{Certificates:[]tls.Certificate{cert},ClientCAs:clientCAs,ClientAuth:tls.RequireAndVerifyClientCert,MinVersion:tls.VersionTLS12}
+			ln, err := tls.Listen("tcp",tlsAddr,cfg)
+			if err != nil { log.Printf("Syslog TLS listener %s: %v",tlsAddr,err) } else {
+				a.mu.Lock(); a.syslogTLSAddr=tlsAddr; a.mu.Unlock()
+				log.Printf("Syslog mutual-TLS listener started on %s",tlsAddr)
+				go func(){ <-a.quit; _=ln.Close() }()
+				go func(){
+					for {
+						conn,err:=ln.Accept()
+						if err!=nil { select { case <-a.quit:return; default:log.Printf("Syslog TLS accept: %v",err);continue } }
+						go a.serveSyslogConn(conn,"tls")
+					}
+				}()
+			}
+		}
+	}
 }
 
+
+
+func (a *App) serveSyslogConn(conn net.Conn, protocol string) {
+	defer conn.Close()
+	_ = conn.SetReadDeadline(time.Now().Add(2*time.Minute))
+	ip, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+	if err != nil { return }
+	reader := bufio.NewReaderSize(conn, maxSyslogMessage+64)
+	for {
+		frame, err := readSyslogFrame(reader)
+		if len(frame)>0 { a.storeSyslog(ip,string(frame),protocol) }
+		if err != nil { return }
+	}
+}
+
+// readSyslogFrame supports RFC 6587 octet-counting and newline-delimited
+// TCP messages. Frame and line sizes are strictly bounded.
+func readSyslogFrame(r *bufio.Reader) ([]byte,error) {
+	first,err:=r.ReadByte()
+	if err!=nil { return nil,err }
+	prefix:=[]byte{first}
+	if first>='0' && first<='9' {
+		digits:=[]byte{first}
+		for len(digits)<=6 {
+			b,e:=r.ReadByte()
+			if e!=nil { return nil,e }
+			if b==' ' {
+				next,pe:=r.Peek(1)
+				if pe==nil && next[0]=='<' {
+					n,pe:=strconv.Atoi(string(digits))
+					if pe!=nil || n<=0 || n>maxSyslogMessage { return nil,fmt.Errorf("invalid RFC6587 Syslog frame length") }
+					frame:=make([]byte,n)
+					if _,pe=io.ReadFull(r,frame); pe!=nil { return nil,pe }
+					return bytes.TrimSpace(frame),nil
+				}
+				prefix=append(digits,' ')
+				break
+			}
+			if b<'0' || b>'9' { prefix=append(digits,b); break }
+			digits=append(digits,b)
+		}
+		if len(digits)>6 { prefix=digits }
+	}
+	for len(prefix)<=maxSyslogMessage {
+		if prefix[len(prefix)-1]=='\n' { break }
+		b,e:=r.ReadByte()
+		if e!=nil { return bytes.TrimSpace(prefix),e }
+		if b=='\n' { break }
+		prefix=append(prefix,b)
+	}
+	if len(prefix)>maxSyslogMessage { return nil,fmt.Errorf("Syslog line exceeds %d bytes",maxSyslogMessage) }
+	return bytes.TrimSpace(prefix),nil
+}
 
 // Compatibility wrapper for existing callers and tests.
 func (a *App) storeMikroTikSyslog(sourceIP, message string) { a.storeSyslog(sourceIP, message, "udp") }
