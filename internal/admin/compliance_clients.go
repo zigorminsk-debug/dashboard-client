@@ -125,7 +125,7 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 		}
 	}
 	if mikrotikCount == 0 {
-		networkEvidence += "MikroTik/межсетевой экран не зарегистрирован; отсутствие записи не означает отсутствие устройства."
+		networkEvidence += "В новом реестре сетевых устройств MikroTik не зарегистрирован; наличие узла RouterOS в инвентаризации и SSH-аудите учитывается отдельно ниже."
 	} else {
 		networkEvidence += " Зарегистрировано MikroTik: " + strconv.Itoa(mikrotikCount) + ". Приём UDP Syslog включается только при заданном ZENTRIX_SYSLOG_ADDR; сопоставление по IP не является криптографической аутентификацией."
 	}
