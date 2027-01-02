@@ -24,7 +24,7 @@ type Client struct {
 
 type Envelope[T any] struct { Data T `json:"data"` }
 type Version struct { Version string `json:"version"`; Release string `json:"release"`; RepoID string `json:"repoid"` }
-type Node struct { Node string `json:"node"`; Status string `json:"status"`; CPU float64 `json:"cpu"`; MaxCPU int `json:"maxcpu"`; Mem uint64 `json:"mem"`; MaxMem uint64 `json:"maxmem"`; Uptime int64 `json:" uptime"` }
+type Node struct { Node string `json:"node"`; Status string `json:"status"`; CPU float64 `json:"cpu"`; MaxCPU int `json:"maxcpu"`; Mem uint64 `json:"mem"`; MaxMem uint64 `json:"maxmem"`; Uptime int64 `json:"uptime"` }
 type Resource struct {
 	ID string `json:"id"`; Type string `json:"type"`; Node string `json:"node"`
 	VMID int `json:"vmid"`; Name string `json:"name"`; Status string `json:"status"`
