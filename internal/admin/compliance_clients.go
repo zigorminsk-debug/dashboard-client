@@ -3,6 +3,7 @@ package admin
 import (
 	"net/http"
 	"strconv"
+	"strings"
 	"time"
 )
 
@@ -130,9 +131,10 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 		networkEvidence += " Зарегистрировано MikroTik: " + strconv.Itoa(mikrotikCount) + ". Приём UDP Syslog включается только при заданном ZENTRIX_SYSLOG_ADDR; сопоставление по IP не является криптографической аутентификацией."
 	}
 	networkEvidence += " Узлов RouterOS с включённым SSH-аудитом/резервированием конфигурации: " + strconv.Itoa(sshConfigured) + "; с сохранённой копией конфигурации: " + strconv.Itoa(sshBackups) + "."
+	networkEvidence += " Анализ последнего сохранённого экспорта (только наличие директив, без оценки их корректности): " + a.routerConfigEvidence(c)
 	add("network", "Сетевые каналы и удалённый доступ", "Не подтверждено", "P0",
-		networkEvidence+" Фактические правила firewall, VPN, TLS и опубликованные сервисы требуют отдельного read-only обследования.",
-		"Снять экспорт конфигурации RouterOS, проверить input/forward, NAT, VPN, доступ к управлению, NTP и журналирование. Ограничить Syslog доверенными адресами; для защищённой доставки использовать туннель/VPN или Syslog over TLS, если поддерживается.")
+		networkEvidence+" Правильность порядка правил, адресных ограничений, доступности управления, VPN-криптографии и соответствие реальной схеме требуют проверки специалистом.",
+		"Проверить найденные директивы в контексте фактической схемы: input/forward, порядок и действие правил, адресные ограничения, NAT, VPN, отключение неиспользуемых сервисов управления, NTP и журналирование. Syslog ограничить ACL и передавать через защищённый сегмент/VPN.")
 	add("sessions", "Сессии и блокировка", "Не подтверждено", "P1",
 		"Политики блокировки рабочих станций, RDP и административных сессий клиента не подтверждены.",
 		"Проверить GPO/локальные политики, тайм-аут бездействия, NLA для RDP, отзыв сессий и повторную аутентификацию.")
@@ -189,3 +191,78 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 	writeJSON(w, out)
 }
 
+
+
+// routerConfigIndicators counts configuration directives only. Presence is not
+// a security verdict: rule order, address lists, interface scope and policy
+// context must be reviewed against the client's approved network design.
+type routerConfigIndicators struct {
+	FirewallFilter int
+	InputRules int
+	ForwardRules int
+	NATRules int
+	RemoteSyslog int
+	FirewallLogging int
+	NTP int
+	VPN int
+	ManagementServices int
+}
+
+func inspectRouterConfigLines(lines []string) routerConfigIndicators {
+	var out routerConfigIndicators
+	for _, raw := range lines {
+		line := strings.ToLower(strings.TrimSpace(raw))
+		if line == "" || strings.HasPrefix(line, "#") { continue }
+		if strings.Contains(line, "/ip firewall filter") {
+			out.FirewallFilter++
+			if strings.Contains(line, "chain=input") && strings.Contains(line, " add ") { out.InputRules++ }
+			if strings.Contains(line, "chain=forward") && strings.Contains(line, " add ") { out.ForwardRules++ }
+		}
+		if strings.Contains(line, "/ip firewall nat") && strings.Contains(line, " add ") { out.NATRules++ }
+		if strings.Contains(line, "/system logging action") && strings.Contains(line, "target=remote") { out.RemoteSyslog++ }
+		if strings.Contains(line, "/system logging") && strings.Contains(line, "topics=firewall") { out.FirewallLogging++ }
+		if strings.Contains(line, "/system ntp") { out.NTP++ }
+		if strings.Contains(line, "/interface wireguard") || strings.Contains(line, "/interface l2tp") || strings.Contains(line, "/interface ovpn") || strings.Contains(line, "/ip ipsec") { out.VPN++ }
+		if strings.Contains(line, "/ip service") { out.ManagementServices++ }
+	}
+	return out
+}
+
+// routerConfigEvidence inspects only the latest already-saved SSH exports.
+// It never initiates a new SSH session and never returns raw configuration.
+func (a *App) routerConfigEvidence(c *Client) string {
+	configured, inspected := 0, 0
+	var total routerConfigIndicators
+	for _, h := range c.Hosts {
+		if h == nil || !h.Cfg || h.Conn == "agent" || (h.CfgType != "" && h.CfgType != "mikrotik") { continue }
+		configured++
+		rs := a.routers[h.ID]
+		if rs == nil || len(rs.Versions) == 0 { continue }
+		latest := rs.Versions[len(rs.Versions)-1]
+		lines, err := a.readVersion(h.ID, latest.File)
+		if err != nil { continue }
+		inspected++
+		v := inspectRouterConfigLines(lines)
+		total.FirewallFilter += v.FirewallFilter
+		total.InputRules += v.InputRules
+		total.ForwardRules += v.ForwardRules
+		total.NATRules += v.NATRules
+		total.RemoteSyslog += v.RemoteSyslog
+		total.FirewallLogging += v.FirewallLogging
+		total.NTP += v.NTP
+		total.VPN += v.VPN
+		total.ManagementServices += v.ManagementServices
+	}
+	return "SSH-узлов с включённым сбором: " + strconv.Itoa(configured) +
+		"; последние конфигурации доступны и проанализированы: " + strconv.Itoa(inspected) +
+		"; директивы firewall filter: " + strconv.Itoa(total.FirewallFilter) +
+		"; правила input: " + strconv.Itoa(total.InputRules) +
+		"; правила forward: " + strconv.Itoa(total.ForwardRules) +
+		"; NAT: " + strconv.Itoa(total.NATRules) +
+		"; удалённый Syslog: " + strconv.Itoa(total.RemoteSyslog) +
+		"; firewall-журналирование: " + strconv.Itoa(total.FirewallLogging) +
+		"; NTP: " + strconv.Itoa(total.NTP) +
+		"; VPN/IPsec: " + strconv.Itoa(total.VPN) +
+		"; директивы /ip service: " + strconv.Itoa(total.ManagementServices) +
+		". Отсутствие найденной строки может означать другой формат/версию конфигурации, а не отсутствие функции."
+}
