@@ -102,6 +102,10 @@ func (a *App) clientByIDLocked(id string) *Client {
 }
 
 func (a *App) apiClientNetworkDevice(w http.ResponseWriter, r *http.Request, clientID string, deviceID string) {
+	if r.Header.Get("X-NM-Role") == "view" && r.Method != http.MethodGet {
+		writeErr(w, http.StatusForbidden, "недостаточно прав")
+		return
+	}
 	if r.Method == http.MethodDelete {
 		a.mu.Lock()
 		c := a.clientByIDLocked(clientID)
@@ -146,6 +150,10 @@ func (a *App) apiClientNetworkDevice(w http.ResponseWriter, r *http.Request, cli
 }
 
 func (a *App) apiClientComplianceAsset(w http.ResponseWriter, r *http.Request, clientID, assetID string) {
+	if r.Header.Get("X-NM-Role") == "view" && r.Method != http.MethodGet {
+		writeErr(w, http.StatusForbidden, "недостаточно прав")
+		return
+	}
 	if r.Method == http.MethodDelete {
 		a.mu.Lock(); c := a.clientByIDLocked(clientID)
 		if c == nil { a.mu.Unlock(); writeErr(w, 404, "клиент не найден"); return }
