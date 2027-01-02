@@ -1,0 +1,222 @@
+package admin
+
+import (
+	"crypto/sha256"
+	"encoding/hex"
+	"fmt"
+	"io"
+	"log"
+	"net"
+	"net/http"
+	"os"
+	"strconv"
+	"strings"
+	"time"
+)
+
+const (
+	maxComplianceAssets = 500
+	maxNetworkDevices   = 100
+	maxNetworkLogs      = 2000
+	maxSyslogMessage    = 4096
+)
+
+type ComplianceAsset struct {
+	ID                string    `json:"id"`
+	Category          string    `json:"category"`
+	Name              string    `json:"name"`
+	Manufacturer      string    `json:"manufacturer,omitempty"`
+	Version           string    `json:"version,omitempty"`
+	CertificateNumber string    `json:"certificateNumber,omitempty"`
+	CertificateExpiry string    `json:"certificateExpiry,omitempty"`
+	Scope             string    `json:"scope,omitempty"`
+	Status            string    `json:"status"`
+	DocumentURL       string    `json:"documentUrl,omitempty"`
+	Notes             string    `json:"notes,omitempty"`
+	UpdatedAt         time.Time `json:"updatedAt"`
+}
+
+type NetworkDevice struct {
+	ID        string    `json:"id"`
+	Kind      string    `json:"kind"`
+	Name      string    `json:"name"`
+	Address   string    `json:"address"`
+	Model     string    `json:"model,omitempty"`
+	Version   string    `json:"version,omitempty"`
+	Notes     string    `json:"notes,omitempty"`
+	CreatedAt time.Time `json:"createdAt"`
+}
+
+type NetworkLog struct {
+	ReceivedAt time.Time `json:"receivedAt"`
+	DeviceID   string    `json:"deviceId"`
+	SourceIP   string    `json:"sourceIp"`
+	Message    string    `json:"message"`
+	Previous   string    `json:"previousHash,omitempty"`
+	Hash       string    `json:"hash"`
+}
+
+func cleanComplianceText(s string, max int) string {
+	s = strings.TrimSpace(strings.ReplaceAll(strings.ReplaceAll(s, "\x00", ""), "\r", " "))
+	if len(s) > max { s = s[:max] }
+	return s
+}
+
+func (a *App) apiClientNetworkAudit(w http.ResponseWriter, clientID string) {
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	c := a.clientByIDLocked(clientID)
+	if c == nil { writeErr(w, http.StatusNotFound, "клиент не найден"); return }
+	assets := append([]ComplianceAsset{}, c.ComplianceAssets...)
+	devices := append([]NetworkDevice{}, c.NetworkDevices...)
+	logs := append([]NetworkLog{}, c.NetworkLogs...)
+	writeJSON(w, map[string]interface{}{
+		"clientId": c.ID, "assets": assets, "networkDevices": devices, "networkLogs": logs,
+		"syslog": map[string]interface{}{"enabled": os.Getenv("ZENTRIX_SYSLOG_ADDR") != "", "listen": os.Getenv("ZENTRIX_SYSLOG_ADDR"), "defaultPort": 5514, "transport": "UDP", "authentication": "source IP must match a registered device"},
+	})
+}
+
+func (a *App) clientByIDLocked(id string) *Client {
+	for _, c := range a.data.Clients { if c != nil && c.ID == id { return c } }
+	return nil
+}
+
+func (a *App) apiClientNetworkDevice(w http.ResponseWriter, r *http.Request, clientID string, deviceID string) {
+	if r.Method == http.MethodDelete {
+		a.mu.Lock()
+		c := a.clientByIDLocked(clientID)
+		if c == nil { a.mu.Unlock(); writeErr(w, 404, "клиент не найден"); return }
+		found := false
+		out := c.NetworkDevices[:0]
+		for _, d := range c.NetworkDevices { if d.ID == deviceID { found = true; continue }; out = append(out, d) }
+		c.NetworkDevices = out
+		a.mu.Unlock()
+		if !found { writeErr(w, 404, "устройство не найдено"); return }
+		a.requestSave(); writeJSON(w, map[string]bool{"ok": true}); return
+	}
+	if r.Method != http.MethodPost { writeErr(w, 405, "метод не поддерживается"); return }
+	var d NetworkDevice
+	if err := readJSON(r, &d); err != nil { writeErr(w, 400, err.Error()); return }
+	d.Name, d.Kind, d.Address = cleanComplianceText(d.Name, 120), strings.ToLower(cleanComplianceText(d.Kind, 32)), strings.TrimSpace(d.Address)
+	d.Model, d.Version, d.Notes = cleanComplianceText(d.Model, 120), cleanComplianceText(d.Version, 80), cleanComplianceText(d.Notes, 500)
+	ip := net.ParseIP(d.Address)
+	if d.Name == "" || ip == nil { writeErr(w, 400, "укажите имя устройства и точный IP-адрес"); return }
+	if d.Kind == "" { d.Kind = "firewall" }
+	if d.Kind != "mikrotik" && d.Kind != "firewall" && d.Kind != "router" { writeErr(w, 400, "тип: mikrotik, firewall или router"); return }
+	d.Address = ip.String()
+	d.ID, d.CreatedAt = newID(), time.Now().UTC()
+	a.mu.Lock()
+	c := a.clientByIDLocked(clientID)
+	if c == nil { a.mu.Unlock(); writeErr(w, 404, "клиент не найден"); return }
+	for _, old := range c.NetworkDevices { if old.Address == d.Address { a.mu.Unlock(); writeErr(w, 409, "этот IP уже зарегистрирован у клиента"); return } }
+	if len(c.NetworkDevices) >= maxNetworkDevices { a.mu.Unlock(); writeErr(w, 400, "достигнут лимит сетевых устройств"); return }
+	c.NetworkDevices = append(c.NetworkDevices, d)
+	a.mu.Unlock()
+	a.requestSave()
+	writeJSON(w, map[string]interface{}{"ok": true, "device": d})
+}
+
+func (a *App) apiClientComplianceAsset(w http.ResponseWriter, r *http.Request, clientID, assetID string) {
+	if r.Method == http.MethodDelete {
+		a.mu.Lock(); c := a.clientByIDLocked(clientID)
+		if c == nil { a.mu.Unlock(); writeErr(w, 404, "клиент не найден"); return }
+		found := false; out := c.ComplianceAssets[:0]
+		for _, x := range c.ComplianceAssets { if x.ID == assetID { found = true; continue }; out = append(out, x) }
+		c.ComplianceAssets = out; a.mu.Unlock()
+		if !found { writeErr(w, 404, "запись не найдена"); return }
+		a.requestSave(); writeJSON(w, map[string]bool{"ok": true}); return
+	}
+	if r.Method != http.MethodPost { writeErr(w, 405, "метод не поддерживается"); return }
+	var x ComplianceAsset
+	if err := readJSON(r, &x); err != nil { writeErr(w, 400, err.Error()); return }
+	x.Category = cleanComplianceText(x.Category, 80)
+	x.Name = cleanComplianceText(x.Name, 180)
+	x.Manufacturer = cleanComplianceText(x.Manufacturer, 120)
+	x.Version = cleanComplianceText(x.Version, 80)
+	x.CertificateNumber = cleanComplianceText(x.CertificateNumber, 120)
+	x.CertificateExpiry = cleanComplianceText(x.CertificateExpiry, 20)
+	x.Scope = cleanComplianceText(x.Scope, 240)
+	x.DocumentURL = cleanComplianceText(x.DocumentURL, 500)
+	x.Notes = cleanComplianceText(x.Notes, 1000)
+	if x.Category == "" || x.Name == "" { writeErr(w, 400, "укажите категорию и наименование"); return }
+	if x.DocumentURL != "" && !(strings.HasPrefix(x.DocumentURL, "https://") || strings.HasPrefix(x.DocumentURL, "http://")) { writeErr(w, 400, "ссылка на документ должна начинаться с http:// или https://"); return }
+	if x.CertificateExpiry != "" { if _, err := time.Parse("2006-01-02", x.CertificateExpiry); err != nil { writeErr(w, 400, "срок действия сертификата: YYYY-MM-DD"); return } }
+	// A user-entered certificate is never automatically treated as verified.
+	x.Status = "не проверено"
+	x.ID, x.UpdatedAt = newID(), time.Now().UTC()
+	a.mu.Lock(); c := a.clientByIDLocked(clientID)
+	if c == nil { a.mu.Unlock(); writeErr(w, 404, "клиент не найден"); return }
+	if len(c.ComplianceAssets) >= maxComplianceAssets { a.mu.Unlock(); writeErr(w, 400, "достигнут лимит записей реестра"); return }
+	c.ComplianceAssets = append(c.ComplianceAssets, x); a.mu.Unlock()
+	a.requestSave(); writeJSON(w, map[string]interface{}{"ok": true, "asset": x})
+}
+
+// startMikroTikSyslog starts an optional UDP receiver. It is disabled unless
+// ZENTRIX_SYSLOG_ADDR is explicitly configured, e.g. ":5514". UDP is not
+// authenticated: source IP matching a registered device is only a routing
+// filter, not cryptographic device identity.
+func (a *App) startMikroTikSyslog() {
+	addr := strings.TrimSpace(os.Getenv("ZENTRIX_SYSLOG_ADDR"))
+	if addr == "" { return }
+	pc, err := net.ListenPacket("udp", addr)
+	if err != nil { log.Printf("MikroTik Syslog listener %s: %v", addr, err); return }
+	log.Printf("MikroTik Syslog UDP listener started on %s", addr)
+	go func() {
+		defer pc.Close()
+		buf := make([]byte, maxSyslogMessage+1)
+		for {
+			_ = pc.SetReadDeadline(time.Now().Add(2*time.Second))
+			n, peer, err := pc.ReadFrom(buf)
+			if err != nil {
+				if ne, ok := err.(net.Error); ok && ne.Timeout() { select { case <-a.quit: return; default: continue } }
+				select { case <-a.quit: return; default: log.Printf("Syslog receive: %v", err); continue }
+			}
+			if n == 0 || n > maxSyslogMessage { continue }
+			udp, ok := peer.(*net.UDPAddr); if !ok { continue }
+			a.storeMikroTikSyslog(udp.IP.String(), string(buf[:n]))
+		}
+	}()
+}
+
+func (a *App) storeMikroTikSyslog(sourceIP, message string) {
+	message = cleanComplianceText(message, maxSyslogMessage)
+	if message == "" { return }
+	now := time.Now().UTC()
+	a.mu.Lock()
+	defer a.mu.Unlock()
+	for _, c := range a.data.Clients {
+		if c == nil { continue }
+		for _, d := range c.NetworkDevices {
+			if d.Kind != "mikrotik" || d.Address != sourceIP { continue }
+			prev := ""
+			if n := len(c.NetworkLogs); n > 0 { prev = c.NetworkLogs[n-1].Hash }
+			sum := sha256.Sum256([]byte(prev + "|" + now.Format(time.RFC3339Nano) + "|" + d.ID + "|" + sourceIP + "|" + message))
+			entry := NetworkLog{ReceivedAt: now, DeviceID: d.ID, SourceIP: sourceIP, Message: message, Previous: prev, Hash: hex.EncodeToString(sum[:])}
+			c.NetworkLogs = append(c.NetworkLogs, entry)
+			if len(c.NetworkLogs) > maxNetworkLogs { c.NetworkLogs = append([]NetworkLog{}, c.NetworkLogs[len(c.NetworkLogs)-maxNetworkLogs:]...) }
+			select { case a.saveCh <- struct{}{}: default: }
+			return
+		}
+	}
+}
+
+func (a *App) apiClientNetworkLogExport(w http.ResponseWriter, r *http.Request, clientID string) {
+	a.mu.RLock(); c := a.clientByIDLocked(clientID)
+	if c == nil { a.mu.RUnlock(); writeErr(w, 404, "клиент не найден"); return }
+	logs := append([]NetworkLog{}, c.NetworkLogs...); a.mu.RUnlock()
+	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+	w.Header().Set("Content-Disposition", `attachment; filename="mikrotik-syslog-`+strconv.FormatInt(time.Now().Unix(),10)+`.log"`)
+	for _, x := range logs { _, _ = io.WriteString(w, x.ReceivedAt.Format(time.RFC3339)+" "+x.SourceIP+" "+x.Message+" [sha256:"+x.Hash+"]\n") }
+}
+
+func (x ComplianceAsset) certificateState(now time.Time) string {
+	if x.CertificateNumber == "" { return "нет номера документа" }
+	if x.CertificateExpiry == "" { return "срок не указан" }
+	d, err := time.Parse("2006-01-02", x.CertificateExpiry); if err != nil { return "дата не подтверждена" }
+	if d.Before(now) { return "истёк (требуется проверка)" }
+	return "срок по записи не истёк; подлинность и область действия не проверены"
+}
+
+func networkAuditSummary(devices []NetworkDevice, logs []NetworkLog) string {
+	return fmt.Sprintf("Сетевых устройств: %d; принятых Syslog-событий: %d.", len(devices), len(logs))
+}
