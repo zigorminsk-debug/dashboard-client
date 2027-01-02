@@ -24,6 +24,8 @@ type clientComplianceReport struct {
 	Source     string              `json:"source"`
 	Agents     int                 `json:"agents"`
 	Online     int                 `json:"onlineAgents"`
+	MainAgents int                 `json:"mainAgents"`
+	MainOnline int                 `json:"mainAgentsOnline"`
 	Hosts      int                 `json:"hosts"`
 	Findings   []complianceFinding `json:"findings"`
 }
@@ -68,6 +70,10 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 			if time.Since(rec.LastSeen) <= 5*time.Minute {
 				out.Online++
 			}
+			if rec.Report != nil && rec.Report.Relay != nil {
+				out.MainAgents++
+				if time.Since(rec.LastSeen) <= 5*time.Minute { out.MainOnline++ }
+			}
 		}
 	}
 
@@ -80,7 +86,7 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 
 	agentEvidence := "Для клиента не зарегистрировано ни одного агента."
 	if out.Agents > 0 {
-		agentEvidence = "Зарегистрировано агентов: " + itoa(out.Agents) + "; на связи за последние 5 минут: " + itoa(out.Online) + "."
+		agentEvidence = "Зарегистрировано агентов: " + itoa(out.Agents) + "; на связи за последние 5 минут: " + itoa(out.Online) + "; главных (Relay): " + itoa(out.MainAgents) + ", из них на связи: " + itoa(out.MainOnline) + "."
 	}
 	add("identity", "Идентификация и аутентификация", "Не подтверждено", "P1",
 		agentEvidence+" Уникальность пользовательских учётных записей, MFA администраторов и процедуры отзыва доступа по телеметрии агентов не доказываются.",
