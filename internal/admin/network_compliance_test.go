@@ -67,3 +67,10 @@ func TestInspectRouterConfigLinesCountsEvidenceOnly(t *testing.T) {
   t.Fatalf("unexpected indicators: %+v",got)
  }
 }
+
+func TestSyslogRateLimitForRegisteredDevice(t *testing.T) {
+ c := &Client{ID:"client-1",NetworkDevices:[]NetworkDevice{{ID:"router-1",Kind:"mikrotik",Address:"192.0.2.1"}}}
+ a := &App{data:&dataFile{Clients:[]*Client{c}}}
+ for i:=0;i<maxSyslogPerSecond+20;i++ { a.storeMikroTikSyslog("192.0.2.1","firewall test") }
+ if len(c.NetworkLogs)!=maxSyslogPerSecond { t.Fatalf("stored %d events, want %d",len(c.NetworkLogs),maxSyslogPerSecond) }
+}
