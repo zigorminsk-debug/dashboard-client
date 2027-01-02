@@ -1,6 +1,7 @@
 package admin
 
 import (
+	"bufio"
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
@@ -55,6 +56,9 @@ type NetworkLog struct {
 	DeviceID   string    `json:"deviceId"`
 	SourceIP   string    `json:"sourceIp"`
 	Message    string    `json:"message"`
+	Protocol   string    `json:"protocol,omitempty"`
+	Facility   int       `json:"facility,omitempty"`
+	Severity   int       `json:"severity,omitempty"`
 	Previous   string    `json:"previousHash,omitempty"`
 	Hash       string    `json:"hash"`
 }
@@ -100,7 +104,7 @@ func (a *App) apiClientNetworkAudit(w http.ResponseWriter, clientID string) {
 	}
 	writeJSON(w, map[string]interface{}{
 		"clientId": c.ID, "assets": assets, "networkDevices": devices, "networkLogs": logs, "routers": routers,
-		"syslog": map[string]interface{}{"enabled": a.syslogAddr != "", "listen": a.syslogAddr, "transport": "UDP", "authentication": "none; source IP matching only"},
+		"syslog": map[string]interface{}{"enabled": a.syslogAddr != "" || a.syslogTCPAddr != "", "listen": a.syslogAddr, "tcpListen": a.syslogTCPAddr, "transport": "UDP/TCP", "authentication": "none; source IP matching only"},
 	})
 }
 
@@ -201,29 +205,64 @@ func (a *App) apiClientComplianceAsset(w http.ResponseWriter, r *http.Request, c
 // authenticated: source IP matching a registered device is only a routing
 // filter, not cryptographic device identity.
 func (a *App) startMikroTikSyslog() {
-	addr := strings.TrimSpace(os.Getenv("ZENTRIX_SYSLOG_ADDR"))
-	if addr == "" { return }
-	pc, err := net.ListenPacket("udp", addr)
-	if err != nil { log.Printf("MikroTik Syslog listener %s: %v", addr, err); return }
-	a.mu.Lock()
-	a.syslogAddr = addr
-	a.mu.Unlock()
-	log.Printf("MikroTik Syslog UDP listener started on %s", addr)
-	go func() {
-		defer pc.Close()
-		buf := make([]byte, maxSyslogMessage+1)
-		for {
-			_ = pc.SetReadDeadline(time.Now().Add(2*time.Second))
-			n, peer, err := pc.ReadFrom(buf)
-			if err != nil {
-				if ne, ok := err.(net.Error); ok && ne.Timeout() { select { case <-a.quit: return; default: continue } }
-				select { case <-a.quit: return; default: log.Printf("Syslog receive: %v", err); continue }
-			}
-			if n == 0 || n > maxSyslogMessage { continue }
-			udp, ok := peer.(*net.UDPAddr); if !ok { continue }
-			a.storeMikroTikSyslog(udp.IP.String(), string(buf[:n]))
+	udpAddr := strings.TrimSpace(os.Getenv("ZENTRIX_SYSLOG_ADDR"))
+	if udpAddr != "" {
+		pc, err := net.ListenPacket("udp", udpAddr)
+		if err != nil { log.Printf("Syslog UDP listener %s: %v", udpAddr, err) } else {
+			a.mu.Lock(); a.syslogAddr = udpAddr; a.mu.Unlock()
+			log.Printf("Syslog UDP listener started on %s", udpAddr)
+			go func() {
+				defer pc.Close()
+				buf := make([]byte, maxSyslogMessage+1)
+				for {
+					_ = pc.SetReadDeadline(time.Now().Add(2*time.Second))
+					n, peer, err := pc.ReadFrom(buf)
+					if err != nil {
+						if ne, ok := err.(net.Error); ok && ne.Timeout() { select { case <-a.quit: return; default: continue } }
+						select { case <-a.quit: return; default: log.Printf("Syslog UDP receive: %v", err); continue }
+					}
+					if n == 0 || n > maxSyslogMessage { continue }
+					udp, ok := peer.(*net.UDPAddr); if !ok { continue }
+					a.storeSyslog(udp.IP.String(), string(buf[:n]), "udp")
+				}
+			}()
 		}
-	}()
+	}
+	tcpAddr := strings.TrimSpace(os.Getenv("ZENTRIX_SYSLOG_TCP_ADDR"))
+	if tcpAddr != "" {
+		ln, err := net.Listen("tcp", tcpAddr)
+		if err != nil { log.Printf("Syslog TCP listener %s: %v", tcpAddr, err) } else {
+			a.mu.Lock(); a.syslogTCPAddr = tcpAddr; a.mu.Unlock()
+			log.Printf("Syslog TCP listener started on %s", tcpAddr)
+			go func() { <-a.quit; _ = ln.Close() }()
+			go func() {
+				for {
+					conn, err := ln.Accept()
+					if err != nil { select { case <-a.quit: return; default: log.Printf("Syslog TCP accept: %v", err); continue } }
+					go func(conn net.Conn) {
+						defer conn.Close()
+						_ = conn.SetReadDeadline(time.Now().Add(2*time.Minute))
+						scanner := bufio.NewScanner(conn)
+						scanner.Buffer(make([]byte, 1024), maxSyslogMessage)
+						for scanner.Scan() {
+							ip, _, err := net.SplitHostPort(conn.RemoteAddr().String())
+							if err == nil { a.storeSyslog(ip, scanner.Text(), "tcp") }
+						}
+					}(conn)
+				}
+			}()
+		}
+	}
+}
+
+
+func syslogPRI(message string) (int, int) {
+	if !strings.HasPrefix(message, "<") { return -1, -1 }
+	end := strings.IndexByte(message, '>')
+	if end < 2 || end > 5 { return -1, -1 }
+	pri, err := strconv.Atoi(message[1:end])
+	if err != nil || pri < 0 || pri > 191 { return -1, -1 }
+	return pri / 8, pri % 8
 }
 
 func syslogKindAllowed(kind string) bool {
@@ -236,7 +275,7 @@ func syslogKindAllowed(kind string) bool {
 
 // storeMikroTikSyslog stores messages from registered equipment. An IP must
 // identify exactly one device across all tenants; ambiguous sources are dropped.
-func (a *App) storeMikroTikSyslog(sourceIP, message string) {
+func (a *App) storeSyslog(sourceIP, message, protocol string) {
 	message = cleanComplianceText(message, maxSyslogMessage)
 	if message == "" { return }
 	now := time.Now().UTC()
@@ -271,7 +310,8 @@ func (a *App) storeMikroTikSyslog(sourceIP, message string) {
 	prev := ""
 	if n := len(target.NetworkLogs); n > 0 { prev = target.NetworkLogs[n-1].Hash }
 	sum := sha256.Sum256([]byte(prev + "|" + now.Format(time.RFC3339Nano) + "|" + deviceID + "|" + sourceIP + "|" + message))
-	entry := NetworkLog{ReceivedAt: now, DeviceID: deviceID, SourceIP: sourceIP, Message: message, Previous: prev, Hash: hex.EncodeToString(sum[:])}
+	facility, severity := syslogPRI(message)
+	entry := NetworkLog{ReceivedAt: now, DeviceID: deviceID, SourceIP: sourceIP, Message: message, Protocol: protocol, Facility: facility, Severity: severity, Previous: prev, Hash: hex.EncodeToString(sum[:])}
 	target.NetworkLogs = append(target.NetworkLogs, entry)
 	if len(target.NetworkLogs) > maxNetworkLogs { target.NetworkLogs = append([]NetworkLog{}, target.NetworkLogs[len(target.NetworkLogs)-maxNetworkLogs:]...) }
 	select { case a.saveCh <- struct{}{}: default: }
@@ -283,7 +323,7 @@ func (a *App) apiClientNetworkLogExport(w http.ResponseWriter, r *http.Request, 
 	logs := append([]NetworkLog{}, c.NetworkLogs...); a.mu.RUnlock()
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
 	w.Header().Set("Content-Disposition", `attachment; filename="network-syslog-`+strconv.FormatInt(time.Now().Unix(),10)+`.log"`)
-	for _, x := range logs { _, _ = io.WriteString(w, x.ReceivedAt.Format(time.RFC3339)+" "+x.SourceIP+" "+x.Message+" [sha256:"+x.Hash+"]\n") }
+	for _, x := range logs { _, _ = io.WriteString(w, x.ReceivedAt.Format(time.RFC3339)+" "+x.Protocol+" "+x.SourceIP+" facility="+strconv.Itoa(x.Facility)+" severity="+strconv.Itoa(x.Severity)+" "+x.Message+" [sha256:"+x.Hash+"]\n") }
 }
 
 func (x ComplianceAsset) certificateState(now time.Time) string {
