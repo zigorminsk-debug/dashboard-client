@@ -129,6 +129,7 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 	} else {
 		networkEvidence += " Зарегистрировано MikroTik: " + strconv.Itoa(mikrotikCount) + ". Приём UDP Syslog включается только при заданном ZENTRIX_SYSLOG_ADDR; сопоставление по IP не является криптографической аутентификацией."
 	}
+	networkEvidence += " Узлов RouterOS с включённым SSH-аудитом/резервированием конфигурации: " + strconv.Itoa(sshConfigured) + "; с сохранённой копией конфигурации: " + strconv.Itoa(sshBackups) + "."
 	add("network", "Сетевые каналы и удалённый доступ", "Не подтверждено", "P0",
 		networkEvidence+" Фактические правила firewall, VPN, TLS и опубликованные сервисы требуют отдельного read-only обследования.",
 		"Снять экспорт конфигурации RouterOS, проверить input/forward, NAT, VPN, доступ к управлению, NTP и журналирование. Ограничить Syslog доверенными адресами; для защищённой доставки использовать туннель/VPN или Syslog over TLS, если поддерживается.")
