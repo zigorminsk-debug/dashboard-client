@@ -6,7 +6,7 @@ const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = { st: null, view: null, filter: 'all', q: '', online: true, gen: 0 };
 
-const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер / MikroTik'], switch: ['🔀', 'Управляемый коммутатор'], managed_switch: ['🔀', 'Управляемый коммутатор (SNMP)'], nas: ['🗄', 'NAS'], camera: ['📹', 'IP-камеры'], nvr: ['📼', 'Видеорегистратор NVR/DVR'], ip_pbx: ['☎️', 'IP-АТС / IP-станция'], ip_phone: ['📞', 'IP-телефон'], pc: ['💻', 'Компьютер'], esxi: ['🧱', 'Хост VMware ESXi'], bmc: ['🔧', 'iDRAC / iLO (BMC)'], ups: ['🔋', 'ИБП'], printer: ['🖨', 'Принтер / МФУ'], other: ['⚙', 'Другое'] };
+const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер / MikroTik'], switch: ['🔀', 'Управляемый коммутатор'], nas: ['🗄', 'NAS'], camera: ['📹', 'IP-камеры'], nvr: ['📼', 'Видеорегистратор NVR/DVR'], ip_pbx: ['☎️', 'IP-АТС / IP-станция'], ip_phone: ['📞', 'IP-телефон'], pc: ['💻', 'Компьютер'], esxi: ['🧱', 'Хост VMware ESXi'], bmc: ['🔧', 'iDRAC / iLO (BMC)'], ups: ['🔋', 'ИБП'], printer: ['🖨', 'Принтер / МФУ'], other: ['⚙', 'Другое'] };
 const HW_KINDS = { esxi: 'VMware ESXi / vCenter (vSphere API)', redfish: 'iDRAC / iLO / XCC / Supermicro (Redfish)', ssh: 'SSH: storcli, perccli, ssacli, mdadm' };
 const HW_SHORT = { esxi: 'ESXi', redfish: 'Redfish', ssh: 'SSH' };
 const HWB = { ok: 'ok', warning: 'warn', critical: 'err' }, HWT = { ok: 'норма', warning: 'внимание', critical: 'авария', unknown: 'неизвестно' };
