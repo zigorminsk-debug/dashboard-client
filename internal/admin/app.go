@@ -104,6 +104,7 @@ type App struct {
 	// syslogAddr is non-empty only after the UDP listener successfully binds.
 	syslogAddr string
 	syslogTCPAddr string
+	syslogTLSAddr string
 	syslogRate map[string]syslogRateWindow
 	// relMirror: зеркало релиза для агентов (mirror.go, 1.0.297)
 	relMirror *releaseMirror
