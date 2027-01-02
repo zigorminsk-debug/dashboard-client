@@ -228,3 +228,19 @@ func TestNetworkSNMPViaAgent(t *testing.T) {
 		t.Fatalf("expected CPU alert, got %+v",al)
 	}
 }
+
+func TestSNMPCommunityNotSentToAgentWithoutTLS(t *testing.T) {
+	a:=newTestApp(t)
+	a.mu.Lock()
+	a.data.Settings.AgentTLS=false
+	h:=&Host{ID:"sw-plain",Name:"Коммутатор",Kind:"switch",Conn:"agent",Address:"192.168.10.2",SNMP:true,SNMPCommunity:"secret-community",Enabled:true}
+	client:=&Client{ID:"c1",Name:"Офис",AgentKey:"key1",Hosts:[]*Host{h}}
+	a.data.Clients=append(a.data.Clients,client)
+	a.status[h.ID]=&HostStatus{State:"unknown"}
+	a.mu.Unlock()
+	reply,err:=a.handleReport("key1","10.0.0.1",&report.Report{Hostname:"SRV-LAN"})
+	if err!=nil { t.Fatal(err) }
+	if len(reply.Probes)!=1 || reply.Probes[0].SNMP!=nil {
+		t.Fatalf("SNMP community must not be sent over an unpinned channel: %+v",reply.Probes)
+	}
+}
