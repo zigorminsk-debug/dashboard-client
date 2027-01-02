@@ -3981,10 +3981,10 @@ views.edit = {
         <label class="f c-snmp"><span>SNMP community</span><input data-h="snmpCommunity" value="${esc(h.snmpCommunity || '')}" placeholder="public" autocomplete="off"></label>
         <label class="f c-snmp"><span>SNMP порт (0 = 161)</span><input data-h="snmpPort" type="number" min="0" value="${h.snmpPort || 0}"></label>
         <div class="small muted c-snmp" style="grid-column:span 2">Для IP-АТС, IP-телефонов, камер и NVR стандартные IF-MIB и HOST-RESOURCES-MIB опрашиваются автоматически. Нестандартные показатели производителя задаются OID.</div>
-        <label class="f c-snmp"><span>OID CPU (%)</span><input data-h="snmpCpuOid" value="\${esc(h.snmpCpuOid || '')}" placeholder="1.3.6.1.…"></label>
-        <label class="f c-snmp"><span>OID памяти занятой</span><input data-h="snmpMemUsedOid" value="\${esc(h.snmpMemUsedOid || '')}" placeholder="числовое значение"></label>
-        <label class="f c-snmp"><span>OID памяти всего</span><input data-h="snmpMemTotalOid" value="\${esc(h.snmpMemTotalOid || '')}" placeholder="числовое значение"></label>
-        <label class="f c-snmp"><span>OID температуры (°C)</span><input data-h="snmpTempOid" value="\${esc(h.snmpTempOid || '')}" placeholder="1.3.6.1.…"></label>
+        <label class="f c-snmp"><span>OID CPU (%)</span><input data-h="snmpCpuOid" value="${esc(h.snmpCpuOid || '')}" placeholder="1.3.6.1.…"></label>
+        <label class="f c-snmp"><span>OID памяти занятой</span><input data-h="snmpMemUsedOid" value="${esc(h.snmpMemUsedOid || '')}" placeholder="числовое значение"></label>
+        <label class="f c-snmp"><span>OID памяти всего</span><input data-h="snmpMemTotalOid" value="${esc(h.snmpMemTotalOid || '')}" placeholder="числовое значение"></label>
+        <label class="f c-snmp"><span>OID температуры (°C)</span><input data-h="snmpTempOid" value="${esc(h.snmpTempOid || '')}" placeholder="1.3.6.1.…"></label>
         <label class="f c-snmp c-snmpif" style="grid-column:span 2"><span>Контролируемые интерфейсы (WAN1, резервный провайдер…)</span><input data-h="snmpIfs" value="${esc(h.snmpIfs || '')}" placeholder="ether1-isp1, ether2-isp2 или lte1 — тревога, если линк упал"></label>
         <div class="small muted c-snmpdev" style="grid-column:span 2">ИБП: нужна сетевая карта (APC Network Management Card, Eaton Network-M2, Ippon / CyberPower NMC) с включённым SNMP v1/v2c; принтеры и МФУ отвечают по SNMP обычно сразу (community «public»). Узел «через агента» опрашивает агент клиента 1.0.20+.</div>
         <label class="chk" style="align-self:end" title="Если на сервере уже настроен Zabbix-агент — Zentrix CSL будет брать с него загрузку ЦП, память, диски, службы (1С, SQL…) без установки своего агента"><input type="checkbox" data-h="zabbix" ${h.zabbix ? 'checked' : ''}> Данные с Zabbix-агента</label>
