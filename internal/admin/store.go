@@ -396,6 +396,11 @@ type Host struct {
 	SNMPCommunity string `json:"snmpCommunity,omitempty"`
 	SNMPPort      int    `json:"snmpPort,omitempty"`
 	SNMPIfs       string `json:"snmpIfs,omitempty"` // watched interfaces (WAN1, WAN2 ...)
+	SNMPProfile string `json:"snmpProfile,omitempty"` // generic or vendor profile label
+	SNMPCPUOID string `json:"snmpCpuOid,omitempty"`
+	SNMPMemUsedOID string `json:"snmpMemUsedOid,omitempty"`
+	SNMPMemTotalOID string `json:"snmpMemTotalOid,omitempty"`
+	SNMPTempOID string `json:"snmpTempOid,omitempty"`
 	// Configuration backups and health over SSH (Login/Password above):
 	// CfgType mikrotik | keenetic | cmd (CfgCmd prints the configuration).
 	Cfg     bool   `json:"cfg,omitempty"`
