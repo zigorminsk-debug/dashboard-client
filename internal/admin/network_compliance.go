@@ -269,8 +269,8 @@ func (a *App) apiClientNetworkLogExport(w http.ResponseWriter, r *http.Request, 
 func (x ComplianceAsset) certificateState(now time.Time) string {
 	if x.CertificateNumber == "" { return "нет номера документа" }
 	if x.CertificateExpiry == "" { return "срок не указан" }
-	d, err := time.Parse("2006-01-02", x.CertificateExpiry); if err != nil { return "дата не подтверждена" }
-	if d.Before(now) { return "указанный срок истёк; документ не проверен" }
+	if _, err := time.Parse("2006-01-02", x.CertificateExpiry); err != nil { return "дата не подтверждена" }
+	if x.CertificateExpiry < now.Format("2006-01-02") { return "указанный срок истёк; документ не проверен" }
 	return "срок по записи не истёк; подлинность и область действия не проверены"
 }
 
