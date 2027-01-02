@@ -283,6 +283,18 @@ func (a *App) apiRouter(w http.ResponseWriter, r *http.Request) {
 		a.apiTransfer(w, r, seg[1])
 	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "compliance" && m == "GET":
 		a.apiClientCompliance(w, seg[1])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "network-audit" && m == "GET":
+		a.apiClientNetworkAudit(w, seg[1])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "network-devices":
+		a.apiClientNetworkDevice(w, r, seg[1], "")
+	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "network-devices":
+		a.apiClientNetworkDevice(w, r, seg[1], seg[3])
+	case len(seg) == 3 && seg[0] == "clients" && seg[2] == "compliance-assets":
+		a.apiClientComplianceAsset(w, r, seg[1], "")
+	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "compliance-assets":
+		a.apiClientComplianceAsset(w, r, seg[1], seg[3])
+	case len(seg) == 4 && seg[0] == "clients" && seg[2] == "network-logs" && seg[3] == "export" && m == "GET":
+		a.apiClientNetworkLogExport(w, r, seg[1])
 	case len(seg) == 2 && seg[0] == "clients" && m == "GET":
 		a.apiGetClient(w, seg[1], r.Header.Get("X-NM-Role") == "view")
 	case len(seg) == 2 && seg[0] == "clients" && m == "DELETE":
