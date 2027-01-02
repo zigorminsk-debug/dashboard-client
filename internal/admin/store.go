@@ -542,6 +542,11 @@ type Client struct {
 	// Provider: обслуживающая организация (исполнитель) в актах и
 	// заключениях по клиенту (letterhead.go, 1.0.287); nil — по умолчанию.
 	Provider *ProviderInfo `json:"provider,omitempty"`
+	// ComplianceAssets: per-client register of software/security products and evidence.
+	ComplianceAssets []ComplianceAsset `json:"complianceAssets,omitempty"`
+	// NetworkDevices and NetworkLogs: registered perimeter devices and received Syslog.
+	NetworkDevices []NetworkDevice `json:"networkDevices,omitempty"`
+	NetworkLogs []NetworkLog `json:"networkLogs,omitempty"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual
