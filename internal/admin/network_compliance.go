@@ -142,7 +142,7 @@ func (a *App) apiClientNetworkDevice(w http.ResponseWriter, r *http.Request, cli
 	if d.Name == "" || ip == nil { writeErr(w, 400, "укажите имя устройства и точный IP-адрес"); return }
 	if d.Kind == "" { d.Kind = "firewall" }
 	switch d.Kind {
-	case "mikrotik", "firewall", "router", "switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone", "server", "pc", "other":
+	case "mikrotik", "firewall", "router", "switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone", "server", "pc", "other", "ups", "printer", "esxi", "bmc", "hyperv", "vm":
 	default:
 		writeErr(w, 400, "неподдерживаемый тип Syslog-устройства")
 		return
@@ -294,11 +294,13 @@ func (a *App) startMikroTikSyslog() {
 
 func (a *App) serveSyslogConn(conn net.Conn, protocol string) {
 	defer conn.Close()
-	_ = conn.SetReadDeadline(time.Now().Add(2*time.Minute))
 	ip, _, err := net.SplitHostPort(conn.RemoteAddr().String())
 	if err != nil { return }
 	reader := bufio.NewReaderSize(conn, maxSyslogMessage+64)
 	for {
+		// Idle timeout applies per frame, not to the entire lifetime of a
+		// persistent Syslog connection.
+		_ = conn.SetReadDeadline(time.Now().Add(2 * time.Minute))
 		frame, err := readSyslogFrame(reader)
 		if len(frame)>0 { a.storeSyslog(ip,string(frame),protocol) }
 		if err != nil { return }
