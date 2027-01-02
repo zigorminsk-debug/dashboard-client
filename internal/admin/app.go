@@ -1066,6 +1066,33 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 			OneShot: true})
 	}
 	keep := map[string]bool{}
+	cpuLimit := s.CPUWarnPct
+	if cpuLimit <= 0 { cpuLimit = 85 }
+	if res.CPUPercent > 0 && res.CPUPercent >= cpuLimit {
+		k := "snmp:" + h.ID + ":cpu"
+		keep[k] = true
+		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — высокая загрузка CPU (%d%%)", c.Name, h.Name, res.CPUPercent), Message:"SNMP сообщает о высокой загрузке процессора устройства."})
+	}
+	memLimit := s.MemWarnPct
+	if memLimit <= 0 { memLimit = 90 }
+	if res.MemTotalBytes > 0 && float64(res.MemUsedBytes)*100/float64(res.MemTotalBytes) >= memLimit {
+		k := "snmp:" + h.ID + ":memory"
+		keep[k] = true
+		pct := int(float64(res.MemUsedBytes)*100/float64(res.MemTotalBytes)+0.5)
+		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — память занята на %d%%", c.Name, h.Name, pct), Message:"SNMP сообщает о высокой утилизации памяти."})
+	}
+	if res.TemperatureC >= 75 {
+		k := "snmp:" + h.ID + ":temperature"
+		keep[k] = true
+		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — температура %.1f °C", c.Name, h.Name, res.TemperatureC), Message:"Температура получена из настроенного SNMP OID; проверьте порог производителя."})
+	}
+	for i, disk := range res.Storage {
+		if disk.UsedPct >= 90 {
+			k := fmt.Sprintf("snmp:%s:storage:%d", h.ID, i)
+			keep[k] = true
+			a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — хранилище %s заполнено на %.0f%%", c.Name, h.Name, disk.Description, disk.UsedPct), Message:"Свободное место на разделе или накопителе заканчивается."})
+		}
+	}
 	recorded := 0
 	for _, ifc := range res.Ifs {
 		label := ifc.Name
@@ -1088,8 +1115,8 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 		}
 	}
 	for _, al := range a.alerts {
-		if al.Active && strings.HasPrefix(al.Key, "snmp:"+h.ID+":if:") && !keep[al.Key] {
-			a.resolveLocked(al.Key, fmt.Sprintf("%s: канал снова работает", cl.Name), false)
+		if al.Active && strings.HasPrefix(al.Key, "snmp:"+h.ID+":") && !keep[al.Key] {
+			a.resolveLocked(al.Key, fmt.Sprintf("%s: показатели SNMP вернулись в норму", cl.Name), false)
 		}
 	}
 	a.snmpAnomaliesLocked(cl, &h, res, s, now)
