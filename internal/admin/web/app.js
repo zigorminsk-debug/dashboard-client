@@ -3961,6 +3961,10 @@ views.edit = {
         <label class="f"><span>Подключение</span><select data-h="conn">${Object.entries(CONN).map(([k, t]) => `<option value="${k}" ${h.conn === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="f"><span>Модель / описание</span><input data-h="model" value="${esc(h.model || '')}" placeholder="MikroTik hAP ac2"></label>
         <label class="f c-agent"><span>Какой агент проверяет</span><select data-h="agent">${agentOptions(this.c.id, h.agent)}</select></label>
+        <div class="small muted c-agent c-mikrotik-config-status" style="grid-column:1/-1;display:none">
+          <b>Сбор конфигурации MikroTik:</b> <span class="badge warn">не настроен</span>.
+          SNMP и проверка доступности уже могут выполняться через агента. Резервное копирование RouterOS, история версий и сравнение изменений пока не подключены к агентскому каналу.
+        </div>
         <label class="f c-direct"><span>Белый IP или DNS-имя</span><input data-h="address" value="${esc(h.address || '')}" placeholder="93.84.1.2 или office.example.by"></label>
         <label class="f c-vpn"><span>VPN</span><select data-h="vpn">${vpnOptions(h.vpn || 'radmin')}</select></label>
         <label class="f c-vpn"><span>IP узла в сети VPN</span><input data-h="vpnIp" value="${esc(h.vpnIp || '')}" placeholder="${esc(vpnHint(h.vpn || 'radmin'))}"></label>
@@ -4016,7 +4020,10 @@ views.edit = {
       const conn = $('[data-h=conn]', el).value;
       $$('.c-direct', el).forEach(x => x.style.display = conn === 'vpn' ? 'none' : '');
       $$('.c-vpn', el).forEach(x => x.style.display = conn === 'vpn' || conn === 'auto' ? '' : 'none');
-      $$('.c-agent', el).forEach(x => x.style.display = conn === 'agent' ? '' : 'none');
+      $('.c-agent', el).forEach(x => x.style.display = conn === 'agent' ? '' : 'none');
+      const mkCfg = $('[data-h=kind]', el).value === 'router';
+      const mkStatus = $('.c-mikrotik-config-status', el);
+      if (mkStatus) mkStatus.style.display = conn === 'agent' && mkCfg ? '' : 'none';
       // честное предупреждение: пинг выключен и других проверок нет — узел
       // считается доступным без проверки (пинг больше не подменяется)
       const hp = $('[data-h=ping]', el), tp = $('[data-h=tcpPorts]', el), hu = $('[data-h=httpUrl]', el), ch = $('[data-hint=checks]', el);
