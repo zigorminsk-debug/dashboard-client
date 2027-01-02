@@ -1115,7 +1115,11 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 		}
 	}
 	for _, al := range a.alerts {
-		if al.Active && strings.HasPrefix(al.Key, "snmp:"+h.ID+":") && !keep[al.Key] {
+		if !al.Active { continue }
+		if strings.HasPrefix(al.Key, "snmp:"+h.ID+":if:") && !keep[al.Key] {
+			a.resolveLocked(al.Key, fmt.Sprintf("%s: канал снова работает", cl.Name), false)
+		}
+		if (al.Key == "snmp:"+h.ID+":cpu" || al.Key == "snmp:"+h.ID+":memory" || al.Key == "snmp:"+h.ID+":temperature" || strings.HasPrefix(al.Key, "snmp:"+h.ID+":storage:")) && !keep[al.Key] {
 			a.resolveLocked(al.Key, fmt.Sprintf("%s: показатели SNMP вернулись в норму", cl.Name), false)
 		}
 	}
