@@ -256,6 +256,9 @@ func (a *App) startMikroTikSyslog() {
 }
 
 
+// Compatibility wrapper for existing callers and tests.
+func (a *App) storeMikroTikSyslog(sourceIP, message string) { a.storeSyslog(sourceIP, message, "udp") }
+
 func syslogPRI(message string) (int, int) {
 	if !strings.HasPrefix(message, "<") { return -1, -1 }
 	end := strings.IndexByte(message, '>')
