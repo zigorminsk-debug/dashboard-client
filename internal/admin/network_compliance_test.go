@@ -123,7 +123,7 @@ func TestSyslogAcceptsAllRegisteredEquipmentKinds(t *testing.T) {
 
 func TestReadSyslogFrameRFC6587AndLine(t *testing.T) {
 	payload:="<134>1 2027-01-02T10:00:00Z host app 1 ID47 - test"
-	stream:=strconv.Itoa(len(payload))+" "+payload+"\n<13>legacy message\n"
+	stream:=strconv.Itoa(len(payload))+" "+payload+"<13>legacy message\n"
 	r:=bufio.NewReader(strings.NewReader(stream))
 	first,err:=readSyslogFrame(r)
 	if err!=nil || string(first)!=payload { t.Fatalf("octet-counted frame=%q err=%v",first,err) }
