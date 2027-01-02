@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
 )
 
@@ -1025,7 +1026,7 @@ func (a *App) applyAgentNetworkSNMPLocked(c *Client, h *Host, n *report.NetworkS
 	if n != nil {
 		out.SysName, out.SysDescr, out.UptimeSec = n.SysName, n.SysDescr, n.UptimeSec
 		out.CPUPercent, out.MemTotalBytes, out.MemUsedBytes, out.TemperatureC = n.CPUPercent, n.MemTotalBytes, n.MemUsedBytes, n.TemperatureC
-		for _, x := range n.Storage { out.Storage = append(out.Storage, SNMPStorage{Description:x.Description,SizeBytes:x.SizeBytes,UsedBytes:x.UsedBytes,UsedPct:x.UsedPct}) }
+		for _, x := range n.Storage { out.Storage = append(out.Storage, SNMPStorage{Description:x.Description,Kind:x.Kind,SizeBytes:x.SizeBytes,UsedBytes:x.UsedBytes,UsedPct:x.UsedPct}) }
 		for _, x := range n.Ifs { out.Ifs = append(out.Ifs, SNMPIf{Index:x.Index,Name:x.Name,Alias:x.Alias,Up:x.Up,InBps:x.InBps,OutBps:x.OutBps,InErrors:x.InErrors,OutErrors:x.OutErrors,in:x.InOctets,out:x.OutOctets,is64:x.Counter64}) }
 	} else if prev != nil {
 		out.SysName, out.SysDescr, out.UptimeSec = prev.SysName, prev.SysDescr, prev.UptimeSec
@@ -1059,7 +1060,16 @@ func (a *App) applyAgentNetworkSNMPLocked(c *Client, h *Host, n *report.NetworkS
 		raise("memory",fmt.Sprintf("память %d%%",pct),"Высокая утилизация памяти по SNMP.")
 	}
 	if n.TemperatureC>=75 { raise("temperature",fmt.Sprintf("температура %.1f °C",n.TemperatureC),"Температура превышает общий порог 75 °C; уточните порог производителя.") }
-	for i,x:=range n.Storage { if x.UsedPct>=90 { raise(fmt.Sprintf("storage:%d",i),fmt.Sprintf("%s заполнено на %.0f%%",x.Description,x.UsedPct),"Заканчивается свободное место на хранилище.") } }
+	for _, x := range n.Storage {
+		// disks only, keyed by the partition name (see applySNMPLocked)
+		kind := x.Kind
+		if kind == "" {
+			kind = devmon.StorageKind("", x.Description)
+		}
+		if kind == devmon.StorageDisk && x.UsedPct >= 90 {
+			raise("storage:"+devmon.StorageAlertKey(x.Description), fmt.Sprintf("%s заполнено на %.0f%%", x.Description, x.UsedPct), "Заканчивается свободное место на хранилище.")
+		}
+	}
 	watch:=watchedIfs(h.SNMPIfs)
 	for _,x:=range n.Ifs {
 		if ifMatches(watch,&SNMPIf{Index:x.Index,Name:x.Name,Alias:x.Alias}) && !x.Up {

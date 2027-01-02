@@ -168,7 +168,9 @@ func (a *App) inventoryLocked(clientID string, withLan bool, now time.Time) []In
 				switch h.Kind {
 				case "router", "switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone":
 					addr := h.Address
-					if addr == "" { addr = h.VPNIP }
+					if addr == "" {
+						addr = h.VPNIP
+					}
 					details := joinDot(h.Notes, h.WebURL)
 					add(InvItem{ClientID: c.ID, Type: h.Kind, Name: h.Name, Address: addr, Model: h.Model, Details: details, Link: "#/client/" + c.ID, HostID: h.ID})
 				}

@@ -1756,6 +1756,8 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 	if old == nil {
 		c.ID = newID()
 		c.CreatedAt = now
+		// added only through their own validated API (unique Syslog address)
+		c.ComplianceAssets, c.NetworkDevices, c.NetworkLogs = nil, nil, nil
 		if c.AgentKey == "" {
 			c.AgentKey = newKey()
 		}
@@ -1769,6 +1771,10 @@ func (a *App) apiSaveClient(w http.ResponseWriter, r *http.Request) {
 		c.Works = old.Works         // edited in «Учёт времени», not in the client form
 		c.Recurring = old.Recurring // edited in «Учёт времени» → «Регламент», not in the client form
 		c.NetGuard = old.NetGuard   // edited in «Безопасность → Контроль сети», not in the client form
+		// edited in «Соответствие ОАЦ РБ», not in the client form: an open
+		// form must not bring back deleted records or drop new ones
+		c.ComplianceAssets, c.NetworkDevices = old.ComplianceAssets, old.NetworkDevices
+		c.NetworkLogs = nil // kept in networklogs.json
 		if c.Rate < 0 {
 			c.Rate = 0
 		}
@@ -2302,12 +2308,6 @@ func (a *App) handleAgentReport(w http.ResponseWriter, r *http.Request) {
 	}
 	reply, err := a.handleReportVia(key, remote, r.Header.Get(relayHdr), r.Header.Get(relayPeerHdr), &rep)
 	if err != nil {
-		// A valid agent must retry if its journal could not be durably saved;
-		// do not classify a local storage failure as an authentication attack.
-		if errors.Is(err, errSecLogStore) {
-			writeErr(w, 503, "журнал безопасности не сохранён; повторите отправку")
-			return
-		}
 		a.mu.Lock()
 		a.noteRejectedLocked(remote, rep.Hostname, rep.AgentVersion, err.Error(), time.Now())
 		a.mu.Unlock()

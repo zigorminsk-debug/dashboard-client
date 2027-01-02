@@ -392,15 +392,15 @@ type Host struct {
 	WebURL   string `json:"webUrl,omitempty"` // web interface (router admin page)
 	RDPPort  int    `json:"rdpPort,omitempty"`
 	// SNMP v2c polling (routers): uptime, interfaces, traffic.
-	SNMP          bool   `json:"snmp,omitempty"`
-	SNMPCommunity string `json:"snmpCommunity,omitempty"`
-	SNMPPort      int    `json:"snmpPort,omitempty"`
-	SNMPIfs       string `json:"snmpIfs,omitempty"` // watched interfaces (WAN1, WAN2 ...)
-	SNMPProfile string `json:"snmpProfile,omitempty"` // generic or vendor profile label
-	SNMPCPUOID string `json:"snmpCpuOid,omitempty"`
-	SNMPMemUsedOID string `json:"snmpMemUsedOid,omitempty"`
+	SNMP            bool   `json:"snmp,omitempty"`
+	SNMPCommunity   string `json:"snmpCommunity,omitempty"`
+	SNMPPort        int    `json:"snmpPort,omitempty"`
+	SNMPIfs         string `json:"snmpIfs,omitempty"`     // watched interfaces (WAN1, WAN2 ...)
+	SNMPProfile     string `json:"snmpProfile,omitempty"` // generic or vendor profile label
+	SNMPCPUOID      string `json:"snmpCpuOid,omitempty"`
+	SNMPMemUsedOID  string `json:"snmpMemUsedOid,omitempty"`
 	SNMPMemTotalOID string `json:"snmpMemTotalOid,omitempty"`
-	SNMPTempOID string `json:"snmpTempOid,omitempty"`
+	SNMPTempOID     string `json:"snmpTempOid,omitempty"`
 	// Configuration backups and health over SSH (Login/Password above):
 	// CfgType mikrotik | keenetic | cmd (CfgCmd prints the configuration).
 	Cfg     bool   `json:"cfg,omitempty"`
@@ -551,7 +551,7 @@ type Client struct {
 	ComplianceAssets []ComplianceAsset `json:"complianceAssets,omitempty"`
 	// NetworkDevices and NetworkLogs: registered perimeter devices and received Syslog.
 	NetworkDevices []NetworkDevice `json:"networkDevices,omitempty"`
-	NetworkLogs []NetworkLog `json:"networkLogs,omitempty"`
+	NetworkLogs    []NetworkLog    `json:"networkLogs,omitempty"`
 }
 
 // IsPaused reports whether monitoring of the client is suspended (manual

@@ -7331,7 +7331,7 @@ function bindSecLog(a, v, refresh) {
   $('#sl-filters').onclick = () => secFiltersModal(a, refresh);
 }
 function secLogDaysModal(a, v, refresh) {
-  const def = S.st?.settings?.secLogDays || 90;
+  const def = S.st?.settings?.secLogDays || 365;
   modal(`<h2>Срок хранения журнала безопасности</h2>
     <div class="small muted">Агент на сервере <b>${esc(a.hostname)}</b> хранит записи этого срока и удаляет более старые (файлы по дням в папке агента <span class="mono">%ProgramData%\\NetMonitorAgent\\seclog</span>). Общий срок для всех серверов — ${def} дн. (Настройки → Безопасность).</div>
     <label class="f"><span>Хранить, дней (1–3650; 0 — как в общих настройках)</span><input type="number" id="sl-d" min="0" max="3650" value="${v.logOwn ? v.logDays : 0}"></label>

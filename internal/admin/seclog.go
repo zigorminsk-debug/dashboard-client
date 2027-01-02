@@ -2,7 +2,6 @@ package admin
 
 import (
 	"encoding/json"
-	"errors"
 	"fmt"
 	"log"
 	"net/http"
@@ -25,8 +24,6 @@ import (
 //     scope: the agent does not report hidden notifications (no alerts, no
 //     journal) but writes them to its local log marked as hidden. Zentrix CSL
 //     applies the same filters to reports of older agents.
-
-var errSecLogStore = errors.New("ошибка хранилища журнала безопасности")
 
 const (
 	minSecLogAgent  = "1.0.33"
@@ -104,7 +101,6 @@ func (a *App) secLogReplyLocked(rec *AgentRec, now time.Time) *report.SecLogRequ
 	c := *q
 	return &c
 }
-
 
 // GET/POST agents/{id}/seclog: the local security log of the server.
 func (a *App) apiAgentSecLog(w http.ResponseWriter, r *http.Request, id string) {
@@ -389,51 +385,58 @@ type secLogSnapshot struct {
 	Data       *report.SecLogData `json:"data"`
 }
 
-// takeSecLogLocked validates and persists a matching agent response before
-// acknowledging it. The caller holds a.mu.
-func (a *App) takeSecLogLocked(rec *AgentRec, r *report.Report, now time.Time) error {
+// takeSecLogLocked accepts a matching agent response: it is shown at once
+// and written to seclogs/<agent>.json in the background. The caller holds
+// a.mu. A disk problem never rejects the agent report: the report also
+// carries the monitoring data, and a 503 on every report would make a
+// healthy server look offline while the disk is full. The write error is
+// shown on the agent page instead («журнал получен, но не сохранён»).
+func (a *App) takeSecLogLocked(rec *AgentRec, r *report.Report, now time.Time) {
 	if rec == nil || r == nil || r.SecLog == nil {
-		return nil
+		return
 	}
 	data := r.SecLog
+	r.SecLog = nil
 	if rec.secLogReq == nil || data.ID == "" || data.ID != rec.secLogReq.ID {
-		// A stale or foreign response must not complete the current request.
-		r.SecLog = nil
-		return nil
+		return // a stale or foreign response must not complete the request
 	}
 	if data.Error != "" {
 		rec.secLogErr = trimRunes(data.Error, 500)
-		r.SecLog = nil
-		return nil
+		return
 	}
-	if filepath.Base(rec.ID) != rec.ID || rec.ID == "." || rec.ID == "" {
-		return fmt.Errorf("%w: недопустимый идентификатор агента", errSecLogStore)
+	if data.Entries == nil {
+		data.Entries = []report.SecLogEntry{}
 	}
 	if len(data.Entries) > secLogFetchMax*2 {
 		data.Entries = data.Entries[:secLogFetchMax*2]
 		data.Truncated = true
 	}
-	snapshot := secLogSnapshot{
-		AgentID: rec.ID, ClientID: rec.ClientID,
-		ReceivedAt: now.UTC(), Data: data,
+	rec.secLog, rec.secLogAt, rec.secLogReq, rec.secLogErr = data, now.UTC(), nil, ""
+	if rec.ID == "" || rec.ID == "." || filepath.Base(rec.ID) != rec.ID {
+		return // never a path outside seclogs/
 	}
-	b, err := json.Marshal(snapshot)
+	b, err := json.Marshal(secLogSnapshot{AgentID: rec.ID, ClientID: rec.ClientID, ReceivedAt: now.UTC(), Data: data})
 	if err != nil {
-		return fmt.Errorf("%w: сериализация: %v", errSecLogStore, err)
+		rec.secLogErr = "журнал получен, но не сохранён на диск: " + trimRunes(err.Error(), 200)
+		return
 	}
-	dir := filepath.Join(a.dir, "seclogs")
-	if err := os.MkdirAll(dir, 0700); err != nil {
-		return fmt.Errorf("%w: создание каталога: %v", errSecLogStore, err)
-	}
-	if err := writeSecLogSnapshotAtomic(filepath.Join(dir, rec.ID+".json"), b); err != nil {
-		return fmt.Errorf("%w: запись снимка: %v", errSecLogStore, err)
-	}
-	rec.secLog = data
-	rec.secLogAt = now.UTC()
-	rec.secLogReq = nil
-	rec.secLogErr = ""
-	r.SecLog = nil
-	return nil
+	id, at := rec.ID, now.UTC()
+	a.secLogWrites.Add(1)
+	go func() {
+		defer a.secLogWrites.Done()
+		a.secLogWriteMu.Lock() // one writer: an older answer never replaces a newer one
+		err := writeSecLogSnapshotAtomic(filepath.Join(a.dir, "seclogs", id+".json"), b)
+		a.secLogWriteMu.Unlock()
+		if err == nil {
+			return
+		}
+		log.Printf("seclog: snapshot of %s not saved: %v", id, err)
+		a.mu.Lock()
+		if r := a.agents[id]; r != nil && r.secLogAt.Equal(at) {
+			r.secLogErr = "журнал получен, но не сохранён на диск: " + trimRunes(err.Error(), 200)
+		}
+		a.mu.Unlock()
+	}()
 }
 
 // loadSecLogSnapshot restores the latest saved journal response at startup.

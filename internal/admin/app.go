@@ -21,6 +21,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/zigorminsk-debug/dashboard-client/internal/devmon"
 	"github.com/zigorminsk-debug/dashboard-client/internal/updater"
 	"github.com/zigorminsk-debug/dashboard-client/internal/version"
 	"github.com/zigorminsk-debug/dashboard-client/internal/vpn"
@@ -106,6 +107,17 @@ type App struct {
 	syslogTCPAddr string
 	syslogTLSAddr string
 	syslogRate map[string]syslogRateWindow
+	// secLogWrites / secLogWriteMu: background writes of seclogs/*.json
+	secLogWrites  sync.WaitGroup
+	secLogWriteMu sync.Mutex
+	// netLogs: received Syslog by client ID (networklogs.json, not data.json)
+	netLogs      map[string][]NetworkLog
+	netLogsDirty bool
+	// syslogConns limits simultaneous TCP/TLS Syslog connections
+	syslogConns chan struct{}
+	// syslogGlobal: a rate limit over all sources, checked before a.mu
+	syslogGlobalMu sync.Mutex
+	syslogGlobal   syslogRateWindow
 	// relMirror: зеркало релиза для агентов (mirror.go, 1.0.297)
 	relMirror *releaseMirror
 	// consoleSeen: IDs of the local console events already in the journal
@@ -290,6 +302,7 @@ func New(opt Options) (*App, error) {
 	a.loadAgents()
 	a.loadLan()
 	a.loadNetGuard()
+	a.loadNetLogs() // Syslog of network devices (network_compliance.go)
 	a.loadRouters()
 	a.loadIncidents()
 	a.loadFailover()
@@ -381,6 +394,9 @@ func (a *App) saver() {
 	for {
 		select {
 		case <-a.saveCh:
+			a.mu.Lock()
+			a.absorbLegacyNetLogsLocked() // Syslog never goes into data.json
+			a.mu.Unlock()
 			a.mu.RLock()
 			err := saveData(a.dir, a.data)
 			a.mu.RUnlock()
@@ -458,6 +474,7 @@ func (a *App) Run() error {
 	a.mu.RUnlock()
 	a.saveAgents()
 	a.saveIncidents()
+	a.secLogWrites.Wait() // the last journal snapshots reach the disk
 	a.history.Save(a.historyPath())
 	a.writeAlive(true)
 	if a.tray != nil {
@@ -1089,9 +1106,16 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 		keep[k] = true
 		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — температура %.1f °C", c.Name, h.Name, res.TemperatureC), Message:"Температура получена из настроенного SNMP OID; проверьте порог производителя."})
 	}
-	for i, disk := range res.Storage {
-		if disk.UsedPct >= 90 {
-			k := fmt.Sprintf("snmp:%s:storage:%d", h.ID, i)
+	for _, disk := range res.Storage {
+		// only disks, flash and network volumes: virtual memory, swap and
+		// caches of a Linux NAS are «full» all the time; the key is the
+		// partition name, not its position (devices list rows in any order)
+		kind := disk.Kind
+		if kind == "" {
+			kind = devmon.StorageKind(disk.Type, disk.Description)
+		}
+		if kind == devmon.StorageDisk && disk.UsedPct >= 90 {
+			k := "snmp:" + h.ID + ":storage:" + devmon.StorageAlertKey(disk.Description)
 			keep[k] = true
 			a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — хранилище %s заполнено на %.0f%%", c.Name, h.Name, disk.Description, disk.UsedPct), Message:"Свободное место на разделе или накопителе заканчивается."})
 		}

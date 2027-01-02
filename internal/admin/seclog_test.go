@@ -168,7 +168,6 @@ func TestSecLogRequestExpires(t *testing.T) {
 	}
 }
 
-
 func TestSecLogSnapshotSurvivesRestart(t *testing.T) {
 	a := newTestApp(t)
 	now := time.Now().UTC().Truncate(time.Second)
@@ -180,9 +179,8 @@ func TestSecLogSnapshotSurvivesRestart(t *testing.T) {
 		ID: "request-1", Days: 7,
 		Entries: []report.SecLogEntry{{Time: now, Sev: "warning", Kind: "brute", Text: "test event"}},
 	}}
-	if err := a.takeSecLogLocked(rec, rep, now); err != nil {
-		t.Fatalf("persist snapshot: %v", err)
-	}
+	a.takeSecLogLocked(rec, rep, now)
+	a.secLogWrites.Wait()
 	if rep.SecLog != nil || rec.secLog == nil {
 		t.Fatal("successful persistence must consume the report payload and update the live snapshot")
 	}
@@ -199,22 +197,31 @@ func TestSecLogSnapshotSurvivesRestart(t *testing.T) {
 	}
 }
 
-func TestSecLogSnapshotWriteFailureDoesNotAcknowledge(t *testing.T) {
+// A disk problem must not reject the agent report (it also carries the
+// monitoring data): the journal is shown and the write error is reported.
+func TestSecLogSnapshotWriteFailureKeepsReport(t *testing.T) {
 	a := newTestApp(t)
 	rec := &AgentRec{
 		ID: "agent-write-failure", ClientID: "client-1",
 		secLogReq: &report.SecLogRequest{ID: "request-2", Days: 7},
 	}
+	a.agents[rec.ID] = rec
 	blocked := filepath.Join(a.dir, "seclogs", rec.ID+".json")
 	if err := os.MkdirAll(blocked, 0700); err != nil {
 		t.Fatal(err)
 	}
 	rep := &report.Report{SecLog: &report.SecLogData{ID: "request-2"}}
-	if err := a.takeSecLogLocked(rec, rep, time.Now()); err == nil {
-		t.Fatal("expected durable write failure")
+	a.mu.Lock()
+	a.takeSecLogLocked(rec, rep, time.Now())
+	a.mu.Unlock()
+	a.secLogWrites.Wait()
+	a.mu.RLock()
+	defer a.mu.RUnlock()
+	if rep.SecLog != nil || rec.secLog == nil || rec.secLogReq != nil {
+		t.Fatal("the journal must be accepted and shown")
 	}
-	if rep.SecLog == nil || rec.secLog != nil || rec.secLogReq == nil {
-		t.Fatal("failed persistence must not consume or acknowledge the journal")
+	if !strings.Contains(rec.secLogErr, "не сохранён") {
+		t.Fatalf("the write error must be shown, got %q", rec.secLogErr)
 	}
 }
 

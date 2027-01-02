@@ -6,8 +6,8 @@ import (
 	"testing"
 	"time"
 
-	"github.com/zigorminsk-debug/dashboard-client/internal/snmp"
 	"github.com/zigorminsk-debug/dashboard-client/internal/report"
+	"github.com/zigorminsk-debug/dashboard-client/internal/snmp"
 )
 
 func fake(t *testing.T, mib map[string]snmp.Value) *snmp.Fake {
@@ -118,46 +118,52 @@ func TestIdentify(t *testing.T) {
 
 func TestPollNetworkGenericSNMP(t *testing.T) {
 	mib := map[string]snmp.Value{
-		oidSysName: str("edge-sw-01"),
-		oidSysDescr: str("Managed Ethernet switch"),
-		oidSysObjectID: snmp.OID("1.3.6.1.4.1.9.1.1"),
-		networkSysUpTime: ticks(12345),
-		"1.3.6.1.4.1.999.1.1.0": gauge(74),
-		"1.3.6.1.4.1.999.1.2.0": gauge(600),
-		"1.3.6.1.4.1.999.1.3.0": gauge(1000),
-		"1.3.6.1.4.1.999.1.4.0": gauge(62),
-		networkIfName+".1": str("ether1"),
-		networkIfOper+".1": num(1),
-		networkIfIn64+".1": {Type:snmp.Counter64,Uint:100000},
-		networkIfOut64+".1": {Type:snmp.Counter64,Uint:200000},
-		networkIfAlias+".1": str("WAN"),
-		networkIfInErr+".1": gauge(2),
-		networkIfOutErr+".1": gauge(3),
-		networkStorageDescr+".1": str("Disk storage"),
-		networkStorageSize+".1": gauge(100),
-		networkStorageUsed+".1": gauge(80),
-		networkStorageUnit+".1": gauge(1024),
+		oidSysName:                 str("edge-sw-01"),
+		oidSysDescr:                str("Managed Ethernet switch"),
+		oidSysObjectID:             snmp.OID("1.3.6.1.4.1.9.1.1"),
+		networkSysUpTime:           ticks(12345),
+		"1.3.6.1.4.1.999.1.1.0":    gauge(74),
+		"1.3.6.1.4.1.999.1.2.0":    gauge(600),
+		"1.3.6.1.4.1.999.1.3.0":    gauge(1000),
+		"1.3.6.1.4.1.999.1.4.0":    gauge(62),
+		networkIfName + ".1":       str("ether1"),
+		networkIfOper + ".1":       num(1),
+		networkIfIn64 + ".1":       {Type: snmp.Counter64, Uint: 100000},
+		networkIfOut64 + ".1":      {Type: snmp.Counter64, Uint: 200000},
+		networkIfAlias + ".1":      str("WAN"),
+		networkIfInErr + ".1":      gauge(2),
+		networkIfOutErr + ".1":     gauge(3),
+		networkStorageDescr + ".1": str("Disk storage"),
+		networkStorageSize + ".1":  gauge(100),
+		networkStorageUsed + ".1":  gauge(80),
+		networkStorageUnit + ".1":  gauge(1024),
 	}
-	f := fake(t,mib)
-	cfg:=report.SNMPProbe{Kind:"network",DeviceKind:"switch",Address:f.Addr(),Community:"public",
-		CPUOID:"1.3.6.1.4.1.999.1.1.0",MemUsedOID:"1.3.6.1.4.1.999.1.2.0",
-		MemTotalOID:"1.3.6.1.4.1.999.1.3.0",TempOID:"1.3.6.1.4.1.999.1.4.0"}
-	got,err:=PollNetwork(context.Background(),cfg,nil)
-	if err!=nil { t.Fatal(err) }
-	if got.SysName!="edge-sw-01" || got.UptimeSec!=123 || got.CPUPercent!=74 || got.MemUsedBytes!=600 || got.MemTotalBytes!=1000 || got.TemperatureC!=62 {
-		t.Fatalf("system metrics: %+v",got)
+	f := fake(t, mib)
+	cfg := report.SNMPProbe{Kind: "network", DeviceKind: "switch", Address: f.Addr(), Community: "public",
+		CPUOID: "1.3.6.1.4.1.999.1.1.0", MemUsedOID: "1.3.6.1.4.1.999.1.2.0",
+		MemTotalOID: "1.3.6.1.4.1.999.1.3.0", TempOID: "1.3.6.1.4.1.999.1.4.0"}
+	got, err := PollNetwork(context.Background(), cfg, nil)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if len(got.Ifs)!=1 || got.Ifs[0].Name!="ether1" || !got.Ifs[0].Up || got.Ifs[0].Alias!="WAN" || got.Ifs[0].InErrors!=2 || got.Ifs[0].OutErrors!=3 {
-		t.Fatalf("interfaces: %+v",got.Ifs)
+	if got.SysName != "edge-sw-01" || got.UptimeSec != 123 || got.CPUPercent != 74 || got.MemUsedBytes != 600 || got.MemTotalBytes != 1000 || got.TemperatureC != 62 {
+		t.Fatalf("system metrics: %+v", got)
 	}
-	if len(got.Storage)!=1 || got.Storage[0].SizeBytes!=102400 || got.Storage[0].UsedBytes!=81920 || got.Storage[0].UsedPct!=80 {
-		t.Fatalf("storage: %+v",got.Storage)
+	if len(got.Ifs) != 1 || got.Ifs[0].Name != "ether1" || !got.Ifs[0].Up || got.Ifs[0].Alias != "WAN" || got.Ifs[0].InErrors != 2 || got.Ifs[0].OutErrors != 3 {
+		t.Fatalf("interfaces: %+v", got.Ifs)
 	}
-	prev:=got
-	prev.CollectedAt=time.Now().Add(-time.Second)
-	f.Set(networkIfIn64+".1",snmp.Value{Type:snmp.Counter64,Uint:200000})
-	f.Set(networkIfOut64+".1",snmp.Value{Type:snmp.Counter64,Uint:400000})
-	next,err:=PollNetwork(context.Background(),cfg,prev)
-	if err!=nil { t.Fatal(err) }
-	if next.Ifs[0].InBps<790000 || next.Ifs[0].OutBps<1590000 { t.Fatalf("traffic rates not calculated: %+v",next.Ifs[0]) }
+	if len(got.Storage) != 1 || got.Storage[0].SizeBytes != 102400 || got.Storage[0].UsedBytes != 81920 || got.Storage[0].UsedPct != 80 {
+		t.Fatalf("storage: %+v", got.Storage)
+	}
+	prev := got
+	prev.CollectedAt = time.Now().Add(-time.Second)
+	f.Set(networkIfIn64+".1", snmp.Value{Type: snmp.Counter64, Uint: 200000})
+	f.Set(networkIfOut64+".1", snmp.Value{Type: snmp.Counter64, Uint: 400000})
+	next, err := PollNetwork(context.Background(), cfg, prev)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if next.Ifs[0].InBps < 790000 || next.Ifs[0].OutBps < 1590000 {
+		t.Fatalf("traffic rates not calculated: %+v", next.Ifs[0])
+	}
 }

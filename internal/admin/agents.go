@@ -157,6 +157,7 @@ func (a *App) loadAgents() {
 func (a *App) saveAgents() {
 	a.saveLan()
 	a.saveNetGuard()
+	a.saveNetLogs()
 	a.mu.RLock()
 	list := make([]*AgentRec, 0, len(a.agents))
 	for _, r := range a.agents {
@@ -272,9 +273,7 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	if r.AgentVersion == "" {
 		r.AgentVersion = oldVer // частичный отчёт без версии не должен сбрасывать сравнение
 	}
-	if err := a.takeSecLogLocked(rec, r, now); err != nil {
-		return report.Reply{}, err
-	}
+	a.takeSecLogLocked(rec, r, now)
 	rec.Report = r
 	a.autoRustDeskLocked(rec, oldVer)
 	if ic := r.InitChecks; ic != nil {

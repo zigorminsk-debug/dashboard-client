@@ -165,7 +165,6 @@ func TestSecMonitorJournalAndFilter(t *testing.T) {
 	}
 }
 
-
 func TestSecLogDefaultRetentionIsOneYear(t *testing.T) {
 	l := newSecLog(filepath.Join(t.TempDir(), "seclog"))
 	if report.DefaultSecLogDays != 365 {

@@ -24,6 +24,7 @@ func (a *App) minuteLoop() {
 			return
 		case now := <-t.C:
 			a.aliveTick(lastTick, now)
+			a.saveNetLogs() // received Syslog: at most one write a minute
 			lastTick = now
 			a.dailyCheck(now)
 			a.dataBackupCheck(now)

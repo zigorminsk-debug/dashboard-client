@@ -62,7 +62,7 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 	out := clientComplianceReport{
 		ClientID: c.ID, ClientName: c.Name, Generated: time.Now().UTC(),
 		Source: "Снимок конфигурации главного сервера и последние отчёты подключённых агентов; без удалённого исполнения команд.",
-		Hosts: len(c.Hosts),
+		Hosts:  len(c.Hosts),
 	}
 	var records []*AgentRec
 	for _, rec := range a.agents {
@@ -74,7 +74,9 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 			}
 			if rec.Report != nil && rec.Report.Relay != nil {
 				out.MainAgents++
-				if time.Since(rec.LastSeen) <= 5*time.Minute { out.MainOnline++ }
+				if time.Since(rec.LastSeen) <= 5*time.Minute {
+					out.MainOnline++
+				}
 			}
 		}
 	}
@@ -114,15 +116,21 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 	add("backup", "Резервное копирование", "Не подтверждено", "P1",
 		"Узел/агент может сообщать сведения о резервных копиях, но это не доказывает успешное восстановление и защиту резервов.",
 		"Проверить последние успешные копии, отдельность учётных данных, шифрование и выполнить контрольное восстановление.")
-	networkEvidence := networkAuditSummary(c.NetworkDevices, c.NetworkLogs) + " "
+	networkEvidence := networkAuditSummary(c.NetworkDevices, a.netLogsForLocked(c.ID)) + " "
 	mikrotikCount, sshConfigured, sshBackups := 0, 0, 0
-	for _, d := range c.NetworkDevices { if d.Kind == "mikrotik" { mikrotikCount++ } }
+	for _, d := range c.NetworkDevices {
+		if d.Kind == "mikrotik" {
+			mikrotikCount++
+		}
+	}
 	// RouterOS SSH polling/config exports already exist in routers.go. Count
 	// only explicitly enabled MikroTik/router hosts; no SSH command is run here.
 	for _, h := range c.Hosts {
 		if h != nil && h.Cfg && (h.CfgType == "" || h.CfgType == "mikrotik") {
 			sshConfigured++
-			if rs := a.routers[h.ID]; rs != nil && !rs.LastBackup.IsZero() { sshBackups++ }
+			if rs := a.routers[h.ID]; rs != nil && !rs.LastBackup.IsZero() {
+				sshBackups++
+			}
 		}
 	}
 	if mikrotikCount == 0 {
@@ -159,9 +167,13 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 	assetEvidence := "Записей в реестре ПО/оборудования: " + strconv.Itoa(len(c.ComplianceAssets)) + ". "
 	withDocumentRefs, enteredExpired := 0, 0
 	for _, x := range c.ComplianceAssets {
-		if x.CertificateNumber != "" && x.DocumentURL != "" { withDocumentRefs++ }
+		if x.CertificateNumber != "" && x.DocumentURL != "" {
+			withDocumentRefs++
+		}
 		if x.CertificateExpiry != "" {
-			if _, err := time.Parse("2006-01-02", x.CertificateExpiry); err == nil && x.CertificateExpiry < time.Now().Format("2006-01-02") { enteredExpired++ }
+			if _, err := time.Parse("2006-01-02", x.CertificateExpiry); err == nil && x.CertificateExpiry < time.Now().Format("2006-01-02") {
+				enteredExpired++
+			}
 		}
 	}
 	assetEvidence += "Записей с номером сертификата и ссылкой на документ: " + strconv.Itoa(withDocumentRefs) + "; с указанной истёкшей датой: " + strconv.Itoa(enteredExpired) + ". Даты введены оператором; это не подтверждает подлинность, актуальность и область действия документа."
@@ -194,20 +206,18 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 	writeJSON(w, out)
 }
 
-
-
 // routerConfigIndicators counts configuration directives only. Presence is not
 // a security verdict: rule order, address lists, interface scope and policy
 // context must be reviewed against the client's approved network design.
 type routerConfigIndicators struct {
-	FirewallFilter int
-	InputRules int
-	ForwardRules int
-	NATRules int
-	RemoteSyslog int
-	FirewallLogging int
-	NTP int
-	VPN int
+	FirewallFilter     int
+	InputRules         int
+	ForwardRules       int
+	NATRules           int
+	RemoteSyslog       int
+	FirewallLogging    int
+	NTP                int
+	VPN                int
 	ManagementServices int
 }
 
@@ -215,18 +225,36 @@ func inspectRouterConfigLines(lines []string) routerConfigIndicators {
 	var out routerConfigIndicators
 	for _, raw := range lines {
 		line := strings.ToLower(strings.TrimSpace(raw))
-		if line == "" || strings.HasPrefix(line, "#") { continue }
+		if line == "" || strings.HasPrefix(line, "#") {
+			continue
+		}
 		if strings.Contains(line, "/ip firewall filter") {
 			out.FirewallFilter++
-			if strings.Contains(line, "chain=input") && strings.Contains(line, " add ") { out.InputRules++ }
-			if strings.Contains(line, "chain=forward") && strings.Contains(line, " add ") { out.ForwardRules++ }
+			if strings.Contains(line, "chain=input") && strings.Contains(line, " add ") {
+				out.InputRules++
+			}
+			if strings.Contains(line, "chain=forward") && strings.Contains(line, " add ") {
+				out.ForwardRules++
+			}
 		}
-		if strings.Contains(line, "/ip firewall nat") && strings.Contains(line, " add ") { out.NATRules++ }
-		if strings.Contains(line, "/system logging action") && strings.Contains(line, "target=remote") { out.RemoteSyslog++ }
-		if strings.Contains(line, "/system logging") && strings.Contains(line, "topics=firewall") { out.FirewallLogging++ }
-		if strings.Contains(line, "/system ntp") { out.NTP++ }
-		if strings.Contains(line, "/interface wireguard") || strings.Contains(line, "/interface l2tp") || strings.Contains(line, "/interface ovpn") || strings.Contains(line, "/ip ipsec") { out.VPN++ }
-		if strings.Contains(line, "/ip service") { out.ManagementServices++ }
+		if strings.Contains(line, "/ip firewall nat") && strings.Contains(line, " add ") {
+			out.NATRules++
+		}
+		if strings.Contains(line, "/system logging action") && strings.Contains(line, "target=remote") {
+			out.RemoteSyslog++
+		}
+		if strings.Contains(line, "/system logging") && strings.Contains(line, "topics=firewall") {
+			out.FirewallLogging++
+		}
+		if strings.Contains(line, "/system ntp") {
+			out.NTP++
+		}
+		if strings.Contains(line, "/interface wireguard") || strings.Contains(line, "/interface l2tp") || strings.Contains(line, "/interface ovpn") || strings.Contains(line, "/ip ipsec") {
+			out.VPN++
+		}
+		if strings.Contains(line, "/ip service") {
+			out.ManagementServices++
+		}
 	}
 	return out
 }
@@ -237,13 +265,19 @@ func (a *App) routerConfigEvidence(c *Client) string {
 	configured, inspected := 0, 0
 	var total routerConfigIndicators
 	for _, h := range c.Hosts {
-		if h == nil || !h.Cfg || h.Conn == "agent" || (h.CfgType != "" && h.CfgType != "mikrotik") { continue }
+		if h == nil || !h.Cfg || h.Conn == "agent" || (h.CfgType != "" && h.CfgType != "mikrotik") {
+			continue
+		}
 		configured++
 		rs := a.routers[h.ID]
-		if rs == nil || len(rs.Versions) == 0 { continue }
+		if rs == nil || len(rs.Versions) == 0 {
+			continue
+		}
 		latest := rs.Versions[len(rs.Versions)-1]
 		lines, err := a.readVersion(h.ID, latest.File)
-		if err != nil { continue }
+		if err != nil {
+			continue
+		}
 		inspected++
 		v := inspectRouterConfigLines(lines)
 		total.FirewallFilter += v.FirewallFilter
