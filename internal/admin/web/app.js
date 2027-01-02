@@ -3980,6 +3980,7 @@ views.edit = {
         <label class="chk" style="align-self:end"><input type="checkbox" data-h="snmp" ${h.snmp ? 'checked' : ''}> Опрос по SNMP v2c</label>
         <label class="f c-snmp"><span>SNMP community</span><input data-h="snmpCommunity" value="${esc(h.snmpCommunity || '')}" placeholder="public" autocomplete="off"></label>
         <label class="f c-snmp"><span>SNMP порт (0 = 161)</span><input data-h="snmpPort" type="number" min="0" value="${h.snmpPort || 0}"></label>
+        <label class="f c-snmp"><span>Профиль производителя</span><select data-h="snmpProfile"><option value="auto" ${!h.snmpProfile || h.snmpProfile === 'auto' ? 'selected' : ''}>Авто / стандартные MIB</option><option value="mikrotik" ${h.snmpProfile === 'mikrotik' ? 'selected' : ''}>MikroTik RouterOS</option><option value="cisco" ${h.snmpProfile === 'cisco' ? 'selected' : ''}>Cisco IOS</option><option value="custom" ${h.snmpProfile === 'custom' ? 'selected' : ''}>Пользовательские OID</option></select></label>
         <div class="small muted c-snmp" style="grid-column:span 2">Для IP-АТС, IP-телефонов, камер и NVR стандартные IF-MIB и HOST-RESOURCES-MIB опрашиваются автоматически. Нестандартные показатели производителя задаются OID.</div>
         <label class="f c-snmp"><span>OID CPU (%)</span><input data-h="snmpCpuOid" value="${esc(h.snmpCpuOid || '')}" placeholder="1.3.6.1.…"></label>
         <label class="f c-snmp"><span>OID памяти занятой</span><input data-h="snmpMemUsedOid" value="${esc(h.snmpMemUsedOid || '')}" placeholder="числовое значение"></label>
