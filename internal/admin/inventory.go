@@ -48,7 +48,7 @@ type InvItem struct {
 var invTypeName = map[string]string{
 	"server": "Сервер", "pc": "Компьютер", "esxi": "VMware ESXi", "bmc": "iDRAC / iLO", "ssh": "Сервер (SSH)",
 	"ups": "ИБП", "printer": "Принтер / МФУ", "lan": "Устройство в сети",
-	"router": "Маршрутизатор", "switch": "Управляемый коммутатор", "managed_switch": "Управляемый коммутатор",
+	"router": "Маршрутизатор", "switch": "Управляемый коммутатор",
 	"nas": "Сетевое хранилище NAS", "camera": "IP-камера", "nvr": "Видеорегистратор NVR/DVR",
 	"ip_pbx": "IP-АТС / IP-станция", "ip_phone": "IP-телефон",
 }
@@ -166,7 +166,7 @@ func (a *App) inventoryLocked(clientID string, withLan bool, now time.Time) []In
 			// even when they do not yet have a dedicated telemetry collector.
 			if h.Kind != "ups" && h.Kind != "printer" {
 				switch h.Kind {
-				case "router", "switch", "managed_switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone":
+				case "router", "switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone":
 					addr := h.Address
 					if addr == "" { addr = h.VPNIP }
 					details := joinDot(h.Notes, h.WebURL)
@@ -236,7 +236,7 @@ func (a *App) inventoryLocked(clientID string, withLan bool, now time.Time) []In
 			}
 		}
 	}
-	order := map[string]int{"server": 0, "esxi": 1, "bmc": 2, "ssh": 3, "router": 4, "switch": 5, "managed_switch": 5, "nas": 6, "ip_pbx": 7, "ip_phone": 8, "camera": 9, "nvr": 10, "pc": 11, "ups": 12, "printer": 13, "lan": 14}
+	order := map[string]int{"server": 0, "esxi": 1, "bmc": 2, "ssh": 3, "router": 4, "switch": 5, "nas": 6, "ip_pbx": 7, "ip_phone": 8, "camera": 9, "nvr": 10, "pc": 11, "ups": 12, "printer": 13, "lan": 14}
 	sort.SliceStable(items, func(i, j int) bool {
 		x, y := items[i], items[j]
 		if x.Client != y.Client {
