@@ -1070,7 +1070,7 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 	keep := map[string]bool{}
 	cpuLimit := s.CPUWarnPct
 	if cpuLimit <= 0 { cpuLimit = 85 }
-	if res.CPUPercent > 0 && res.CPUPercent >= cpuLimit {
+	if res.CPUPercent > 0 && float64(res.CPUPercent) >= cpuLimit {
 		k := "snmp:" + h.ID + ":cpu"
 		keep[k] = true
 		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — высокая загрузка CPU (%d%%)", c.Name, h.Name, res.CPUPercent), Message:"SNMP сообщает о высокой загрузке процессора устройства."})
