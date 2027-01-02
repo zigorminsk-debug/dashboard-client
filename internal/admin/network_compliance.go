@@ -72,7 +72,7 @@ func (a *App) apiClientNetworkAudit(w http.ResponseWriter, clientID string) {
 	logs := append([]NetworkLog{}, c.NetworkLogs...)
 	writeJSON(w, map[string]interface{}{
 		"clientId": c.ID, "assets": assets, "networkDevices": devices, "networkLogs": logs,
-		"syslog": map[string]interface{}{"enabled": os.Getenv("ZENTRIX_SYSLOG_ADDR") != "", "listen": os.Getenv("ZENTRIX_SYSLOG_ADDR"), "defaultPort": 5514, "transport": "UDP", "authentication": "source IP must match a registered device"},
+		"syslog": map[string]interface{}{"enabled": a.syslogAddr != "", "listen": a.syslogAddr, "transport": "UDP", "authentication": "source IP must match a registered device"},
 	})
 }
 
@@ -108,7 +108,16 @@ func (a *App) apiClientNetworkDevice(w http.ResponseWriter, r *http.Request, cli
 	a.mu.Lock()
 	c := a.clientByIDLocked(clientID)
 	if c == nil { a.mu.Unlock(); writeErr(w, 404, "клиент не найден"); return }
-	for _, old := range c.NetworkDevices { if old.Address == d.Address { a.mu.Unlock(); writeErr(w, 409, "этот IP уже зарегистрирован у клиента"); return } }
+	for _, owner := range a.data.Clients {
+		if owner == nil { continue }
+		for _, old := range owner.NetworkDevices {
+			if old.Address == d.Address {
+				a.mu.Unlock()
+				writeErr(w, 409, "этот IP уже зарегистрирован у другого устройства/клиента; для сопоставления Syslog нужен уникальный адрес источника")
+				return
+			}
+		}
+	}
 	if len(c.NetworkDevices) >= maxNetworkDevices { a.mu.Unlock(); writeErr(w, 400, "достигнут лимит сетевых устройств"); return }
 	c.NetworkDevices = append(c.NetworkDevices, d)
 	a.mu.Unlock()
@@ -160,6 +169,9 @@ func (a *App) startMikroTikSyslog() {
 	if addr == "" { return }
 	pc, err := net.ListenPacket("udp", addr)
 	if err != nil { log.Printf("MikroTik Syslog listener %s: %v", addr, err); return }
+	a.mu.Lock()
+	a.syslogAddr = addr
+	a.mu.Unlock()
 	log.Printf("MikroTik Syslog UDP listener started on %s", addr)
 	go func() {
 		defer pc.Close()
