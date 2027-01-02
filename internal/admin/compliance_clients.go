@@ -36,7 +36,7 @@ var complianceNorms = []string{
 	"https://prg.kz/document/?doc_id=33081222",             // приказ ОАЦ № 195
 	"https://www.base.spinform.ru/show_doc.fwx?rgn=136350", // приказ ОАЦ № 66 в редакции изменений
 	"https://oac.gov.by/",
-	"https://cpd.by/
+	"https://cpd.by/",
 }
 
 // apiClientCompliance builds an isolated report from the main server's latest
