@@ -68,6 +68,7 @@ type SNMPStatus struct {
 	SysDescr string `json:"sysDescr,omitempty"`
 	UptimeSec int64 `json:"uptimeSec"`
 	CPUPercent int `json:"cpuPercent,omitempty"`
+	TemperatureC float64 `json:"temperatureC,omitempty"`
 	MemTotalBytes uint64 `json:"memTotalBytes,omitempty"`
 	MemUsedBytes uint64 `json:"memUsedBytes,omitempty"`
 	Storage []SNMPStorage `json:"storage,omitempty"`
@@ -138,6 +139,24 @@ func pollSNMP(ctx context.Context, h *Host, prev *SNMPStatus) *SNMPStatus {
 	if prev != nil {
 		st.Reboots = prev.Reboots
 	}
+	// Device-specific scalar OIDs are configurable per host because PBX,
+	// camera and NVR vendors expose CPU, RAM and temperature differently.
+	readScalar := func(oid string) (float64, bool) {
+		oid = strings.TrimSpace(oid)
+		if oid == "" { return 0, false }
+		v, e := c.Get(ctx, oid)
+		if e != nil || len(v) == 0 || v[0].Missing() { return 0, false }
+		if v[0].Type == OctetString { f, e := strconv.ParseFloat(strings.TrimSpace(v[0].String()), 64); return f, e == nil }
+		return float64(v[0].Uint), true
+	}
+	if f, ok := readScalar(h.SNMPCPUOID); ok { if f >= 0 && f <= 100 { st.CPUPercent = int(f) } }
+	if f, ok := readScalar(h.SNMPTempOID); ok { st.TemperatureC = f }
+	mu, muOK := readScalar(h.SNMPMemUsedOID)
+	mt, mtOK := readScalar(h.SNMPMemTotalOID)
+	if muOK && mtOK && mu >= 0 && mt > 0 {
+		st.MemUsedBytes, st.MemTotalBytes = uint64(mu), uint64(mt)
+	}
+
 	vals, err := c.Get(ctx, oidSysName, oidSysDescr, oidSysUpTime)
 	if err != nil {
 		st.Error = err.Error()
