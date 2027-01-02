@@ -19,6 +19,7 @@ const (
 	maxNetworkDevices   = 100
 	maxNetworkLogs      = 2000
 	maxSyslogMessage    = 4096
+	maxSyslogPerSecond  = 120
 )
 
 type ComplianceAsset struct {
@@ -46,6 +47,8 @@ type NetworkDevice struct {
 	Notes     string    `json:"notes,omitempty"`
 	CreatedAt time.Time `json:"createdAt"`
 }
+
+type syslogRateWindow struct { Start time.Time; Count int }
 
 type NetworkLog struct {
 	ReceivedAt time.Time `json:"receivedAt"`
@@ -217,6 +220,15 @@ func (a *App) storeMikroTikSyslog(sourceIP, message string) {
 		if c == nil { continue }
 		for _, d := range c.NetworkDevices {
 			if d.Kind != "mikrotik" || d.Address != sourceIP { continue }
+			// Rate-limit only known devices; unknown senders never allocate state.
+			window := a.syslogRate[sourceIP]
+			if window.Start.IsZero() || now.Sub(window.Start) >= time.Second {
+				window = syslogRateWindow{Start: now}
+			}
+			if window.Count >= maxSyslogPerSecond { return }
+			window.Count++
+			if a.syslogRate == nil { a.syslogRate = make(map[string]syslogRateWindow) }
+			a.syslogRate[sourceIP] = window
 			prev := ""
 			if n := len(c.NetworkLogs); n > 0 { prev = c.NetworkLogs[n-1].Hash }
 			sum := sha256.Sum256([]byte(prev + "|" + now.Format(time.RFC3339Nano) + "|" + d.ID + "|" + sourceIP + "|" + message))
