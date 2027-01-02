@@ -431,6 +431,7 @@ func (a *App) Run() error {
 	}
 	a.checkDowntime(time.Now())
 	a.restartAgentServer()
+	a.startMikroTikSyslog() // optional UDP listener, enabled only by ZENTRIX_SYSLOG_ADDR
 	a.restartPushServer() // порт телефона для пуш-уведомлений (push.go), если включён
 	go a.saver()
 	go a.monitorLoop()
