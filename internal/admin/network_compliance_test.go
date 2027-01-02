@@ -4,6 +4,7 @@ import (
  "bytes"
  "net/http/httptest"
  "testing"
+ "time"
 )
 
 func TestClientNetworkDeviceRegistrationAndSyslog(t *testing.T) {
@@ -84,4 +85,14 @@ func TestViewRoleCannotMutateComplianceInventory(t *testing.T) {
  a.apiClientComplianceAsset(rec,req,c1.ID,"")
  if rec.Code != 403 { t.Fatalf("status=%d body=%s",rec.Code,rec.Body.String()) }
  if len(c1.ComplianceAssets)!=0 { t.Fatal("view role changed inventory") }
+}
+
+func TestCertificateExpiryDateIsInclusive(t *testing.T) {
+ x := ComplianceAsset{CertificateNumber:"CERT-1",CertificateExpiry:"2027-01-02"}
+ if got := x.certificateState(time.Date(2027,1,2,23,59,0,0,time.UTC)); got != "срок по записи не истёк; подлинность и область действия не проверены" {
+  t.Fatalf("same-day expiry should remain valid for the date, got %q",got)
+ }
+ if got := x.certificateState(time.Date(2027,1,3,0,0,0,0,time.UTC)); got != "указанный срок истёк; документ не проверен" {
+  t.Fatalf("past expiry date should be flagged, got %q",got)
+ }
 }
