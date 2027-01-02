@@ -114,8 +114,16 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 		"Узел/агент может сообщать сведения о резервных копиях, но это не доказывает успешное восстановление и защиту резервов.",
 		"Проверить последние успешные копии, отдельность учётных данных, шифрование и выполнить контрольное восстановление.")
 	networkEvidence := networkAuditSummary(c.NetworkDevices, c.NetworkLogs) + " "
-	mikrotikCount := 0
+	mikrotikCount, sshConfigured, sshBackups := 0, 0, 0
 	for _, d := range c.NetworkDevices { if d.Kind == "mikrotik" { mikrotikCount++ } }
+	// RouterOS SSH polling/config exports already exist in routers.go. Count
+	// only explicitly enabled MikroTik/router hosts; no SSH command is run here.
+	for _, h := range c.Hosts {
+		if h != nil && h.Cfg && (h.CfgType == "" || h.CfgType == "mikrotik") {
+			sshConfigured++
+			if rs := a.routers[h.ID]; rs != nil && !rs.LastBackup.IsZero() { sshBackups++ }
+		}
+	}
 	if mikrotikCount == 0 {
 		networkEvidence += "MikroTik/межсетевой экран не зарегистрирован; отсутствие записи не означает отсутствие устройства."
 	} else {
