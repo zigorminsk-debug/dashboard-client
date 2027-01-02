@@ -186,7 +186,13 @@ func TestReadSyslogFrameRejectsOversize(t *testing.T) {
 // Syslog of 1.0.310–1.0.319 lived inside data.json: it moves to
 // networklogs.json and data.json no longer carries it.
 func TestNetworkLogsMoveOutOfDataFile(t *testing.T) {
-	dir := t.TempDir()
+	// not t.TempDir: New opens netmonitor.log, and Windows cannot delete an
+	// open file (same as newTestApp)
+	dir, err := os.MkdirTemp("", "nmnetlogs")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { os.RemoveAll(dir) })
 	c := &Client{ID: "client-1", Name: "Клиент", NetworkLogs: []NetworkLog{{SourceIP: "192.0.2.1", Message: "old", Hash: "h"}}}
 	if err := saveData(dir, &dataFile{Version: dataVersion, Clients: []*Client{c}}); err != nil {
 		t.Fatal(err)
