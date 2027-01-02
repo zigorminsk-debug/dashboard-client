@@ -154,7 +154,7 @@ func pollSNMP(ctx context.Context, h *Host, prev *SNMPStatus) *SNMPStatus {
 		if oid == "" { return 0, false }
 		v, e := c.Get(ctx, oid)
 		if e != nil || len(v) == 0 || v[0].Missing() { return 0, false }
-		if v[0].Type == OctetString { f, e := strconv.ParseFloat(strings.TrimSpace(v[0].String()), 64); return f, e == nil }
+		if v[0].Type == berOctetString { f, e := strconv.ParseFloat(strings.TrimSpace(v[0].String()), 64); return f, e == nil }
 		return float64(v[0].Uint), true
 	}
 	if f, ok := readScalar(cpuOID); ok { if f >= 0 && f <= 100 { st.CPUPercent = int(f) } }
