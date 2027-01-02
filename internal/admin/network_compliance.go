@@ -70,7 +70,15 @@ func (a *App) apiClientNetworkAudit(w http.ResponseWriter, clientID string) {
 	defer a.mu.RUnlock()
 	c := a.clientByIDLocked(clientID)
 	if c == nil { writeErr(w, http.StatusNotFound, "клиент не найден"); return }
-	assets := append([]ComplianceAsset{}, c.ComplianceAssets...)
+	assets := make([]map[string]interface{}, 0, len(c.ComplianceAssets))
+	for _, x := range c.ComplianceAssets {
+		assets = append(assets, map[string]interface{}{
+			"id": x.ID, "category": x.Category, "name": x.Name, "manufacturer": x.Manufacturer,
+			"version": x.Version, "certificateNumber": x.CertificateNumber, "certificateExpiry": x.CertificateExpiry,
+			"scope": x.Scope, "status": x.Status, "documentUrl": x.DocumentURL, "notes": x.Notes,
+			"updatedAt": x.UpdatedAt, "certificateCheck": x.certificateState(time.Now()),
+		})
+	}
 	devices := append([]NetworkDevice{}, c.NetworkDevices...)
 	logs := append([]NetworkLog{}, c.NetworkLogs...)
 	routers := make([]map[string]interface{}, 0)
@@ -262,7 +270,7 @@ func (x ComplianceAsset) certificateState(now time.Time) string {
 	if x.CertificateNumber == "" { return "нет номера документа" }
 	if x.CertificateExpiry == "" { return "срок не указан" }
 	d, err := time.Parse("2006-01-02", x.CertificateExpiry); if err != nil { return "дата не подтверждена" }
-	if d.Before(now) { return "истёк (требуется проверка)" }
+	if d.Before(now) { return "указанный срок истёк; документ не проверен" }
 	return "срок по записи не истёк; подлинность и область действия не проверены"
 }
 
