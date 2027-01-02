@@ -74,3 +74,14 @@ func TestSyslogRateLimitForRegisteredDevice(t *testing.T) {
  for i:=0;i<maxSyslogPerSecond+20;i++ { a.storeMikroTikSyslog("192.0.2.1","firewall test") }
  if len(c.NetworkLogs)!=maxSyslogPerSecond { t.Fatalf("stored %d events, want %d",len(c.NetworkLogs),maxSyslogPerSecond) }
 }
+
+func TestViewRoleCannotMutateComplianceInventory(t *testing.T) {
+ c1 := &Client{ID:"client-1"}
+ a := &App{data:&dataFile{Clients:[]*Client{c1}}}
+ req := httptest.NewRequest("POST","/api/clients/client-1/compliance-assets",bytes.NewBufferString("{\"category\":\"СЗИ\",\"name\":\"Продукт\"}"))
+ req.Header.Set("X-NM-Role","view")
+ rec := httptest.NewRecorder()
+ a.apiClientComplianceAsset(rec,req,c1.ID,"")
+ if rec.Code != 403 { t.Fatalf("status=%d body=%s",rec.Code,rec.Body.String()) }
+ if len(c1.ComplianceAssets)!=0 { t.Fatal("view role changed inventory") }
+}
