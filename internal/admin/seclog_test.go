@@ -119,7 +119,7 @@ func TestSecFiltersAndLog(t *testing.T) {
 	if again := send(nil, "1.0.33", nil); again.SecLog != nil {
 		t.Fatal("the request must not be repeated at once")
 	}
-	// a foreign answer is ignored, the right one is kept in memory only
+	// a foreign answer is ignored; the matching answer is persisted and retained
 	send(nil, "1.0.33", &report.SecLogData{ID: "other"})
 	send(nil, "1.0.33", &report.SecLogData{ID: id, Days: 3, KeepDays: 90, Entries: []report.SecLogEntry{{Time: now, Sev: "warning", Kind: "brute", Text: "Подбор паролей"}}, Total: 1})
 	w := secLogCall(a, "GET", "agents/"+rec.ID+"/seclog", "")
