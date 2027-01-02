@@ -529,7 +529,8 @@ jobs:
         if: needs.version.outputs.release == 'true'
         run: |
           draft=""
-          if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
+          # Compliance branch always produces an unsigned review draft for the administrator; never publish it automatically.
+          if [[ "$GITHUB_REF" == "refs/heads/compliance-belarus-2027" ]] || grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
             draft="--draft"
             # ссылка на файл черновика меняется после каждого изменения черновика,
             # поэтому в описании — только постоянная ссылка на артефакт этой сборки
