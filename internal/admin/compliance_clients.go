@@ -2,6 +2,7 @@ package admin
 
 import (
 	"net/http"
+	"strconv"
 	"time"
 )
 
@@ -86,7 +87,7 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 
 	agentEvidence := "Для клиента не зарегистрировано ни одного агента."
 	if out.Agents > 0 {
-		agentEvidence = "Зарегистрировано агентов: " + itoa(out.Agents) + "; на связи за последние 5 минут: " + itoa(out.Online) + "; главных (Relay): " + itoa(out.MainAgents) + ", из них на связи: " + itoa(out.MainOnline) + "."
+		agentEvidence = "Зарегистрировано агентов: " + strconv.Itoa(out.Agents) + "; на связи за последние 5 минут: " + strconv.Itoa(out.Online) + "; главных (Relay): " + strconv.Itoa(out.MainAgents) + ", из них на связи: " + strconv.Itoa(out.MainOnline) + "."
 	}
 	add("identity", "Идентификация и аутентификация", "Не подтверждено", "P1",
 		agentEvidence+" Уникальность пользовательских учётных записей, MFA администраторов и процедуры отзыва доступа по телеметрии агентов не доказываются.",
@@ -95,7 +96,7 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 		"Главный сервер знает состав узлов и привязку агентов; фактические права пользователей и локальные ACL клиента не проверены.",
 		"Собрать матрицу роль × ресурс × операция, выгрузить ACL критичных серверов и проверить доступ тестовыми учётными записями.")
 	add("logs", "Журналирование", "Не подтверждено", "P0",
-		"Подключённых агентов: "+itoa(out.Agents)+". Наличие агента не доказывает полноту журналов, непрерывность сбора и нормативный срок хранения.",
+		"Подключённых агентов: "+strconv.Itoa(out.Agents)+". Наличие агента не доказывает полноту журналов, непрерывность сбора и нормативный срок хранения.",
 		"Проверить сбор Security/System и административных событий, полноту доставки, синхронизацию времени и применимый срок хранения.")
 	add("central-storage", "Централизованное хранение журналов", "Не подтверждено", "P0",
 		"По клиентской телеметрии нельзя подтвердить отдельное защищённое хранилище журналов у оператора клиента.",
@@ -113,7 +114,7 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 		"Узел/агент может сообщать сведения о резервных копиях, но это не доказывает успешное восстановление и защиту резервов.",
 		"Проверить последние успешные копии, отдельность учётных данных, шифрование и выполнить контрольное восстановление.")
 	add("network", "Сетевые каналы и удалённый доступ", "Не подтверждено", "P0",
-		"В конфигурации клиента узлов: "+itoa(out.Hosts)+". Фактические межсетевые экраны, VPN, TLS и опубликованные сервисы не обследованы.",
+		"В конфигурации клиента узлов: "+strconv.Itoa(out.Hosts)+". Фактические межсетевые экраны, VPN, TLS и опубликованные сервисы не обследованы.",
 		"Снять сетевую схему, проверить внешнюю экспозицию, правила firewall, VPN/MFA, TLS и закрыть неиспользуемые порты.")
 	add("sessions", "Сессии и блокировка", "Не подтверждено", "P1",
 		"Политики блокировки рабочих станций, RDP и административных сессий клиента не подтверждены.",
@@ -153,18 +154,9 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 			netGuardAgents++
 		}
 	}
-	out.Findings[2].Evidence += " Отчёты с модулем Security: " + itoa(securityReports) + "; с данными SecLog: " + itoa(secLogs) + "."
-	out.Findings[8].Evidence += " Агентов с поддержкой NetGuard: " + itoa(netGuardAgents) + "."
+	out.Findings[2].Evidence += " Отчёты с модулем Security: " + strconv.Itoa(securityReports) + "; с данными SecLog: " + strconv.Itoa(secLogs) + "."
+	out.Findings[8].Evidence += " Агентов с поддержкой NetGuard: " + strconv.Itoa(netGuardAgents) + "."
 
 	writeJSON(w, out)
 }
 
-func itoa(n int) string {
-	if n < 0 { return "0" }
-	if n == 0 { return "0" }
-	const digits = "0123456789"
-	var b [20]byte
-	i := len(b)
-	for n > 0 { i--; b[i] = digits[n%10]; n /= 10 }
-	return string(b[i:])
-}
