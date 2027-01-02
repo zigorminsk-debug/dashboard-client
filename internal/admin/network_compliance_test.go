@@ -39,3 +39,31 @@ func TestComplianceAssetRejectsInvalidDocumentURL(t *testing.T) {
  rec:=httptest.NewRecorder(); a.apiClientComplianceAsset(rec,req,c.ID,"")
  if rec.Code!=400 { t.Fatalf("status=%d body=%s",rec.Code,rec.Body.String()) }
 }
+
+func TestNetworkDeviceIPCannotBeAmbiguousAcrossClients(t *testing.T) {
+ c1 := &Client{ID:"client-1"}
+ c2 := &Client{ID:"client-2", NetworkDevices:[]NetworkDevice{{ID:"existing",Kind:"mikrotik",Address:"192.0.2.10"}}}
+ a := &App{data:&dataFile{Clients:[]*Client{c1,c2}}}
+ req := httptest.NewRequest("POST","/api/clients/client-1/network-devices",bytes.NewBufferString("{\"name\":\"edge\",\"kind\":\"mikrotik\",\"address\":\"192.0.2.10\"}"))
+ rec := httptest.NewRecorder()
+ a.apiClientNetworkDevice(rec,req,c1.ID,"")
+ if rec.Code != 409 { t.Fatalf("status=%d body=%s",rec.Code,rec.Body.String()) }
+ if len(c1.NetworkDevices)!=0 { t.Fatal("ambiguous device was registered") }
+}
+
+func TestInspectRouterConfigLinesCountsEvidenceOnly(t *testing.T) {
+ lines := []string{
+  "/ip firewall filter add action=drop chain=input comment=default",
+  "/ip firewall filter add action=accept chain=forward connection-state=established",
+  "/ip firewall nat add action=masquerade chain=srcnat",
+  "/system logging action add name=remote target=remote remote=192.0.2.20",
+  "/system logging add action=remote topics=firewall",
+  "/system ntp client set enabled=yes",
+  "/interface wireguard add name=wg0",
+  "/ip service set www disabled=yes",
+ }
+ got := inspectRouterConfigLines(lines)
+ if got.FirewallFilter!=2 || got.InputRules!=1 || got.ForwardRules!=1 || got.NATRules!=1 || got.RemoteSyslog!=1 || got.FirewallLogging!=1 || got.NTP!=1 || got.VPN!=1 || got.ManagementServices!=1 {
+  t.Fatalf("unexpected indicators: %+v",got)
+ }
+}
