@@ -107,7 +107,7 @@ func (a *App) apiClientNetworkAudit(w http.ResponseWriter, clientID string) {
 	}
 	writeJSON(w, map[string]interface{}{
 		"clientId": c.ID, "assets": assets, "networkDevices": devices, "networkLogs": logs, "routers": routers,
-		"syslog": map[string]interface{}{"enabled": a.syslogAddr != "" || a.syslogTCPAddr != "", "listen": a.syslogAddr, "tcpListen": a.syslogTCPAddr, "transport": "UDP/TCP", "authentication": "none; source IP matching only"},
+		"syslog": map[string]interface{}{"enabled": a.syslogAddr != "" || a.syslogTCPAddr != "" || a.syslogTLSAddr != "", "listen": a.syslogAddr, "tcpListen": a.syslogTCPAddr, "tlsListen": a.syslogTLSAddr, "transport": "UDP/TCP/TLS", "authentication": "TLS listener requires a trusted client certificate; UDP/TCP use source IP only"},
 	})
 }
 
