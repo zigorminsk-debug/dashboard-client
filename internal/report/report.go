@@ -1331,6 +1331,7 @@ type ProbeResult struct {
 	// UPS / printer data (Probe.SNMP): the state or the error of the poll.
 	UPS     *UPS     `json:"ups,omitempty"`
 	Printer *Printer `json:"printer,omitempty"`
+	SNMPNetwork *NetworkSNMP `json:"snmpNetwork,omitempty"`
 	SNMPErr string   `json:"snmpErr,omitempty"`
 }
 
