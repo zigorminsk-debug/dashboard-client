@@ -2,7 +2,9 @@ package admin
 
 import (
  "bytes"
+ "bufio"
  "net/http/httptest"
+ "strings"
  "testing"
  "strconv"
  "time"
@@ -117,4 +119,19 @@ func TestSyslogAcceptsAllRegisteredEquipmentKinds(t *testing.T) {
 			t.Fatalf("kind %s: unexpected log metadata: %+v", kind, c.NetworkLogs[0])
 		}
 	}
+}
+
+func TestReadSyslogFrameRFC6587AndLine(t *testing.T) {
+	payload:="<134>1 2027-01-02T10:00:00Z host app 1 ID47 - test"
+	stream:=strconv.Itoa(len(payload))+" "+payload+"\n<13>legacy message\n"
+	r:=bufio.NewReader(strings.NewReader(stream))
+	first,err:=readSyslogFrame(r)
+	if err!=nil || string(first)!=payload { t.Fatalf("octet-counted frame=%q err=%v",first,err) }
+	second,err:=readSyslogFrame(r)
+	if err!=nil || string(second)!="<13>legacy message" { t.Fatalf("line frame=%q err=%v",second,err) }
+}
+
+func TestReadSyslogFrameRejectsOversize(t *testing.T) {
+	r:=bufio.NewReader(strings.NewReader(strconv.Itoa(maxSyslogMessage+1)+" <134>"))
+	if _,err:=readSyslogFrame(r); err==nil { t.Fatal("oversized octet-counted frame must be rejected") }
 }
