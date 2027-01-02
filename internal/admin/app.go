@@ -1054,6 +1054,7 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 	if res.Error != "" {
 		if prev != nil {
 			res.Ifs, res.SysName, res.SysDescr, res.UptimeSec = prev.Ifs, prev.SysName, prev.SysDescr, prev.UptimeSec
+			res.CPUPercent, res.MemTotalBytes, res.MemUsedBytes, res.Storage, res.TemperatureC = prev.CPUPercent, prev.MemTotalBytes, prev.MemUsedBytes, prev.Storage, prev.TemperatureC
 		}
 		st.SNMP = res
 		return
@@ -1139,7 +1140,13 @@ func kindName(k string) string {
 	case "nas":
 		return "NAS"
 	case "camera":
-		return "Камера/видеорегистратор"
+		return "IP-камера"
+	case "nvr":
+		return "Видеорегистратор NVR/DVR"
+	case "ip_pbx":
+		return "IP-АТС / IP-станция"
+	case "ip_phone":
+		return "IP-телефон"
 	case "pc":
 		return "Компьютер"
 	case "esxi":
