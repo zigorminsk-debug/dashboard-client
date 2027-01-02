@@ -384,10 +384,10 @@ func secKindText(k string) string {
 // secLogSnapshot is the durable copy of the latest journal response from an
 // agent. It deliberately stores only the latest response, not an audit archive.
 type secLogSnapshot struct {
-	AgentID   string             `json:"agentId"`
-	ClientID  string             `json:"clientId,omitempty"`
-	ReceivedAt time.Time         `json:"receivedAt"`
-	Data      *report.SecLogData `json:"data"`
+	AgentID    string             `json:"agentId"`
+	ClientID   string             `json:"clientId,omitempty"`
+	ReceivedAt time.Time          `json:"receivedAt"`
+	Data       *report.SecLogData `json:"data"`
 }
 
 // takeSecLogLocked validates and persists a matching agent response before
