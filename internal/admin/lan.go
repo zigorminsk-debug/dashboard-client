@@ -157,7 +157,9 @@ func (a *App) probesForLocked(c *Client, rec *AgentRec, s Settings, now time.Tim
 		if h.Zabbix {
 			pr.Zabbix = &report.ZabbixProbe{Address: zabbixAddr(h), Watch: watchedServices(c), Every: zabbixEvery(h, s)}
 		}
-		pr.SNMP = devProbe(h)
+		// SNMP community is a credential: never send it to an agent over
+		// an unpinned / non-TLS channel.
+		if s.AgentTLS { pr.SNMP = devProbe(h) }
 		if h.HW && s.AgentTLS && h.Login != "" {
 			// the login and password travel only over TLS with the pinned
 			// certificate (the agent checks that too)
