@@ -157,11 +157,14 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 		"Класс ИС, модель угроз и аттестационный статус нельзя достоверно определить по агентским отчётам.",
 		"Провести обследование границ ИС и категорий данных, определить применимые требования ОАЦ, класс и необходимость аттестации.")
 	assetEvidence := "Записей в реестре ПО/оборудования: " + strconv.Itoa(len(c.ComplianceAssets)) + ". "
-	verifiedDocs := 0
+	withDocumentRefs, enteredExpired := 0, 0
 	for _, x := range c.ComplianceAssets {
-		if x.CertificateNumber != "" && x.DocumentURL != "" { verifiedDocs++ }
+		if x.CertificateNumber != "" && x.DocumentURL != "" { withDocumentRefs++ }
+		if x.CertificateExpiry != "" {
+			if expiry, err := time.Parse("2006-01-02", x.CertificateExpiry); err == nil && expiry.Before(time.Now()) { enteredExpired++ }
+		}
 	}
-	assetEvidence += "Записей с номером сертификата и ссылкой на документ: " + strconv.Itoa(verifiedDocs) + ". Наличие записи или ссылки не подтверждает подлинность, актуальность и область применения документа."
+	assetEvidence += "Записей с номером сертификата и ссылкой на документ: " + strconv.Itoa(withDocumentRefs) + "; с указанной истёкшей датой: " + strconv.Itoa(enteredExpired) + ". Даты введены оператором; это не подтверждает подлинность, актуальность и область действия документа."
 	add("certified-register", "Реестр ПО, оборудования и подтверждающих документов", "Не подтверждено", "P0",
 		assetEvidence,
 		"Для каждого применяемого СЗИ сверить точное наименование, модель, версию, назначение, номер и срок сертификата/экспертного заключения, область применения и допустимую конфигурацию по официальному реестру/документу. Обычное оборудование не считать СЗИ автоматически.")
