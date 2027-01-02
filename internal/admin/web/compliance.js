@@ -25,8 +25,32 @@ views.compliance = {
   mount() {
     setView('<div class="toolbar"><h1>⚖ Соответствие ОАЦ РБ</h1><span class="grow"></span><a class="btn" href="https://github.com/zigorminsk-debug/dashboard-client/blob/compliance-belarus-2027/docs/COMPLIANCE-BELARUS-99Z.md" target="_blank" rel="noopener">Открыть полный документ ↗</a></div>' +
       '<div class="card" style="border-left:4px solid var(--warn);margin-bottom:14px"><b>Предварительный технический аудит — не заключение о соответствии</b><div class="small muted" style="margin-top:5px">Матрица отражает только то, что удалось установить по исходному коду. «Не подтверждено» не означает, что мера отсутствует в организации. Для закрытия требований нужны нормативная ссылка, код или конфигурация, испытание и эксплуатационное доказательство.</div></div>' +
+      '<div class="card" style="margin-bottom:14px"><h2>Индивидуальный аудит клиентов через главный агент</h2><div class="small muted">Отчёт строится отдельно по выбранному клиенту из его конфигурации и последних отчётов подключённых агентов. Команды на компьютеры не отправляются. Если доказательств нет, требование остаётся «Не подтверждено».</div><div class="row" style="gap:8px;margin-top:10px;flex-wrap:wrap"><select id="cmp-client" style="min-width:220px;flex:1"><option value="">Выберите клиента…</option>${(S.st?.clients || []).slice().sort((a,b)=>a.name.localeCompare(b.name,"ru")).map(c=>`<option value="${cmpEsc(c.id)}">${cmpEsc(c.name)}</option>`).join("")}</select><button class="btn primary" id="cmp-client-run">Провести аудит</button></div><div id="cmp-client-report" style="margin-top:12px"></div></div>' +
       '<div class="tiles" id="cmp-summary"></div><div class="toolbar"><input id="cmp-q" class="search" placeholder="Поиск по требованиям и действиям…" aria-label="Поиск по матрице"><div class="chips" id="cmp-filter"><span class="chip active" data-filter="all">Все</span><span class="chip" data-filter="P0">P0</span><span class="chip" data-filter="P1">P1</span><span class="chip" data-filter="P2">P2</span></div></div><div id="cmp-list"></div>' +
       '<div class="card" style="margin-top:14px"><h2>Нормативная база для юридической сверки</h2><ul class="small"><li>Закон Республики Беларусь от 07.05.2021 № 99-З «О защите персональных данных».</li><li>Приказ ОАЦ от 12.11.2021 № 195 о технической и криптографической защите персональных данных.</li><li>Приказ ОАЦ от 20.02.2020 № 66 с изменениями, включая приказ № 259 от 10.12.2024; действующую редакцию необходимо сверить перед утверждением проекта системы защиты.</li></ul><div class="row small" style="gap:14px;margin-top:8px"><a href="https://oac.gov.by/" target="_blank" rel="noopener">ОАЦ</a><a href="https://pravo.by/" target="_blank" rel="noopener">pravo.by</a><a href="https://cpd.by/" target="_blank" rel="noopener">НЦЗПД</a></div></div>');
+    const clientSelect = $("#cmp-client");
+    const clientReport = $("#cmp-client-report");
+    const runClientAudit = async () => {
+      const id = clientSelect && clientSelect.value;
+      if (!id) { clientReport.innerHTML = '<div class="small muted">Сначала выберите клиента.</div>'; return; }
+      const btn = $("#cmp-client-run");
+      btn.disabled = true; btn.textContent = "Собираю данные…";
+      clientReport.innerHTML = '<div class="small muted">Получаю снимок конфигурации и последние отчёты агентов с главного сервера…</div>';
+      try {
+        const r = await api("GET", "clients/" + encodeURIComponent(id) + "/compliance");
+        const counts = {};
+        (r.findings || []).forEach(x => counts[x.status] = (counts[x.status] || 0) + 1);
+        clientReport.innerHTML = '<div class="row" style="gap:8px;flex-wrap:wrap;margin-bottom:10px"><span class="badge">' + cmpEsc(r.clientName) + '</span><span class="badge">Агентов: ' + r.agents + '</span><span class="badge">На связи: ' + r.onlineAgents + '</span><span class="badge">Узлов: ' + r.hosts + '</span></div>' +
+          '<div class="small muted">Сформирован: ' + cmpEsc(new Date(r.generatedAt).toLocaleString("ru-RU")) + '. ' + cmpEsc(r.source) + '</div>' +
+          '<div class="tiles" style="margin:10px 0">' + Object.entries(counts).map(([k,v]) => '<div class="tile"><b>' + v + '</b><span>' + cmpEsc(k) + '</span></div>').join("") + '</div>' +
+          (r.findings || []).map(x => '<details class="card" style="margin:7px 0"><summary style="cursor:pointer;display:flex;gap:8px;align-items:center;flex-wrap:wrap"><b style="flex:1;min-width:180px">' + cmpEsc(x.area) + '</b><span class="badge ' + cmpClass(x.status) + '">' + cmpEsc(x.status) + '</span><span class="badge">' + cmpEsc(x.priority) + '</span></summary><div style="margin-top:10px"><div class="small muted">Доказательства главного агента</div><div>' + cmpEsc(x.evidence) + '</div><div class="small muted" style="margin-top:9px">Путь устранения</div><div>' + cmpEsc(x.action) + '</div><div class="small muted" style="margin-top:9px">Нормативные источники</div><div class="row small" style="gap:12px;flex-wrap:wrap">' + (x.norms || []).map((u,i) => '<a href="' + cmpEsc(u) + '" target="_blank" rel="noopener">' + (i === 0 ? 'Закон № 99-З' : i === 1 ? 'ОАЦ' : 'НЦЗПД') + ' ↗</a>').join("") + '</div></div></details>').join("");
+      } catch (e) {
+        clientReport.innerHTML = '<div class="small" style="color:var(--err)">Не удалось сформировать отчёт: ' + cmpEsc(e.message || e) + '</div>';
+      } finally {
+        btn.disabled = false; btn.textContent = "Провести аудит";
+      }
+    };
+    if ($("#cmp-client-run")) $("#cmp-client-run").onclick = runClientAudit;
     let filter = "all";
     const render = () => {
       const q = ($("#cmp-q").value || "").trim().toLowerCase();
