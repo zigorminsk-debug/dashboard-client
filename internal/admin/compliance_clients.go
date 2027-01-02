@@ -161,7 +161,7 @@ func (a *App) apiClientCompliance(w http.ResponseWriter, clientID string) {
 	for _, x := range c.ComplianceAssets {
 		if x.CertificateNumber != "" && x.DocumentURL != "" { withDocumentRefs++ }
 		if x.CertificateExpiry != "" {
-			if expiry, err := time.Parse("2006-01-02", x.CertificateExpiry); err == nil && expiry.Before(time.Now()) { enteredExpired++ }
+			if _, err := time.Parse("2006-01-02", x.CertificateExpiry); err == nil && x.CertificateExpiry < time.Now().Format("2006-01-02") { enteredExpired++ }
 		}
 	}
 	assetEvidence += "Записей с номером сертификата и ссылкой на документ: " + strconv.Itoa(withDocumentRefs) + "; с указанной истёкшей датой: " + strconv.Itoa(enteredExpired) + ". Даты введены оператором; это не подтверждает подлинность, актуальность и область действия документа."
