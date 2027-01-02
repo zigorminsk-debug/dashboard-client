@@ -38,30 +38,53 @@ const (
 	oidIfIn64    = "1.3.6.1.2.1.31.1.1.1.6"
 	oidIfOut64   = "1.3.6.1.2.1.31.1.1.1.10"
 	oidIfAlias   = "1.3.6.1.2.1.31.1.1.1.18"
+	oidIfInErrors = "1.3.6.1.2.1.2.2.1.14"
+	oidIfOutErrors = "1.3.6.1.2.1.2.2.1.20"
+	oidHRProcessorLoad = "1.3.6.1.2.1.25.3.3.1.2"
+	oidHRStorageDescr = "1.3.6.1.2.1.25.2.3.1.3"
+	oidHRStorageType = "1.3.6.1.2.1.25.2.3.1.2"
+	oidHRStorageSize = "1.3.6.1.2.1.25.2.3.1.5"
+	oidHRStorageUsed = "1.3.6.1.2.1.25.2.3.1.6"
 )
 
 // SNMPIf is the state of a router interface.
 type SNMPIf struct {
 	Index   int     `json:"index"`
 	Name    string  `json:"name"`
-	Alias   string  `json:"alias,omitempty"`
-	Up      bool    `json:"up"`
-	Watched bool    `json:"watched,omitempty"`
-	InBps   float64 `json:"inBps"`
-	OutBps  float64 `json:"outBps"`
+	Alias string `json:"alias,omitempty"`
+	Up bool `json:"up"`
+	Watched bool `json:"watched,omitempty"`
+	InBps float64 `json:"inBps"`
+	OutBps float64 `json:"outBps"`
+	InErrors uint64 `json:"inErrors,omitempty"`
+	OutErrors uint64 `json:"outErrors,omitempty"`
 	in, out uint64
-	is64    bool
+	is64 bool
 }
 
 // SNMPStatus is the result of the last poll.
 type SNMPStatus struct {
-	SysName   string    `json:"sysName,omitempty"`
-	SysDescr  string    `json:"sysDescr,omitempty"`
-	UptimeSec int64     `json:"uptimeSec"`
-	Ifs       []SNMPIf  `json:"ifs,omitempty"`
-	Error     string    `json:"error,omitempty"`
-	At        time.Time `json:"at"`
-	Reboots   int       `json:"reboots,omitempty"`
+	SysName string `json:"sysName,omitempty"`
+	SysDescr string `json:"sysDescr,omitempty"`
+	UptimeSec int64 `json:"uptimeSec"`
+	CPUPercent int `json:"cpuPercent,omitempty"`
+	TemperatureC float64 `json:"temperatureC,omitempty"`
+	MemTotalBytes uint64 `json:"memTotalBytes,omitempty"`
+	MemUsedBytes uint64 `json:"memUsedBytes,omitempty"`
+	Storage []SNMPStorage `json:"storage,omitempty"`
+	Ifs []SNMPIf `json:"ifs,omitempty"`
+	Error string `json:"error,omitempty"`
+	At time.Time `json:"at"`
+	Reboots int `json:"reboots,omitempty"`
+	Profile string `json:"profile,omitempty"`
+}
+
+type SNMPStorage struct {
+	Description string `json:"description"`
+	Type string `json:"type,omitempty"`
+	SizeBytes uint64 `json:"sizeBytes"`
+	UsedBytes uint64 `json:"usedBytes"`
+	UsedPct float64 `json:"usedPct"`
 }
 
 func snmpAddr(h *Host) string {
@@ -112,10 +135,36 @@ func pollSNMP(ctx context.Context, h *Host, prev *SNMPStatus) *SNMPStatus {
 		community = "public"
 	}
 	c := &SNMPClient{Addr: snmpAddr(h), Community: community, Timeout: 2 * time.Second, Retries: 1}
-	st := &SNMPStatus{At: time.Now()}
+	st := &SNMPStatus{At: time.Now(), Profile: h.Kind}
 	if prev != nil {
 		st.Reboots = prev.Reboots
 	}
+	// Device-specific scalar OIDs are configurable per host because PBX,
+	// camera and NVR vendors expose CPU, RAM and temperature differently.
+	cpuOID, tempOID := h.SNMPCPUOID, h.SNMPTempOID
+	switch strings.ToLower(strings.TrimSpace(h.SNMPProfile)) {
+	case "mikrotik":
+		if cpuOID == "" { cpuOID = "1.3.6.1.4.1.14988.1.1.3.10.0" }
+		if tempOID == "" { tempOID = "1.3.6.1.4.1.14988.1.1.3.11.0" }
+	case "cisco":
+		if cpuOID == "" { cpuOID = "1.3.6.1.4.1.9.2.1.58.0" }
+	}
+	readScalar := func(oid string) (float64, bool) {
+		oid = strings.TrimSpace(oid)
+		if oid == "" { return 0, false }
+		v, e := c.Get(ctx, oid)
+		if e != nil || len(v) == 0 || v[0].Missing() { return 0, false }
+		if v[0].Type == berOctetString { f, e := strconv.ParseFloat(strings.TrimSpace(v[0].String()), 64); return f, e == nil }
+		return float64(v[0].Uint), true
+	}
+	if f, ok := readScalar(cpuOID); ok { if f >= 0 && f <= 100 { st.CPUPercent = int(f) } }
+	if f, ok := readScalar(tempOID); ok { st.TemperatureC = f }
+	mu, muOK := readScalar(h.SNMPMemUsedOID)
+	mt, mtOK := readScalar(h.SNMPMemTotalOID)
+	if muOK && mtOK && mu >= 0 && mt > 0 {
+		st.MemUsedBytes, st.MemTotalBytes = uint64(mu), uint64(mt)
+	}
+
 	vals, err := c.Get(ctx, oidSysName, oidSysDescr, oidSysUpTime)
 	if err != nil {
 		st.Error = err.Error()
@@ -130,6 +179,33 @@ func pollSNMP(ctx context.Context, h *Host, prev *SNMPStatus) *SNMPStatus {
 		case oidSysUpTime:
 			st.UptimeSec = int64(v.Uint / 100)
 		}
+	}
+
+	// Optional HOST-RESOURCES-MIB metrics supported by many appliances.
+	if cpu, e := c.Walk(ctx, oidHRProcessorLoad, 128); e == nil && len(cpu) > 0 {
+		var total int
+		for _, v := range cpu { total += int(v.Uint) }
+		st.CPUPercent = total / len(cpu)
+	}
+	descr, _ := c.Walk(ctx, oidHRStorageDescr, 128)
+	types, _ := c.Walk(ctx, oidHRStorageType, 128)
+	sizes, _ := c.Walk(ctx, oidHRStorageSize, 128)
+	used, _ := c.Walk(ctx, oidHRStorageUsed, 128)
+	type storageRow struct { descr, typ string; size, used uint64 }
+	rows := map[string]*storageRow{}
+	idx := func(oid string) string { return oid[strings.LastIndexByte(oid, '.')+1:] }
+	for _, v := range descr { k:=idx(v.OID); if rows[k]==nil { rows[k]=&storageRow{} }; rows[k].descr=v.String() }
+	for _, v := range types { k:=idx(v.OID); if rows[k]==nil { rows[k]=&storageRow{} }; rows[k].typ=v.OIDValue() }
+	for _, v := range sizes { k:=idx(v.OID); if rows[k]==nil { rows[k]=&storageRow{} }; rows[k].size=v.Uint }
+	for _, v := range used { k:=idx(v.OID); if rows[k]==nil { rows[k]=&storageRow{} }; rows[k].used=v.Uint }
+	for k, row := range rows {
+		if row.size == 0 { continue }
+		u, e := c.Get(ctx, "1.3.6.1.2.1.25.2.3.1.4."+k)
+		unit := uint64(1); if e == nil && len(u)>0 && u[0].Uint>0 { unit=u[0].Uint }
+		item := SNMPStorage{Description:trimRunes(row.descr,120), Type:row.typ, SizeBytes:row.size*unit, UsedBytes:row.used*unit}
+		if item.SizeBytes>0 { item.UsedPct=float64(item.UsedBytes)*100/float64(item.SizeBytes) }
+		st.Storage=append(st.Storage,item)
+		if strings.Contains(strings.ToLower(row.descr),"ram") || strings.Contains(strings.ToLower(row.descr),"memory") { st.MemTotalBytes, st.MemUsedBytes = item.SizeBytes, item.UsedBytes }
 	}
 	names, err := c.Walk(ctx, oidIfName, 256)
 	if err != nil || len(names) == 0 {
@@ -150,7 +226,7 @@ func pollSNMP(ctx context.Context, h *Host, prev *SNMPStatus) *SNMPStatus {
 			continue
 		}
 		idx := strconv.Itoa(ifc.Index)
-		vs, err := c.Get(ctx, oidIfOper+"."+idx, oidIfIn64+"."+idx, oidIfOut64+"."+idx, oidIfAlias+"."+idx)
+		vs, err := c.Get(ctx, oidIfOper+"."+idx, oidIfIn64+"."+idx, oidIfOut64+"."+idx, oidIfAlias+"."+idx, oidIfInErrors+"."+idx, oidIfOutErrors+"."+idx)
 		if err != nil {
 			continue
 		}
@@ -167,9 +243,11 @@ func pollSNMP(ctx context.Context, h *Host, prev *SNMPStatus) *SNMPStatus {
 			case strings.HasPrefix(v.OID, oidIfOut64+"."):
 				ifc.out = v.Uint
 			case strings.HasPrefix(v.OID, oidIfAlias+"."):
-				if !v.Missing() {
-					ifc.Alias = v.String()
-				}
+				if !v.Missing() { ifc.Alias = v.String() }
+			case strings.HasPrefix(v.OID, oidIfInErrors+"."):
+				ifc.InErrors = v.Uint
+			case strings.HasPrefix(v.OID, oidIfOutErrors+"."):
+				ifc.OutErrors = v.Uint
 			}
 		}
 		if !ifc.is64 {

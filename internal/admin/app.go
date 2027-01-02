@@ -101,6 +101,11 @@ type App struct {
 	data *dataFile
 	// push: порт телефона, код подключения, ключ VAPID (push.go, 1.0.267)
 	push pushState
+	// syslogAddr is non-empty only after the UDP listener successfully binds.
+	syslogAddr string
+	syslogTCPAddr string
+	syslogTLSAddr string
+	syslogRate map[string]syslogRateWindow
 	// relMirror: зеркало релиза для агентов (mirror.go, 1.0.297)
 	relMirror *releaseMirror
 	// consoleSeen: IDs of the local console events already in the journal
@@ -431,6 +436,7 @@ func (a *App) Run() error {
 	}
 	a.checkDowntime(time.Now())
 	a.restartAgentServer()
+	a.startMikroTikSyslog() // optional UDP listener, enabled only by ZENTRIX_SYSLOG_ADDR
 	a.restartPushServer() // порт телефона для пуш-уведомлений (push.go), если включён
 	go a.saver()
 	go a.monitorLoop()
@@ -1049,6 +1055,7 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 	if res.Error != "" {
 		if prev != nil {
 			res.Ifs, res.SysName, res.SysDescr, res.UptimeSec = prev.Ifs, prev.SysName, prev.SysDescr, prev.UptimeSec
+			res.CPUPercent, res.MemTotalBytes, res.MemUsedBytes, res.Storage, res.TemperatureC = prev.CPUPercent, prev.MemTotalBytes, prev.MemUsedBytes, prev.Storage, prev.TemperatureC
 		}
 		st.SNMP = res
 		return
@@ -1062,6 +1069,33 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 			OneShot: true})
 	}
 	keep := map[string]bool{}
+	cpuLimit := s.CPUWarnPct
+	if cpuLimit <= 0 { cpuLimit = 85 }
+	if res.CPUPercent > 0 && float64(res.CPUPercent) >= cpuLimit {
+		k := "snmp:" + h.ID + ":cpu"
+		keep[k] = true
+		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — высокая загрузка CPU (%d%%)", c.Name, h.Name, res.CPUPercent), Message:"SNMP сообщает о высокой загрузке процессора устройства."})
+	}
+	memLimit := s.MemWarnPct
+	if memLimit <= 0 { memLimit = 90 }
+	if res.MemTotalBytes > 0 && float64(res.MemUsedBytes)*100/float64(res.MemTotalBytes) >= memLimit {
+		k := "snmp:" + h.ID + ":memory"
+		keep[k] = true
+		pct := int(float64(res.MemUsedBytes)*100/float64(res.MemTotalBytes)+0.5)
+		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — память занята на %d%%", c.Name, h.Name, pct), Message:"SNMP сообщает о высокой утилизации памяти."})
+	}
+	if res.TemperatureC >= 75 {
+		k := "snmp:" + h.ID + ":temperature"
+		keep[k] = true
+		a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — температура %.1f °C", c.Name, h.Name, res.TemperatureC), Message:"Температура получена из настроенного SNMP OID; проверьте порог производителя."})
+	}
+	for i, disk := range res.Storage {
+		if disk.UsedPct >= 90 {
+			k := fmt.Sprintf("snmp:%s:storage:%d", h.ID, i)
+			keep[k] = true
+			a.raiseLocked(alertSpec{Key:k, ClientID:c.ID, HostID:h.ID, Severity:"warning", Title:fmt.Sprintf("%s: %s — хранилище %s заполнено на %.0f%%", c.Name, h.Name, disk.Description, disk.UsedPct), Message:"Свободное место на разделе или накопителе заканчивается."})
+		}
+	}
 	recorded := 0
 	for _, ifc := range res.Ifs {
 		label := ifc.Name
@@ -1084,8 +1118,12 @@ func (a *App) runSNMP(c *Client, h Host, s Settings) {
 		}
 	}
 	for _, al := range a.alerts {
-		if al.Active && strings.HasPrefix(al.Key, "snmp:"+h.ID+":if:") && !keep[al.Key] {
+		if !al.Active { continue }
+		if strings.HasPrefix(al.Key, "snmp:"+h.ID+":if:") && !keep[al.Key] {
 			a.resolveLocked(al.Key, fmt.Sprintf("%s: канал снова работает", cl.Name), false)
+		}
+		if (al.Key == "snmp:"+h.ID+":cpu" || al.Key == "snmp:"+h.ID+":memory" || al.Key == "snmp:"+h.ID+":temperature" || strings.HasPrefix(al.Key, "snmp:"+h.ID+":storage:")) && !keep[al.Key] {
+			a.resolveLocked(al.Key, fmt.Sprintf("%s: показатели SNMP вернулись в норму", cl.Name), false)
 		}
 	}
 	a.snmpAnomaliesLocked(cl, &h, res, s, now)
@@ -1103,7 +1141,13 @@ func kindName(k string) string {
 	case "nas":
 		return "NAS"
 	case "camera":
-		return "Камера/видеорегистратор"
+		return "IP-камера"
+	case "nvr":
+		return "Видеорегистратор NVR/DVR"
+	case "ip_pbx":
+		return "IP-АТС / IP-станция"
+	case "ip_phone":
+		return "IP-телефон"
 	case "pc":
 		return "Компьютер"
 	case "esxi":

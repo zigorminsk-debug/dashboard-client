@@ -6,7 +6,7 @@ const $$ = (s, el = document) => Array.from(el.querySelectorAll(s));
 const esc = s => String(s ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
 const S = { st: null, view: null, filter: 'all', q: '', online: true, gen: 0 };
 
-const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер'], switch: ['🔀', 'Коммутатор'], nas: ['🗄', 'NAS'], camera: ['📹', 'Камеры/регистратор'], pc: ['💻', 'Компьютер'], esxi: ['🧱', 'Хост VMware ESXi'], bmc: ['🔧', 'iDRAC / iLO (BMC)'], ups: ['🔋', 'ИБП'], printer: ['🖨', 'Принтер / МФУ'], other: ['⚙', 'Другое'] };
+const KINDS = { server: ['🖥', 'Сервер'], router: ['📶', 'Роутер / MikroTik'], switch: ['🔀', 'Управляемый коммутатор'], nas: ['🗄', 'NAS'], camera: ['📹', 'IP-камеры'], nvr: ['📼', 'Видеорегистратор NVR/DVR'], ip_pbx: ['☎️', 'IP-АТС / IP-станция'], ip_phone: ['📞', 'IP-телефон'], pc: ['💻', 'Компьютер'], esxi: ['🧱', 'Хост VMware ESXi'], bmc: ['🔧', 'iDRAC / iLO (BMC)'], ups: ['🔋', 'ИБП'], printer: ['🖨', 'Принтер / МФУ'], other: ['⚙', 'Другое'] };
 const HW_KINDS = { esxi: 'VMware ESXi / vCenter (vSphere API)', redfish: 'iDRAC / iLO / XCC / Supermicro (Redfish)', ssh: 'SSH: storcli, perccli, ssacli, mdadm' };
 const HW_SHORT = { esxi: 'ESXi', redfish: 'Redfish', ssh: 'SSH' };
 const HWB = { ok: 'ok', warning: 'warn', critical: 'err' }, HWT = { ok: 'норма', warning: 'внимание', critical: 'авария', unknown: 'неизвестно' };
@@ -3961,6 +3961,10 @@ views.edit = {
         <label class="f"><span>Подключение</span><select data-h="conn">${Object.entries(CONN).map(([k, t]) => `<option value="${k}" ${h.conn === k ? 'selected' : ''}>${t}</option>`).join('')}</select></label>
         <label class="f"><span>Модель / описание</span><input data-h="model" value="${esc(h.model || '')}" placeholder="MikroTik hAP ac2"></label>
         <label class="f c-agent"><span>Какой агент проверяет</span><select data-h="agent">${agentOptions(this.c.id, h.agent)}</select></label>
+        <div class="small muted c-agent c-mikrotik-config-status" style="grid-column:1/-1;display:none">
+          <b>Сбор конфигурации MikroTik:</b> <span class="badge warn">не настроен</span>.
+          SNMP и проверка доступности уже могут выполняться через агента. Резервное копирование RouterOS, история версий и сравнение изменений пока не подключены к агентскому каналу.
+        </div>
         <label class="f c-direct"><span>Белый IP или DNS-имя</span><input data-h="address" value="${esc(h.address || '')}" placeholder="93.84.1.2 или office.example.by"></label>
         <label class="f c-vpn"><span>VPN</span><select data-h="vpn">${vpnOptions(h.vpn || 'radmin')}</select></label>
         <label class="f c-vpn"><span>IP узла в сети VPN</span><input data-h="vpnIp" value="${esc(h.vpnIp || '')}" placeholder="${esc(vpnHint(h.vpn || 'radmin'))}"></label>
@@ -3977,11 +3981,17 @@ views.edit = {
         <label class="f"><span>Зависит от (за каким устройством стоит)</span><select data-h="parentId"><option value="">— напрямую в интернет —</option>${this.c.hosts.filter(x => x.id !== h.id).map(x => `<option value="${x.id}" ${h.parentId === x.id ? 'selected' : ''}>${kindIcon(x.kind)} ${esc(x.name || (KINDS[x.kind] || KINDS.other)[1])}</option>`).join('')}</select></label>
         <label class="f"><span>Веб-интерфейс (URL)</span><input data-h="webUrl" value="${esc(h.webUrl || '')}" placeholder="http://192.168.1.1 (пусто — по адресу узла)"></label>
         <label class="f"><span>Порт RDP (0 = 3389)</span><input data-h="rdpPort" type="number" min="0" value="${h.rdpPort || 0}"></label>
-        <label class="chk" style="align-self:end"><input type="checkbox" data-h="snmp" ${h.snmp ? 'checked' : ''}> Опрос по SNMP v2c</label>
+        <label class="chk" style="align-self:end"><input type="checkbox" data-h="snmp" ${h.snmp ? 'checked' : ''}> Опрос по SNMP v2c (MIB)</label>
         <label class="f c-snmp"><span>SNMP community</span><input data-h="snmpCommunity" value="${esc(h.snmpCommunity || '')}" placeholder="public" autocomplete="off"></label>
         <label class="f c-snmp"><span>SNMP порт (0 = 161)</span><input data-h="snmpPort" type="number" min="0" value="${h.snmpPort || 0}"></label>
+        <label class="f c-snmp"><span>Профиль производителя</span><select data-h="snmpProfile"><option value="auto" ${!h.snmpProfile || h.snmpProfile === 'auto' ? 'selected' : ''}>Авто / стандартные MIB</option><option value="mikrotik" ${h.snmpProfile === 'mikrotik' ? 'selected' : ''}>MikroTik RouterOS</option><option value="cisco" ${h.snmpProfile === 'cisco' ? 'selected' : ''}>Cisco IOS</option><option value="custom" ${h.snmpProfile === 'custom' ? 'selected' : ''}>Пользовательские OID</option></select></label>
+        <div class="small muted c-snmp" style="grid-column:span 2">Для роутеров, управляемых свитчей, NAS, IP-АТС, IP-телефонов, камер и NVR агент клиента собирает System/IF-MIB и HOST-RESOURCES-MIB: uptime, порты, трафик, ошибки, доступные CPU/RAM и хранилища. CPU/RAM/температура конкретной модели задаются OID производителя.</div>
+        <label class="f c-snmp"><span>OID CPU (%)</span><input data-h="snmpCpuOid" value="${esc(h.snmpCpuOid || '')}" placeholder="1.3.6.1.…"></label>
+        <label class="f c-snmp"><span>OID памяти занятой</span><input data-h="snmpMemUsedOid" value="${esc(h.snmpMemUsedOid || '')}" placeholder="числовое значение"></label>
+        <label class="f c-snmp"><span>OID памяти всего</span><input data-h="snmpMemTotalOid" value="${esc(h.snmpMemTotalOid || '')}" placeholder="числовое значение"></label>
+        <label class="f c-snmp"><span>OID температуры (°C)</span><input data-h="snmpTempOid" value="${esc(h.snmpTempOid || '')}" placeholder="1.3.6.1.…"></label>
         <label class="f c-snmp c-snmpif" style="grid-column:span 2"><span>Контролируемые интерфейсы (WAN1, резервный провайдер…)</span><input data-h="snmpIfs" value="${esc(h.snmpIfs || '')}" placeholder="ether1-isp1, ether2-isp2 или lte1 — тревога, если линк упал"></label>
-        <div class="small muted c-snmpdev" style="grid-column:span 2">ИБП: нужна сетевая карта (APC Network Management Card, Eaton Network-M2, Ippon / CyberPower NMC) с включённым SNMP v1/v2c; принтеры и МФУ отвечают по SNMP обычно сразу (community «public»). Узел «через агента» опрашивает агент клиента 1.0.20+.</div>
+        <div class="small muted c-snmpdev" style="grid-column:span 2">Для каждого сетевого устройства включите SNMP на самом устройстве и разрешите UDP/161 только от адреса опрашивающего сервера/агента. Узел «через агента» опрашивается агентом клиента; его результаты поступают в эту карточку. SNMP v2c не шифрует community — используйте отдельное read-only значение и ACL/VPN.</div>
         <label class="chk" style="align-self:end" title="Если на сервере уже настроен Zabbix-агент — Zentrix CSL будет брать с него загрузку ЦП, память, диски, службы (1С, SQL…) без установки своего агента"><input type="checkbox" data-h="zabbix" ${h.zabbix ? 'checked' : ''}> Данные с Zabbix-агента</label>
         <label class="f c-zbx"><span>Порт Zabbix-агента (0 = 10050)</span><input data-h="zabbixPort" type="number" min="0" value="${h.zabbixPort || 0}"></label>
         <label class="f c-zbx"><span>Адрес Zabbix-агента <span class="muted">(пусто — адрес узла)</span></span><input data-h="zabbixAddr" value="${esc(h.zabbixAddr || '')}" placeholder="адрес узла"></label>
@@ -4010,7 +4020,10 @@ views.edit = {
       const conn = $('[data-h=conn]', el).value;
       $$('.c-direct', el).forEach(x => x.style.display = conn === 'vpn' ? 'none' : '');
       $$('.c-vpn', el).forEach(x => x.style.display = conn === 'vpn' || conn === 'auto' ? '' : 'none');
-      $$('.c-agent', el).forEach(x => x.style.display = conn === 'agent' ? '' : 'none');
+      $('.c-agent', el).forEach(x => x.style.display = conn === 'agent' ? '' : 'none');
+      const mkCfg = $('[data-h=kind]', el).value === 'router';
+      const mkStatus = $('.c-mikrotik-config-status', el);
+      if (mkStatus) mkStatus.style.display = conn === 'agent' && mkCfg ? '' : 'none';
       // честное предупреждение: пинг выключен и других проверок нет — узел
       // считается доступным без проверки (пинг больше не подменяется)
       const hp = $('[data-h=ping]', el), tp = $('[data-h=tcpPorts]', el), hu = $('[data-h=httpUrl]', el), ch = $('[data-hint=checks]', el);
@@ -5843,10 +5856,13 @@ ${docFoot(false)}
 }
 function snmpHTML(sn) {
   if (!sn) return '';
-  if (sn.error && !sn.ifs?.length) return `<div class="small" style="color:var(--warn)">SNMP: ${esc(sn.error)}</div>`;
-  const ifs = (sn.ifs || []).filter(i => i.watched || (i.up && (i.inBps || i.outBps))).slice(0, 6);
-  return `<div class="small muted">SNMP${sn.sysName ? ' · ' + esc(sn.sysName) : ''} · работает ${dur(sn.uptimeSec)}${sn.reboots ? ` · <span style="color:var(--warn)">перезагрузок: ${sn.reboots}</span>` : ''}${sn.error ? ` · <span style="color:var(--warn)">${esc(sn.error)}</span>` : ''}</div>
-    ${ifs.length ? `<div class="ifs">${ifs.map(i => `<span class="badge ${i.up ? (i.watched ? 'ok' : '') : 'err'}" title="${esc(i.alias || '')}">${i.up ? '▲' : '▼'} ${esc(i.name)}${i.alias ? ' (' + esc(i.alias) + ')' : ''}${i.up ? ` ↓${fmtBps(i.inBps)} ↑${fmtBps(i.outBps)}` : ' нет линка'}</span>`).join(' ')}</div>` : ''}`;
+  const ifs = (sn.ifs || []).filter(i => i.watched || (i.up && (i.inBps || i.outBps)) || !i.up).slice(0, 8);
+  const storage = (sn.storage || []).filter(x => x.usedPct >= 80).slice(0, 3);
+  const hasMetrics = !!(sn.sysName || sn.uptimeSec || sn.cpuPercent || sn.memTotalBytes || sn.temperatureC || ifs.length || storage.length);
+  if (sn.error && !hasMetrics) return `<div class="small" style="color:var(--warn)">SNMP: ${esc(sn.error)}</div>`;
+  return `<div class="small muted">SNMP${sn.sysName ? ' · ' + esc(sn.sysName) : ''}${sn.uptimeSec ? ' · работает ' + dur(sn.uptimeSec) : ''}${sn.cpuPercent ? ' · CPU ' + sn.cpuPercent + '%' : ''}${sn.memTotalBytes ? ' · RAM ' + Math.round(sn.memUsedBytes * 100 / sn.memTotalBytes) + '%' : ''}${sn.temperatureC ? ' · ' + sn.temperatureC + ' °C' : ''}${sn.reboots ? ` · <span style="color:var(--warn)">перезагрузок: ${sn.reboots}</span>` : ''}${sn.error ? ` · <span style="color:var(--warn)">${esc(sn.error)}</span>` : ''}</div>
+    ${storage.length ? `<div class="small muted">${storage.map(x => esc(x.description) + ': ' + Math.round(x.usedPct) + '%').join(' · ')}</div>` : ''}
+    ${ifs.length ? `<div class="ifs">${ifs.map(i => `<span class="badge ${i.up ? (i.watched ? 'ok' : '') : 'err'}" title="${esc(i.alias || '')}">${i.up ? '▲' : '▼'} ${esc(i.name)}${i.alias ? ' (' + esc(i.alias) + ')' : ''}${i.up ? ` ↓${fmtBps(i.inBps)} ↑${fmtBps(i.outBps)}` : ' нет линка'}${i.inErrors || i.outErrors ? ` · err ${i.inErrors || 0}/${i.outErrors || 0}` : ''}</span>`).join(' ')}</div>` : ''}`;
 }
 function expiryCard(list) {
   if (!list || !list.length) return '';

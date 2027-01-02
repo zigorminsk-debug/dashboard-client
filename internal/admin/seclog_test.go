@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"encoding/json"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -117,7 +119,7 @@ func TestSecFiltersAndLog(t *testing.T) {
 	if again := send(nil, "1.0.33", nil); again.SecLog != nil {
 		t.Fatal("the request must not be repeated at once")
 	}
-	// a foreign answer is ignored, the right one is kept in memory only
+	// a foreign answer is ignored; the matching answer is persisted and retained
 	send(nil, "1.0.33", &report.SecLogData{ID: "other"})
 	send(nil, "1.0.33", &report.SecLogData{ID: id, Days: 3, KeepDays: 90, Entries: []report.SecLogEntry{{Time: now, Sev: "warning", Kind: "brute", Text: "Подбор паролей"}}, Total: 1})
 	w := secLogCall(a, "GET", "agents/"+rec.ID+"/seclog", "")
@@ -163,5 +165,77 @@ func TestSecLogRequestExpires(t *testing.T) {
 	rec.secLogReq, rec.secLogReqAt = &report.SecLogRequest{ID: "q", Days: 1}, now
 	if a.secLogReplyLocked(rec, now) == nil || a.secLogReplyLocked(rec, now.Add(time.Second)) != nil || a.secLogReplyLocked(rec, now.Add(secLogResend+time.Second)) == nil {
 		t.Fatal("resend schedule")
+	}
+}
+
+
+func TestSecLogSnapshotSurvivesRestart(t *testing.T) {
+	a := newTestApp(t)
+	now := time.Now().UTC().Truncate(time.Second)
+	rec := &AgentRec{
+		ID: "agent-snapshot-test", ClientID: "client-1",
+		secLogReq: &report.SecLogRequest{ID: "request-1", Days: 7},
+	}
+	rep := &report.Report{SecLog: &report.SecLogData{
+		ID: "request-1", Days: 7,
+		Entries: []report.SecLogEntry{{Time: now, Sev: "warning", Kind: "brute", Text: "test event"}},
+	}}
+	if err := a.takeSecLogLocked(rec, rep, now); err != nil {
+		t.Fatalf("persist snapshot: %v", err)
+	}
+	if rep.SecLog != nil || rec.secLog == nil {
+		t.Fatal("successful persistence must consume the report payload and update the live snapshot")
+	}
+	if _, err := os.Stat(filepath.Join(a.dir, "seclogs", rec.ID+".json")); err != nil {
+		t.Fatalf("snapshot file missing: %v", err)
+	}
+	restored := &AgentRec{ID: rec.ID, ClientID: rec.ClientID}
+	a.loadSecLogSnapshot(restored)
+	if restored.secLog == nil || len(restored.secLog.Entries) != 1 || restored.secLog.Entries[0].Text != "test event" {
+		t.Fatalf("snapshot was not restored: %+v", restored.secLog)
+	}
+	if !restored.secLogAt.Equal(now) {
+		t.Fatalf("receivedAt = %s, want %s", restored.secLogAt, now)
+	}
+}
+
+func TestSecLogSnapshotWriteFailureDoesNotAcknowledge(t *testing.T) {
+	a := newTestApp(t)
+	rec := &AgentRec{
+		ID: "agent-write-failure", ClientID: "client-1",
+		secLogReq: &report.SecLogRequest{ID: "request-2", Days: 7},
+	}
+	blocked := filepath.Join(a.dir, "seclogs", rec.ID+".json")
+	if err := os.MkdirAll(blocked, 0700); err != nil {
+		t.Fatal(err)
+	}
+	rep := &report.Report{SecLog: &report.SecLogData{ID: "request-2"}}
+	if err := a.takeSecLogLocked(rec, rep, time.Now()); err == nil {
+		t.Fatal("expected durable write failure")
+	}
+	if rep.SecLog == nil || rec.secLog != nil || rec.secLogReq == nil {
+		t.Fatal("failed persistence must not consume or acknowledge the journal")
+	}
+}
+
+func TestSecLogSnapshotAtomicReplacesPreviousFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent.json")
+	if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSecLogSnapshotAtomic(path, []byte("new snapshot")); err != nil {
+		t.Fatalf("replace snapshot: %v", err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != "new snapshot" {
+		t.Fatalf("snapshot content = %q, err = %v", b, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "agent.json" {
+		t.Fatalf("temporary file leaked: %+v", entries)
 	}
 }

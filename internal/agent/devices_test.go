@@ -84,3 +84,36 @@ func TestProberSNMP(t *testing.T) {
 		t.Fatalf("%+v", r)
 	}
 }
+
+func TestProberNetworkSNMP(t *testing.T) {
+	f,err:=snmp.NewFake("office",map[string]snmp.Value{
+		"1.3.6.1.2.1.1.1.0":{Type:snmp.OctetString,Bytes:[]byte("IP camera firmware 2.1")},
+		"1.3.6.1.2.1.1.2.0":snmp.OID("1.3.6.1.4.1.999.1"),
+		"1.3.6.1.2.1.1.3.0":{Type:snmp.TimeTicks,Uint:9000},
+		"1.3.6.1.2.1.1.5.0":{Type:snmp.OctetString,Bytes:[]byte("camera-01")},
+		"1.3.6.1.4.1.999.1.1.0":{Type:snmp.Gauge32,Uint:55},
+		"1.3.6.1.2.1.31.1.1.1.1.1":{Type:snmp.OctetString,Bytes:[]byte("eth0")},
+		"1.3.6.1.2.1.2.2.1.8.1":{Type:snmp.Integer,Int:1},
+		"1.3.6.1.2.1.31.1.1.1.6.1":{Type:snmp.Counter64,Uint:1000},
+		"1.3.6.1.2.1.31.1.1.1.10.1":{Type:snmp.Counter64,Uint:2000},
+	})
+	if err!=nil { t.Fatal(err) }
+	defer f.Close()
+	p:=NewProber()
+	p.runner=func(ctx context.Context,d report.Probe) report.ProbeResult{return report.ProbeResult{ID:d.ID,OK:true}}
+	p.Set([]report.Probe{{ID:"cam-1",Address:"192.0.2.20",Interval:60,SNMP:&report.SNMPProbe{
+		Kind:"network",DeviceKind:"camera",Address:f.Addr(),Community:"office",CPUOID:"1.3.6.1.4.1.999.1.1.0",
+	}}})
+	sem:=make(chan struct{},2)
+	p.Tick(time.Now(),sem)
+	for i:=0;i<400;i++ {
+		p.mu.Lock(); busy:=p.items["cam-1"].busy; p.mu.Unlock()
+		if !busy { break }
+		time.Sleep(5*time.Millisecond)
+	}
+	got:=p.Results()
+	if len(got)!=1 || got[0].SNMPNetwork==nil { t.Fatalf("no network SNMP data: %+v",got) }
+	if got[0].SNMPNetwork.SysName!="camera-01" || got[0].SNMPNetwork.CPUPercent!=55 || len(got[0].SNMPNetwork.Ifs)!=1 || got[0].SNMPNetwork.Ifs[0].Name!="eth0" {
+		t.Fatalf("unexpected SNMP report: %+v",got[0].SNMPNetwork)
+	}
+}

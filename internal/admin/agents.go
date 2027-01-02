@@ -119,9 +119,9 @@ type AgentRec struct {
 	// RelayID: the main agent this one reports through (believed headers).
 	RelayPort int    `json:"relayPort,omitempty"`
 	RelayID   string `json:"relayId,omitempty"`
-	// SecLogDays: the retention of the local security log of this server
-	// (0 = Settings.SecLogDays). secLog*: the log requested from the agent
-	// and its answer — in memory only (seclog.go).
+	// SecLogDays: retention of the local security log on this server
+	// (0 = Settings.SecLogDays). secLog*: transient request state plus the
+	// latest received journal snapshot, persisted separately under seclogs/.
 	SecLogDays   int `json:"secLogDays,omitempty"`
 	secLogReq    *report.SecLogRequest
 	secLogReqAt  time.Time
@@ -149,6 +149,7 @@ func (a *App) loadAgents() {
 	if json.Unmarshal(b, &list) == nil {
 		for _, r := range list {
 			a.agents[r.ID] = r
+			a.loadSecLogSnapshot(r)
 		}
 	}
 }
@@ -271,9 +272,11 @@ func (a *App) handleReportVia(key, remote, relayMID, relayPeer string, r *report
 	if r.AgentVersion == "" {
 		r.AgentVersion = oldVer // частичный отчёт без версии не должен сбрасывать сравнение
 	}
+	if err := a.takeSecLogLocked(rec, r, now); err != nil {
+		return report.Reply{}, err
+	}
 	rec.Report = r
 	a.autoRustDeskLocked(rec, oldVer)
-	a.takeSecLogLocked(rec, r, now)
 	if ic := r.InitChecks; ic != nil {
 		if ic.At != rec.InitChecksAt && rec.Source == "" {
 			rec.InitChecksAt = ic.At

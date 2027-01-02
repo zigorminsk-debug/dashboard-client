@@ -279,8 +279,16 @@ func analyzePrinter(p *report.Printer, label, kind string, since map[string]time
 
 // devProbe: the SNMP part of the agent's probe of a host.
 func devProbe(h *Host) *report.SNMPProbe {
-	if devKind(h) == "" {
-		return nil
+	if !h.SNMP { return nil }
+	kind := h.Kind
+	if kind != "ups" && kind != "printer" {
+		switch kind {
+		case "router", "switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone":
+			return &report.SNMPProbe{Kind:"network", DeviceKind:kind, Address:snmpAddr(h), Community:devCommunity(h),
+				Profile:h.SNMPProfile, CPUOID:h.SNMPCPUOID, MemUsedOID:h.SNMPMemUsedOID, MemTotalOID:h.SNMPMemTotalOID, TempOID:h.SNMPTempOID, Every:60}
+		default:
+			return nil
+		}
 	}
 	return &report.SNMPProbe{Kind: h.Kind, Address: snmpAddr(h), Community: devCommunity(h), Every: 60}
 }

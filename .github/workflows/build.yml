@@ -61,7 +61,8 @@ jobs:
           last=$( { git tag -l 'v*'; echo "$drafts"; } | sed -nE 's/^v[0-9]+\.[0-9]+\.([0-9]+)$/\1/p' | sort -n | tail -1)
           n=$(( ${last:-0} + 1 ))
           release=false
-          if [[ "$GITHUB_REF" == "refs/heads/main" && "$GITHUB_EVENT_NAME" != "pull_request" ]]; then release=true; fi
+          # main creates production releases; the compliance branch may create a signed draft for review without merging to main.
+          if [[ ( "$GITHUB_REF" == "refs/heads/main" || "$GITHUB_REF" == "refs/heads/compliance-belarus-2027" ) && "$GITHUB_EVENT_NAME" != "pull_request" ]]; then release=true; fi
           ver="$base.$n"
           if [[ "$release" != "true" ]]; then
             # тестовая сборка ветки: 1.0.<последний релиз>.<запуск> — она не выдаёт
@@ -528,7 +529,8 @@ jobs:
         if: needs.version.outputs.release == 'true'
         run: |
           draft=""
-          if grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
+          # Compliance branch always produces an unsigned review draft for the administrator; never publish it automatically.
+          if [[ "$GITHUB_REF" == "refs/heads/compliance-belarus-2027" ]] || grep -qvE '^[[:space:]]*(#|$)' internal/updater/trusted_keys.txt; then
             draft="--draft"
             # ссылка на файл черновика меняется после каждого изменения черновика,
             # поэтому в описании — только постоянная ссылка на артефакт этой сборки
