@@ -226,35 +226,55 @@ func (a *App) startMikroTikSyslog() {
 	}()
 }
 
+func syslogKindAllowed(kind string) bool {
+	switch kind {
+	case "mikrotik", "firewall", "router", "switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone", "server", "pc", "other":
+		return true
+	}
+	return false
+}
+
+// storeMikroTikSyslog stores messages from registered equipment. An IP must
+// identify exactly one device across all tenants; ambiguous sources are dropped.
 func (a *App) storeMikroTikSyslog(sourceIP, message string) {
 	message = cleanComplianceText(message, maxSyslogMessage)
 	if message == "" { return }
 	now := time.Now().UTC()
 	a.mu.Lock()
 	defer a.mu.Unlock()
+	var target *Client
+	deviceID := ""
+	matches := 0
 	for _, c := range a.data.Clients {
 		if c == nil { continue }
 		for _, d := range c.NetworkDevices {
-			if d.Kind != "mikrotik" || d.Address != sourceIP { continue }
-			// Rate-limit only known devices; unknown senders never allocate state.
-			window := a.syslogRate[sourceIP]
-			if window.Start.IsZero() || now.Sub(window.Start) >= time.Second {
-				window = syslogRateWindow{Start: now}
+			if d.Address == sourceIP && syslogKindAllowed(d.Kind) {
+				matches++; target = c; deviceID = d.ID
 			}
-			if window.Count >= maxSyslogPerSecond { return }
-			window.Count++
-			if a.syslogRate == nil { a.syslogRate = make(map[string]syslogRateWindow) }
-			a.syslogRate[sourceIP] = window
-			prev := ""
-			if n := len(c.NetworkLogs); n > 0 { prev = c.NetworkLogs[n-1].Hash }
-			sum := sha256.Sum256([]byte(prev + "|" + now.Format(time.RFC3339Nano) + "|" + d.ID + "|" + sourceIP + "|" + message))
-			entry := NetworkLog{ReceivedAt: now, DeviceID: d.ID, SourceIP: sourceIP, Message: message, Previous: prev, Hash: hex.EncodeToString(sum[:])}
-			c.NetworkLogs = append(c.NetworkLogs, entry)
-			if len(c.NetworkLogs) > maxNetworkLogs { c.NetworkLogs = append([]NetworkLog{}, c.NetworkLogs[len(c.NetworkLogs)-maxNetworkLogs:]...) }
-			select { case a.saveCh <- struct{}{}: default: }
-			return
+		}
+		for _, h := range c.Hosts {
+			if h == nil || !syslogKindAllowed(h.Kind) { continue }
+			addr := h.Address
+			if host, _, err := net.SplitHostPort(addr); err == nil { addr = host }
+			if addr == sourceIP {
+				matches++; target = c; deviceID = "host:" + h.ID
+			}
 		}
 	}
+	if matches != 1 || target == nil { return }
+	window := a.syslogRate[sourceIP]
+	if window.Start.IsZero() || now.Sub(window.Start) >= time.Second { window = syslogRateWindow{Start: now} }
+	if window.Count >= maxSyslogPerSecond { return }
+	window.Count++
+	if a.syslogRate == nil { a.syslogRate = make(map[string]syslogRateWindow) }
+	a.syslogRate[sourceIP] = window
+	prev := ""
+	if n := len(target.NetworkLogs); n > 0 { prev = target.NetworkLogs[n-1].Hash }
+	sum := sha256.Sum256([]byte(prev + "|" + now.Format(time.RFC3339Nano) + "|" + deviceID + "|" + sourceIP + "|" + message))
+	entry := NetworkLog{ReceivedAt: now, DeviceID: deviceID, SourceIP: sourceIP, Message: message, Previous: prev, Hash: hex.EncodeToString(sum[:])}
+	target.NetworkLogs = append(target.NetworkLogs, entry)
+	if len(target.NetworkLogs) > maxNetworkLogs { target.NetworkLogs = append([]NetworkLog{}, target.NetworkLogs[len(target.NetworkLogs)-maxNetworkLogs:]...) }
+	select { case a.saveCh <- struct{}{}: default: }
 }
 
 func (a *App) apiClientNetworkLogExport(w http.ResponseWriter, r *http.Request, clientID string) {
@@ -262,7 +282,7 @@ func (a *App) apiClientNetworkLogExport(w http.ResponseWriter, r *http.Request, 
 	if c == nil { a.mu.RUnlock(); writeErr(w, 404, "клиент не найден"); return }
 	logs := append([]NetworkLog{}, c.NetworkLogs...); a.mu.RUnlock()
 	w.Header().Set("Content-Type", "text/plain; charset=utf-8")
-	w.Header().Set("Content-Disposition", `attachment; filename="mikrotik-syslog-`+strconv.FormatInt(time.Now().Unix(),10)+`.log"`)
+	w.Header().Set("Content-Disposition", `attachment; filename="network-syslog-`+strconv.FormatInt(time.Now().Unix(),10)+`.log"`)
 	for _, x := range logs { _, _ = io.WriteString(w, x.ReceivedAt.Format(time.RFC3339)+" "+x.SourceIP+" "+x.Message+" [sha256:"+x.Hash+"]\n") }
 }
 
