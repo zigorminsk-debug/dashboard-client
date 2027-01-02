@@ -138,7 +138,12 @@ func (a *App) apiClientNetworkDevice(w http.ResponseWriter, r *http.Request, cli
 	ip := net.ParseIP(d.Address)
 	if d.Name == "" || ip == nil { writeErr(w, 400, "укажите имя устройства и точный IP-адрес"); return }
 	if d.Kind == "" { d.Kind = "firewall" }
-	if d.Kind != "mikrotik" && d.Kind != "firewall" && d.Kind != "router" { writeErr(w, 400, "тип: mikrotik, firewall или router"); return }
+	switch d.Kind {
+	case "mikrotik", "firewall", "router", "switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone", "server", "pc", "other":
+	default:
+		writeErr(w, 400, "неподдерживаемый тип Syslog-устройства")
+		return
+	}
 	d.Address = ip.String()
 	d.ID, d.CreatedAt = newID(), time.Now().UTC()
 	a.mu.Lock()
@@ -150,6 +155,16 @@ func (a *App) apiClientNetworkDevice(w http.ResponseWriter, r *http.Request, cli
 			if old.Address == d.Address {
 				a.mu.Unlock()
 				writeErr(w, 409, "этот IP уже зарегистрирован у другого устройства/клиента; для сопоставления Syslog нужен уникальный адрес источника")
+				return
+			}
+		}
+		for _, host := range owner.Hosts {
+			if host == nil { continue }
+			addr := strings.TrimSpace(host.Address)
+			if parsed, _, err := net.SplitHostPort(addr); err == nil { addr = parsed }
+			if parsed := net.ParseIP(addr); parsed != nil && parsed.Equal(ip) {
+				a.mu.Unlock()
+				writeErr(w, 409, "этот IP уже указан в карточке оборудования; Syslog будет автоматически привязан к этой карточке")
 				return
 			}
 		}
