@@ -5850,7 +5850,7 @@ function snmpHTML(sn) {
   if (!sn) return '';
   if (sn.error && !sn.ifs?.length) return `<div class="small" style="color:var(--warn)">SNMP: ${esc(sn.error)}</div>`;
   const ifs = (sn.ifs || []).filter(i => i.watched || (i.up && (i.inBps || i.outBps))).slice(0, 6);
-  return `<div class="small muted">SNMP${sn.sysName ? ' · ' + esc(sn.sysName) : ''} · работает ${dur(sn.uptimeSec)}${sn.reboots ? ` · <span style="color:var(--warn)">перезагрузок: ${sn.reboots}</span>` : ''}${sn.error ? ` · <span style="color:var(--warn)">${esc(sn.error)}</span>` : ''}</div>
+  return `<div class="small muted">SNMP${sn.sysName ? ' · ' + esc(sn.sysName) : ''} · работает ${dur(sn.uptimeSec)}${sn.cpuPercent ? ' · CPU ' + sn.cpuPercent + '%' : ''}${sn.memTotalBytes ? ' · RAM ' + Math.round(sn.memUsedBytes * 100 / sn.memTotalBytes) + '%' : ''}${sn.temperatureC ? ' · ' + sn.temperatureC + ' °C' : ''}${sn.reboots ? ` · <span style="color:var(--warn)">перезагрузок: ${sn.reboots}</span>` : ''}${sn.error ? ` · <span style="color:var(--warn)">${esc(sn.error)}</span>` : ''}</div>
     ${ifs.length ? `<div class="ifs">${ifs.map(i => `<span class="badge ${i.up ? (i.watched ? 'ok' : '') : 'err'}" title="${esc(i.alias || '')}">${i.up ? '▲' : '▼'} ${esc(i.name)}${i.alias ? ' (' + esc(i.alias) + ')' : ''}${i.up ? ` ↓${fmtBps(i.inBps)} ↑${fmtBps(i.outBps)}` : ' нет линка'}</span>`).join(' ')}</div>` : ''}`;
 }
 function expiryCard(list) {
