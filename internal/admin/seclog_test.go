@@ -217,3 +217,25 @@ func TestSecLogSnapshotWriteFailureDoesNotAcknowledge(t *testing.T) {
 		t.Fatal("failed persistence must not consume or acknowledge the journal")
 	}
 }
+
+func TestSecLogSnapshotAtomicReplacesPreviousFile(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "agent.json")
+	if err := os.WriteFile(path, []byte("old"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := writeSecLogSnapshotAtomic(path, []byte("new snapshot")); err != nil {
+		t.Fatalf("replace snapshot: %v", err)
+	}
+	b, err := os.ReadFile(path)
+	if err != nil || string(b) != "new snapshot" {
+		t.Fatalf("snapshot content = %q, err = %v", b, err)
+	}
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(entries) != 1 || entries[0].Name() != "agent.json" {
+		t.Fatalf("temporary file leaked: %+v", entries)
+	}
+}
