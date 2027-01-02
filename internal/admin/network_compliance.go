@@ -70,8 +70,25 @@ func (a *App) apiClientNetworkAudit(w http.ResponseWriter, clientID string) {
 	assets := append([]ComplianceAsset{}, c.ComplianceAssets...)
 	devices := append([]NetworkDevice{}, c.NetworkDevices...)
 	logs := append([]NetworkLog{}, c.NetworkLogs...)
+	routers := make([]map[string]interface{}, 0)
+	for _, h := range c.Hosts {
+		if h == nil || !h.Cfg || h.Conn == "agent" || (h.CfgType != "" && h.CfgType != "mikrotik") { continue }
+		item := map[string]interface{}{"hostId": h.ID, "name": h.Name, "address": h.Address, "cfgType": "mikrotik"}
+		if rs := a.routers[h.ID]; rs != nil {
+			item["lastBackup"] = rs.LastBackup
+			item["backupError"] = rs.BackupError
+			item["configVersions"] = len(rs.Versions)
+			if rs.Info != nil {
+				item["model"] = rs.Info.Model
+				item["version"] = rs.Info.Version
+				item["lastSeen"] = rs.Info.At
+				item["error"] = rs.Info.Error
+			}
+		}
+		routers = append(routers, item)
+	}
 	writeJSON(w, map[string]interface{}{
-		"clientId": c.ID, "assets": assets, "networkDevices": devices, "networkLogs": logs,
+		"clientId": c.ID, "assets": assets, "networkDevices": devices, "networkLogs": logs, "routers": routers,
 		"syslog": map[string]interface{}{"enabled": a.syslogAddr != "", "listen": a.syslogAddr, "transport": "UDP", "authentication": "source IP must match a registered device"},
 	})
 }
