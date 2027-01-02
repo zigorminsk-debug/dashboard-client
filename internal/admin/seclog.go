@@ -3,6 +3,7 @@ package admin
 import (
 	"encoding/json"
 	"errors"
+	"io"
 	"fmt"
 	"log"
 	"net/http"
@@ -425,7 +426,7 @@ func (a *App) takeSecLogLocked(rec *AgentRec, r *report.Report, now time.Time) e
 	if err := os.MkdirAll(dir, 0700); err != nil {
 		return fmt.Errorf("%w: создание каталога: %v", errSecLogStore, err)
 	}
-	if err := writeFileAtomic(filepath.Join(dir, rec.ID+".json"), b); err != nil {
+	if err := writeSecLogSnapshotAtomic(filepath.Join(dir, rec.ID+".json"), b); err != nil {
 		return fmt.Errorf("%w: запись снимка: %v", errSecLogStore, err)
 	}
 	rec.secLog = data
@@ -464,4 +465,39 @@ func (a *App) loadSecLogSnapshot(rec *AgentRec) {
 	}
 	rec.secLog = snapshot.Data
 	rec.secLogAt = snapshot.ReceivedAt
+}
+
+// writeSecLogSnapshotAtomic writes a private snapshot through a unique
+// temporary file in the destination directory. Sync and close errors are
+// treated as failures; the previous snapshot is kept until rename succeeds.
+func writeSecLogSnapshotAtomic(path string, data []byte) (err error) {
+	dir := filepath.Dir(path)
+	if err := os.MkdirAll(dir, 0700); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".seclog-*.tmp")
+	if err != nil {
+		return err
+	}
+	tmp := f.Name()
+	defer func() { _ = os.Remove(tmp) }()
+	if err = f.Chmod(0600); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if _, err = f.Write(data); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Sync(); err != nil {
+		_ = f.Close()
+		return err
+	}
+	if err = f.Close(); err != nil {
+		return err
+	}
+	if err = os.Rename(tmp, path); err != nil {
+		return err
+	}
+	return nil
 }
