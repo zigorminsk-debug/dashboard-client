@@ -103,6 +103,7 @@ type App struct {
 	push pushState
 	// syslogAddr is non-empty only after the UDP listener successfully binds.
 	syslogAddr string
+	syslogRate map[string]syslogRateWindow
 	// relMirror: зеркало релиза для агентов (mirror.go, 1.0.297)
 	relMirror *releaseMirror
 	// consoleSeen: IDs of the local console events already in the journal
