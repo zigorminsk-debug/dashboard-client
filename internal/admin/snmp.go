@@ -141,6 +141,14 @@ func pollSNMP(ctx context.Context, h *Host, prev *SNMPStatus) *SNMPStatus {
 	}
 	// Device-specific scalar OIDs are configurable per host because PBX,
 	// camera and NVR vendors expose CPU, RAM and temperature differently.
+	cpuOID, tempOID := h.SNMPCPUOID, h.SNMPTempOID
+	switch strings.ToLower(strings.TrimSpace(h.SNMPProfile)) {
+	case "mikrotik":
+		if cpuOID == "" { cpuOID = "1.3.6.1.4.1.14988.1.1.3.10.0" }
+		if tempOID == "" { tempOID = "1.3.6.1.4.1.14988.1.1.3.11.0" }
+	case "cisco":
+		if cpuOID == "" { cpuOID = "1.3.6.1.4.1.9.2.1.58.0" }
+	}
 	readScalar := func(oid string) (float64, bool) {
 		oid = strings.TrimSpace(oid)
 		if oid == "" { return 0, false }
@@ -149,8 +157,8 @@ func pollSNMP(ctx context.Context, h *Host, prev *SNMPStatus) *SNMPStatus {
 		if v[0].Type == OctetString { f, e := strconv.ParseFloat(strings.TrimSpace(v[0].String()), 64); return f, e == nil }
 		return float64(v[0].Uint), true
 	}
-	if f, ok := readScalar(h.SNMPCPUOID); ok { if f >= 0 && f <= 100 { st.CPUPercent = int(f) } }
-	if f, ok := readScalar(h.SNMPTempOID); ok { st.TemperatureC = f }
+	if f, ok := readScalar(cpuOID); ok { if f >= 0 && f <= 100 { st.CPUPercent = int(f) } }
+	if f, ok := readScalar(tempOID); ok { st.TemperatureC = f }
 	mu, muOK := readScalar(h.SNMPMemUsedOID)
 	mt, mtOK := readScalar(h.SNMPMemTotalOID)
 	if muOK && mtOK && mu >= 0 && mt > 0 {
