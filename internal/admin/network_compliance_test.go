@@ -4,6 +4,7 @@ import (
  "bytes"
  "net/http/httptest"
  "testing"
+ "strconv"
  "time"
 )
 
@@ -95,4 +96,25 @@ func TestCertificateExpiryDateIsInclusive(t *testing.T) {
  if got := x.certificateState(time.Date(2027,1,3,0,0,0,0,time.UTC)); got != "указанный срок истёк; документ не проверен" {
   t.Fatalf("past expiry date should be flagged, got %q",got)
  }
+}
+
+func TestSyslogPRIParsing(t *testing.T) {
+	facility, severity := syslogPRI("<134>1 2027-01-02T10:00:00Z host app 123 ID47 - test")
+	if facility != 16 || severity != 6 { t.Fatalf("got facility=%d severity=%d", facility, severity) }
+	facility, severity = syslogPRI("plain message")
+	if facility != -1 || severity != -1 { t.Fatalf("plain message should have unknown PRI, got %d/%d", facility, severity) }
+}
+
+func TestSyslogAcceptsAllRegisteredEquipmentKinds(t *testing.T) {
+	kinds := []string{"router", "switch", "nas", "camera", "nvr", "ip_pbx", "ip_phone"}
+	for i, kind := range kinds {
+		ip := "192.0.2." + strconv.Itoa(i+1)
+		c := &Client{ID:"client-" + kind, Hosts:[]*Host{{ID:"host-" + kind, Kind:kind, Address:ip}}}
+		a := &App{data:&dataFile{Clients:[]*Client{c}}}
+		a.storeSyslog(ip, "<134>device event", "udp")
+		if len(c.NetworkLogs) != 1 { t.Fatalf("kind %s: logs=%d", kind, len(c.NetworkLogs)) }
+		if c.NetworkLogs[0].DeviceID != "host:host-" + kind || c.NetworkLogs[0].Facility != 16 || c.NetworkLogs[0].Severity != 6 {
+			t.Fatalf("kind %s: unexpected log metadata: %+v", kind, c.NetworkLogs[0])
+		}
+	}
 }
